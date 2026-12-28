@@ -92,6 +92,8 @@ ROUTES: dict[str, Route] = {
     # which photo goes with which sentence: it picks numbers, no limit is measured on it, and every pick is looked at
     # again by picture_check
     "scene_plan": Route(pictures=True, light=True),
+    # sentences against their sources before a review (src/source_warn.py): a warning, so the last of the cap is not its
+    "own_quotes": Route(to_the_end=False),
     # who may give the second fact check depends on who wrote: trace_check.evidence_check asks them in its own order
     "evidence_check": Route(False, why="the second fact check has an order of its own"),
     "topic_proposals": Route(False, why="the idea search has its own price and limit, set for Gemini"),

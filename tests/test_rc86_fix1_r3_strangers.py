@@ -129,7 +129,7 @@ def test_a_strangers_tap_of_every_kind_gets_only_not_authorized_and_one_denied_r
 
 def test_a_strangers_tap_while_every_slot_is_busy(db, monkeypatch):
     rig = Rig(db, monkeypatch)
-    monkeypatch.setattr(rig.bot, "_slot_free", lambda: False)
+    monkeypatch.setattr(rig.bot, "_slot_free", lambda *a: False)
     wrong = {d: bad for d in ["cq:", "render:1", "cdash:"]
              if (bad := _wrong(rig.observe(lambda d=d: rig.tap(d)), [DENIED]))}
     assert wrong == {}                                    # the tip: "The bot is busy...", 0 rows, notifications-rev
@@ -281,10 +281,10 @@ def test_the_operator_is_still_answered_in_those_branches(db, monkeypatch):
     rig.tap("qrender:1", sender=OPERATOR)
     assert rig.answers[-1] == OFFLINE_TAP
     monkeypatch.setattr(rig.bot, "_offline_gap", lambda: False)
-    monkeypatch.setattr(rig.bot, "_slot_free", lambda: False)
+    monkeypatch.setattr(rig.bot, "_slot_free", lambda *a: False)
     rig.tap("cstat:", sender=OPERATOR)
     assert rig.answers[-1] == rig.bot.BUSY_TAP
-    monkeypatch.setattr(rig.bot, "_slot_free", lambda: True)
+    monkeypatch.setattr(rig.bot, "_slot_free", lambda *a: True)
     rig.send({"message": {"message_id": 9, "chat": {"id": CHAT}, "from": {"id": OPERATOR}, "date": int(time.time()),
                           "text": "/pause"}})
     assert rig.handled[-1] == ("pause", "") and rig.audit()[-1] == ("command", "/pause", "allowed")

@@ -313,8 +313,9 @@ def _wired(db, monkeypatch, tmp_path):
 
 def _tap(bot, handle, wire, data):
     from tests.test_tg_g4_fix import _tap as tap
-    tap(bot, handle, 42, data)
-    return wire.messages[42].get("text") or wire.messages[42].get("caption") or "", _keyboard_of(wire, 42)
+    tap(bot, handle, bot._current_panel(42), data)
+    at = bot._current_panel(42)   # rc102: the card's picture is the page, so a page of words after it is a new message
+    return wire.messages[at].get("text") or wire.messages[at].get("caption") or "", _keyboard_of(wire, at)
 
 
 def _ledger(db, post_id):

@@ -71,7 +71,8 @@ def test_a_double_tap_on_it_posted_answers_for_one_post(still):
         run = f"run_{n}"
         db.create_run(run, topic_of(db, n))
         db.update_run(run, "publish_unknown")
-        notes.post(db, notes.NEEDS, f"unconfirmed:{run}", "Did it go out?", "Look.", run=run, now=time.time() - n,
+        notes.post(db, notes.NEEDS, f"unconfirmed:{run}", "Did it go out?", "Look.", run=run,
+                   now=time.time() + 60 - n,   # the newest lead the card, however quick the computer
                    actions=notes.upload_question(db.run_key(run)))
     card = int(db.get_telegram_card("layout:notifications")["message_id"])
     still.bot.layout.tick(force=True)

@@ -966,7 +966,8 @@ def test_f1_a_copy_not_shown_waits_for_your_not_there_answer(coord, db, service)
         assert any(b.get("callback_data", "").startswith("shlive:") for row in buttons for b in row)
         said = handle("shnot", answer.partition(":")[2])[0]
         assert "YouTube Short posted" in said and len(service.uploads) == 2
-        assert "Nothing was sent" in handle("shnot", answer.partition(":")[2])[0] and len(service.uploads) == 2
+        again = handle("shnot", answer.partition(":")[2])[0]   # the same button: its one use is spent
+        assert "this second one did nothing" in again and len(service.uploads) == 2
     assert len(service.public()) == 1 and _states(coord) == ["set_aside", "public"]
 
 
@@ -1934,7 +1935,7 @@ def test_t1_switched_off_a_ready_copy_not_shown_waits_for_your_not_there(coord, 
     said = handle("shnot", answer.partition(":")[2])[0]
     assert "YouTube Short posted" in said and len(service.uploads) == 2 and len(service.public()) == 1
     assert dict(service.uploads[1])["request_id"] == f"{RUN}:youtube-short"      # the public flow's own upload
-    assert "Nothing was sent" in handle("shnot", answer.partition(":")[2])[0] and len(service.uploads) == 2
+    assert "this second one did nothing" in handle("shnot", answer.partition(":")[2])[0] and len(service.uploads) == 2
 
 
 def test_t1_a_copy_shown_again_after_your_not_there_is_the_short(coord, db, service, off):

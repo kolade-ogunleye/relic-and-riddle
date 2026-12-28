@@ -429,19 +429,15 @@ def test_qf221_a_heartbeat_says_when_it_beat_never_that_the_daemon_runs(db, tmp_
 
 
 @pytest.mark.parametrize("on_demand", [False, True], ids=["daemon", "bot-only"])
-def test_qf221_an_empty_digest_names_the_schedulers_day_and_zone(db, monkeypatch, on_demand):
-    """An empty Digest promised Monday morning while the daemon schedules it on Sunday."""
+def test_qf221_an_empty_digest_promises_no_day(db, monkeypatch, on_demand):
+    """An empty Digest promised Monday morning while the daemon schedules it on Sunday. Since rc102 the page is drawn as
+    it stands now, with or without a scheduler: it says that it is empty and waits for no day at all."""
     import main
-    monkeypatch.setattr(config, "HEARTBEAT_TIME", "07:30", raising=False)
-    monkeypatch.setattr(config, "TIMEZONE", "Europe/London", raising=False)
-    monkeypatch.setattr(config, "TIMEZONE_LABEL", "UKT", raising=False)   # the zone by its label (ruling 2026-12-19)
     shown = _screen(db, monkeypatch, "cdigest:", control.ON_DEMAND if on_demand else "Mon 07 Dec 09:00 EST")
-    assert "No digest recorded in the last 7 days." in shown and "Monday" not in shown
-    if on_demand:
-        assert "this bot runs on demand, so it makes none" in shown
-    else:
-        assert "The next is made on Sunday at 07:30 UKT." in shown
-    assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the day main's CronTrigger schedules
+    assert "as they stand now" in shown and "Your reports</b> · none open" in shown
+    assert "What went wrong</b> · nothing recorded" in shown
+    assert not any(word in shown for word in ("Monday", "Sunday", "The next is made", "No digest"))
+    assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the weekly report's day: main's CronTrigger schedules it
 
 
 # ------------------------------------------------------------------------------------------------ QF-218

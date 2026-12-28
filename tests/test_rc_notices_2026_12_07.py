@@ -518,7 +518,7 @@ def fb_setup(db, monkeypatch):
     """test_qf151_fb_text_posts' setup: text posts on, Monday F1 at 09:00, its fact sheet."""
     import test_qf151_fb_text_posts as fbt
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
-    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1"])   # one topic gives one post a week (rc100)
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr("src.fact_sheet.load", lambda topic_id, max_age_days=0: json.loads(json.dumps(fbt.SHEET)))

@@ -292,10 +292,10 @@ sensitive_db, carousel_week, frozen = qf73.sensitive_db, qf73.carousel_week, qf7
 
 
 def _feed_post_thursday(db, run_id="r2", kind="fb_text"):
-    """A text post (or photo card) booked for Thursday 9 May 2030 09:00 Eastern, the day r0's carousel takes."""
+    """A text post (or photo card) booked for Thursday 9 May 2030, two hours before the slot r0's carousel takes: too
+    close to share the day (rc100: from Tuesday to Thursday they may, four hours apart)."""
     from src import post_schedule
-    thursday = post_schedule.reel_time(qf73.datetime(2030, 5, 9).date())
-    at = thursday.replace(hour=9, minute=0)
+    at = post_schedule.carousel_time(qf73.datetime(2030, 5, 9).date()) - timedelta(hours=2)
     return db.add_scheduled_post(run_id, kind, at.astimezone(UTC).isoformat(), [])
 
 
@@ -334,7 +334,8 @@ def test_s5_a_carousels_facebook_retry_waits_for_a_day_without_a_feed_post(revie
     desk = _dispatch(db, c, monkeypatch)
     from datetime import datetime
 
-    from src import post_schedule
+    from src import fb_text_post, post_schedule
+    monkeypatch.setattr(fb_text_post, "GRID_DAYS", ())   # whatever weekday this runs on
     today = datetime.now(UTC).astimezone(post_schedule.tz()).replace(hour=9, minute=0, second=0, microsecond=0)
     car = db.add_scheduled_post(RUN, "carousel", None, [], status="waiting")
     db.update_scheduled_post(car, "failed", detail={"failed": {"facebook": "timeout"}, "ok": {"instagram": "u"}})
@@ -467,9 +468,9 @@ def test_s_1_post_anyway_names_the_days_feed_post_and_a_feed_post_booked_since_r
     said = _said(again)
     assert "Nothing was done" in said and not (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
     assert "That day also has the photo card of" in said   # its time says its zone (review round 1, zone label)
-    # the 09:00 slot in the audience's zone; in another operator zone (production's America/Edmonton) the operator's
-    # time comes first and the slot follows in brackets: "at 07:00 ABT (09:00 EDT)"
-    assert re.search(r"at (?:09:00 [A-Z]{2,5}|\d\d:\d\d [A-Z]{2,5} \(09:00 [A-Z]{2,5}\)): "
+    # the slot is two hours before the carousel's (10:00 or 17:00) in the audience's zone; in another operator zone
+    # (production's America/Edmonton) the operator's time comes first and the slot follows in brackets
+    assert re.search(r"at (?:1[07]:00 [A-Z]{2,5}|\d\d:\d\d [A-Z]{2,5} \(1[07]:00 [A-Z]{2,5}\)): "
                      r"2 Facebook feed posts that day", said)
     final = desk.tap(_data(again, f"carspace:{car}:"))                # Yes on the question as it is now
     assert "Thu 09 May" in _said(final) and (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")

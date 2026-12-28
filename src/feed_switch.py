@@ -132,7 +132,8 @@ def _next_slot() -> datetime | None:
     return next(iter(slots_between(now, now + timedelta(days=8))), None)
 
 
-MEANS = {TEXT: "A short post in words from an episode's checked facts that no Reel or post has told yet.",
+MEANS = {TEXT: "A short post in words from an episode's checked facts that no Reel or post has told yet, or a "
+               "date in history.",
          PHOTO: "One real photo with one checked fact on it, and a caption."}
 
 
@@ -182,13 +183,14 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
     if kind in KINDS:
         other = PHOTO if kind == TEXT else TEXT
         rows.append([next(b for b in slot_buttons(db) if b["callback_data"] == f"v2.feed:{other}")])
+    rows.append([{"text": "📝 Facebook week", "callback_data": "v2.week:"}])
     return "\n".join(lines), rows
 
 
 def _starts(db: Any) -> str:
     from .control import is_paused
-    return (("The bot is paused: drafts are written after you resume it, " if is_paused(db) else
-             "Drafts are written from the next half hour on, ") + "when a post's day is near.")
+    when = "after you resume the bot, which is paused" if is_paused(db) else "within half an hour"
+    return f"The drafts for the rest of this week are written {when}, and each Sunday those of the next week."
 
 
 def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:

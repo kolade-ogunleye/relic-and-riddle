@@ -7050,12 +7050,13 @@ class PipelineCoordinator:
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
             return "expired"
-        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"])
+        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"],
+                                            at=due) or fb_text_post.spacing_problem(self.db, post, due)
         if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
-                _notice(self, f"⛔ <b>{what} not posted</b> for {label}: {html.escape(taken)}, and "
-                              "Facebook gets one non-Reel feed post a day.", section="needs",
+                _notice(self, f"⛔ <b>{what} not posted</b> for {label}: {html.escape(taken)}. Its facts are free "
+                              "for another day.", section="needs",
                         key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
             return "expired"
         dry_run = bool(self.only_promoted)
@@ -7160,6 +7161,11 @@ class PipelineCoordinator:
         """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
         from src import fb_text_post
         return fb_text_post.plan_drafts(self.db, now, say=self._alert)
+
+    def swap_fb_posts(self, now: datetime | None = None) -> list[int]:
+        """Writes the posts you asked another one for on 📝 Facebook week (src/fb_text_week.py)."""
+        from src import fb_text_week
+        return fb_text_week.do_swaps(self.db, self._alert, now)
 
     def plan_fb_photo_cards(self, now: datetime | None = None) -> list[int]:
         """Drafts each coming Facebook photo card slot's card and puts it on its review card (src/fb_photo_card.py)."""
@@ -8410,7 +8416,7 @@ class PipelineCoordinator:
         from src.fb_text_post import feed_post_on
         from src.posting_view import carousel_outlook, carousel_slot_words
         day = slot.astimezone(post_schedule.tz()).date()
-        held = feed_post_on(self.db, day)
+        held = feed_post_on(self.db, slot)
         if not held:
             return
         ruled = carousel_outlook(self.db, now, may_post=self._may_post)
@@ -12674,6 +12680,15 @@ def main(argv=None) -> int:
             scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
                               next_run_time=datetime.now(UTC))
 
+            def swap_fb_posts():
+                # rc100: another post for a day you tapped Swap for; nothing is read or written while none is asked for
+                try:
+                    coordinator.swap_fb_posts()
+                except Exception as e:  # noqa: BLE001 - said in the log; the next minute tries again
+                    log.exception("Another Facebook post could not be written: %s", e)
+
+            scheduler.add_job(swap_fb_posts, "interval", minutes=1, max_instances=1, coalesce=True)
+
             def plan_fb_photo_cards():
                 # QF-151 P1: each coming Facebook photo card slot's draft, on its review card, while they are on
                 from src import feed_switch
@@ -12930,6 +12945,9 @@ def main(argv=None) -> int:
                     log.info("Audience metrics: %d snapshot(s) stored.", n)
                     log.info("Audience sources: %s", " | ".join(audience.sources_health(coordinator.db)["lines"]))
                 audience.star_slots(coordinator.db)   # rc93: the posting times that did better so far
+                from src import fb_post_report
+                fb_post_report.collect(coordinator.db)   # rc100: the Facebook text posts and photo cards, apart
+                fb_post_report.say_once(coordinator.db, coordinator._alert)
                 # Weak results go to the audit ledger, where a recurring one becomes a proposal.
                 filed = audience.file_findings(coordinator.db)
                 if filed:

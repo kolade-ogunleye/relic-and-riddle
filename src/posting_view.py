@@ -337,8 +337,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     slot whose posting window is open takes only a carousel whose Reel has posted (QF-73b: the slot loop posts the
     plan's pick). `may_post` is the daemon's own run filter (its
     _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
-    card (fb_text_post.feed_days) takes no carousel, one non-Reel Facebook feed post a day (cand14 review S5), unless
-    you chose Post anyway for it or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
+    card takes no carousel, unless the two may share it (fb_text_post.shares_the_day: midweek, 4 hours apart),
+    you chose Post anyway for it, or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
     `feed_rule=False` asks where they would go without that rule (the daemon's notice). A carousel at the operator's
     own time (src/own_time.py) is in the plan at that time and competes for no slot; no other takes a slot within
     post_schedule.APART of it.
@@ -378,14 +378,14 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     out["own"] = set(own)
     waiting = [p for p in waiting if p["id"] not in own]
     gone = _carousels_out(db, now)
-    from .fb_text_post import feed_days
-    feed = feed_days(db) if feed_rule else set()
+    from .fb_text_post import feed_moments, grid_kept_off
+    feed = feed_moments(db) if feed_rule else []
     taken = db.get_setting("carousel_posted_on")
 
     def instagram_only() -> None:
         """An own time on a day whose one Facebook picture or text post is another: Instagram alone."""
         for pid, at in own.items():
-            if at.date() in feed or (taken or "").startswith(at.date().isoformat()) or any(
+            if grid_kept_off(at, feed) or (taken or "").startswith(at.date().isoformat()) or any(
                     s.date() == at.date() and s < at for s in [*plan.values(), *gone]):
                 plan[pid] = post_schedule.InstagramSlot.combine(at.date(), at.timetz())
     if not waiting:
@@ -412,8 +412,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
             continue   # beside one at your own time, or used: a carousel really went out near it, or while it was open
         slot = post_schedule.second_of_day(slot, taken, [*plan.values(), *gone])
         eligible = []
-        feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
-                    and "facebook" in post_schedule.carousel_platforms(slot))
+        feed_day = "facebook" in post_schedule.carousel_platforms(slot) and grid_kept_off(slot, feed)
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
@@ -1231,7 +1230,8 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
     if post.get("kind") != "carousel" or "facebook" not in photo_failed_platforms(post.get("detail") or {}):
         return None
     from .fb_text_post import feed_post_on
-    today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
+    at = now or datetime.now(UTC)
+    today = at.astimezone(post_schedule.tz()).date()
     reach = post_schedule.carousel_platforms(today)
     if reach and "facebook" not in reach:
         left = any("facebook" in post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS)
@@ -1239,7 +1239,7 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
                 + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
                    "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
                    "restart."))
-    held = feed_post_on(db, today)
+    held = feed_post_on(db, at)
     return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
             if held else None)
 
@@ -1988,7 +1988,8 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
             [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}"}], *[[c] for c in cancels],
-             [{"text": "✖ Keep it", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]])
+             [{"text": "✖ Keep it", "callback_data": (
+                 f"cpost:{db.run_key(post['run_id'])}" if db.get_run(post["run_id"]) else "v2.week:")}]])
 
 
 def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> list[tuple[datetime, str]]:
@@ -2012,9 +2013,11 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
         name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"
         if kind == ft.KIND:
             fmt = ft.format_for(at)
-            name += f" · {fmt.code} “{fmt.name}”"
         made = ft._for_slot(db, at, kind)
-        taken = ft.feed_day_taken(db, day)
+        if kind == ft.KIND:   # what was written for the day, else what the day is for
+            fmt = ft.FORMATS.get((made or {}).get("detail", {}).get("format") or "", fmt)
+            name += f" · {fmt.code} “{fmt.name}”"
+        taken = ft.feed_day_taken(db, day, at=at)
         if made and made["status"] == ft.DRAFT:
             state = f"draft waiting for your review · {html.escape(db.run_label(made['run_id']))}"
         elif made and made["status"] == ft.SKIPPED:

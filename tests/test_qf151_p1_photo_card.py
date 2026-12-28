@@ -289,8 +289,10 @@ def test_a_topic_with_too_few_fitting_photos_gets_no_card_and_no_writer_call(set
     _run(db)
     writer = Writer()
     made, _ = _plan(db, monkeypatch, writer)
-    post = ft.get(db, made[0], "fb_photo")
-    assert post["status"] == ft.SKIPPED and writer.prompts == [] and "at least 2" in post["detail"]["reason"]
+    assert made == [] and writer.prompts == []                    # the day stays empty, and it says so
+    assert "at least 2" in pc.find(db, SATURDAY.replace(hour=12))[1]
+    from src import fb_text_week
+    assert "Sat: no post" in fb_text_week.screen(db, NOW)[0]
 
 
 # ------------------------------------------------------------------ the review card's decisions, through the bot

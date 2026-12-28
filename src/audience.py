@@ -1149,7 +1149,8 @@ def digest_lines(db) -> List[str]:
     carousels against Reels (carousel_comparison)."""
     import html
     rows = [r for r in table(db) if r["platform"] in VIDEO_PLATFORMS and not r.get("unavailable")]
-    carousels = carousel_comparison(db)
+    from .fb_post_report import digest_lines as feed_lines
+    carousels = [*carousel_comparison(db), *feed_lines(db)]
     if not rows:
         return ["\n<b>Audience:</b> no published videos measured yet.", *carousels]
     lines = [f"\n<b>Audience</b> (latest snapshot, {len({r['run_id'] for r in rows})} video(s)):"]

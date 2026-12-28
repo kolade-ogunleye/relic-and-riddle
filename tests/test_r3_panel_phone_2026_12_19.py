@@ -818,12 +818,8 @@ def test_l1_a_not_drafted_facebook_slot_notice_is_ordered_by_its_slot(db, monkey
 
     def broken(*a):
         raise RuntimeError("the writer is down")
-    hooks = SimpleNamespace(enabled=lambda db: True, slots_between=lambda a, b, db: [slot],
-                            make_draft=broken)
+    hooks = SimpleNamespace(enabled=lambda db: True, offers=lambda db, now, end: [(slot, object())], make_draft=broken)
     monkeypatch.setattr(fb_text_post, "_hooks", lambda lane: hooks)
-    monkeypatch.setattr(fb_text_post, "_for_slot", lambda *a: None)
-    monkeypatch.setattr(fb_text_post, "feed_day_taken", lambda *a, **k: None)
-    monkeypatch.setattr(fb_text_post, "source_run", lambda *a: "run_x")
     bot, _ = make_bot(db, monkeypatch)
     fb_text_post.plan_drafts(db, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC), say=bot.notify)
     item = next(i for i in n.open_items(db) if i["dedupe_key"].endswith("-slot:2026-12-21"))

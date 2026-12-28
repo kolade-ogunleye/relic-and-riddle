@@ -639,19 +639,22 @@ FACEBOOK_CAROUSEL_DAYS, facebook_carousel_days_note = facebook_carousel_days(FAC
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))
 CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # Facebook text posts (QF-151, src/fb_text_post.py; decisions FB-TEXT-POSTS-SPEC and POSTING-STRATEGY 2026-12-05):
-# FB_TEXT_POSTS on drafts one text post per slot from the run whose Reel posts the day before, for your review (one
-# writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
-# Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day on which the carousel goes to Facebook
-# (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) is not used: Facebook gets at most one non-Reel feed post a
-# day. FB_TEXT_POSTS and FB_PHOTO_CARDS (below) are only the starting values: they are switched in the bot, on The week,
+# one text post or photo card a day. While they are on, the drafts of the next week are written on Sunday for review
+# (per draft one writer call, the two fact checks and a second reader; one rewrite each). FB_TEXT_POST_DAYS names each
+# weekday's format: F1 "The Detail", F2 "Myth vs evidence", F3 "A story with a turn", F4 "Your call", F5 "Today in
+# history", at FB_TEXT_POST_TIME (POST_TIMEZONE); fewer days (mon:F1,fri:F2) keep working. From Tuesday to Thursday the
+# carousel's photo grid may go to Facebook the same day, 4 hours apart; on any other day on which the carousel goes to
+# Facebook (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) no text post is written.
+# FB_TEXT_POSTS and FB_PHOTO_CARDS (below) are only the starting values: they are switched in the bot, on The week,
 # and that choice wins (src/feed_switch.py, the one place that reads them). A post you already approved still
 # posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
-FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
+_TEXT_DAYS = "mon:F1,tue:F5,wed:F3,thu:F4,fri:F2"
+FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", _TEXT_DAYS).split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # QF-151 P1: FB_PHOTO_CARDS on drafts one Facebook photo fact card per FB_PHOTO_CARD_DAYS weekday (default Saturday
-# and Sunday) at the Reel's other time, from the run whose Reel posts the day before, for your review (one writer call,
-# the two fact-check calls and one card drawing per draft): a licensed real photo the vision review kept, one fact
+# and Sunday) at the Reel's other time, from a published episode, for your review (one writer call, the two fact-check
+# calls, a second reader and one card drawing per draft): a licensed real photo the vision review kept, one fact
 # drawn on it with the photo's credit, and its caption. A day that is also a Facebook carousel day or a text post day
 # is not used.
 FB_PHOTO_CARDS = os.getenv("FB_PHOTO_CARDS", "false").lower() in ("true", "1", "yes")

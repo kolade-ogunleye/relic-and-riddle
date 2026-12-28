@@ -136,22 +136,23 @@ def test_both_kinds_off_never_stands_in_the_way_of_turning_one_on(desk, monkeypa
 
 def test_the_planner_reads_the_switch_at_each_pass(desk, monkeypatch):
     asked = []
-    monkeypatch.setattr(ft, "source_run", lambda db, slot: asked.append(slot))
+    monkeypatch.setattr(ft, "offers", lambda db, now, end: asked.append("text") or [])
+    monkeypatch.setattr(fb_photo_card, "offers", lambda db, now, end: asked.append("photo") or [])
     ft.plan_drafts(desk, NOW)
     fb_photo_card.plan_drafts(desk, NOW)
     assert asked == []
     desk.handle("v2.feedon", "text")
     ft.plan_drafts(desk, NOW)
-    assert asked
+    fb_photo_card.plan_drafts(desk, NOW)
+    assert asked == ["text"]
     desk.handle("v2.feedoff", "text")
-    asked.clear()
     ft.plan_drafts(desk, NOW)
-    assert asked == []
+    assert asked == ["text"]
 
 
 def test_every_screen_has_a_way_back_and_labels_that_show_whole(desk):
     for code in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff"):
-        assert telegram_ui.SCREENS[code][2] == "cslots:" and code in telegram_ui.BUTTONS
+        assert telegram_ui.SCREENS[code][2] in ("cslots:", "v2.feed:") and code in telegram_ui.BUTTONS
         assert telegram_ui.replayable(f"{code}:text") == (code == "v2.feed")
         for kind in ("", *feed_switch.KINDS):
             text, rows = desk.handle(code, kind)
@@ -202,17 +203,18 @@ def test_turning_off_says_what_is_being_sent_and_what_may_be_out(desk):
 
 def test_a_switch_off_in_the_middle_of_a_pass_stops_the_next_draft(desk, monkeypatch):
     desk.handle("v2.feedon", "text")
-    monkeypatch.setattr(ft, "PLAN_AHEAD", timedelta(days=14))
-    asked = []
-    monkeypatch.setattr(ft, "source_run", lambda db, slot: asked.append(slot) or desk.handle(
+    slots = [NOW + timedelta(days=n) for n in (1, 2)]
+    monkeypatch.setattr(ft, "offers", lambda db, now, end: iter([(s, "facts") for s in slots]))
+    written = []
+    monkeypatch.setattr(ft, "make_draft", lambda db, slot, offer: written.append(slot) or desk.handle(
         "v2.feedoff", "text") and None)
     ft.plan_drafts(desk, NOW)
-    assert len(asked) == 1
+    assert written == slots[:1]
 
 
 def test_while_the_bot_is_paused_it_says_that_drafts_come_after_you_resume(desk, monkeypatch):
     monkeypatch.setattr(control, "is_paused", lambda db: True)
-    assert "bot is paused" in desk.handle("v2.feedask", "text")[0]
+    assert "paused" in desk.handle("v2.feedask", "text")[0]
     assert "after you resume" in desk.handle("v2.feedon", "text")[0]
 
 

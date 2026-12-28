@@ -121,7 +121,12 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/engagement_learning.py` | Which share-and-follow ask and which audience question a Reel is written with, learned from what its viewers did (2026-11-01). |
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
 | `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): the stored choice wins over `FB_TEXT_POSTS` and `FB_PHOTO_CARDS`, the starting values; the one reader of all three |
-| `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
+| `src/fb_text_post.py` | Facebook text posts, one every day (QF-151, rc100): five formats, the facts each needs, the writer and its rules, the checks, the review card, booking and posting via upload_text; the lane machinery the photo card shares. |
+| `src/fb_text_supply.py` | Which published episode, or which date in history, gives a day's post its facts: topics in turn, nothing told twice, sensitive ones a clear day apart. |
+| `src/fb_text_week.py` | 📝 Facebook week: the next days' text posts and photo cards on one screen, each word for word; Approve all (one confirmation bound to the exact posts), Edit, Skip, Swap. |
+| `src/fb_post_report.py` | What the text posts and photo cards bring: their own numbers 1, 3, 7 and 28 days on, the formats compared after four weeks, and the Reels before and since. |
+| `src/feed_reader.py` | The second reader of a Facebook post: scores it on five things and confirms that its lines without a fact state none. |
+| `src/history_dates.py` | "Today in history": the calendar of fact-checked dates (data/history_dates.json), its rules and its loader. |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |

@@ -4075,7 +4075,8 @@ class PipelineCoordinator:
         # a retry of unknown outcome, and the next tap sent the Reel again
         last = next((p for p in reversed(self.db.list_publications(run_id)) if p.get("channel") == "reel-retry"), None)
         if last and last.get("status") == "unknown":
-            return "🔁 The last Reel retry's outcome is unknown: check the platform before another, so nothing posts twice."
+            return ("🔁 The last Reel retry's outcome is unknown: check the platform before another, so nothing "
+                    "posts twice. Its page in Posting has the two answers, It posted and It didn't post.")
         try:   # a tap tries the fact re-check once more even after its automatic tries ran out
             self._require_release(run, dry_run=False, retry_now=True)
         except ValueError as e:
@@ -4101,19 +4102,31 @@ class PipelineCoordinator:
         said = {"retry": tag, "platforms": platforms}
         receipt = self.db.record_publication(run["topic_id"], run_id, "reel-retry", "unknown",
                                              {**said, "error": "sent; the answer is not known"})
-        try:
-            res = self.publisher.publish_reel(envelope, dry_run=False)
-        except Exception as e:
-            if choice is None:
-                log.warning("The Reel retry of %s raised before an answer (%s); its receipt stays unknown.", run_id, e)
-                raise
-            res = {"status": "unknown", "error": "the upload raised before an answer"}   # held: check first
+        from src.publisher import watched_send
+        with watched_send() as seen:
+            try:
+                res = self.publisher.publish_reel(envelope, dry_run=False)
+            except Exception as e:
+                if seen["known"] and not seen["went"]:   # a missing file: nothing left this machine
+                    res = {"status": "failed", "error": f"nothing was sent: {_error_words(e)}"}
+                elif choice is None:
+                    log.warning("The Reel retry of %s raised before an answer (%s); its receipt stays unknown.",
+                                run_id, e)
+                    raise
+                else:
+                    res = {"status": "unknown", "error": "the upload raised before an answer"}   # held: check first
         if choice is not None:   # posted: closed; a definite failure: the choice is open again; unknown: held
             outcome = {"published": self.db.CHOICE_POSTED, "unknown": None}.get(res.get("status"), self.db.CHOICE_OPEN)
             if outcome:
                 self.db.choose_not_posted(run_id, outcome, expect=(self.db.CHOICE_RETRYING,))
-        self.db.settle_receipt(receipt, res.get("status", "unknown"),
-                               {**said, **{k: res.get(k) for k in ("post_urls", "error", "failed", "ok")}})
+        out, refused = set(res.get("ok") or {}), set(res.get("failed") or {})
+        partly = choice is None and res.get("status") == "unknown" and bool(out) and out | refused >= set(platforms)
+        if partly:   # each platform answered for itself: none is unknown, and the one that refused may be tried again
+            res = {**res, "missing_platforms": sorted(refused)}
+        self.db.settle_receipt(receipt, "published" if partly else res.get("status", "unknown"),
+                               {**said, **{k: res.get(k) for k in (
+                                   "post_urls", "post_ids", "missing_platforms", "error", "failed", "ok")
+                                         if res.get(k)}})
         label = html.escape(self.db.run_label(run_id))
         if res.get("status") == "published":
             if choice is None and run.get("status") in ("publish_unknown", "failed", "scheduled", "approved"):
@@ -4141,7 +4154,15 @@ class PipelineCoordinator:
             said = _voice_gate_off_line(self.publisher, run_id, "Reel")   # QF-127: re-sent with the licence gate off
             credits_said = self._reel_credits_line(envelope)
             said += f"\n{credits_said}" if credits_said else ""
-            return f"🔁 Reel re-sent to {', '.join(platforms)} for {label}: posted. {links}{then}{said}{short}"
+            missed = [p for p in platforms if p in (res.get("missing_platforms") or [])]
+            posted_on = ", ".join(p for p in platforms if p not in missed)
+            if missed:
+                said = f" Not on {', '.join(missed)}: {html.escape(str(res.get('error') or '')[:200])}{said}"
+            return f"🔁 Reel re-sent to {posted_on} for {label}: posted. {links}{then}{said}{short}"
+        if res.get("status") == "unknown" and not partly and choice is None:
+            why = html.escape(str(res.get("error") or "")[:200])
+            return (f"🔁 Reel retry on {', '.join(platforms)}: its outcome is not known ({why}). Look there, then answer "
+                    "It posted or It didn't post on its page in Posting; nothing is sent again before that.")
         return f"🔁 Reel retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
 
     def promote_run(self, run_id: str, now: bool = False, at: datetime | None = None) -> str:

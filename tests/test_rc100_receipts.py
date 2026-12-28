@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.provider_watch import voice_provider_change
-from src.topic_policy import TOO_CLOSE, UPKEEP_CHANNELS
+from src.topic_policy import TOO_CLOSE, UNCONFIRMED, UPKEEP_CHANNELS
 from tests import test_qf73_topic_bank, test_reel_followers_kept
 
 co, sensitive_db = test_reel_followers_kept.co, test_qf73_topic_bank.sensitive_db   # their fixtures
@@ -96,8 +96,6 @@ ANSWERS = {   # the attempt's own receipt, then the answer's
     "it posted": (("upload-post", "unknown", {}), ("manual-confirmation", "published", {"confirmed_by": "human"})),
     "it raised, it posted": (("coordinator", "unknown", {}),
                              ("manual-confirmation", "published", {"confirmed_by": "human"})),
-    "it's on YouTube": (("youtube-shorts", "unknown", {"request_id": "a"}),
-                        ("youtube-shorts", "published", {"request_id": "a", "confirmed_by": "operator"})),
     "the status, looked at again": (("youtube-shorts", "failed", {"request_id": "a"}),
                                     ("youtube-shorts", "published", {"request_id": "a",
                                                                      "confirmed_by": "status-recheck"})),
@@ -114,11 +112,12 @@ def test_an_answer_today_about_an_old_upload_leaves_tomorrow_free(sensitive_db, 
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == ""
 
 
-def test_a_person_may_have_posted_a_failed_upload_by_hand_since(sensitive_db):
-    """Review of rc100: the attempt failed days ago and "It's on YouTube" is said today: both days hold."""
+@pytest.mark.parametrize("status", ["failed", "unknown"])
+def test_a_person_may_have_posted_the_short_by_hand_since(sensitive_db, status):
+    """Review of rc100: the attempt was days ago and "It's on YouTube" is said today: both days hold."""
     db, today, old = sensitive_db, datetime.now(UTC), datetime.now(UTC) - timedelta(days=6)
     db.update_run("r0", "published")
-    _receipt(db, "r0", "youtube-shorts", "failed", {"request_id": "a"}, 6)
+    _receipt(db, "r0", "youtube-shorts", status, {"request_id": "a"}, 6)
     _receipt(db, "r0", "youtube-shorts", "published", {"request_id": "a", "confirmed_by": "operator"}, 0)
     for day in (today, old):
         assert db.topic_problem("1", day, run_id="r1", spacing_only=True) == TOO_CLOSE
@@ -157,6 +156,18 @@ def test_another_surfaces_attempt_does_not_date_the_answer_and_a_sent_retry_is_a
     _receipt(db, "r0", "youtube-shorts", "unknown", {"request_id": "a"}, 6)
     _receipt(db, "r0", "youtube-shorts", "published", {"request_id": "c", "confirmed_by": "retry"}, 0)
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == TOO_CLOSE
+
+
+def test_a_retry_nobody_knows_the_end_of_holds_the_next_sensitive_reel(sensitive_db):
+    """Review of rc100: its run had failed, so it was not looked at at all."""
+    db = sensitive_db
+    db.update_run("r0", "failed")
+    _receipt(db, "r0", "upload-post", "failed", {"error": "HTTP 400"}, 9)
+    assert db.topic_problem("1", run_id="r1", spacing_only=True) == ""
+    _receipt(db, "r0", "reel-retry", "unknown", {"retry": "retry1-facebook", "platforms": ["facebook"]}, 8)
+    assert db.topic_problem("1", run_id="r1", spacing_only=True) == UNCONFIRMED
+    assert db.answer_retry("r0", 1, posted=False) is None
+    assert db.topic_problem("1", run_id="r1", spacing_only=True) == ""
 
 
 def test_the_answered_retry_of_a_process_that_died_has_the_day_it_was_sent(sensitive_db):

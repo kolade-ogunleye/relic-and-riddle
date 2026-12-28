@@ -1033,6 +1033,59 @@ class PipelineDatabase:
             claim = {}
         return {"n": int(claim.get("n") or 0), "platforms": list(claim.get("platforms") or [])}
 
+    def open_retry(self, run_id: str) -> dict[str, Any] | None:
+        """A Reel retry of unknown outcome that no not-posted choice holds (rc100): {"id": its receipt, "n",
+        "platforms"}; None when the run's last retry has an answer, or the choice holds it (retry_claim)."""
+        with self._conn() as conn:
+            return self._open_retry(conn, run_id)
+
+    def _open_retry(self, conn: sqlite3.Connection, run_id: str) -> dict[str, Any] | None:
+        if self._retry_claim(conn, run_id) is not None:
+            return None
+        row = conn.execute("SELECT id, status, response_payload_json FROM publications WHERE run_id = ? AND channel = "
+                           "'reel-retry' ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
+        if row is None or row["status"] != "unknown":
+            return None
+        try:
+            said = json.loads(row["response_payload_json"] or "{}")
+        except ValueError:
+            said = {}
+        number = str(said.get("retry") or "").partition("-")[0].removeprefix("retry")
+        return {"id": int(row["id"]), "n": int(number) if number.isdigit() else 0,
+                "platforms": [str(p) for p in said.get("platforms") or []]}
+
+    def _answer_open_retry(self, conn: sqlite3.Connection, run_id: str, n: int | None, posted: bool,
+                           now: str) -> str | None:
+        """answer_retry for a retry no choice holds, inside its transaction: the receipt says your answer, and a retry
+        that posted settles the run, its topic and its Reel's booking as one answered by the platform does."""
+        waiting = self._open_retry(conn, run_id)
+        if waiting is None:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?",
+                               (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
+            return row["value"] if row else "none"
+        if n is None or waiting["n"] != n:
+            return self.RETRY_SUPERSEDED
+        conn.execute("UPDATE publications SET status = ? WHERE id = ?",
+                     ("published" if posted else "failed", waiting["id"]))
+        if posted:
+            self._settle_posted(conn, run_id, now)
+            for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' "
+                                    "AND status IN ('failed', 'unknown')", (run_id,)).fetchall():
+                detail = {**json.loads(row["detail_json"] or "{}"), "posted_at": now, "retried": "you said it posted"}
+                conn.execute("UPDATE scheduled_posts SET status = 'published', detail_json = ?, updated_at = ? "
+                             "WHERE id = ?", (json.dumps(detail, default=str), now, row["id"]))
+        return None
+
+    def _settle_posted(self, conn: sqlite3.Connection, run_id: str, now: str) -> None:
+        """The run and its topic, posted: counted once, whatever settles it."""
+        run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if run and run["status"] != "published":
+            conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
+                         (now, run_id))
+            conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                         "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                         (run_id, now, run["topic_id"]))
+
     def answer_retry(self, run_id: str, n: int | None, posted: bool) -> str | None:
         """Your It posted / It didn't post for retry `n` of unknown outcome (rpok / rpno), in one transaction: only
         while that retry still holds the choice. Returns None when it settled (posted: run, topic and booking
@@ -1043,9 +1096,7 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             claim = self._retry_claim(conn, run_id)
             if claim is None:
-                row = conn.execute("SELECT value FROM settings WHERE key = ?",
-                                   (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
-                return row["value"] if row else "none"
+                return self._answer_open_retry(conn, run_id, n, posted, now)
             if n is None or claim["n"] != n:
                 return self.RETRY_SUPERSEDED
             # The retry's receipt says your answer, so it counts ("retry 2 of 2") and its platforms read true: written
@@ -1090,13 +1141,7 @@ class PipelineDatabase:
                          (self.RETRY_CLAIM_PREFIX + run_id,
                           json.dumps({"n": int(n), "platforms": list((retry or {}).get("platforms") or [])}), now))
         if to == self.CHOICE_POSTED:   # its retry posted (or you said it did): one result everywhere (F3)
-            run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-            if run and run["status"] != "published":
-                conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
-                             (now, run_id))
-                conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
-                             "times_published = times_published + 1, updated_at = ? WHERE id = ?",
-                             (run_id, now, run["topic_id"]))
+            self._settle_posted(conn, run_id, now)
             for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? "
                                     "AND kind = 'reel' AND status = 'cancelled'", (run_id,)).fetchall():
                 detail = json.loads(row["detail_json"] or "{}")
@@ -1119,13 +1164,14 @@ class PipelineDatabase:
                              (now, run["topic_id"]))
 
     def retry_unanswered(self, run_id: str, lock_free: bool | None = None) -> bool:
-        """True while the not-posted choice is held by a Retry Reel that is no longer under way: the run's upload lock
+        """True while a Retry Reel waits for your answer, one that holds the not-posted choice or an ordinary one of
+        unknown outcome (open_retry), and is no longer under way: the run's upload lock
         (the OS publication_lock that main.retry_reel holds from its claim to its receipt, as publish_run holds it for
         its upload) is free, so the retry ended with an unknown outcome or its process died mid-upload. Then the
         retry's own It posted / It didn't post settles it (review F1). While the lock is held the retry is under way,
         however long it takes (lander ruling R2-4: the process's own lock, never a timer). `lock_free` is the
         caller's own reading when it already holds the lock for the answer."""
-        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING:
+        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING and self.open_retry(run_id) is None:
             return False
         if lock_free is None:
             from .publication_lock import exclusive

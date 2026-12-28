@@ -710,8 +710,10 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
     if missing:
         names = ", ".join(PLATFORM_WORDS.get(p, p) for p in missing)
         lines += ["", f"🎬 <b>Reel</b> · posted; not on {html.escape(names)}"]
-        if retries < 2:
-            row.append({"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"})
+        if said := open_retry_line(db, run_id):
+            lines.append(html.escape(said))
+        if said or retries < 2:
+            row += retry_row(db, run_id)
     states = {x.get("status") for x in shorts}
     if "unknown" in states and not states & {"published", "simulated"}:
         lines.append(html.escape(_short_open_line(db, run_id, shorts)))
@@ -867,7 +869,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
-            buttons.append([{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"}])
+            if said := open_retry_line(db, run_id):
+                lines.append("  " + e(said))
+            buttons.append(retry_row(db, run_id))
         if p["kind"] == "reel" and p["status"] == "published":
             pubs = db.list_publications(run_id)
             ok = lambda channel: any(x.get("channel") == channel and x.get("status") == "published" for x in pubs)  # noqa: E731
@@ -1070,9 +1074,13 @@ def reel_targets() -> list[str]:
 def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
     """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
     names them; a merged result lists missing_platforms), and how many Reel retries were made. Only the platforms of
-    the accounts set up (reel_targets) are ever named or sent, whatever an older receipt says (review R2-1)."""
+    the accounts set up (reel_targets) are ever named or sent, whatever an older receipt says (review R2-1).
+    A platform any receipt shows posted is never sent the Reel again, in whatever order the receipts stand (rc100): a
+    retry's own is written before its publishers', and where one publisher refuses, the next may post. The direct ones
+    name what they posted by its id alone, without an address."""
     platforms: set = set()
-    posted: set = set()  # a platform any receipt shows posted is never sent the Reel again
+    posted: set = set()
+    ok: set = set()   # what an upload that partly failed named as posted; "It didn't post" takes that back
     retries = 0
     for pub in db.list_publications(run_id):
         try:
@@ -1082,7 +1090,7 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
         if payload.get("retry"):
             retries += 1
             if pub.get("status") == "published":
-                platforms -= set(payload.get("platforms") or [])
+                posted |= set(payload.get("platforms") or []) - set(payload.get("missing_platforms") or [])
             continue
         channel = str(pub.get("channel") or "")
         if ":" in channel or channel == "dry-run":  # carousel, captions, past Stories: not the Reel's own receipts
@@ -1092,10 +1100,12 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
             # attempt them; a documentary is not re-sent from here (review F2)
             if not _is_documentary(db.get_run(run_id) or {}):
                 platforms |= set(reel_targets())
+                ok.clear()
             continue
         if pub.get("status") in ("unknown", "failed"):
             failed = set((payload.get("failed") or {}).keys())
-            if not failed and not payload.get("post_urls") and pub.get("status") == "failed":
+            out = payload.get("post_urls") or payload.get("post_ids")
+            if not failed and not out and pub.get("status") == "failed":
                 # Failed outright: no platform took it, so every platform it was sent to is missing (the retry
                 # said "Every platform has this Reel; nothing to retry": production, 2026-10-26)
                 sent = (payload.get("envelope") or {}).get("platforms") or payload.get("platforms")
@@ -1103,9 +1113,9 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
                                       else ["facebook", "instagram"]))
             platforms |= failed
         platforms |= set(payload.get("missing_platforms") or [])
-        for p in (payload.get("post_urls") or {}):
-            posted.add(p)
-    return sorted((platforms - posted) & set(reel_targets())), retries
+        posted |= set(payload.get("post_urls") or {}) | set(payload.get("post_ids") or {})
+        ok |= set(payload.get("ok") or {})
+    return sorted((platforms - posted - ok) & set(reel_targets())), retries
 
 
 def booking_revision(due_at: Any) -> str:
@@ -1151,11 +1161,29 @@ def choice_words(db, run_id: str, choice: str | None) -> str:
 
 
 def retry_question(db, run_id: str) -> list[dict[str, str]]:
-    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry holds the choice. Each
+    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry waits for it. Each
     answer names its retry (`rpok:<key>:<n>`), so an older retry's button never settles a later one (review R2-2)."""
-    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or {}).get('n', 0)}"
+    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or db.open_retry(run_id) or {}).get('n', 0)}"
     return [{"text": "✅ It posted", "callback_data": f"rpok:{data}"},
             {"text": "🔁 It didn't post", "callback_data": f"rpno:{data}"}]
+
+
+def retry_row(db, run_id: str) -> list[dict[str, str]]:
+    """The Retry Reel button of an episode, or, while its last retry's outcome is unknown and none is under way, the two
+    answers to that one (rc100: it was refused for good, with nothing to settle it)."""
+    if db.open_retry(run_id) and db.retry_unanswered(run_id):
+        return retry_question(db, run_id)
+    return [{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{db.run_key(run_id)}"}]
+
+
+def open_retry_line(db, run_id: str) -> str:
+    """What the two answers are about: "" when no retry waits for one."""
+    waiting = db.open_retry(run_id)
+    if not waiting or not db.retry_unanswered(run_id):
+        return ""
+    where = " and ".join(PLATFORM_WORDS.get(p, p) for p in waiting["platforms"]) or "the platforms"
+    return (f"⚠️ Retry {waiting['n']} of this Reel was sent and its answer is not known. Look at {where}, then say "
+            "whether it posted.")
 
 
 def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
@@ -1322,6 +1350,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
             return "Retry Reel", "", "No posting account is set up, so it cannot be re-sent."
         if not platforms:
             return "Retry Reel", "", "Every platform has this Reel; nothing to retry."
+        if said := open_retry_line(db, run_id):
+            return "Retry Reel", "", said + " The two answers are on its page in Posting."
         if retries >= 2:
             return "Retry Reel", "", "This Reel has been retried twice; check the platforms by hand."
         then = []

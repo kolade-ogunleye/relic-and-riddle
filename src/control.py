@@ -4904,14 +4904,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = posting_episode(db, run_id)
             if already == db.RETRY_SUPERSEDED:   # an older retry's answer: the current retry's own, on this screen
                 from .posting_view import PLATFORM_WORDS, not_posted_buttons
-                claim = db.retry_claim(run_id) or {}
+                held = db.retry_claim(run_id)
+                claim = held or db.open_retry(run_id) or {}
                 where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
                 which = (f"that answer was for retry {n}, which is already settled" if n
                          else "that button does not say which retry it answers")
                 return (f"Nothing was changed: {which}. Retry "
                         f"{claim.get('n')}'s outcome is not known: check {html.escape(where)}, then answer It posted "
                         f"or It didn't post below for retry {claim.get('n')}.\n\n{text}",
-                        [not_posted_buttons(db, run_id)] + buttons + [[HOME]])
+                        ([not_posted_buttons(db, run_id)] if held else []) + buttons + [[HOME]])
             if already:
                 return (f"Nothing was changed. {html.escape(choice_words(db, run_id, already))}\n\n{text}",
                         buttons + [[HOME]])
@@ -4920,6 +4921,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"✅ Recorded: the retry of {label} posted.\n\n{text}", buttons + [[HOME]]
             from .posting_view import not_posted_buttons
             choices = not_posted_buttons(db, run_id)   # the choice, open again, on this screen
+            if not choices:   # rc100: a retry no choice held; Retry Reel is on the episode while one is left
+                return f"🔁 Recorded: the retry of {label} did not post.\n\n{text}", buttons + [[HOME]]
             names = " or ".join(c["text"] for c in choices)
             return (f"🔁 Recorded: the retry of {label} did not post. Its choice is open again: {names} below."
                     f"\n\n{text}", [choices] + buttons + [[HOME]])

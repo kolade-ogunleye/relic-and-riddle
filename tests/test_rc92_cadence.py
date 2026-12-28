@@ -483,13 +483,18 @@ def test_a_second_episode_without_facts_makes_no_third_topic(db, tmp_path, monke
     coordinator = _coordinator(db, tmp_path, monkeypatch, produce)
     cadence.claim(db, {"topic": "01_topic", "slot": et(19).isoformat()})
     # an id of its own: ids are made from the second a run starts in, and this topic starts twice
-    assert coordinator.run_cycle("01_topic", dry_run=True, named=True, run_id="run_second")["status"] == "skipped"
+    second = {"named": True, "offered": True}       # as the bot starts it: it chose the topic, nobody asked for it
+    assert coordinator.run_cycle("01_topic", dry_run=True, run_id="run_second", **second)["status"] == "skipped"
     assert made == ["01_topic"]
     assert "The day's second episode is not made" in said[-1] and "No other topic" not in said[-1]
     db.set_setting(cadence.SECOND, "{}")      # any other run goes on to the next topic, as before
     db.requeue_topic("01_topic")
-    coordinator.run_cycle("01_topic", dry_run=True, named=True)
+    coordinator.run_cycle("01_topic", dry_run=True, run_id="run_other", **second)
     assert made[:3] == ["01_topic", "01_topic", "02_topic"]
+    made.clear()
+    db.requeue_topic("01_topic")              # rc100: a topic you named is made, or none
+    coordinator.run_cycle("01_topic", dry_run=True, named=True, run_id="run_asked")
+    assert made == ["01_topic"] and "You asked for this topic, so no other is made instead." in said[-1]
 
 
 # ------------------------------------------------------------------------------------------------ money
@@ -670,7 +675,7 @@ def test_the_daemon_makes_the_second_episode_in_a_worker_by_its_topic(daemon, si
     run()
     run()                                     # ten minutes later
     assert len(calls) == 1 and calls[0][0] == "reel"
-    assert calls[0][1]["extra"] == ["--topic-id", cadence._setting(sim.db, cadence.SECOND)["topic"]]
+    assert calls[0][1]["extra"] == ["--topic-id", cadence._setting(sim.db, cadence.SECOND)["topic"], "--offered"]
 
 
 @pytest.mark.parametrize("why", ["paused", "queued", "batch"])

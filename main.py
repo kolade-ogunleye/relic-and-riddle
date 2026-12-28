@@ -604,7 +604,7 @@ class PipelineCoordinator:
         _regenerations: int = 0,
         run_id: Optional[str] = None,
         named: bool = False,
-        offered: bool = False,   # ... by a bare /render, not by you: another may be made in its place
+        offered: bool = False,   # ... by the bot (a bare /render, the day's second episode), not by you
         advancing: bool = False,   # the topic is the next one after a topic that could not be made, nobody's choice
     ) -> Dict[str, Any]:
         # freeze cycle 7 round 4 (re-review note): each run starts with no other run's name numbers (figures.names_from)
@@ -11684,7 +11684,7 @@ def main(argv=None) -> int:
     run_p = sub.add_parser("run", help="Produce (and, once approved, publish) one Reel")
     run_p.add_argument("--topic-id")
     run_p.add_argument("--offered", action="store_true",
-                       help="The topic was offered to a Render that named none: another may be made in its place")
+                       help="The bot chose the topic, nobody named it: another may be made in its place")
     run_p.add_argument("--auto-approve", action="store_true", help="Skip human review (records who approved)")
     run_p.add_argument("--dry-run", action="store_true", help="Do everything except publish")
     run_p.add_argument(
@@ -12456,7 +12456,7 @@ def main(argv=None) -> int:
             try:
                 if second:
                     cadence.claim(coordinator.db, second)
-                    extra = ["--topic-id", second["topic"]]
+                    extra = ["--topic-id", second["topic"], "--offered"]   # chosen by the bot, not asked for by you
                 if own:
                     extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
                 if by_itself and not manual and not own:

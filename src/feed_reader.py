@@ -89,13 +89,26 @@ def prompt(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, ca
 
 
 def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care: list[str],
-         wording: list[str] | None = None) -> ReaderReport:
-    from . import free_llm
-    from .llm import LLMError, task
+         wording: list[str] | None = None, writers: list[str] | None = None) -> ReaderReport:
+    """The report on a draft. `writers`: the models that wrote it. Another one reads it wherever one can be asked: none
+    of them is offered as the reader, and one that answered all the same (the free checker when it wrote) is asked over
+    again on Claude."""
+    from . import config, free_llm
+    from .llm import LLMError, base_model, second_check_pool, structured_call, task, watch_served
+    wrote = {base_model(m) for m in writers or []}
+    others = second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": list(writers or [])}})
+    asked = prompt(body, facts, free, fmt, care, wording or [])
     try:
         with task("feed_reader"):
-            report = free_llm.call(SYSTEM, prompt(body, facts, free, fmt, care, wording or []), ReaderReport,
-                                   role="checker", effort="medium", max_tokens=2000)
+            with watch_served() as by:
+                report = free_llm.call(SYSTEM, asked, ReaderReport, role="checker", effort="medium", max_tokens=2000,
+                                       models=others or None, openai_ok=config.OPENAI_MODEL not in wrote)
+            if by and base_model(by[-1]) in wrote:
+                if others and free_llm.claude_fallback_ready():
+                    report = structured_call(SYSTEM, asked, ReaderReport, effort="medium", max_tokens=2000,
+                                             models=others)
+                else:
+                    log.warning("The second reader is the writer (%s): no other model can be asked.", by[-1])
     except (LLMError, OSError, ValidationError) as e:
         raise ReaderUnavailable(f"the second reader could not run ({e})") from e
     return report

@@ -59,7 +59,8 @@ def test_daemon_registers_scheduled_posting(daemon_env, monkeypatch):
     assert main.main(["daemon", "--time", "07:00"]) == 0
     jobs = FakeScheduler.instances[-1].jobs
     interval_jobs = [(f, t, k) for f, t, k in jobs if t == "interval" and k.get("minutes") == 1]
-    assert len(interval_jobs) == 1
+    # each minute: the posting pass, and the Facebook posts you asked another one for (rc100: Swap)
+    assert [f.__name__ for f, _, _ in interval_jobs] == ["post_due", "swap_fb_posts"]
     interval_jobs[0][0]()  # the registered job publishes due posts
     assert daemon_env == [1]
 
@@ -198,7 +199,7 @@ def test_daemon_dry_run_posts_only_promoted_runs(daemon_env, monkeypatch):
     monkeypatch.setattr(main, "POST_SCHEDULING", True)
     assert main.main(["daemon", "--time", "07:00", "--dry-run"]) == 0
     jobs = [f for f, t, k in FakeScheduler.instances[-1].jobs if t == "interval" and k.get("minutes") == 1]
-    assert len(jobs) == 1
+    assert [f.__name__ for f in jobs] == ["post_due", "swap_fb_posts"]    # the second writes drafts, it posts nothing
     jobs[0]()
     assert daemon_env == [1]                                    # the posting pass ran...
     assert main.PipelineCoordinator().only_promoted is True     # ...and it posts only promoted runs

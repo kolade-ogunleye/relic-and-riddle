@@ -613,19 +613,16 @@ class TextPostDraft(BaseModel):
     paragraphs: list[_Paragraph]
 
 
-# The operator approved these two in tone (27 December). Phrases that went beyond the fact sheets are corrected: the
-# inscriptions are on the statue's base, not its leg; the sheet says the cryptographers were military ones of both wars,
-# not that they had broken codes; and that the script is unidentified, not that a language is.
-EXAMPLES = (
-    "Two thousand years ago, tourists were already leaving reviews.\n\nAt dawn, one of the Colossi of Memnon was said "
-    "to cry out, and travelers came to listen. Then they carved the result into its base. By one estimate, about 90 of "
-    "those messages survive, and they record whether the visitor heard it or not.\n\nImagine crossing an empire for a "
-    "singing statue, and it has the morning off.\n\nWould you still have carved your name?",
-    "The military codebreakers of two world wars could not read this book.\n\nAmerican and British cryptographers "
-    "tried the Voynich manuscript in both wars. It beat them all. Its words follow the patterns of a real language, "
-    "yet its script has never been identified.\n\nSix hundred years of silence from a book full of plants no one can "
-    "name.\n\nLost language, or the most patient joke ever written?",
-)
+def _examples() -> tuple[str, ...]:
+    """The posts the operator approved in tone (data/feed_examples.json): they show the writer style, never facts."""
+    try:
+        return tuple(json.loads((config.DATA_DIR / "feed_examples.json").read_text(encoding="utf-8"))["examples"])
+    except (OSError, ValueError, KeyError) as e:   # read at import: the screens must open without them
+        log.error("data/feed_examples.json cannot be read (%s): the writer gets no example.", e)
+        return ()
+
+
+EXAMPLES = _examples()
 EXAMPLE_SHARE = 0.25     # of a draft's three-word runs an example may have: more is a copy
 
 WRITER_SYSTEM = """You write one Facebook post for a history page. You love these stories and tell them to a friend:
@@ -1224,12 +1221,13 @@ def ledger_problems(db: Any, sel: Selection, text: str, post_key: str) -> list[s
     return list(verdict.reasons)
 
 
-def second_read(body: str, trace: list[dict[str, Any]], sel: Selection) -> tuple[list[str], dict[str, Any]]:
+def second_read(body: str, trace: list[dict[str, Any]], sel: Selection, wrote: list[str] | None = None
+                ) -> tuple[list[str], dict[str, Any]]:
     """(why the second reader does not pass the draft, its scores)."""
     from . import feed_reader
     free = [t["sentence"] for t in trace if not t.get("fact_ids")]
     report = feed_reader.read(body, sel.facts, free, sel.format.name, sel.care,
-                              (sel.entry or {}).get("wording") or [])
+                              (sel.entry or {}).get("wording") or [], wrote or [])
     return feed_reader.problems(report, free, sel.care), feed_reader.record(report)
 
 
@@ -1263,7 +1261,7 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
             problems, body, trace = check(draft, done)
             if not problems:
                 by = "reader"
-                problems, scores = second_read(body, trace, sel)
+                problems, scores = second_read(body, trace, sel, wrote)
         except Exception as e:
             raise Unfinished(e, {"draft": draft.model_dump(), "done": sorted(done), "left": left,
                                  "writers": list(wrote)}) from e

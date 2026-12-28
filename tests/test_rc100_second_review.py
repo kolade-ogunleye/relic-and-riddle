@@ -270,14 +270,43 @@ def test_another_time_of_the_day_never_drafts_again_what_you_turned_down(desk, m
     assert ft._for_slot(desk, _at(MONDAY, 10))["id"] == post["id"]     # The week still says what became of it
 
 # ------------------------------------------------------------------ 9: two a week until you choose more
+@pytest.mark.parametrize("wrote, free, claude, again", [
+    (["gemini-3.8-flash"], "gemini-3.7-flash", True, False), (["gemini-3.7-flash"], "gemini-3.7-flash", True, True),
+    (["gemini-3.7-flash"], "gemini-3.7-flash", False, False), (["claude-opus-5-5"], "claude-fable-5-1", True, False),
+])
+def test_the_second_reader_is_not_the_writer_where_another_can_be_asked(monkeypatch, wrote, free, claude, again):
+    from src import feed_reader, free_llm, llm
+    good = {**dict.fromkeys(feed_reader.ASPECTS, 5), "free_lines": [], "holds_back": False, "pretends_an_answer": False,
+            "humour": False}
+    asked = []
+
+    def call(system, prompt, schema, **kw):
+        asked.append(kw)
+        llm.note_served(free)
+        return schema(**good)
+
+    def second(system, prompt, schema, **kw):
+        asked.append(kw)
+        return schema(**good)
+    monkeypatch.setattr(free_llm, "call", call)
+    monkeypatch.setattr(llm, "structured_call", second)
+    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: claude)
+    feed_reader.read("A post.", [], [], "The Detail", [], [], wrote)
+    assert len(asked) == (2 if again else 1)
+    for kw in asked:
+        assert kw["models"] and not set(kw["models"]) & set(wrote)
+    feed_reader.read("A post.", [], [], "The Detail", [], [], [config.OPENAI_MODEL])
+    assert asked[-1]["openai_ok"] is False
+
+
 def test_the_starting_plan_is_two_a_week():
     import re
     import subprocess
     import sys
     from pathlib import Path
     root = Path(config.__file__).resolve().parent.parent
-    code = ("import os; os.environ.pop('FB_TEXT_POST_DAYS', None); import dotenv; dotenv.load_dotenv = lambda *a, **k: "
-            "False; from src import config, feed_switch; print(feed_switch.plan(None), config.FB_TEXT_POST_DAYS)")
+    code = ("import os; os.environ.pop('FB_TEXT_POST_DAYS', None); "
+            "from src import config, feed_switch; print(feed_switch.plan(None), config.FB_TEXT_POST_DAYS)")
     out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
     assert "two" in out.stdout.split() and "mon:f1" in out.stdout, out.stdout + out.stderr[-400:]
     template = (root / ".env.example").read_text(encoding="utf-8")

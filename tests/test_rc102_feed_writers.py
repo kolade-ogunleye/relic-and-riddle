@@ -19,7 +19,8 @@ def _served(name):
 
 
 def test_the_writer_reaches_the_check_and_an_outage_keeps_it(monkeypatch):
-    monkeypatch.setattr(ft, "second_read", lambda body, trace, sel: ([], {}))
+    readers = []
+    monkeypatch.setattr(ft, "second_read", lambda body, trace, sel, wrote: readers.append(list(wrote)) or ([], {}))
     wrote, seen = [], []
 
     def down(draft, done):
@@ -35,7 +36,7 @@ def test_the_writer_reaches_the_check_and_an_outage_keeps_it(monkeypatch):
         seen.append(list(wrote))
         return [], "body", []
     ft.written(None, _served("must not be asked"), fine, Draft, held, wrote)
-    assert seen[-1] == ["claude-opus-5-6"]
+    assert seen[-1] == ["claude-opus-5-6"] and readers == [["claude-opus-5-6"]]     # the second reader is told too
 
 
 def test_the_second_check_is_told_who_wrote_it(monkeypatch):

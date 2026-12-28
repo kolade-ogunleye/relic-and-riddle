@@ -26,6 +26,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from . import fb_text_post as ft, feed_faults, history_dates, post_schedule
@@ -178,88 +179,23 @@ def sheet_of(topic_id: str) -> dict[str, Any]:
     return {**sheet, "facts": [f for f in sheet.get("facts") or [] if not wrong(f)]}
 
 
-# Words of deaths, remains, war, illness, captivity and living faith: wider than topic_policy's (which hold a topic
-# back), as all they cost is a light line. Whole words, whatever they turn out to mean in the sentence.
-_PEOPLES = ("aboriginal maori māori inuit sami navajo hopi zuni apache cherokee lakota sioux dakota cheyenne comanche "
-            "iroquois mohawk seneca choctaw chickasaw creek seminole shawnee ojibwe cree blackfoot powhatan croatoan "
-            "algonquian pueblo puebloan maya mayan zapotec mixtec aztec mexica olmec inca quechua aymara mapuche taino "
-            "yoruba igbo zulu xhosa maasai tuareg berber bedouin ainu rapanui").split()
-CARE_WORDS = {   # by family, so that the next word of one is not missed: how people die, flee, are hunted, believe
-    "deaths":
-        r"deaths?|dead|deadly|die|died|dies|dying|deceased|mortal(?:ly|ity)|fatal\w*|perish\w*|casualt(?:y|ies)"
-        r"|victims?"
-        r"|kill\w*|murder\w*|manslaughter|assassin\w*|poison\w*|shot|shooting|stab(?:s|bed|bing)?|strangl\w*"
-        r"|suffocat\w*"
-        r"|drown\w*|slain|slay\w*|behead\w*|decapitat\w*|hanged|hanging|gallows|guillotin\w*|lynch\w*|crucif\w*|stoned"
-        r"|execut(?:ed|ion|ions|ioners?)|put\s+to\s+death|firing\s+squad"
-        r"|burn(?:ed|t|ing)?\s+(?:alive|at\s+the\s+stake|to\s+death)"
-        r"|suicide|took\s+(?:his|her|their)\s+own\s+li(?:fe|ves)|sacrific\w*|lives\s+(?:were\s+)?lost"
-        r"|lost\s+(?:his|her|their)\s+li(?:fe|ves)|lost\s+at\s+sea|lost\s+with\s+all\s+hands|survivors?"
-        r"|(?:no\s*(?:one|body)|none|never)\s+(?:\w+\s+)?survived|(?:did\s+not|didn['’]t)\s+survive"
-        r"|never\s+(?:came|come|returned|got|made\s+it|seen)\s*(?:home|back|again)?|widow\w*|orphan\w*|mourn\w*"
-        r"|grie[fv]\w*",
-    "human remains or a grave":
-        r"bod(?:y|ies)|corpses?|mumm(?:y|ies|ified)|skeletons?|skeletal|skulls?|bones?|graves?|graveyards?"
-        r"|cemeter(?:y|ies)|catacombs?|necropolis\w*|tombs?|mausoleums?|burials?|buried|bury|coffins?|sarcophag\w*"
-        r"|crypts?"
-        r"|cremat\w*|funera\w*|ossuar\w*|embalm\w*|exhum\w*"
-        r"|(?:human|skeletal|mortal|his|her|their|the)\s+remains(?!\s+(?:un|a|an|the|one)\b)",
-    "war or violence":
-        r"wars?|warfare|wartime|warships?|battles?|battlefields?|soldiers?|troops?|arm(?:y|ies)|weapons?|gunfire|gunmen"
-        r"|massacre\w*|slaughter\w*|genocid\w*|holocaust|bomb(?:s|ed|er|ers|ing|ings)?|sieges?|besieg\w*|conquest"
-        r"|conquer\w*"
-        r"|invasions?|invad\w*|attack\w*|raid(?:s|ed|ers?)?|ambush\w*|revolts?|rebel\w*|uprisings?|riot\w*|mobs?|coups?"
-        r"|tortur\w*|terror\w*|hostages?|kidnap\w*|abduct\w*|rape\w*|looted|looters?|looting|nazis?|assault\w*"
-        r"|violen\w*",
-    "illness, hunger or disaster":
-        r"plagues?|famines?|starv\w*|hunger|disease\w*|epidemics?|pandemics?|smallpox|cholera|typhus|typhoid|malaria"
-        r"|tubercul\w*|influenza|cancer|leprosy|leper\w*|illness\w*|injur\w*|wounded|crippl\w*"
-        r"|disasters?|catastroph\w*|traged\w*|tragic\w*|accidents?|earthquakes?|tsunamis?|tidal\s+waves?|volcan\w*"
-        r"|erupt\w*"
-        r"|flood(?:s|ed|ing|waters)?|hurricanes?|cyclones?|typhoons?|tornado\w*|avalanches?|landslides?|mudslides?"
-        r"|droughts?"
-        r"|explo(?:ded|des?|sions?)|collaps\w*|crash\w*|derail\w*|meltdown|radiation|evacuat\w*|vanish\w*|disappear\w*"
-        r"|shipwreck\w*|wreck\w*|sank|sinks?|sinking|sunk\w*|capsiz\w*|founder(?:ed|ing)|went\s+down|going\s+down"
-        r"|froze|frozen|freezing|frostbit\w*|(?:set|caught)\s+(?:\w+\s+)?(?:fire|on\s+fire)|burn(?:ed|t)\s+down"
-        r"|great\s+fire|blazes?"
-        r"|infernos?|set\s+fire",
-    "slavery, captivity or displacement":
-        r"slave\w*|enslave\w*|prisoners?|prisons?|imprison\w*|jail\w*|dungeons?|captives?|captivity"
-        r"|forced\s+(?:labou?r|to\s+leave|out|march\w*)|concentration\s+camps?|intern(?:ed|ment)|deport\w*|exile\w*"
-        r"|banish\w*"
-        r"|refugees?|asylum|displaced|expel\w*|expuls\w*|evict\w*|uprooted|driven\s+(?:out|from)|flee\w*|fled|homeless",
-    "persecution":
-        r"persecut\w*|inquisition|heretic\w*|heres(?:y|ies)|witch(?:es|craft|-hunts?)?|pogroms?|martyr\w*|segregat\w*"
-        r"|apartheid|ghettos?|racis\w*|antisemit\w*|scapegoat\w*|outcasts?"
-        r"|tried\s+for\s+(?:heresy|witchcraft|blasphemy)|blasphem\w*",
-    "a faith":
-        r"sacred|holy|pray\w*|worship\w*|religio\w*|shrines?|temples?|mosques?|churches|church|cathedrals?|chapels?"
-        r"|basilicas?"
-        r"|synagogues?|pagodas?|stupas?|minarets?|altars?|monaster(?:y|ies)|abbeys?|convents?|cloisters?|monks?"
-        r"|nuns?|friars?|abbots?"
-        r"|abbess\w*|priests?|priestess\w*|clerg\w*|bishops?|cardinals?|popes?|papal|vatican|vicars?|imams?|rabbis?"
-        r"|gurus?|lamas?"
-        r"|shamans?|druids?|oracles?|prophets?|apostles?|disciples?|missionar\w*|pilgrim\w*|relics?|saints?|angels?"
-        r"|gods?|goddess\w*"
-        r"|deit(?:y|ies)|divine|allah|jesus|christ\w*|buddh\w*|muhammad|moses|vishnu|shiva|krishna|brahm\w*"
-        r"|jew(?:s|ish)?|judaism"
-        r"|hebrew|muslims?|islam\w*|hindu\w*|sikh\w*|jains?|jainism|tao\w*|shinto|zoroastr\w*|catholic\w*"
-        r"|protestant\w*|orthodox"
-        r"|mormon\w*|quakers?|pagan\w*|bibles?|biblical|gospels?|scriptures?|quran\w*|qur['’]an\w*|koran\w*|torah\w*"
-        r"|talmud\w*"
-        r"|vedas?|vedic|sutras?|psalms?|ritual\w*|rites?|ceremon\w*|baptis\w*|mecca|medina",
-    "a people whose own story it is":
-        r"indigenous|native\s+(?:people|peoples|american|americans)|first\s+(?:nations?|peoples?)|tribes?|tribal"
-        r"|coloni\w+|romani|sinti|kurd(?:s|ish)|tibetans?|uyghurs?|rohingya|armenians?|" + "|".join(_PEOPLES),
-}
-_CARE = {reason: re.compile(rf"\b(?:{words})\b", re.IGNORECASE) for reason, words in CARE_WORDS.items()}
+@lru_cache(maxsize=1)
+def _care() -> dict[str, re.Pattern[str]]:
+    """{reason: its words} of data/care_words.json: deaths, remains, war, illness, captivity, persecution, living faith,
+    peoples. Wider than topic_policy's (which hold a topic back), as all they cost is a light line: whole words,
+    whatever they turn out to mean in the sentence."""
+    from .config import DATA_DIR
+    read = json.loads((DATA_DIR / "care_words.json").read_text(encoding="utf-8"))["families"]
+    return {reason: re.compile(rf"\b(?:{'|'.join(words)})\b", re.IGNORECASE) for reason, words in read.items()}
+
+
 UNASSESSED = "nobody has said yet whether it is a sensitive subject"
 
 
 def care_reasons(*texts: str) -> list[str]:
     """Why a post of these words needs care, by the words."""
     said = " ".join(str(t or "") for t in texts)
-    return [reason for reason, words in _CARE.items() if words.search(said)]
+    return [reason for reason, words in _care().items() if words.search(said)]
 
 
 def mark_care(db: Any, sel: ft.Selection) -> None:

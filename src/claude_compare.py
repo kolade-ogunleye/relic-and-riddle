@@ -53,8 +53,7 @@ SPARE_USD = 2.0                # the last request before the limit is held at th
 LOOK_AGAIN = 20.0              # seconds between two looks whether the video that goes first is finished
 # Six kinds, each with a sheet of ten facts or more in the development checkout (looked at 2026-12-28): a person, a
 # place, an object, engineering, a mystery, science.
-SUGGESTED = ("toxic_rivers_first_emperor", "derinkuyu_underground_city", "roman_dodecahedra",
-             "ancient_persian_yakhchals", "sphinx_missing_nose", "roman_self_healing_concrete")
+SUGGESTED = tuple(json.loads((config.DATA_DIR / "claude_compare_topics.json").read_text(encoding="utf-8")))
 SCORES = {"facts": "true to its facts", "first_line": "first line", "end": "end", "pull": "pull through"}
 LETTERS = "ABC"
 

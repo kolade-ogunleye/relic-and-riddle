@@ -29,7 +29,7 @@ bright emperor enigma first gardens giant letters louvre mausoleum medieval quee
 basement burned ended machine painting statue
 animals archaeological battery castle cells central fountain globe imperial missing painted public saint stone stones
 sword throne woman
-chapel recipe
+chapel recipe winter
 """.split())
 
 

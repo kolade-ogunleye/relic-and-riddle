@@ -104,7 +104,7 @@ def _good(prompt):
     n = sum(len(t.split()) for _, t in facts)
     fid, text = facts[-1]
     k = 0
-    while n < low - 14:
+    while n < low - (4 if "NEEDS CARE" in prompt else 14):     # the question, and the line of feeling if any
         k += 1
         paragraphs.append([(("Say it aloud", "And again", "Slowly now", "Again", "Still")[k % 5] + ": "
                             + text[0].lower() + text[1:], [fid])])

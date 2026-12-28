@@ -17,7 +17,6 @@ log = logging.getLogger(__name__)
 
 SAID = "facebook_feed:faults"      # {source: {"why", "at"}}
 AGAIN = timedelta(days=30)
-KEY = "fbweek-fault"
 _found: dict[str, str] = {}        # of the pass that runs now (one at a time: fb_text_post._planning)
 
 
@@ -39,7 +38,7 @@ def _said(db: Any) -> dict[str, Any]:
 
 def tell(db: Any, say: Any, now: datetime) -> None:
     """Says what this pass found for the first time."""
-    from .fb_text_post import _say
+    from . import notifications
     found = dict(_found)
     _found.clear()
     held = {s: v for s, v in _said(db).items() if v.get("at", "") >= (now - AGAIN).isoformat()}
@@ -47,6 +46,7 @@ def tell(db: Any, say: Any, now: datetime) -> None:
     if not new or not say:
         return
     lines = [f"• {html.escape(source)}: {html.escape(why)}" for source, why in new.items()]
-    _say(say, "⚠️ <b>Facebook posts: a source could not be read</b>\n\n" + "\n".join(lines)
-         + "\n\nIt is left out; the posts are written from the others.", section="info", key=KEY, replace=True)
+    text = ("⚠️ <b>Facebook posts: a source could not be read</b>\n\n" + "\n".join(lines)
+            + "\n\nIt is left out; the posts are written from the others.")
+    notifications.say(say, text, section="info", key="fbweek-fault", replace=True)
     db.set_setting(SAID, json.dumps({**held, **{s: {"why": why, "at": now.isoformat()} for s, why in new.items()}}))

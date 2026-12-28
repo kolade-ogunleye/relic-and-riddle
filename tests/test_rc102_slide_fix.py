@@ -30,6 +30,12 @@ RIGHT = "The trench is 75 centimetres wide and runs along the whole side."
 FIXTURES = Path(__file__).parent / "fixtures" / "rc101"
 
 
+def on_the_picture(heading, body, **recipe):
+    """What the renderer records of a slide: the words that stand on it."""
+    return {"elements": [{"name": "kicker", "text": "THE TRENCH"}, {"name": "heading", "text": heading.upper()},
+                         {"name": "body", "text": body}], "recipe": recipe}
+
+
 @pytest.fixture
 def world(coord, monkeypatch):
     """Two approved episodes whose Reels are out: r1 (its carousel goes first) and r2. Each drawing shows the words it
@@ -44,11 +50,13 @@ def world(coord, monkeypatch):
             c.on_draw(facebook)
         folder = Path(output_dir) / ("carousel_fb" if facebook else "carousel")
         folder.mkdir(parents=True, exist_ok=True)
-        slides = []
+        slides, record = [], {}
         for n, card in enumerate(payload["carousel_slides"], 1):
             shade = hashlib.sha256(f"{card['heading']}|{card['body']}|{facebook}".encode()).digest()
             Image.new("RGB", (64, 80), tuple(shade[:3])).save(folder / f"carousel_slide_{n:02d}.jpg")
             slides.append(folder / f"carousel_slide_{n:02d}.jpg")
+            record[slides[-1].name] = on_the_picture(card["heading"], card["body"])
+        (folder / "still_layout.json").write_text(json.dumps(record), encoding="utf-8")
         return slides
     monkeypatch.setattr(c.multiformat_gen, "generate_carousel_sequence", draw)
     monkeypatch.setattr("src.multi_format.slide_alt_text", lambda s: f"alt of {Path(s).parent.name}/{Path(s).name}")
@@ -58,6 +66,9 @@ def world(coord, monkeypatch):
         if c.refuse:
             from src.trace_check import FactCheckRefused
             raise FactCheckRefused("refused", [{"claim": "wrong", "where": "slide", "why": "untraced"}])
+        said = [{"claim": text, "where": where} for where, text in only or []]   # both checkers name and support it all
+        payload.update(guardrail_passed=True, final_fact_audits=[{**a, "verdict": "traced"} for a in said],
+                       second_check={"status": "pass", "audits": [{**a, "verdict": "supported"} for a in said]})
     monkeypatch.setattr(c, "_verify_final_copy", verify)
     monkeypatch.setattr(c, "_require_release", lambda *a, **k: {})
     c.captions = []

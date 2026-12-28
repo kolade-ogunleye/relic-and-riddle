@@ -74,6 +74,11 @@ def state(payload: dict[str, Any], run_dir: Path) -> str:
     return PASSED if run.get("passed") is True else FAILED
 
 
+def made_by(run_dir: Path) -> str:
+    """The model that made up the missing check, "" when none had to."""
+    return str(_made(run_dir).get("model") or "")
+
+
 def why_failed(run_dir: Path) -> str:
     return str(_made(run_dir).get("summary") or "")[:300]
 

@@ -1077,8 +1077,8 @@ def _slots(conn) -> dict[str, float]:
     from datetime import datetime
     out: dict[str, float] = {}
     try:
-        rows = conn.execute("SELECT run_id, due_at FROM scheduled_posts WHERE status IN ('pending', 'waiting') "
-                            "AND due_at IS NOT NULL").fetchall()
+        rows = conn.execute("SELECT run_id, due_at FROM scheduled_posts WHERE status IN ('pending', 'gallery', "
+                            "'waiting') AND due_at IS NOT NULL").fetchall()
     except sqlite3.Error:
         return out
     for run_id, due in rows:

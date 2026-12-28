@@ -379,7 +379,8 @@ def list_screen(db: Any, args: str = "0", said: str = "") -> Screen:
     lines = []
     for number, i in shown:
         words = f"<b>{html.escape(i['title'])}</b>\n{html.escape(i['hook'])}"
-        lines.append(f"{number}. " + (f"✖ <s>{words}</s>" if i.get("out") else words))
+        lines.append(f"{number}. " + (f"✖ <s>{words}</s>" if i.get("out") else words)
+                     + (f"\n⚠️ Checked by {ITSELF}" if idea_pool.own_check(i) else ""))
     cells = [_button(f"✖ {number}" if i.get("out") else str(number),
                      f"v2.idealeave:{at}:{_mark(i['slug'])}:{int(not i.get('out'))}") for number, i in shown]
     head = (f"📋 <b>Ideas that passed</b>\n<i>{len(taken)} to add" + (f" · {len(ideas) - len(taken)} left out"
@@ -388,6 +389,9 @@ def list_screen(db: Any, args: str = "0", said: str = "") -> Screen:
     add = [[_main(_button(f"➕ Add all {len(taken)}", f"v2.ideaall:{idea_pool.token(taken)}"))]] if taken else []
     return _joined(head, said, "\n".join(lines), "Tap a number to leave it out."), [
         *add, *rows, *pager("v2.idealist:", at, pages)]
+
+
+ITSELF = "the model that wrote it: no other one could be asked"
 
 
 def _mark(slug: str) -> str:
@@ -465,8 +469,9 @@ def decide_screen(db: Any, args: str = "", said: str = "") -> Screen:
     record = waiting[slug]
     questions = idea_pool.open_questions(record)
     proof = record.get("proof") or {}
-    checks = (f"✅ {proof.get('facts', 0)} facts from {len(proof.get('sites') or [])} sites, checked by a "
-              f"second model\n🖼 {topic_intake.pictures(slug).have} usable pictures")
+    checks = (f"✅ {proof.get('facts', 0)} facts from {len(proof.get('sites') or [])} sites, checked by "
+              f"{ITSELF if idea_pool.own_check(record) else 'a second model'}"
+              f"\n🖼 {topic_intake.pictures(slug).have} usable pictures")
     why = idea_pool.gate(db, record, tuple(questions))
     if why:
         checks = f"⛔ It cannot be added now: {html.escape(why)}"

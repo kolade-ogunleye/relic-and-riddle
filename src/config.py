@@ -316,7 +316,7 @@ CAROUSEL_PLAN_RETRY_SECONDS = max(0.0, float(os.getenv("CAROUSEL_PLAN_RETRY_SECO
 GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip()
 GROQ_MODEL = (os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b").strip()
 GROQ_LIGHT_FALLBACK = (os.getenv("GROQ_LIGHT_FALLBACK") or "false").strip().lower() in ("1", "true", "yes")
-FREE_CHECKER_MODEL = (os.getenv("FREE_CHECKER_MODEL") or "gemini-3.7-flash").strip()  # a different model checks the writer's work
+FREE_CHECKER_MODEL = (os.getenv("FREE_CHECKER_MODEL") or "gemini-3.7-flash").strip()  # another than the writer's (llm.ROUTED_TO)
 GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 # When the free Gemini quota is used up, these task classes may use the billed GEMINI_API_KEY up to a
 # monthly cap in USD (0 = never): light = photo review and sound plan; heavy = writing and fact checks.

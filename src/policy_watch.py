@@ -53,7 +53,8 @@ def _searched(by_claude, prompt: str) -> tuple[str, list]:
         except LLMError as e:
             log.warning("Claude could not search for policy changes (%s); Gemini does.", e)
             claude_first.note_failure(e)
-    return free_llm.billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt), "policy watch")
+    return free_llm.billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt), "policy watch",
+                           requests=free_llm.SEARCH_REQUESTS)
 
 
 @llm_task("policy_watch")

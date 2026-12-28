@@ -168,17 +168,19 @@ def _normalize_id(tid: str) -> str:
     return parts[1] if len(parts) > 1 and parts[0].isdigit() else tid
 
 
-def _billed(ask, model: str = ""):
+def _billed(ask, model: str = "", requests: int = 1):
     """A Gemini call of the idea search: on the billed key, so inside the monthly cap for heavy tasks and in llm_usage
     (free_llm.billed; before 2026-12-25 neither held). A spent cap is a refusal in its own words."""
     from . import free_llm
     from .operator_jobs import Refusal
     try:
-        out = free_llm.billed(ask, "topic ideas", model=model)
+        out = free_llm.billed(ask, "topic ideas", model=model, requests=requests)
         note_searched(model or config.GEMINI_MODEL)
         return out
     except free_llm.FreeQuotaUnavailable as e:
-        raise Refusal(str(e)) from e
+        refusal = Refusal(str(e))
+        refusal.temporary = e.temporary   # calls under way that hold the rest of the cap: over in a minute
+        raise refusal from e
 
 
 def serious(source: Source) -> bool:
@@ -248,7 +250,8 @@ def _research(prompt: str, returns: str, schema: Any) -> tuple[Any, list[Source]
     if notes is None:
         if not gemini.available():
             raise Refusal("Gemini is not configured as fallback.")
-        notes, retrieved = _billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt))
+        notes, retrieved = _billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt),
+                                   requests=free_llm.SEARCH_REQUESTS)
     if not retrieved:   # rc93: a page the model names from memory proves nothing (it was taken before)
         raise NotChecked("the search named no pages")
     struct_prompt = (

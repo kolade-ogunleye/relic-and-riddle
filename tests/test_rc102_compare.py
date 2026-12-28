@@ -27,7 +27,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", f"{DEVELOPMENT_BOT_ID}:x")
-    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "gemini-3.7-flash")
+    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "gemini-3.6-flash")
     monkeypatch.setattr(config, "CLAUDE_MONTHLY_BUDGET_USD", 0.0)
     monkeypatch.setattr(claude_first, "missing", lambda: "")
     monkeypatch.setattr(PipelineDatabase, "get_topic_by_id",
@@ -158,8 +158,8 @@ def test_each_topic_is_written_by_every_arm_and_judged_blind(world):
     price = free_llm.paid_price("gemini-3.8-flash")[0]
     assert {(r["arm"], r["usd"], r["list_usd"]) for r in rows} == {
         ("gemini", 0, price), ("opus-5-5", 0.5, 0.5), ("opus-5-6", 0.5, 0.5)}
-    assert [who for who, _ in world.judged] == ["claude-fable-5-2"] * 2 + ["gemini-3.7-flash"] * 2 + [
-        "claude-fable-5-2"] * 2 + ["gemini-3.7-flash"] * 2
+    assert [who for who, _ in world.judged] == ["claude-fable-5-2"] * 2 + ["gemini-3.6-flash"] * 2 + [
+        "claude-fable-5-2"] * 2 + ["gemini-3.6-flash"] * 2
     first, second = (p for _, p in world.judged[:2])   # each judge reads both orders
     assert first.index("<script_A>") < first.index("<script_C>") and second.index("<script_C>") < second.index(
         "<script_A>")

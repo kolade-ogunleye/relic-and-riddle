@@ -16,7 +16,8 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 
 from . import gemini
 from .config import GEMINI_MODEL, SECOND_CHECK_ESCALATION_MODEL, SECOND_CHECK_MODELS
-from .llm import (IndependentCheckUnavailable, LLMError, claude_available, format_sources, independent_models, research,
+from .llm import (OWN_MODEL, IndependentCheckUnavailable, LLMError, base_model, claude_available, format_sources,
+                  independent_models, research,
                   second_check_pool, structured_call, task as llm_task, writer_models)
 from .models import FactCheckReport
 
@@ -134,11 +135,14 @@ class ClaimFactChecker:
         return report, {s.url for s in retrieved}
 
     def _check_with_gemini(self, payload: Dict[str, Any]) -> Tuple[FactCheckReport, Set[str]]:
-        notes, retrieved = gemini.research(SYSTEM_PROMPT, self._material(payload))
-        report = gemini.structured(
+        """On the billed key, inside its monthly cap for heavy tasks and booked (free_llm.billed)."""
+        from . import free_llm
+        notes, retrieved = free_llm.billed(lambda: gemini.research(SYSTEM_PROMPT, self._material(payload)),
+                                           "second check", requests=free_llm.SEARCH_REQUESTS)
+        report = free_llm.billed(lambda: gemini.structured(
             "You structure fact-check results faithfully, without re-judging them.",
             STRUCTURE_PROMPT.format(notes=notes, sources=format_sources(retrieved)), FactCheckReport,
-            thinking="medium")   # the effort the Claude path asks for (QF-99)
+            thinking="medium"), "second check")   # the effort the Claude path asks for (QF-99)
         return report, {s.url for s in retrieved}
 
     @llm_task("second_check")
@@ -153,7 +157,9 @@ class ClaimFactChecker:
         claude = second_check_pool(SECOND_CHECK_MODELS, payload) if claude_available() else []
         attempts = [(m, lambda m=m: self._check_with_claude(payload, models=[m])) for m in claude]
         if gemini.available():
-            attempts.append((f"gemini ({GEMINI_MODEL})", lambda: self._check_with_gemini(payload)))
+            own = base_model(GEMINI_MODEL) in {base_model(m) for m in writer_models(payload)}
+            attempts.append((f"gemini ({GEMINI_MODEL}{OWN_MODEL if own else ''})",
+                             lambda: self._check_with_gemini(payload)))
         if not attempts and claude_available() and SECOND_CHECK_MODELS:
             wrote = ", ".join(m for m in writer_models(payload) if m.startswith("claude"))
             raise IndependentCheckUnavailable(

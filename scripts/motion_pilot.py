@@ -44,7 +44,8 @@ OMNI_COST_PER_SECOND = 0.10  # 720p, Gemini API pricing page
 
 
 def omni(image: Path, raw: Path) -> float:
-    """Gemini Omni Flash image-to-video (Interactions API). Returns the clip's seconds."""
+    """Gemini Omni Flash image-to-video (Interactions API). Returns the clip's seconds. An error raised once the
+    request was answered has `billed` set: the clip was made and paid for."""
     body = {"model": "gemini-omni-1.1-flash",
             "input": [{"type": "image", "mime_type": "image/jpeg", "data": motion._jpeg_b64(image)},
                       {"type": "text", "text": PROMPT}],
@@ -55,7 +56,14 @@ def omni(image: Path, raw: Path) -> float:
     r = requests.post(f"{base}/interactions", headers=headers, json=body, timeout=600)
     if r.status_code >= 400:
         raise motion.MotionError(f"Omni rejected the request ({r.status_code}): {r.text[:300]}")
-    data = r.json()
+    try:
+        return _fetch_clip(r.json(), raw, base, headers)
+    except Exception as e:
+        e.billed = True
+        raise
+
+
+def _fetch_clip(data: dict, raw: Path, base: str, headers: dict) -> float:
     video = None
     for step in data.get("steps", []):
         for item in step.get("content", []) or []:
@@ -105,7 +113,13 @@ def main() -> int:
                     motion.animate_kling(image, out, PROMPT, archetype=archetype,
                                          on_billed=lambda: record(db, "kling-3.0", f"pilot:{name}", KLING_COST))
                 else:
-                    seconds = omni(image, raw)
+                    try:
+                        seconds = omni(image, raw)
+                    except Exception as e:
+                        if getattr(e, "billed", False):   # its length is not known: the longest asked for
+                            record(db, "gemini-omni-1.1-flash", f"pilot:{name} (estimate)",
+                                   round(8 * OMNI_COST_PER_SECOND, 2))
+                        raise
                     record(db, "gemini-omni-1.1-flash", f"pilot:{name}", round(seconds * OMNI_COST_PER_SECOND, 2))
                     result["seconds"] = round(seconds, 1)
                     motion._finish(raw, out, archetype=archetype)

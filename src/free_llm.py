@@ -26,6 +26,7 @@ import contextvars
 import logging
 import random
 import re
+import sqlite3
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -33,9 +34,9 @@ from typing import Type, TypeVar
 
 from pydantic import BaseModel
 
-from . import claude_first, config, gemini, slowdown
-from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, before_request,
-                  note_served, served_count)
+from . import claude_first, config, cost_ledger, gemini, slowdown
+from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, base_model,
+                  before_request, note_served, served_count)
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -88,11 +89,12 @@ def available() -> bool:
     return config.is_configured(config.GEMINI_FREE_API_KEY)
 
 
-# Paid-tier prices, USD per million tokens (input, output), from the Gemini pricing page (read 2026-12-24).
-# A model not listed costs as much as the dearest listed: the page names no price for the checker's, gemini-3.7-flash
-# (read again 2026-12-26). The introductory prices of 3.7 and 3.8 Flash end with 2026.
-PAID_PRICES = {"gemini-3.8-flash": (0.75, 3.75)}
-PAID_PRICES_FROM_2027 = {"gemini-3.8-flash": (1.50, 7.50)}
+# Paid-tier prices, USD per million tokens (input, output with the thinking), from the Gemini pricing page (read
+# 2026-12-28). A model that Google routes to another costs what that one does (llm.ROUTED_TO); one not listed costs as
+# much as the dearest listed. The introductory prices of 3.6 and 3.8 Flash end with 2026.
+PAID_PRICES = {"gemini-3.8-flash": (0.75, 3.75), "gemini-3.6-flash": (0.75, 3.75),
+               "gemini-3.5-flash-lite": (0.30, 2.50)}
+PAID_PRICES_FROM_2027 = {**PAID_PRICES, "gemini-3.8-flash": (1.50, 7.50), "gemini-3.6-flash": (1.50, 7.50)}
 PRICE_RISE = date(2027, 1, 1)
 
 
@@ -103,7 +105,7 @@ def _today() -> date:
 def paid_price(model: str) -> tuple[float, float]:
     """(input, output) in USD per million tokens on today's date: what the spending caps count."""
     prices = PAID_PRICES_FROM_2027 if _today() >= PRICE_RISE else PAID_PRICES
-    return prices.get(model) or max(prices.values())
+    return prices.get(base_model(model)) or max(prices.values())
 
 
 ALLOW_PAID_FALLBACK = True  # evals switch this off: a test should never spend
@@ -166,6 +168,30 @@ def _paid_spend(task_class: str) -> float:
     return float(row[0])
 
 
+HOLD_WAIT_SECONDS, HOLD_LOOK_SECONDS = 60.0, 2.0
+
+
+def _hold(task_class: str, usd: float) -> str:
+    """A hold on the class's cap for a call that may cost `usd` (cost_ledger.hold). Where only the calls under way leave
+    no room, it waits for them, at most HOLD_WAIT_SECONDS (less where somebody waits for this call): most cost far less
+    than they hold. A ledger that cannot be written is an outage of a moment, never sqlite's own error."""
+    cap = _paid_cap(task_class)
+    looks = int(min(HOLD_WAIT_SECONDS, _request_timeout.get() or HOLD_WAIT_SECONDS) / HOLD_LOOK_SECONDS)
+    for look in range(looks + 1):
+        try:
+            return cost_ledger.hold(task_class, usd, cap, lambda: _paid_spend(task_class))
+        except cost_ledger.DoesNotFit as e:
+            if look == looks or e.spent + usd > cap:
+                raise
+        except sqlite3.Error as e:
+            raise GeminiQuotaOutage("The cost of a billed Gemini call could not be noted just now, so nothing was "
+                                    "asked. Try again.") from e
+        if (before := before_request.get()) is not None:   # a cancelled job, a limit of time: not waited past
+            before(0.0)
+        time.sleep(HOLD_LOOK_SECONDS)
+    raise AssertionError("unreachable")
+
+
 def _thinking(level: str) -> dict:
     """The thinking keyword only when a level was asked for (a stub without it keeps working)."""
     return {"thinking": level} if level else {}
@@ -219,10 +245,9 @@ def _status(e: Exception) -> str:
 
 def _ask(key_name: str, *args, **kwargs):
     """gemini.structured, with the request's key ("free", "spare", "billed"), status and seconds noted."""
-    if (before := before_request.get()) is not None:   # the most a billed answer may cost: a long one
-        price = paid_price(kwargs.get("model") or config.GEMINI_MODEL)
-        tokens = claude_first.tokens_of(args[0] if args else "", args[1] if len(args) > 1 else "")
-        before((tokens * price[0] + 16_000 * price[1]) / 1e6 if key_name == "billed" else 0.0)
+    gemini._set_usage(0, 0)   # what is booked after it is this request's own, also when `before` stops it
+    if (before := before_request.get()) is not None:   # the most a billed answer may cost, its thinking included
+        before(_most(kwargs.get("model") or "", *args[:2]) if key_name == "billed" else 0.0)
     started = time.perf_counter()
     status = "ok"
     try:
@@ -241,6 +266,22 @@ def _ask(key_name: str, *args, **kwargs):
                 entry["waited"] = round(_waited.get(), 2)
                 _waited.set(0.0)
             attempts.append(entry)
+
+
+def _most(model: str, system="", prompt="") -> float:
+    return cost_ledger.most(model or config.GEMINI_MODEL, claude_first.tokens_of(system, prompt))
+
+
+def _ask_billed(system, prompt, schema: type[T], model: str, task_class: str, **kwargs) -> T:
+    """One request on the billed key: held against the cap at the most it may cost, and booked at what it did cost,
+    also when nothing usable came back. Raises cost_ledger.DoesNotFit, before anything is asked."""
+    key, answered = _hold(task_class, _most(model, system, prompt)), False
+    try:
+        result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY, **kwargs)
+        answered = True
+        return result
+    finally:
+        cost_ledger.book(model, "paid fallback", task_class, answered, ends=key)
 
 
 def _wait(seconds: float) -> None:
@@ -336,9 +377,18 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
     # lost 23 minutes to such waits), as it does after a billed timeout (2026-12-08).
     for billed_try in (1, 2):
         try:
-            result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY,
-                          **_thinking(thinking), **_limit(request_timeout))
+            result = _ask_billed(system, prompt, schema, model, task_class, **_thinking(thinking),
+                                 **_limit(request_timeout))
             break
+        except cost_ledger.DoesNotFit as e:
+            waits = e.spent + e.usd <= cap   # only the calls under way leave no room
+            if not waits:   # nothing is there to be given back: what is left stays unused this month
+                from . import provider_status
+                provider_status.note_capped("gemini-billed", f"what is left of the ${cap:.2f} monthly cap for "
+                                            f"{task_class} tasks does not cover another request",
+                                            until=provider_status.next_month())
+            raise _billed_closed(why, f"The paid fallback for {task_class} tasks might pass its ${cap:.2f} monthly cap "
+                                      f"({e}).", outage or waits) from e
         except gemini.CreditExhausted as e:  # prepaid credit spent: the same wait as the cap, until the operator tops up
             from . import provider_status
             provider_status.note_capped("gemini-billed", "its prepaid credit is depleted (HTTP 402); top up the project's "
@@ -370,20 +420,26 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
             _wait(BILLED_RETRY_SECONDS)
     from . import provider_status
     provider_status.clear("gemini-billed")  # a billed call went through: a depleted-credit notice is over
-    tokens_in, tokens_out = gemini.last_usage()
-    price_in, price_out = paid_price(model)
-    cost = round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6)
-    from .db import PipelineDatabase
-    PipelineDatabase().record_llm_usage(f"{model} (paid fallback)", tokens_in, tokens_out, 0, cost,
-                                        task=f"paid-fallback:{task_class}")
     return result
 
 
-def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: str = "") -> R:
-    """A direct call on the billed key (`ask`: gemini.research or gemini.structured, which leave their tokens in
-    gemini.last_usage), inside the class's monthly cap and written to llm_usage as every paid fallback is, also when it
-    fails after it was paid for. FreeQuotaUnavailable, before anything is asked, once the cap is spent or is zero."""
-    from .db import PipelineDatabase
+# A direct call's prompt is inside its `ask`, so its size is guessed high; a search asks at most three times
+# (gemini.research: twice, then through the other interface)
+DIRECT_PROMPT_TOKENS, SEARCH_REQUESTS = 50_000, 3
+
+
+def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: str = "", requests: int = 1) -> R:
+    """A direct call on the billed key (`ask`: gemini.research or gemini.structured, which leave what they used in
+    gemini.used), inside the class's monthly cap and written to llm_usage as every paid fallback is, also when it
+    fails after it was paid for. `requests`: how many it may make. FreeQuotaUnavailable, before anything is asked, once
+    the cap is zero, is spent or might be passed. With one key for both (a free one) it costs nothing and has no cap."""
+    model = model or config.GEMINI_MODEL
+    if config.GEMINI_API_KEY == config.GEMINI_FREE_API_KEY and config.is_configured(config.GEMINI_API_KEY):
+        gemini._set_usage(0, 0)
+        try:
+            return ask()
+        finally:
+            _record_free(model, *gemini.last_usage(), task_class)
     spent, cap = _paid_spend(task_class), _paid_cap(task_class)
     if cap <= 0:
         raise FreeQuotaUnavailable(f"This is switched off: the monthly limit for {task_class} AI tasks is $0. "
@@ -391,16 +447,37 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: st
     if spent >= cap:
         raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} "
                                    "spent). Nothing was asked; it opens again next month.")
-    gemini._set_usage(0, 0)
+    usd = cost_ledger.most(model, DIRECT_PROMPT_TOKENS, requests)
+    if (before := before_request.get()) is not None:
+        before(usd)
     try:
-        return ask()
+        key = _hold(task_class, usd)
+    except cost_ledger.DoesNotFit as e:
+        refusal = FreeQuotaUnavailable(f"This might pass the ${cap:.2f} monthly cap for {task_class} AI tasks ({e}). "
+                                       "Nothing was asked.")
+        refusal.temporary = e.spent + e.usd <= cap   # only the calls under way leave no room
+        raise refusal from e
+    gemini._set_usage(0, 0)
+    answered = False
+    try:
+        result = ask()
+        answered = True
+        return result
     finally:
-        tokens_in, tokens_out = gemini.last_usage()
-        if tokens_in or tokens_out:
-            price_in, price_out = paid_price(model or config.GEMINI_MODEL)
-            PipelineDatabase().record_llm_usage(
-                f"{model or config.GEMINI_MODEL} ({what})", tokens_in, tokens_out, 0,
-                round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6), task=f"paid-fallback:{task_class}")
+        if any(gemini.used()) or any(gemini.last_usage()):
+            cost_ledger.book(model, what, task_class, answered, ends=key)
+        else:
+            cost_ledger.release(key)
+
+
+def direct(system: str, prompt: str, schema: type[T], what: str, *, key: str, thinking: str | None = None) -> T:
+    """One small Gemini request on `key`, with no other tier behind it, booked as any other: free on the free key,
+    inside the light tasks' monthly cap on the billed one."""
+    if key != config.GEMINI_FREE_API_KEY:
+        return billed(lambda: gemini.structured(system, prompt, schema, key=key, thinking=thinking), what, "light")
+    result = gemini.structured(system, prompt, schema, key=key, thinking=thinking)
+    _record_free(config.GEMINI_MODEL, *gemini.last_usage(), "light")
+    return result
 
 
 _announced: set = set()  # reasons for using the billed key already said in this process's log
@@ -446,9 +523,10 @@ def _billed_ready(task_class: str) -> bool:
 
 
 def _billed_can_take(task_class: str) -> bool:
-    """_billed_ready and this month's spend still under the cap: only then does an overloaded free model give the
-    call to the billed key early; otherwise the free key keeps its retries (a spent cap would only fail sooner)."""
-    return _billed_ready(task_class) and _paid_spend(task_class) < _paid_cap(task_class)
+    """_billed_ready and room for one more request under this month's cap: only then does an overloaded free model give
+    the call to the billed key early; otherwise the free key keeps its retries (a spent cap would only fail sooner)."""
+    return _billed_ready(task_class) and (_paid_spend(task_class) + cost_ledger.under_way(task_class) + _most("")
+                                          <= _paid_cap(task_class))
 
 
 def _tally(busy: int, timed_out: int) -> str:
@@ -498,8 +576,9 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
         if served_count() == noted:   # a Gemini key answered (free, spare or billed: all on `model`)
             note_served(model, answered)
     except Exception as e:
+        tokens_in, tokens_out = gemini.last_usage() if tried else (0, 0)   # an answer nobody could use was paid for too
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
-                        attempts=tried)
+                        tokens_in=tokens_in or 0, tokens_out=tokens_out or 0, attempts=tried)
         raise
     finally:
         _thinking_level.reset(token)
@@ -509,19 +588,20 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
         _capacity_waited.reset(capacity_token)
     tokens_in, tokens_out = gemini.last_usage()
     if answered in ("free", "spare"):
-        _record_free(model, tokens_in, tokens_out, task_class)
+        _record_free(model, tokens_in, tokens_out, task_class, key=answered)
     record_llm_call(current_task(), model, time.perf_counter() - started, tokens_in=tokens_in or 0,
                     tokens_out=tokens_out or 0, role=role, attempts=tried)
     return result
 
 
-def _record_free(model: str, tokens_in: int, tokens_out: int, task_class: str) -> None:
+def _record_free(model: str, tokens_in: int, tokens_out: int, task_class: str, key: str = "free") -> None:
     """A free call's tokens in the ledger, at no cost (operator, 2026-12-27: only the billed calls were known, so what
     all the work would cost elsewhere could not be said). Never raises."""
     try:
         from .db import PipelineDatabase
+        spare = {"account": cost_ledger.account(model, "free-spare")} if key == "spare" else {}
         PipelineDatabase().record_llm_usage(f"{model} (free tier)", tokens_in or 0, tokens_out or 0, 0, 0.0,
-                                            task=f"free:{task_class}")
+                                            task=f"free:{task_class}", **spare)
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record a free call's tokens: %s", type(e).__name__)
 

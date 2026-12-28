@@ -457,8 +457,18 @@ def test_what_claude_wrote_no_claude_checks_unless_the_check_is_marked_missing(w
         assert _second(world, [OPUS, SONNET]) == ("pass", [FABLE])
 
 
-def test_what_gemini_wrote_the_other_gemini_model_checks(world):
+def test_what_gemini_wrote_another_gemini_model_checks(world, monkeypatch):
+    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "gemini-3.6-flash")
     world.gemini = lambda model: SUPPORTED
+    assert _second(world, [WRITER]) == ("pass", ["gemini-3.6-flash"])
+
+
+def test_where_the_gemini_checker_is_the_writer_under_another_name_claude_is_asked_first(world):
+    """Google answers gemini-3.7-flash with gemini-3.8-flash since 8 October 2026 (llm.ROUTED_TO)."""
+    world.gemini = lambda model: SUPPORTED
+    world.claude = lambda model: _answer(model, SUPPORTED)
+    assert _second(world, [WRITER]) == ("pass", [FABLE]) and world.gemini_asked == []
+    world.claude = lambda model: _status(529, "overloaded")   # nobody else: it stands, and the card says whose it is
     assert _second(world, [WRITER]) == ("pass", [CHECKER])
 
 
@@ -481,7 +491,8 @@ def test_the_record_names_the_model_that_wrote_after_a_fallback(world):
     models = record()
     assert models["writer"] == [WRITER] and llm.independent_models([OPUS], {"llm_models": models}) == [OPUS]
     assert script_engine.models_note({**models, "second_check": [CHECKER]}) == (
-        f"🧠 Models: written by {WRITER}; checked by {CHECKER} (Gemini stood in for Claude)")
+        f"🧠 Models: written by {WRITER}; checked by {CHECKER} (Gemini stood in for Claude)"
+        + claude_first.CHECKED_ITSELF)
     from src.telegram_bot import origin_label
     assert origin_label("gemini-free", models) == f"{WRITER} (free tier)"
 

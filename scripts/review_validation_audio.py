@@ -44,7 +44,10 @@ def main():
     # Do not expose request headers or URLs containing credentials on failure.
     if response.status_code != 200:
         raise RuntimeError(f"Audio provider did not complete review (HTTP {response.status_code})")
-    parts = response.json()["candidates"][0]["content"]["parts"]
+    from src import free_llm, gemini
+    said = response.json()
+    free_llm._record_free(config.FREE_CHECKER_MODEL, *gemini._content_used(said)[:2], "light")
+    parts = said["candidates"][0]["content"]["parts"]
     report = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
     if report.get("status") not in ("pass", "needs_review") or not isinstance(report.get("findings"), list):
         raise ValueError("Incomplete audio review response")

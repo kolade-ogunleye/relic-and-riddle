@@ -131,10 +131,12 @@ REFERENCE_ROLE = "writer"
 
 
 def vision_models() -> dict[str, Any]:
-    """{"descriptor": model, "reference": model, "distinct": bool} for the two independent checks."""
+    """{"descriptor": model, "reference": model, "distinct": bool} for the two independent checks. Two names of one
+    model (llm.ROUTED_TO) are not distinct."""
+    from .llm import base_model
     d = str(getattr(config, "FREE_CHECKER_MODEL", "") or "")
     r = str(getattr(config, "FREE_WRITER_MODEL", "") or "")
-    return {"descriptor": d, "reference": r, "distinct": bool(d and r and d != r)}
+    return {"descriptor": d, "reference": r, "distinct": bool(d and r and base_model(d) != base_model(r))}
 
 
 def _vision_ready() -> bool:

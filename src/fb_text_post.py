@@ -198,7 +198,7 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | N
     from .posting_view import carousel_reach
     for p in db.list_scheduled_posts(LIVE):
         if (_in_feed(p) or p["kind"] == "carousel") and p["id"] != exclude_id and _day(p.get("due_at")) == day:
-            if p["kind"] == "carousel" and carousel_reach(p):
+            if p["kind"] == "carousel" and carousel_reach(db, p):
                 continue   # it went to Instagram alone
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"

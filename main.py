@@ -8835,7 +8835,8 @@ class PipelineCoordinator:
         _notice(self, f"✅ <b>Second fact check made up</b> · {name}\n\nIt was missing while Gemini was out. It "
                 "passed." if passed else f"⛔ <b>Second fact check did not pass</b> · {name}\n\n"
                 f"{html.escape(second_check.why_failed(run_dir))}\n\nNothing of it posts. Make a new version.",
-                section="info" if passed else "needs", key=f"second-check:{run_id}", run=run_id,
+                section="info" if passed else "needs", run=run_id,
+                key=f"second-check-passed:{run_id}" if passed else f"second-check:{run_id}",
                 actions=self._episode_action(run_id))
 
     def make_up_second_checks(self) -> list[str]:

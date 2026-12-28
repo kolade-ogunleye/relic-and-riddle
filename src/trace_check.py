@@ -24,13 +24,14 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from itertools import product
+from datetime import UTC, datetime
+from itertools import pairwise, product
 from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import claude_first, free_llm, prompt_fence, unit_trace
+from . import claude_first, free_llm, number_words, prompt_fence, unit_trace
 from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
@@ -181,14 +182,22 @@ def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
     sheet. A figure in another unit than its fact is decided by unit_trace's one rule (rc88): a faithful conversion is
     in the sheet in every kind it reads (area, volume, mass, temperature, speed as well as length), and one stated
     more finely than its fact ("137.8 feet" for "42 metres") is not, whatever the +-3 % below would say. A limit that is
-    false of its fact ("over 20 feet" for over 6 metres, 19.7) is refused with the figure to say instead (rc89)."""
-    supported = fact_sheet.all_numbers(sheet)
+    false of its fact ("over 20 feet" for over 6 metres, 19.7) is refused with the figure to say instead (rc89). A
+    number is the same figure in words as in digits, in the facts and in the copy (rc102, src/number_words.py)."""
+    facts = _FactFigures(sheet)
+    supported = facts.numbers
     stated = unit_trace.fact_texts(sheet)
     problems = []
     for where, text in surfaces(payload) if pairs is None else pairs:
         problems += [f"{where}: {x.said} is not true of the fact ({x.fact}); say {x.us or x.fact} instead"
                      for x in unit_trace.false_limits(text, stated)]
         traced, finer = unit_trace.number_verdicts(text, sheet)
+        spoken = number_words.said(text)
+        problems += [f"{where}: \"{s.words}\" ({s.readings[0]:g}) is not in the fact sheet"
+                     for s in spoken if not facts.state(s, traced)]
+        # "20 million" over a fact's 20,000,000: its 20 is no figure of its own
+        traced |= {float(s.words.split()[0].replace(",", "")) for s in spoken
+                   if s.words[0].isdigit() and facts.state(s, traced)}
         for n in fact_sheet.numbers_in(text):
             if n <= 10 and where == "slide":
                 continue  # slide/step counters ("02") aren't claims
@@ -199,6 +208,52 @@ def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
             elif not fact_sheet._number_supported(n, supported):
                 problems.append(f"{where}: {n:g} is not in the fact sheet")
     return sorted(set(problems))
+
+
+SMALL = 12   # up to here a number word is often no claim ("No two are alike", "Swipe through seven slides")
+_SPANS = {"year": 1, "years": 1, "century": 100, "centuries": 100, "millennium": 1_000, "millennia": 1_000}
+_DATED = re.compile(r"\b(?P<c>\d{1,2})(?:st|nd|rd|th)[\s-]+centur(?:y|ies)(?P<cb>\s+BC)?|\bAD\s+(?P<ad>\d{1,4})\b|"
+                    r"\b(?P<y>\d{1,4})\s*(?:(?P<b>BC)E?|AD|CE)\b|(?<![\d,.])(?P<n>1\d{3}|20\d\d)(?![\d,.]\d|s?\s+m)",
+                    re.IGNORECASE)
+
+
+class _FactFigures:
+    """What a sheet's facts state, for the numbers the copy says in words."""
+
+    def __init__(self, sheet: dict[str, Any]):
+        texts = [t for f in sheet["facts"] for t in (f["statement"], f["hedge"], *(e["quote"] for e in f["evidence"]))]
+        said = [s for t in texts for s in number_words.said(t)]
+        self.numbers = fact_sheet.all_numbers(sheet) + sorted({v for s in said for v in s.readings})
+        self.counted = {_stem(s.after) for s in said if s.after} | {
+            _stem(m[1].lower()) for t in texts for m in re.finditer(r"\d\s+([a-z]+)", t, re.IGNORECASE)}
+        self.dates: list[int] = []
+        self.spans: list[tuple[int, int]] = []   # "between 500 BC and 500 AD"
+        for t in texts:
+            found = [((-1 if m["cb"] else 1) * (int(m["c"]) * 100 - 50) if m["c"] else
+                       -int(m["y"]) if m["b"] else int(m["ad"] or m["y"] or m["n"]), m) for m in _DATED.finditer(t)]
+            self.dates += [d for d, _ in found]
+            self.spans += [(a, b) for (a, m), (b, n) in pairwise(found)
+                           if re.fullmatch(r"\s*(?:and|to|until|[-–—])\s*", t[m.end():n.start()])]
+        self.dates += [int(s.readings[0]) * 100 - 50 for s in said if s.century]
+
+    def state(self, said: number_words.Said, traced: set[float]) -> bool:
+        """Whether the facts carry what is said: the very number, or before a unit its conversion. A century also by a
+        year in it; a span of years ("two thousand years") also by a date, or a span of dates, that far back, within a
+        tenth, or further where it is a least. A small number is held to them only where it counts a unit or what the
+        facts count too ("eight levels" over 18 levels): the checking model judges the others."""
+        value, measured = said.readings[0], number_words.UNITS.match(said.after)
+        if any(v in traced or v in self.numbers or (measured and fact_sheet._number_supported(v, self.numbers))
+               for v in said.readings):
+            return True
+        if said.century:
+            return any((abs(d) - 1) // 100 + 1 == value for d in self.dates)
+        if (span := _SPANS.get(said.after)) and value > SMALL:
+            now = datetime.now(UTC).year
+            return any((said.least or now - b - value * span * 0.1 <= value * span)
+                       and value * span <= now - a + value * span * 0.1
+                       for a, b in [*self.spans, *((d, d) for d in self.dates)])
+        return value <= SMALL and not measured and (
+            span is not None or not said.after or _stem(said.after) not in self.counted)
 
 
 def card_numbers_off_narration(payload: Dict[str, Any]) -> List[str]:

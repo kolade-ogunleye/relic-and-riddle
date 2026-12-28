@@ -197,6 +197,7 @@ def job_parent(resource: str) -> Optional[Dict[str, str]]:
 # The names come from telegram_ui.SCREENS, the one table of screen names (these said "Full status", "Images",
 # "Audit" and "Storyboards" after the screens were renamed: review, 2026-10-25).
 # Pages drawn in the background because they ask a service or read many files: only "Working…" stands there meanwhile
+STILL_LOADING = "Still working on it"
 QUIET_PAGES = {"cstat", "v2.figures", "caccounts", "ccov", "cmusic", "mlibrary", "mreview"}
 SCREEN_NAMES = {"cideas", "v2.idea", "v2.ideaf", "cprop", "cimages", "cmusic", "mfmenu", "mlibrary", "creviews",
                 "covers", "ccov", "qrefresh", "cstat", "caudit", "cdigest"}
@@ -258,6 +259,9 @@ def old_button(data: str) -> bool:
 class TelegramAdmissionFailed(RuntimeError):
     """poll_once could not record an update as taken (the database refused): the offset stays at that update, and
     the poll loop waits before fetching it again (QF-178)."""
+
+
+NO_CARD = -1   # a run's progress card that could not be sent yet (rc103): the run is on record, the card comes later
 
 
 class TelegramTransient(RuntimeError):
@@ -2170,11 +2174,15 @@ class TelegramApprovalBot:
         def whom(job) -> str:   # the line under the job's title: its topic, its run, the words typed
             return f"\n{html.escape(name)}" if (name := job_names.of(self.db, job)[0]) else ""
 
+        page = (resource or "").partition(":")[0]
+        quiet = TYPED_SCREENS.get(page, page) in QUIET_PAGES
+
         def announce(job, behind=0):
-            page = (resource or "").partition(":")[0]
-            if TYPED_SCREENS.get(page, page) in QUIET_PAGES and destination[0]:   # tapped, or typed (/status)
+            if quiet and destination[0]:   # tapped, or typed (/status)
                 # a page that takes a moment is no job of yours: nothing to stop, nothing to read
-                self.update_navigation_target(destination[0], "⏳ <b>Working…</b>" + whom(job), [*up, [DONE_BUTTON]])
+                waits = f"\n\nWaits behind {behind} other page{'s' * (behind != 1)}." if behind else ""
+                self.update_navigation_target(destination[0], "⏳ <b>Working…</b>" + whom(job) + waits,
+                                              [*up, [DONE_BUTTON]])
                 return
             # U-09: Cancel job is never the first row, where the tap that started the job lands
             buttons = [[{"text": "Jobs", "callback_data": "jobs:"}],
@@ -2226,6 +2234,8 @@ class TelegramApprovalBot:
                     *self._command_in(typed), result[0] if isinstance(result, tuple) else result)):
                 text = self._given_back(text, typed)   # rc97: its message left when the job began
             delivered = self.update_navigation_target(destination[0], text, buttons)
+            if not delivered and quiet and destination[0] and not typed:
+                return None   # rc103: a page you left while it loaded is dropped (it stood under Can wait)
             if not delivered and config.TELEGRAM_CLEAN_CHAT:
                 # The operator moved on while it ran: the result is an info item with a way to its screen; the
                 # dashboard is not yanked back (design §6.2).
@@ -2238,7 +2248,8 @@ class TelegramApprovalBot:
                 # (a second message would leave two cards in the chat).
                 delivered = type(self.show_dashboard(text, navigation_buttons(buttons), fresh=True)) is int
             return delivered
-        return self.jobs.submit(self._background(), title, work, complete, resource, announce,
+        pool = self._pages() if quiet else self._background()
+        return self.jobs.submit(pool, title, work, complete, resource, announce,
                                 waiting=lambda job, behind: announce(job, behind), typed=typed, subject=subject)
 
     def _picture_saved(self, topic_id: str) -> str:
@@ -2255,12 +2266,13 @@ class TelegramApprovalBot:
         """What is running now (with Cancel) and what finished recently, in plain words."""
         from . import job_names
         from .operator_jobs import NOT_STARTED
+        from .telegram_ui import TYPED_SCREENS
         e = html.escape
 
         def called(job) -> str:
             name = job_names.of(self.db, job)[1]
             return e(job["title"]) + (f" · {e(name)}" if name else "")
-        jobs = self.jobs.recent()
+        jobs = self.jobs.recent({*QUIET_PAGES, *(typed for typed, key in TYPED_SCREENS.items() if key in QUIET_PAGES)})
         running = [j for j in jobs if j["id"] in self.jobs.active and j["state"] in {"queued", "running", "cancelling"}]
         with self.db._conn() as conn:
             runs = conn.execute("SELECT run_id FROM runs WHERE status='producing' ORDER BY created_at DESC LIMIT 3").fetchall()
@@ -2279,7 +2291,8 @@ class TelegramApprovalBot:
             buttons.append([{"text": f"✖ Cancel · {name}" if name else label(f"✖ Cancel {job['title']}"),
                              "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:
-            lines.append(f"🎬 {e(self.db.run_label(run[0]))} · being made\n   <i>Cancel run stops it after its current stage.</i>")
+            lines += [f"🎬 {e(self.db.run_label(run[0]))} · being made",
+                      "   <i>Cancel run stops it at its next step.</i>"]
             buttons.append([{"text": "⏹ Cancel run", "callback_data": f"runstop:{self.db.run_key(run[0])}"}])
         if not running and not runs:
             lines.append("Nothing is running.")
@@ -2291,6 +2304,8 @@ class TelegramApprovalBot:
             line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {called(job)}"
             if job["state"] == "cancelled":
                 line += " (cancelled)"
+            elif job["state"] == "interrupted":
+                line += " (cut off by a restart)"
             elif job["state"] == NOT_STARTED:   # a run that never started: why, in full (record_not_started)
                 repeats = int(job.get("count") or 1)   # the same refusal in a row is one line (N5); its latest time
                 line += (" · did not start" + (f" (×{repeats})" if repeats > 1 else "") + "\n   "
@@ -2411,6 +2426,12 @@ class TelegramApprovalBot:
                         ["CC0", "CC BY 4.0"])
             buttons.insert(0, [{"text": licence, "callback_data": f"uploadlic:{state['id']}:{licence}"} for licence in licences])
         text = f"🖼 <b>Upload: {html.escape(state.get('title', state['topic']))}</b>\n\n{html.escape(PROMPTS[stage])}"
+        left = self.__dict__.setdefault("_untaken", {})
+        if n := left.get(state["id"], 0):   # said until the picture that was taken has its next question
+            said = f"One picture at a time: {n} more {'was' if n == 1 else 'were'} not taken. Send them after this one."
+            note = "\n".join(x for x in (note, said) if x)
+            if stage != "file":
+                left.pop(state["id"], None)
         if note:
             text = html.escape(note) + "\n\n" + text
         if not self.show_navigation_panel(state["message_id"], text, buttons):
@@ -2763,10 +2784,21 @@ class TelegramApprovalBot:
         if action == "n":
             from . import notifications as notes
             ref, _, verb = rest.partition(":")
+            if verb in (notes.DISMISS, *notes.LATER_CHOICES):   # rc103: the next message takes this one's place, so the
+                return "nall"   # second half of a double tap put that one away too: held back as Dismiss all is
             item = notes.get(self.db, int(ref)) if verb and ref.isdecimal() else None
             named = (notes.find_action(item, verb) if item else None) or {}
             action = str(named.get("callback_data", "")).partition(":")[0]
         return action
+
+    def _still_loading(self, cq: dict[str, Any]) -> bool:
+        """rc103: whether this tap asks for what this very message is loading already (a double tap on Status): it does
+        nothing. It put "already running" over the page, and the page itself was then never shown."""
+        data, mid = str(cq.get("data") or ""), (cq.get("message") or {}).get("message_id")
+        if not mid or not self.jobs.working_on(data):
+            return False
+        with self._panel_lock:
+            return self._panel_screen.get(self._current_panel(mid)) == data
 
     def _in_hand(self, cq: dict[str, Any], settled: tuple) -> bool:
         """rc102: whether the same button of the same message is still being handled: the second half of a double tap
@@ -3146,7 +3178,8 @@ class TelegramApprovalBot:
                record_alert: bool = True, silent: bool = False, group: Optional[str] = None,
                section: str | None = None, key: str | None = None, subject: str | None = None,
                run: str | None = None, replace: bool = False, actions: list | None = None,
-               due: float | None = None, slot: float | None = None, matter: str | None = None) -> bool:
+               due: float | None = None, slot: float | None = None, matter: str | None = None,
+               ring: str | None = None) -> bool:
         """Sends an operational message (HTML), optionally with inline buttons (single or multi-row).
         Never raises: alerts must not break a run. `actions` are the clean chat's item-page buttons for a notice
         that had none of its own (design §10.2); the earlier chat ignores them, as it did before.
@@ -3176,7 +3209,7 @@ class TelegramApprovalBot:
             # The clean chat (UI-01): a sender's notice is an item of the pinned notifications panel, never a
             # message of its own. Only the screens a command draws (studio, unrecorded) still send here.
             return self._post_notice(text, buttons, group, section, key, subject, run, replace, record_alert,
-                                     actions, due, slot, matter)
+                                     actions, due, slot, matter, ring)
         if not self.is_configured():
             log.info("Notification (Telegram not configured): %s", text)
             if record_alert and hasattr(self.db, "record_alert"):
@@ -3233,7 +3266,7 @@ class TelegramApprovalBot:
     def _post_notice(self, text: str, buttons: list | None, group: str | None, section: str | None,
                      key: str | None, subject: str | None, run: str | None, replace: bool,
                      record_alert: bool, extra: list | None = None, due: float | None = None,
-                     slot: float | None = None, matter: str | None = None) -> bool:
+                     slot: float | None = None, matter: str | None = None, ring: str | None = None) -> bool:
         """A sender's message as a notifications-panel item (design §8): Needs you for group "needs" (or a
         notice with actions to take), info for the run log and info groups. Its buttons become the item page's
         actions, its links lines of the body; `due`, its deadline, and `slot`, the booked slot it holds up (L1), order
@@ -3258,7 +3291,7 @@ class TelegramApprovalBot:
                        else notes.NEEDS if actions else notes.INFO)
         try:
             notes.post(self.db, section, key or "", title, body, emoji=emoji, subject=subject or "",
-                       actions=actions, run=run, replace=replace, due_at=due, slot_at=slot, matter=matter)
+                       actions=actions, run=run, replace=replace, due_at=due, slot_at=slot, matter=matter, ring=ring)
         except Exception as e:  # noqa: BLE001 - alerts must not break a run
             log.warning("Could not record the notice %r: %s", title, e)
             return False
@@ -3937,11 +3970,11 @@ class TelegramApprovalBot:
                     active = self.db.get_active_progress()
                     if active and active.get("run_id") != run_id:
                         return
-                    if active and active.get("message_id"):
+                    if active:
                         with self._progress_lock:  # never over the receipt the run's end is writing (review, 2026-10-25)
                             if run_id in self._finished_runs:
                                 return
-                            self.update_progress_card(active["message_id"], int(active.get("step") or 1),
+                            self.update_progress_card(active.get("message_id") or NO_CARD, int(active.get("step") or 1),
                                                       int(active.get("total_steps") or 5), active.get("topic_title") or "",
                                                       run_id, active.get("details") or "")
                 except Exception as e:  # a missed tick is harmless; the next one tries again
@@ -3962,10 +3995,14 @@ class TelegramApprovalBot:
         text = progress_page.text(self.db, run_id, topic_title, record, 1, len(progress_page.STEPS))
         buttons = self._progress_buttons(run_id)
         markup = {"inline_keyboard": format_responsive_keyboard(buttons)}
+        first = "Verifying script & historical fact sheets"
+        if hasattr(self.db, "set_active_progress"):   # rc103: also when its card cannot be sent
+            self.db.set_active_progress(run_id=run_id, topic_title=topic_title, step=1, total_steps=5, details=first,
+                                        start_time=started)
+        mid = None
         try:
             from .telegram_state import get as state_get, put as state_put
             reuse = state_get(self.db, "progress-reuse", run_id) if not clean_chat() else None
-            mid = None
             if reuse:  # a re-render tapped on a card: that card becomes the progress card
                 state_put(self.db, "progress-reuse", run_id, "")
                 if self.edit_message_text(int(reuse), text, buttons=buttons):
@@ -4005,15 +4042,23 @@ class TelegramApprovalBot:
                         topic_title=topic_title,
                         step=1,
                         total_steps=5,
-                        details="Verifying script & historical fact sheets",
+                        details=first,
                         message_id=mid,
-                        start_time=time.time(),
+                        start_time=started,
                     )
-                self.start_progress_ticker(run_id)
-            return mid
         except Exception as e:
-            log.warning("Could not send Telegram progress card: %s", e)
-            return None
+            log.warning("Could not send Telegram progress card: %s; it is sent again at the next step.", e)
+        self.start_progress_ticker(run_id)
+        return mid or NO_CARD
+
+    def _first_card(self, mid: int, run_id: str) -> None:
+        """The run's card, sent late: known as its own, as send_progress_card makes it known."""
+        from .telegram_state import put
+        put(self.db, "message-run", f"{self.chat_id}:{mid}", run_id)
+        if clean_chat():
+            from .process_state import identity
+            from .telegram_layout import put_slot
+            put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(), owner_identity=identity(os.getpid()))
 
     def bring_progress_down(self) -> bool:
         """Progress during a run: the live card moves to the bottom of the chat (deleted, then redrawn from
@@ -4062,6 +4107,7 @@ class TelegramApprovalBot:
             return False
         if active:
             message_id = active.get("message_id") or message_id
+            redraw = redraw or message_id == NO_CARD   # its card could not be sent yet: it is now
             self._progress_start_time[run_id] = active.get("start_time", time.time())
 
         now = time.monotonic()
@@ -4072,8 +4118,8 @@ class TelegramApprovalBot:
             if active and details != active.get("details") and hasattr(self.db, "set_active_progress"):
                 # a new sub-step inside the limit is kept for the ticker's next redraw, never dropped (the card
                 # otherwise named the sub-step before it for the rest of the step: batch 2026-12-09)
-                self.db.set_active_progress(run_id=run_id, topic_title=topic_title, step=step,
-                                            total_steps=total_steps, details=details, message_id=message_id)
+                self.db.set_active_progress(run_id=run_id, topic_title=topic_title, step=step, total_steps=total_steps,
+                                            details=details, message_id=message_id if message_id != NO_CARD else None)
             return True
 
         record = dict(active or {})
@@ -4095,7 +4141,7 @@ class TelegramApprovalBot:
                 step=step,
                 total_steps=total_steps,
                 details=details,
-                message_id=message_id,
+                message_id=message_id if message_id != NO_CARD else None,
             )
 
         from .card_ledger import record as record_card
@@ -4129,6 +4175,8 @@ class TelegramApprovalBot:
                             details=details,
                             message_id=new_mid,
                         )
+                    if message_id == NO_CARD:
+                        self._first_card(new_mid, run_id)
                     return True
             except Exception as e:
                 log.warning("Could not recreate progress card: %s", e)
@@ -4157,7 +4205,7 @@ class TelegramApprovalBot:
         message_id = self._live_progress_card(run_id) or message_id
         if hasattr(self.db, "clear_active_progress"):
             self.db.clear_active_progress(run_id)
-        if not self.is_configured() or not message_id:
+        if not self.is_configured() or not message_id or message_id == NO_CARD:
             return
         line = f"🗓 {html.escape(title)} waits: {html.escape(why)}"
         if clean_chat():
@@ -4175,7 +4223,7 @@ class TelegramApprovalBot:
         step = self._progress_step(run_id)   # the step it stopped at, read before the record is cleared (L-4)
         if hasattr(self.db, "clear_active_progress"):
             self.db.clear_active_progress(run_id)
-        if not self.is_configured() or not message_id:
+        if not self.is_configured() or not message_id or message_id == NO_CARD:
             return False
         if clean_chat():
             return self._end_progress_panel(message_id, run_id, success, error, title=topic_title, step=step)
@@ -4344,8 +4392,9 @@ class TelegramApprovalBot:
             reason = html.escape(short_reason(error, 1000))
             if outage:   # L-3: the cause is the provider, the topic stays queued; Try again, never "set aside"
                 capped = notes.outage_capped(self.db, run_id)   # M4: or set aside, after 3 in a row
-                body = (f"{html.escape(notes.outage_body(outage, late, kept, capped))} "
-                        f"{html.escape(_tried_again(self.db, run))}").rstrip() + f"\n{reason}"
+                again = _tried_again(self.db, run)
+                body = (f"{html.escape(notes.outage_body(outage, late, kept, capped, again))} "
+                        f"{html.escape('' if capped else again)}").rstrip() + f"\n{reason}"
                 actions = [notes.try_again_action(self.db, run_id, late)]
             elif late:
                 body = (f"{reason}\nNothing was posted. Re-render goes on from there, keeping {html.escape(kept)}. "
@@ -5229,8 +5278,25 @@ class TelegramApprovalBot:
         word, _, rest = caption.strip().partition(" ")
         about = job_names.subject(self.db, f"fetchimages:{rest.partition('|')[0].strip()}")[0] if (
             word.partition("@")[0].lower() in ("/photos", "/footage")) else ""   # a report's words name no topic
-        self.jobs.submit(self._background(), "Receiving media", work, lambda job, result: False,
-                         resource=f"telegram-upload:{update.get('update_id')}", subject=about or None)
+        message = update.get("message") or {}
+        if message.get("date"):   # rc103: its age is judged as it arrives; one that waits for its turn here is not late
+            if time.time() - message["date"] > STALE_COMMAND_SECONDS:
+                self._leave_unanswered(message, stale=True)
+                return
+            update["_fresh"] = True
+
+        def waits(job, behind):
+            if message and clean_chat():
+                said = f"📥 Received. It waits behind {behind} job{'s' * (behind != 1)}; its answer comes here."
+                self.answer_typed(said, [[{"text": "🧰 Jobs", "callback_data": "jobs:"}], [DONE_BUTTON]])
+        try:
+            self.jobs.submit(self._background(), "Receiving media", work, lambda job, result: False, waiting=waits,
+                             resource=f"telegram-upload:{update.get('update_id')}", subject=about or None)
+        except NotNow as exc:   # rc103: it stood in the chat without a word
+            if not message:
+                raise
+            self._upload_reply(message, f"⚠️ Not taken: {html.escape(str(exc))}", buttons=[[DONE_BUTTON]],
+                               record_alert=False, group="studio")
 
     DRAIN_SECONDS = 10.0  # the whole drain: its passes, its waits and the final sends
 
@@ -5246,9 +5312,10 @@ class TelegramApprovalBot:
         while True:
             self._wait_for_held_sends(min(5.0, left()))  # a held edit already on its way first, then what queued
             with self._panel_lock:
-                pools = [p for p in (self._navigation_pool, self._upload_pool, self._workers, self._cleanup)
+                pools = [p for p in (self._navigation_pool, self._upload_pool, self._workers, self._page_pool,
+                                     self._cleanup)
                          if p is not None]
-                self._navigation_pool = self._upload_pool = self._workers = self._cleanup = None
+                self._navigation_pool = self._upload_pool = self._workers = self._page_pool = self._cleanup = None
             last = not pools or not left()
             # Held edits go now; on the last pass nothing is held or timed after it.
             self._flush_held_edits(final=last, wait_limit=left())
@@ -5427,6 +5494,25 @@ class TelegramApprovalBot:
             short_owed(self.db, run_id, sending["send"], False)
         except Exception as e:  # noqa: BLE001 - the next start says it once more
             log.warning("The Short's send of %s could not be closed: %s", run_id, e)
+
+    def _say_cut_off_jobs(self) -> None:
+        """Once a process: the work a tap had started and a restart cut off, with its way to start again (rc103)."""
+        from . import job_names
+        from . import notifications as notes
+        try:
+            jobs = self.jobs.interrupted(quiet=QUIET_PAGES)
+            if not jobs:
+                return
+            names = [" · ".join(x for x in (str(job["title"]), job_names.of(self.db, job)[1]) if x) for job in jobs]
+            again = [{"text": f"🔁 {job_names.of(self.db, job)[1] or job['title']}"[:28],
+                      "callback_data": job["resource"]}
+                     for job in jobs if job_names.split(job.get("resource") or "")[0] in ("fetchimages", "filmfind")]
+            notes.say(self.notify, "⏹ <b>Cut off by the restart</b>\n\n" + "\n".join(
+                f"• {html.escape(name)}" for name in names) + ("\n\nStart it again below." if again else ""),
+                group="info", section="info", key="jobs-cut-off", replace=True,
+                actions=[*again[:3], {"text": "🧰 Jobs", "callback_data": "jobs:"}])
+        except Exception as e:  # noqa: BLE001 - Jobs says it of each
+            log.warning("The jobs a restart cut off could not be said: %s", _MASKER.mask(str(e)))
 
     def _say_cut_off_shorts(self) -> None:
         """Once a process: a Short whose send an earlier process never answered (rc89). Its sending card promised a
@@ -5738,6 +5824,8 @@ class TelegramApprovalBot:
             self._inbox_checked = True
             if clean and (cut_off := self.jobs.cut_off()):
                 self._say_not_done(*cut_off)
+            if clean:
+                self._say_cut_off_jobs()
             self._say_interrupted_taps()
             self._say_cut_off_shorts()
         # Taps queued while the bot was down: decisions and screens only. One outage's backlog can take several
@@ -5794,6 +5882,9 @@ class TelegramApprovalBot:
                         self._answer_callback(cq["id"], IN_HAND)
                         continue
                     message = cq.get("message") or {}
+                    if self._still_loading(cq):
+                        self._answer_callback(cq["id"], STILL_LOADING)
+                        continue
                     if message.get("message_id"):
                         self._end_typed_wait(tapped=message["message_id"])   # rc86 A20
                         with self._panel_lock:
@@ -5922,7 +6013,7 @@ class TelegramApprovalBot:
                 k for k in update['message'] if k not in ('message_id', 'from', 'chat', 'date'))))
             return
         sent = (update.get('message') or {}).get('date')
-        if sent and time.time() - sent > STALE_COMMAND_SECONDS:
+        if sent and not update.get('_fresh') and time.time() - sent > STALE_COMMAND_SECONDS:
             log.info('Skipping a message sent %d min ago while the bot was offline.', (time.time() - sent) // 60)
             self._leave_unanswered(update.get('message') or {}, stale=True)   # not replayed, not left, and said
             return
@@ -6375,10 +6466,22 @@ class TelegramApprovalBot:
                 image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
             if image and state['stage'] == 'file':
                 state['_navigation_revision'] = self._panel_revisions.get(self._current_panel(state['message_id']), 0)
-                self.jobs.submit(self._background(), 'Receiving image',
-                                 lambda: self.receive_guided_image(msg, image, state), lambda job, result: False,
-                                 resource=f"guided-image:{chat}:{user}",
-                                 subject=state.get("title"))
+                try:
+                    self.jobs.submit(self._background(), 'Receiving image',
+                                     lambda: self.receive_guided_image(msg, image, state), lambda job, result: False,
+                                     resource=f"guided-image:{chat}:{user}",
+                                     waiting=lambda job, n: self.show_upload(
+                                         state, f"Received. It waits behind {n} job{'s' * (n != 1)}.",
+                                         expected_revision=state['_navigation_revision']),
+                                     subject=state.get("title"))
+                except NotNow as exc:   # rc103: the others of an album stood in the chat without a word
+                    self._delete_soon(msg.get('message_id'))
+                    if self.jobs.working_on(f"guided-image:{chat}:{user}"):
+                        left = self.__dict__.setdefault("_untaken", {})
+                        left[state["id"]] = left.get(state["id"], 0) + 1
+                        self.show_upload(state)
+                    else:
+                        self.show_upload(state, f"Not taken: {exc}")
             elif image:
                 if clean_chat() and msg.get('message_id'):   # answered in the upload panel: it leaves (UI-01d)
                     self._delete_soon(msg['message_id'])
@@ -6822,6 +6925,7 @@ class TelegramApprovalBot:
                 self._delete_soon(msg['message_id'])   # words that were taken; those refused stay (rc92)
 
     _workers = None
+    _page_pool = None
     _cleanup = None
 
     UNANSWERED = ("🤔 I can't use that, so nothing was done. Your words stay here.\nType a command, or use the buttons. "
@@ -6957,6 +7061,14 @@ class TelegramApprovalBot:
             if self.delete_message(message_id) or self._undeleted != message_id or wait is None:
                 return
             time.sleep(wait)
+
+    def _pages(self):
+        """The threads of the pages that take a moment (QUIET_PAGES): two long jobs never keep Status closed (rc103)."""
+        import concurrent.futures
+        with self._panel_lock:
+            if self._page_pool is None:
+                self._page_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tg-page")
+            return self._page_pool
 
     def _background(self):
         import concurrent.futures

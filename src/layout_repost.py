@@ -52,6 +52,8 @@ from . import config
 log = logging.getLogger(__name__)
 
 ALIASES_KEY = "panel-aliases"            # {old message id: new message id}: taps on an old copy act on the new
+LEFT_KEY = "panel-left"   # {old copy: [tries, when next]} of those Telegram could not delete just then (rc103)
+LEFT_TRIES = 20
 STUCK_KEY = "panel-stuck"                # old copies the bot could not delete (tombstoned, never edited again)
 NEWEST_KEY = "layout-newest-id"          # the newest message id seen in the chat (sent or received)
 SWEPT_KEY = "layout-swept-at"
@@ -402,16 +404,20 @@ class Repost:
         return old_ids
 
     def _delete_old(self, old: list[int]) -> None:
-        """The old copies, in one call; a copy Telegram refuses to delete (over 48 h) is tombstoned once."""
+        """The old copies, in one call; a copy Telegram refuses to delete (over 48 h) is tombstoned once. rc103: one it
+        could not delete just now (busy, no answer) is tried again (_delete_left): it stood there for good."""
         if not old:
             return
+        left = _json(self.db, LEFT_KEY, {}) or {}
         try:
             self.bot._api("deleteMessages", data={"chat_id": self.bot.chat_id, "message_ids": json.dumps(old)})
+            self._keep_left({k: v for k, v in left.items() if int(k) not in old}, left)
             return
         except Exception as e:  # noqa: BLE001 - one by one, to find the copy that cannot go
             log.info("The old layout copies did not go in one call (%s); one at a time.", e)
-        stuck = set(_json(self.db, STUCK_KEY, []) or [])
+        stuck, before = set(_json(self.db, STUCK_KEY, []) or []), dict(left)
         for mid in old:
+            tried = (left.pop(str(mid), None) or [0])[0]
             try:
                 self.bot._api("deleteMessage", data={"chat_id": self.bot.chat_id, "message_id": mid})
             except Exception as e:  # noqa: BLE001 - decided below
@@ -419,6 +425,9 @@ class Repost:
                 if "not found" in reason or "already deleted" in reason:
                     continue
                 if mid in stuck:
+                    continue
+                if "http 400" not in reason and "can't be deleted" not in reason and tried < LEFT_TRIES:
+                    left[str(mid)] = [tried + 1, self.layout.clock() + min(3600, 30 * 2 ** tried)]
                     continue
                 try:
                     if self.bot._is_media(mid):
@@ -433,6 +442,17 @@ class Repost:
                     log.info("Could not tombstone the old copy %s: %s", mid, e2)
                 stuck.add(mid)
         self.db.set_setting(STUCK_KEY, json.dumps(sorted(stuck)[-500:]))
+        self._keep_left(left, before)
+
+    def _keep_left(self, left: dict[str, Any], before: dict[str, Any]) -> None:
+        if left != before:
+            self.db.set_setting(LEFT_KEY, json.dumps(left))
+
+    def _delete_left(self, now: float) -> None:
+        """The old copies Telegram could not delete when it was asked, those whose next try is due."""
+        due = [int(mid) for mid, row in (_json(self.db, LEFT_KEY, {}) or {}).items() if float(row[1]) <= now]
+        if due:
+            self._delete_old(due)
 
     # ---------------------------------------------------------- a re-post that failed: the back-off
     def _retry(self) -> dict[str, Any]:
@@ -585,6 +605,7 @@ class Repost:
     def tick(self, now: float) -> bool:
         """The renderer's round: the age rule, then the hourly sweep."""
         self._say_failure()
+        self._delete_left(now)
         if self.due(now) and not self.held(now):
             log.info("Re-posting the layout (its oldest copy is %.1f h old).", (now - (self.oldest() or now)) / 3600)
             self.rebuild()

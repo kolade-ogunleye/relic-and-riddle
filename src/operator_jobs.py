@@ -235,6 +235,7 @@ class Jobs:
         self.active = {}
         self.lock = threading.RLock()
         self.slots = 2   # the executor's workers (telegram_bot._background), read again at each submit
+        self.pools = {}   # {job id: (its executor, that one's workers)} of the active ones (rc103: pages have theirs)
 
     def _save(self, job):
         job["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -244,18 +245,31 @@ class Jobs:
             conn.execute(f"""DELETE FROM settings WHERE key IN (
                 SELECT key FROM settings WHERE key LIKE 'operator_job:%'
                 AND json_valid(value) AND json_extract(value,'$.state') IN ({marks})
-                ORDER BY updated_at DESC LIMIT -1 OFFSET 200)""", ENDED_STATES)
+                ORDER BY updated_at DESC LIMIT -1 OFFSET 200)
+                AND NOT (json_extract(value,'$.state') = ? AND updated_at >= ?)""",   # why a day had no video (today)
+                         (*ENDED_STATES, NOT_STARTED, (datetime.now(UTC) - timedelta(days=3)).isoformat()))
+
+    def _kept(self, job) -> None:
+        """_save of a job that runs: a database that cannot be written now never ends its work, nor keeps it "running"
+        until the bot restarts (rc103)."""
+        try:
+            self._save(job)
+        except Exception as e:  # noqa: BLE001 - as said above
+            log.warning("The record of job %s was not written: %s", job.get("id"), e)
 
     def ahead(self, job_id):
-        """How many jobs this one waits behind: those submitted before it that have not ended (running or queued)
-        while they fill every worker slot; 0 when it can start now. `self.active` keeps submission order."""
+        """How many jobs this one waits behind: those submitted before it to the same workers that have not ended
+        (running or queued) while they fill every one of them; 0 when it can start now. `self.active` keeps submission
+        order."""
         with self.lock:
+            mine, workers = self.pools.get(job_id, (None, self.slots))
             earlier = []
             for key in self.active:
                 if key == job_id:
                     break
-                earlier.append(key)
-            return len(earlier) if len(earlier) >= self.slots else 0
+                if self.pools.get(key, (None,))[0] == mine:
+                    earlier.append(key)
+            return len(earlier) if len(earlier) >= workers else 0
 
     def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None, typed=None,
                subject=None):
@@ -266,7 +280,7 @@ class Jobs:
         from .process_state import identity
         self.slots = getattr(executor, "_max_workers", self.slots)
         with self.lock:
-            if len(self.active) >= 12:
+            if sum(self.pools.get(k, (None,))[0] == id(executor) for k in self.active) >= 12:
                 raise NotNow("The job queue is full; wait for a job or cancel one in /jobs")
             whole, short = (subject, subject) if subject else job_names.subject(self.db, resource)
             if resource and any(j[0]["resource"] == resource for j in self.active.values()):
@@ -280,7 +294,12 @@ class Jobs:
                 job["typed"] = typed
             event = threading.Event()
             self.active[job["id"]] = (job, event)
-            self._save(job)
+            self.pools[job["id"]] = (id(executor), self.slots)
+            try:
+                self._save(job)
+            except Exception:   # not started: it can be asked for again at once
+                self._over(job)
+                raise
         drawn = threading.Lock()   # the waiting line never lands over the screen its start drew
 
         def run():
@@ -291,7 +310,7 @@ class Jobs:
                         with self.lock:
                             job["state"] = "running"
                             job["running_at"] = datetime.now(UTC).isoformat()   # what a cancel would lose
-                            self._save(job)
+                            self._kept(job)
                         if announce:
                             announce(job)
                     result = work()
@@ -314,7 +333,7 @@ class Jobs:
                 job.pop("typed", None)   # its answer comes now
                 job["ended_at"] = datetime.now(UTC).isoformat()
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
-                self._save(job)
+                self._kept(job)
             try:
                 delivered = complete(job, result)
                 job["delivery"] = "suppressed_or_unconfirmed" if delivered is False else "attempted"
@@ -323,16 +342,16 @@ class Jobs:
                 job["delivery"] = "failed"
                 job["delivery_error"] = _MASKER.mask(str(exc))[:300]
             with self.lock:
-                self._save(job)
-                self.active.pop(job["id"], None)
+                self._kept(job)
+                self._over(job)
 
         try:
             executor.submit(run)
         except Exception:
             with self.lock:
-                self.active.pop(job["id"], None)
+                self._over(job)
                 job["state"] = "failed"
-                self._save(job)
+                self._kept(job)
             raise
         if waiting:
             with drawn:
@@ -341,6 +360,15 @@ class Jobs:
                     waiting(job, behind)
         return job["id"]
 
+    def _over(self, job) -> None:
+        self.active.pop(job["id"], None)
+        self.pools.pop(job["id"], None)
+
+    def working_on(self, resource: str) -> bool:
+        """Whether a job of this process about `resource` has not ended."""
+        with self.lock:
+            return bool(resource) and any(job["resource"] == resource for job, _ in self.active.values())
+
     def cancel(self, key):
         with self.lock:
             if key not in self.active:
@@ -348,7 +376,7 @@ class Jobs:
             job, event = self.active[key]
             event.set()
             job["state"] = "cancelling"
-            self._save(job)
+            self._kept(job)
             return True
 
     def stakes(self, key):
@@ -414,10 +442,36 @@ class Jobs:
             job = json.loads(row[0])
             if job.get("id") not in self.active and owner_state(job) == "gone":
                 out.append(str(job.pop("typed")))
+                job["told"] = True
                 self.db.set_setting("operator_job:" + job["id"], json.dumps(job))
         return out
 
-    def recent(self):
+    def interrupted(self, since: datetime | None = None, quiet=()) -> list[dict]:
+        """rc103: the jobs an earlier process did not end, last written `since`, each told once. Not those of `quiet`
+        (the pages that only take a moment), nor a message being received: Telegram's record says those."""
+        marks = ("queued", "running", "cancelling")
+        with self.db._conn() as conn:
+            rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' AND json_valid(value) AND "
+                                f"json_extract(value,'$.state') IN ({','.join('?' * len(marks))}) ORDER BY updated_at",
+                                marks).fetchall()
+        out = []
+        for row in rows:
+            job = json.loads(row[0])
+            kind = job_names.split(job.get("resource") or "")[0]
+            if (not job.get("id") or job["id"] in self.active or job.get("told") or kind in quiet
+                    or kind == "telegram-upload" or owner_state(job) != "gone"):
+                continue
+            self.db.set_setting("operator_job:" + job["id"], json.dumps({**job, "told": True}))
+            if since is None or str(job.get("updated_at", "")) >= since.isoformat():
+                out.append(job)
+        return out
+
+    def recent(self, quiet=()):
+        """This process's own jobs that have not ended, in their order, then the newest 8 others. rc103: a long one fell
+        out of the list, with its Cancel, once eight pages had been opened. `quiet`: the pages that only take a moment;
+        one that opened is no work done."""
+        with self.lock:
+            now = [dict(job) for job, _ in self.active.values()]
         with self.db._conn() as conn:
             rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' ORDER BY updated_at DESC LIMIT 100").fetchall()
         jobs = []
@@ -430,4 +484,7 @@ class Jobs:
                 continue
         for job in jobs:
             self._effective(job)
-        return sorted(jobs, key=lambda j: j["updated_at"], reverse=True)[:8]
+        ids = {job["id"] for job in now}
+        past = [j for j in jobs if j["id"] not in ids and not (
+            j["state"] == "completed" and job_names.split(j.get("resource") or "")[0] in quiet)]
+        return now + sorted(past, key=lambda j: j["updated_at"], reverse=True)[:8]

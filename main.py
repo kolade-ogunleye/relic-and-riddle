@@ -1551,7 +1551,7 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             if not self.db.get_run(run_id):
-                self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format="deep_dive")
+                self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format=config.LONG_RUN)
                 self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
         _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
@@ -2124,7 +2124,7 @@ class PipelineCoordinator:
             thumbnail_cover_path=thumb_yt or thumb_916,
             thumbnail_grid_path=thumb_1x1,
             parent_run_id=parent_run_id,
-            content_format="deep_dive",
+            content_format=config.LONG_RUN,
         )
 
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -2896,7 +2896,7 @@ class PipelineCoordinator:
             return "⚡ No pending Reel booking for that run."
         from src.release import ReleaseBlocked
         try:   # the checks: nothing is uploaded yet, so any failure here means it was not posted
-            self._ask_second_check(run, at_once=True)
+            self._ask_second_check(run)
             self._require_release(run, dry_run=False, retry_now=True)
         except ValueError as e:
             return self._blocked_reply("⚡", run_id, e)
@@ -4141,10 +4141,17 @@ class PipelineCoordinator:
                             dry_run=False)
         except ValueError as e:
             return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
+        booked = self.schedule_posts and POST_SCHEDULING and run.get("content_format") != config.LONG_RUN and not now
+        try:   # rc102: before anything is written; one that is only booked may still get its check until its slot
+            self._ask_second_check(run)
+        except Exception as e:  # noqa: BLE001 - said, never raised
+            from src.second_check import StillMissing
+            if not (booked and isinstance(e, StillMissing)):
+                return f"🚀 Not posted: {html.escape(_unprefixed(e) if isinstance(e, ValueError) else _error_words(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())
         label = html.escape(self.db.run_label(run_id))
         try:
-            if self.schedule_posts and POST_SCHEDULING and run.get("content_format") != "deep_dive" and not now:
+            if booked:
                 res = self.schedule_run(run_id, **({"at": at} if at else {}))
                 when = post_schedule.fmt(datetime.fromisoformat(res["scheduled_for"]))
                 return (f"🚀 <b>{label}</b> is booked for real posting: Reel at {html.escape(when)}, the carousel in "
@@ -4153,6 +4160,13 @@ class PipelineCoordinator:
         except ValueError as e:
             self.db.set_setting(PROMOTED_PREFIX + run_id, "")
             return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
+        except Exception as e:  # noqa: BLE001 - said, never raised; what may be out stays marked as posted for real
+            log.exception("Posting %s for real failed.", run_id)
+            if (self.db.get_run(run_id) or {}).get("status") == "publish_unknown":
+                return (f"🚀 <b>Outcome unknown</b>: the upload started and no answer came "
+                        f"({html.escape(_error_words(e))}). Check Facebook and Instagram before trying again.")
+            self.db.set_setting(PROMOTED_PREFIX + run_id, "")
+            return f"🚀 Not posted: {html.escape(_error_words(e))}"
         if res.get("status") == "published":
             followers = []
             if POST_SCHEDULING and run.get("content_format") != "deep_dive" and run.get("master_video_path"):
@@ -6967,6 +6981,7 @@ class PipelineCoordinator:
         db_path = getattr(self.db, "db_path", None)
         if db_path is None:
             return self._post_due(now)
+        self._ask_for_slots(now or datetime.now(UTC))
         from src.publication_lock import exclusive
         with exclusive(db_path, SCHEDULED_POSTING_LOCK) as mine:
             if not mine:
@@ -7046,7 +7061,7 @@ class PipelineCoordinator:
             if now - due > MISSED_SLOT_GRACE:
                 self._reschedule(post, run, now)
                 return
-            self._ask_second_check(run)   # rc102: before the upload's lock is taken
+            self._need_second_check(run)   # rc102: asked for before the pass began (_ask_for_slots)
             res = self._publish_booking(post["id"], post["run_id"], due=post["due_at"])
             own = {post_schedule.OWN_TIME: post["due_at"]} if post_schedule.own_at(post) else {}   # it was extra
             self.db.update_scheduled_post(post["id"], res["status"], detail={
@@ -8459,7 +8474,7 @@ class PipelineCoordinator:
             post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == post["id"]), post)
             run = self.db.get_run(post["run_id"])
             try:   # rc102: its words are the episode's; its Reel may be posted elsewhere, or not at all
-                self._ask_second_check(run or {})
+                self._need_second_check(run or {})
             except (ValueError, second_check.StillMissing) as e:
                 self._hold_booking(post, e)
                 continue
@@ -8721,27 +8736,78 @@ class PipelineCoordinator:
         if got == second_check.MISSING and posting:
             raise second_check.StillMissing(second_check.key_missing() or second_check.WAITS)
 
-    def _ask_second_check(self, run: dict[str, Any], at_once: bool = False) -> None:
-        """Before a post, outside every upload lock: the missing check is asked for once, briefly; raises as
-        _need_second_check while there is none."""
+    def _ask_second_check(self, run: dict[str, Any]) -> None:
+        """Before a post you tapped, outside every lock: the missing check is asked for once, for three minutes at
+        most; raises as _need_second_check while there is none."""
         from src import second_check
         if (found := self._second_check_of(run)) is not None:
-            second_check.ask(self.db, run["run_id"], *found, within=second_check.AT_THE_SLOT, at_once=at_once)
+            second_check.ask(self.db, run["run_id"], *found, within=second_check.AT_A_POST, at_once=True)
             self._need_second_check(run)
+
+    _asking_for_slots: threading.Thread | None = None
+
+    def _ask_for_slots(self, now: datetime) -> None:
+        """The missing second checks of what posts within ten minutes, or should have posted, asked for beside the
+        posting pass: the pass never waits for them, and holds what still lacks its own. Never raises."""
+        from src import second_check
+        if self._asking_for_slots is not None and self._asking_for_slots.is_alive():
+            return
+        try:
+            runs = [r for r in self._soon_posted(now + timedelta(seconds=second_check.SOON))
+                    if (found := self._second_check_of(r)) and second_check.state(*found) == second_check.MISSING]
+        except Exception as e:  # noqa: BLE001 - the pass goes on; it holds what lacks its check
+            log.warning("The second checks of the next posts could not be looked for: %s", e)
+            return
+        if not runs:
+            return
+
+        def ask() -> None:
+            for run in runs:
+                try:
+                    got = second_check.ask(self.db, run["run_id"], *self._second_check_of(run),
+                                           within=second_check.AT_A_POST, at_slot=True)
+                except second_check.StillMissing as e:
+                    log.info("%s: %s", run["run_id"], e)
+                except Exception as e:  # noqa: BLE001 - this one's own fault
+                    log.warning("The second check of %s could not be asked for: %s", run["run_id"], e)
+                else:
+                    self._say_second_check(run["run_id"], got, Path(run["master_video_path"]).parent)
+        # with the caller's context: whatever holds for this pass holds for its requests
+        self._asking_for_slots = threading.Thread(target=contextvars.copy_context().run, args=(ask,),
+                                                  name="second-check-for-a-slot", daemon=True)
+        self._asking_for_slots.start()
+
+    def _soon_posted(self, until: datetime) -> list[dict[str, Any]]:
+        """The runs with a post of their own words whose time comes before `until`, each once."""
+        from src.posting_view import carousel_outlook
+        wanted = []
+        for post in self.db.list_scheduled_posts(("pending",)):
+            try:
+                due = post_schedule.booking_time(post["due_at"])
+            except ValueError:
+                continue
+            if due and due <= until and post["kind"] in ("reel", "fb_gallery") and self._may_post(post["run_id"]):
+                wanted.append(post["run_id"])
+        waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
+        if any(self._second_check_of(self.db.get_run(p["run_id"]) or {}) for p in waiting):
+            plan = carousel_outlook(self.db, until, may_post=self._may_post)["plan"]
+            wanted += [p["run_id"] for p in waiting if p["id"] in plan and plan[p["id"]] <= until]
+        return [run for r in dict.fromkeys(wanted) if (run := self.db.get_run(r))]
+
+    def _say_second_check(self, run_id: str, got: str, run_dir: Path) -> None:
+        from src import second_check
+        name, passed = html.escape(self.db.run_label(run_id)), got == second_check.PASSED
+        _notice(self, f"✅ <b>Second fact check made up</b> · {name}\n\nIt was missing while Gemini was out. It "
+                "passed." if passed else f"⛔ <b>Second fact check did not pass</b> · {name}\n\n"
+                f"{html.escape(second_check.why_failed(run_dir))}\n\nNothing of it posts. Make a new version.",
+                section="info" if passed else "needs", key=f"second-check:{run_id}", run=run_id,
+                actions=self._episode_action(run_id))
 
     def make_up_second_checks(self) -> list[str]:
         """rc102: the second checks still missing, as soon as a provider answers (second_check.sweep); each is said
         once. Returns the runs whose check was made."""
         from src import second_check
-
-        def done(run_id: str, got: str, run_dir: Path) -> None:
-            name, passed = html.escape(self.db.run_label(run_id)), got == second_check.PASSED
-            _notice(self, f"✅ <b>Second fact check made up</b> · {name}\n\nIt was missing while Gemini was out. It "
-                    "passed." if passed else f"⛔ <b>Second fact check did not pass</b> · {name}\n\n"
-                    f"{html.escape(second_check.why_failed(run_dir))}\n\nNothing of it posts. Make a new version.",
-                    section="info" if passed else "needs", key=f"second-check:{run_id}", run=run_id,
-                    actions=self._episode_action(run_id))
-        return second_check.sweep(self.db, done)
+        return second_check.sweep(self.db, self._say_second_check)
 
     def _require_release(self, run: dict[str, Any], dry_run: bool = False, retry_now: bool = False,
                          recheck: bool = True, posting: bool = True) -> dict[str, Any]:
@@ -10890,7 +10956,7 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
     def held(run_id: str) -> bool:
         from src import second_check
         run = coordinator.db.get_run(run_id) or {}
-        at_once = run.get("content_format") == "deep-dive" or not getattr(coordinator, "schedule_posts", False)
+        at_once = run.get("content_format") == config.LONG_RUN or not getattr(coordinator, "schedule_posts", False)
         found = getattr(coordinator, "_second_check_of", lambda _: None)(run) if decided_only and at_once else None
         return found is not None and second_check.state(*found) == second_check.MISSING
     if not decided_only:   # at startup: approvals recorded before the posting copy's digest (TG G1 F2), once
@@ -12038,6 +12104,14 @@ def main(argv=None) -> int:
         # the managed launchers check it too: scripts/windows_runtime.ps1, src/service_runtime.py).
         from src.bot_identity import identity_problem
         refused = identity_problem(config.TELEGRAM_BOT_TOKEN, config.RELIC_ENVIRONMENT)
+        if refused:
+            log.error(refused)
+            print(refused, file=sys.stderr)
+            return 2
+
+        # rc102: what Claude writes needs a signed check of another provider before it posts
+        from src import claude_first
+        refused = claude_first.refused_at_start()
         if refused:
             log.error(refused)
             print(refused, file=sys.stderr)

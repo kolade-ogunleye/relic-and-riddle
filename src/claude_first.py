@@ -53,7 +53,7 @@ STATE, NOTICES, HOLD = "claude_first:state", "claude_first:notices", "claude_fir
 DEFAULT_CAP = {"production": 170.0}   # by RELIC_ENVIRONMENT; the credit is shared, so development starts low
 ELSEWHERE_CAP = 20.0
 CAP_RANGE = (5, 1000)
-DEFAULT_BRAKE, BRAKE_RANGE = 12.0, (1, 200)   # dollars a day
+DEFAULT_BRAKE, BRAKE_RANGE = 12.0, (3, 200)   # dollars a day; with less no script would fit under it
 RESERVE_AT = 0.70                     # of the cap: from here on the small tasks go to Gemini
 NOTICES_KEPT = 10                     # lines kept while none can be sent
 USED_UP = 1.0                         # dollars: with less than this left, a limit counts as reached
@@ -781,6 +781,15 @@ def counts_here() -> str:
     here = "production" if config.RELIC_ENVIRONMENT == "production" else "development"
     other = "development" if here == "production" else "production"
     return f"This counts {here} only. {other.capitalize()} spends the same credit and has a cap of its own."
+
+
+def refused_at_start() -> str:
+    """Why a bot set to it in its settings must not start (main's bot and daemon), or ""."""
+    from .record_signing import key_problem
+    if config.SCRIPT_ENGINE != ENGINE or not key_problem():
+        return ""
+    return ("Not started: SCRIPT_ENGINE=claude-first needs FACT_RECORD_KEY, a key of at least 32 characters. Without "
+            "it no fact check can be signed and nothing Claude writes could post. Set the key, or SCRIPT_ENGINE=free.")
 
 
 def _figures(db: Any, now: datetime) -> list[str]:

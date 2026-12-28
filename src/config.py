@@ -210,6 +210,11 @@ VIDEO_FORMATS = [f for f in (x.strip().lower() for x in (os.getenv("VIDEO_FORMAT
                  if f in ("reel", "documentary")] or ["reel"]
 
 
+# A documentary's runs.content_format, as produce_deep_dive writes it. The format asked for on the command line is
+# spelled "deep-dive"; the two were taken for each other in eight places (rc102), so a run is compared with this only.
+LONG_RUN = "deep_dive"
+
+
 def documentary_enabled() -> bool:
     return "documentary" in VIDEO_FORMATS
 

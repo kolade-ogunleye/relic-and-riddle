@@ -514,7 +514,7 @@ def episode(world, monkeypatch, tmp_path):
     e.make = make
     e.payload = make()
     e.owner = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    e.owner.db, e.owner.schedule_posts = world.db, True
+    e.owner.db, e.owner.schedule_posts, e.owner.only_promoted = world.db, True, False
     e.owner._alert = lambda text, **kw: e.said.append(text) or True
     e.owner._episode_action = lambda run_id: []
     e.run = lambda run_id="r1": world.db.get_run(run_id)
@@ -561,10 +561,9 @@ def test_nothing_posts_before_another_provider_checked_it_and_the_sweep_makes_it
     world.gemini = lambda model: gemini.QuotaExhausted("429")
     with pytest.raises(RecheckUnavailable, match="still missing"):
         episode.owner._ask_second_check(episode.run())
-    asked = len(world.gemini_asked)
-    with pytest.raises(RecheckUnavailable):                     # the next pass of the slot: it waits, nobody is asked
-        episode.owner._ask_second_check(episode.run())
-    assert len(world.gemini_asked) == asked and world.sent == []   # nor Claude
+    assert world.sent == []                                     # Claude is not asked again for it
+    with pytest.raises(RecheckUnavailable):
+        episode.owner._need_second_check(episode.run())
     episode.owner._need_second_check(episode.run(), posting=False)   # booked it may be
     world.gemini = lambda model: YES
     world.db.set_setting(claude_first.SWITCH, "off")            # switched off since: the order stays
@@ -576,12 +575,132 @@ def test_nothing_posts_before_another_provider_checked_it_and_the_sweep_makes_it
     assert world.gemini_asked == [] and episode.sweep() == [] and len(episode.said) == 1
 
 
+def _slot(world, episode, minutes, run_id="r1"):
+    due = datetime.now(UTC) + timedelta(minutes=minutes)
+    world.db.add_scheduled_post(run_id, "reel", due.isoformat(), [], status="pending")
+
+    def pass_():
+        episode.owner._ask_for_slots(datetime.now(UTC))
+        if (asking := episode.owner._asking_for_slots) is not None:
+            asking.join(30)
+    return pass_
+
+
+def test_before_a_slot_it_is_asked_whatever_its_wait_and_at_most_every_ten_minutes(world, episode):
+    world.gemini = lambda model: gemini.QuotaExhausted("429")
+    world.db.set_setting(second_check.KEPT + "r1", json.dumps({"tries": 7, "next_at": time.time() + 20_000}))
+    pass_ = _slot(world, episode, 8)
+    pass_()
+    asked = len(world.gemini_asked)
+    pass_()
+    assert asked and len(world.gemini_asked) == asked   # a minute later: not again
+    kept = second_check._waiting(world.db, "r1")
+    world.db.set_setting(second_check.KEPT + "r1", json.dumps({**kept, "asked_at": time.time() - 601}))
+    world.gemini = lambda model: YES
+    pass_()
+    assert second_check.state(episode.payload, episode.folder) == "passed" and "made up" in episode.said[0]
+    episode.owner._need_second_check(episode.run())     # and the slot finds it
+
+
+def test_a_slot_that_is_far_off_asks_nobody(world, episode):
+    _slot(world, episode, 30)()
+    assert world.gemini_asked == [] and episode.owner._asking_for_slots is None
+
+
+def test_the_posting_pass_asks_before_its_lock_and_never_waits_for_the_answer(world, episode, monkeypatch):
+    import threading
+    from src.publication_lock import exclusive
+    answer, free = threading.Event(), []
+
+    def slow(model):
+        with exclusive(world.db.db_path, main.SCHEDULED_POSTING_LOCK) as mine:
+            free.append(mine)
+        answer.wait(20)
+        return YES
+    world.gemini = slow
+    monkeypatch.setattr(main.PipelineCoordinator, "_post_due", lambda self, now=None: free.append("passed"))
+    _slot(world, episode, 0)
+    started = time.monotonic()
+    episode.owner.post_due()
+    assert time.monotonic() - started < 5 and "passed" in free
+    answer.set()
+    episode.owner._asking_for_slots.join(30)
+    assert True in free and second_check.state(episode.payload, episode.folder) == "passed"
+
+
+def test_the_whole_check_has_one_limit_however_many_requests_it_makes(world, episode, monkeypatch):
+    """Free key, billed key, its second try: each may take a minute, and none begins that could end after the limit."""
+    clock = [0.0]
+    monkeypatch.setattr(trace_check.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(free_llm.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "billed-key")
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)
+    limits = []
+
+    def request(*a, **k):
+        limits.append(k.get("timeout"))
+        clock[0] += 60.0
+        raise gemini.RequestTimedOut("slow")
+    monkeypatch.setattr(gemini, "structured", request)
+    with pytest.raises(second_check.StillMissing):
+        episode.owner._ask_second_check(episode.run())
+    assert limits and set(limits) == {trace_check.ONE_REQUEST} and clock[0] <= second_check.AT_A_POST
+
+
+def test_posting_for_real_asks_first_never_raises_and_leaves_nothing_half_done(world, episode, monkeypatch):
+    world.db.update_run("r1", "simulated")
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {})
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main.PipelineCoordinator, "schedule_run",
+                        lambda self, run_id, **k: {"scheduled_for": datetime.now(UTC).isoformat()})
+    sent = []
+    monkeypatch.setattr(main.PipelineCoordinator, "publish_run",
+                        lambda self, *a, **k: sent.append(a) or {"status": "x"})
+
+    def marked() -> str:
+        return world.db.get_setting(main.PROMOTED_PREFIX + "r1") or ""
+    world.gemini = lambda model: gemini.QuotaExhausted("429")
+    assert "still missing" in episode.owner.promote_run("r1", now=True) and sent == [] and marked() == ""
+    assert "is booked" in episode.owner.promote_run("r1") and marked()   # its slot may still find the check made
+    world.db.set_setting(main.PROMOTED_PREFIX + "r1", "")
+    world.gemini = lambda model: NO
+    for now in (True, False):
+        assert "did not pass" in episode.owner.promote_run("r1", now=now) and sent == [] and marked() == ""
+
+    def breaks(self, *a, **k):
+        raise second_check.StillMissing("held")
+    monkeypatch.setattr(main.PipelineCoordinator, "publish_run", breaks)
+    monkeypatch.setattr(main.PipelineCoordinator, "_ask_second_check", lambda self, run: None)
+    assert "Not posted: held" in episode.owner.promote_run("r1", now=True) and marked() == ""
+
+
+def test_a_rehearsal_says_the_check_is_missing_and_asks_nobody(world, episode):
+    from src import rehearsal
+    seen = SimpleNamespace(note="")
+
+    class Base:
+        _need_second_check = main.PipelineCoordinator._need_second_check
+        _second_check_of = main.PipelineCoordinator._second_check_of
+    source = Path(rehearsal.__file__).read_text(encoding="utf-8")
+    body = source[source.index("        def _need_second_check"):source.index("        def _timed_upload")]
+    scope = {"Any": object, "__package__": "src", "__name__": "src.rehearsal"}
+    exec("class StandIn(Base):\n" + "\n".join(line[4:] for line in body.split("\n")), {**scope, "Base": Base}, scope)
+    twin = scope["StandIn"]()
+    twin.db = world.db
+    twin._need_second_check(episode.run())
+    assert "still missing" in twin.note and world.gemini_asked == [] and seen.note == ""
+    world.gemini = lambda model: NO
+    episode.sweep()
+    with pytest.raises(ReleaseBlocked):
+        twin._need_second_check(episode.run())
+
+
 def test_the_wait_doubles_to_six_hours_and_your_own_tap_does_not_wait(world, episode):
     world.gemini = lambda model: gemini.QuotaExhausted("429")
     waits = []
     for _ in range(9):
         with pytest.raises(second_check.StillMissing):
-            episode.owner._ask_second_check(episode.run(), at_once=True)
+            episode.owner._ask_second_check(episode.run())
         waits.append(round((second_check._waiting(world.db, "r1")["next_at"] - time.time()) / 60))
     assert waits == [5, 10, 20, 40, 80, 160, 320, 360, 360]
 
@@ -599,7 +718,7 @@ def test_a_no_is_final_said_once_not_booked_and_never_asked_again(world, episode
 def test_an_approve_that_posts_at_once_waits_for_the_check_instead_of_failing_every_two_minutes(world, episode):
     from src.telegram_state import initialize
     initialize(world.db)
-    world.db.update_run("r1", "pending_approval", content_format="deep-dive")
+    world.db.update_run("r1", "pending_approval", content_format=config.LONG_RUN)
     with world.db._conn() as conn:
         columns = [r[1] for r in conn.execute("PRAGMA table_info(approvals)")]
         row = {"run_id": "r1", "topic_id": "t", "decision": "approved", "created_at": "2026-12-28T00:00:00+00:00"}
@@ -653,16 +772,6 @@ def test_without_the_signing_key_nothing_is_paid_for_and_it_is_said(world, episo
         episode.owner._ask_second_check(episode.run())
 
 
-def test_at_the_slot_a_request_has_a_minute(world, episode, monkeypatch):
-    seen = []
-    real = gemini.structured
-    monkeypatch.setattr(gemini, "structured", lambda *a, **k: seen.append(k.get("timeout")) or real(
-        *a, **{n: v for n, v in k.items() if n != "timeout"}))
-    world.gemini = lambda model: YES
-    episode.owner._ask_second_check(episode.run())
-    assert seen == [second_check.AT_THE_SLOT]
-
-
 def test_a_check_for_other_words_or_a_forged_one_counts_for_nothing(world, episode):
     world.gemini = lambda model: YES
     episode.sweep()
@@ -679,6 +788,31 @@ def test_what_was_made_without_claude_first_is_left_as_it_was(world, episode):
     world.gemini = lambda model: pytest.fail("asked")
     episode.owner._ask_second_check(episode.run())
     assert episode.sweep() == []
+
+
+def test_a_bot_set_to_claude_first_without_the_signing_key_does_not_start(monkeypatch, capsys):
+    from src.bot_identity import DEVELOPMENT_BOT_ID
+    monkeypatch.setattr(config, "ENV_FILE_IGNORED", False)
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", f"{DEVELOPMENT_BOT_ID}:x")
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude-first")
+    monkeypatch.setattr(config, "FACT_RECORD_KEY", "")
+    for command in ("bot", "daemon"):
+        assert main.main([command]) == 2 and "needs FACT_RECORD_KEY" in capsys.readouterr().err
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+    assert claude_first.refused_at_start() == ""
+
+
+def test_a_documentarys_run_is_compared_with_the_word_production_writes():
+    """The database says deep_dive, the command line deep-dive: eight places asked for the wrong one, and one test
+    wrote it itself."""
+    import re
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format=config.LONG_RUN)" in source
+    assert config.LONG_RUN == "deep_dive"
+    asked = re.compile(r"""(?:\.get\("content_format"\)|content_format, ''\))[^\n]*?(?:==|!=|<>|=) *['"]deep-dive""")
+    for path in [ROOT / "main.py", *(ROOT / "src").glob("*.py"), *(ROOT / "scripts").glob("*.py")]:
+        assert not asked.search(path.read_text(encoding="utf-8")), path.name
 
 
 def test_a_model_is_named_once(world):

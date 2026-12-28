@@ -161,7 +161,7 @@ def finished_at(db: Any) -> datetime | None:
     with db._conn() as conn:
         row = conn.execute(
             "SELECT MAX(CASE WHEN COALESCE(a.revision, 0) = 0 THEN a.created_at ELSE r.created_at END) "
-            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'"
+            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep_dive'"
         ).fetchone()
     return recovery._at(row[0])
 
@@ -175,7 +175,7 @@ def stopped(db: Any, now: datetime | None = None) -> dict[str, str] | None:
                 default=None)
     with db._conn() as conn:
         ids = [r[0] for r in conn.execute(
-            "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep-dive' AND updated_at >= ? AND "
+            "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND updated_at >= ? AND "
             "status IN ('failed', 'timed_out') ORDER BY updated_at DESC, rowid DESC LIMIT 30",
             (since.astimezone(UTC).isoformat() if since else "",))]
     failures = [(str(run.get("updated_at")), recovery.cause_of(db, run), run) for i in ids if (run := db.get_run(i))]

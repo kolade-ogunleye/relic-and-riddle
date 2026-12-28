@@ -14,7 +14,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import recovery
+from . import config, recovery
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ def ahead(db: Any, checked: bool = True) -> tuple[list[str], list[str]]:
     waiting = {run for run, _ in db.waiting_reviews() if not checked or counts(db, run, None, kept)[0]}
     lately = (datetime.now(UTC) - BOOKED_IN).isoformat()
     with db._conn() as conn:
-        rows = conn.execute("SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep-dive' AND "
+        rows = conn.execute("SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND "
                             "status IN ('pending_approval', 'approved', 'scheduled')").fetchall()
         booked = {r[0] for r in conn.execute("SELECT run_id FROM scheduled_posts WHERE kind = 'reel' AND status IN "
                                              "('pending', 'posting')")}   # a held one is no video ahead
@@ -142,7 +142,7 @@ def to_renew(db: Any, now: datetime | None = None) -> list[str]:
             left = float(closes) - now.timestamp()
         except (TypeError, ValueError):
             continue
-        if run.get("content_format") == "deep-dive" or left <= 0 or not made or now - made > KEEP:
+        if run.get("content_format") == config.LONG_RUN or left <= 0 or not made or now - made > KEEP:
             continue
         if left <= RENEW.total_seconds() or _of_before(hold(db, run_id)):
             out.append(run_id)

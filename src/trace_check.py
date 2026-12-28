@@ -21,6 +21,7 @@ import contextvars
 import logging
 import re
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from itertools import product
@@ -1277,17 +1278,30 @@ def may_be_missing() -> Iterator[None]:
         _may_be_missing.reset(token)
 
 
-_within: contextvars.ContextVar[float | None] = contextvars.ContextVar("second_check_within", default=None)
+# When the second check under way must have ended (time.monotonic), None for no limit of its own
+_until: contextvars.ContextVar[float | None] = contextvars.ContextVar("second_check_until", default=None)
+ONE_REQUEST = 60.0   # seconds of it that one request may take
 
 
 @contextmanager
 def within(seconds: float | None) -> Iterator[None]:
-    """The seconds one request of the second check may take inside (at a post's slot: src/second_check.py)."""
-    token = _within.set(seconds)
+    """One limit for the whole second check inside, whoever is asked and how often (a post waits for it:
+    src/second_check.py): no request begins that could end after it."""
+    from .llm import ProviderUnavailable, before_request
+    if seconds is None:
+        yield
+        return
+    until = time.monotonic() + seconds
+
+    def in_time(most: float) -> None:
+        if time.monotonic() + ONE_REQUEST > until:
+            raise ProviderUnavailable(f"No provider gave the second fact check within {seconds:.0f} s.")
+    token, asked = _until.set(until), before_request.set(in_time)
     try:
         yield
     finally:
-        _within.reset(token)
+        _until.reset(token)
+        before_request.reset(asked)
 
 
 def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport, str]:
@@ -1316,7 +1330,7 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
     def gemini() -> EvidenceReport:
         with claude_first.gemini():
             return free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium",
-                                       request_timeout=_within.get())
+                                       request_timeout=ONE_REQUEST if _until.get() else None)
 
     def claude() -> EvidenceReport:
         try:
@@ -1327,6 +1341,10 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
             raise
 
     def openai() -> EvidenceReport:
+        if _until.get():
+            from . import openai_llm
+            return openai_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
+                                         max_tokens=8000, request_timeout=ONE_REQUEST)
         return free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", [],
                                       {"effort": "medium", "max_tokens": 8000})
     asks: list[tuple[str, bool, Callable[[], EvidenceReport]]] = [
@@ -1337,7 +1355,8 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         asks[1], asks[2] = asks[2], asks[1]
     failed = []
     for name, possible, ask in asks:
-        if not possible:
+        until = _until.get()
+        if not possible or (until is not None and time.monotonic() + ONE_REQUEST > until):
             continue
         try:
             with watch_served() as got:

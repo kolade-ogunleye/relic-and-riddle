@@ -7,8 +7,8 @@ Whoever wrote is never the only provider that checked. When Claude wrote an epis
 be reached, a Claude model that neither wrote nor traced it gives the check, so that nothing stops, and the episode says
 that its second check is still missing. It goes to your review and may be booked, and nothing of it posts before another
 provider has checked its words. The check is made up by itself as soon as one answers (`sweep`, a job of its own), at
-the latest at its slot, where it is asked for once and briefly (`ask`); until then the post is held. A check that says
-no is final for these words.
+the latest around its slot (`due`), whatever its growing wait says; until then the post is held. A post never waits
+inside the posting pass: the pass only looks. A check that says no is final for these words.
 
 Whether it is missing is read from the signed review itself: every model that gave a part of the second check. The check
 that was made up is kept beside the video (FILE), signed and bound to the very same words; the approved package is never
@@ -34,7 +34,8 @@ MISSING, PASSED, FAILED = "missing", "passed", "failed"
 WAITS = "the second fact check by another provider than the writer's is still missing"
 KEPT = "second_check:"                      # setting per run: {"tries", "next_at", "why"} while nobody gives it
 FIRST_WAIT, LONGEST_WAIT = 300.0, 6 * 3600.0   # seconds, doubled each time
-AT_THE_SLOT = 60.0                          # seconds one request may take there
+AT_A_POST = 180.0                           # seconds the whole check may take where a post waits for it
+SOON = 600.0                                # it is asked for this long before a slot, and at most this often
 STATUSES = ("pending_approval", "approved", "scheduled", "timeout", "simulated")   # finished, and not posted
 
 
@@ -103,7 +104,7 @@ def key_missing() -> str:
 
 def make_up(payload: dict[str, Any], run_dir: Path, within: float | None = None) -> str:
     """Asks a provider that did not write for the check, keeps its signed answer and returns PASSED or FAILED. `within`:
-    the seconds one request may take. Raises llm.LLMError or StillMissing while nobody gives one."""
+    the seconds all of it may take. Raises llm.LLMError or StillMissing while nobody gives one."""
     from . import trace_check
     from .atomic_files import write_json
     from .fact_evidence import checker_run, public_fingerprint, recheck_sheet
@@ -135,15 +136,17 @@ def _waiting(db: Any, run_id: str) -> dict[str, Any]:
 
 
 def ask(db: Any, run_id: str, payload: dict[str, Any], run_dir: Path, *, within: float | None = None,
-        at_once: bool = False) -> str:
+        at_once: bool = False, at_slot: bool = False) -> str:
     """state(), with a missing check asked for once: by one process at a time, and after a failure only when its wait is
-    over (`at_once`: your own tap does not wait). Raises StillMissing with why while there is none."""
+    over. `at_once`: your own tap does not wait. `at_slot`: nor does a slot, but it asks at most every SOON seconds.
+    Raises StillMissing with why while there is none."""
     from .publication_lock import exclusive
     got = state(payload, run_dir)
     if got != MISSING:
         return got
     kept = _waiting(db, run_id)
-    if not at_once and float(kept.get("next_at") or 0) > time.time():
+    wait_until = float(kept.get("asked_at") or 0) + SOON if at_slot else float(kept.get("next_at") or 0)
+    if not at_once and wait_until > time.time():
         raise StillMissing(f"{WAITS} ({kept.get('why') or 'nobody gave it yet'})")
     if why := key_missing():
         raise StillMissing(f"{WAITS} ({why})")
@@ -160,8 +163,8 @@ def ask(db: Any, run_id: str, payload: dict[str, Any], run_dir: Path, *, within:
             tries = int(kept.get("tries") or 0) + 1
             why = refusal_of(e)[:200] or "no provider answered"
             db.set_setting(KEPT + run_id, json.dumps({
-                "tries": tries, "why": why, "next_at": time.time() + min(FIRST_WAIT * 2 ** min(tries - 1, 10),
-                                                                         LONGEST_WAIT)}))
+                "tries": tries, "why": why, "asked_at": time.time(),
+                "next_at": time.time() + min(FIRST_WAIT * 2 ** min(tries - 1, 10), LONGEST_WAIT)}))
             raise StillMissing(f"{WAITS} ({why})") from e
         if kept:
             db.set_setting(KEPT + run_id, "")

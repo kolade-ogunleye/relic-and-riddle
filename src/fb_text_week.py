@@ -231,6 +231,13 @@ def _week(db: Any, now: datetime) -> tuple[bool, str, str]:
     return True, name, missed
 
 
+ON_CARD = "fb_week_on_card"      # what the single post's card says of the days without a draft
+
+
+def _on_card(db: Any) -> str:
+    return db.get_setting(ON_CARD) or ""
+
+
 def offer(db: Any, say: Any, now: datetime, made: list[int]) -> None:
     """Puts what waits for you in one Needs-you item, which rings once a week: the week when several posts wait, a
     single one's own card when one does. An empty day is said there; a week nothing could be written for is said
@@ -247,9 +254,12 @@ def offer(db: Any, say: Any, now: datetime, made: list[int]) -> None:
                 slot=min(s.timestamp() for p in todo if (s := _slot(p))))
         for p in todo:
             notifications.close_key(db, item_key(p["id"], ft.lane_of(p["kind"])))
-    elif todo and todo[0]["id"] in made:
+    elif todo and (todo[0]["id"] in made or (empty != _on_card(db) and notifications.has_open(
+            db, item_key(todo[0]["id"], ft.lane_of(todo[0]["kind"]))))):   # new, or a day was lost since it was sent
         lane = ft.lane_of(todo[0]["kind"])
         text, buttons = ft._hooks(lane).card(db, todo[0])
+        text += f"\n\n{html.escape(empty)}" if empty else ""
+        db.set_setting(ON_CARD, empty)
         run = todo[0]["run_id"]
         ft._say(say, text, section="needs", key=item_key(todo[0]["id"], lane), replace=True, buttons=buttons,
                 **({"run": run} if db.get_run(run) else {}))

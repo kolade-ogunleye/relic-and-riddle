@@ -7,6 +7,7 @@ import pytest
 import test_rc100_daily_text as day
 
 from src import config, fb_text_post as ft, fb_text_supply as supply, fb_text_week as week
+from src import script_engine
 
 desk, models, clock, planned = day.desk, day.models, day.clock, day.planned
 SUNDAY, MONDAY, _at, _said, _by_day = day.SUNDAY, day.MONDAY, day._at, day._said, day._by_day
@@ -162,3 +163,36 @@ def test_a_sentence_of_loss_displacement_or_faith_needs_care(said):
 ])
 def test_a_plain_sentence_keeps_its_light_line(said):
     assert supply.care_reasons(said) == []
+
+# ------------------------------------------------------------------ 5: an empty day on the single card
+def test_a_single_card_names_the_day_without_a_draft_and_why(desk, models, clock, monkeypatch):
+    _two(monkeypatch)
+    out = day._Outage(monkeypatch, models, day.feed_reader.ReaderReport)
+    out.up = True
+    write = script_engine._structured
+
+    def once(system, prompt, schema, **kw):           # Monday is written, then the service is gone
+        out.up = not models.prompts
+        return write(system, prompt, schema, **kw)
+    monkeypatch.setattr(script_engine, "_structured", once)
+    said, say = _said()
+    ft.plan_drafts(desk, SUNDAY, say=say)
+    assert set(_by_day(desk)) == {MONDAY}
+    [(text, _, item)] = said
+    assert item["key"].startswith("fbtext:") and "Friday: no draft, because the AI service did not answer" in text
+
+
+def test_a_day_lost_after_the_card_was_sent_comes_onto_it(desk, models, clock, monkeypatch):
+    from src import notifications
+    _two(monkeypatch)
+    said, say = _said()
+    ft.plan_drafts(desk, SUNDAY, say=say)
+    friday = _by_day(desk)[FRIDAY]
+    desk.update_scheduled_post(friday["id"], ft.SKIPPED, detail=dict(friday["detail"], text=None))
+    monday = _by_day(desk)[MONDAY]
+    notifications.post(desk, notifications.NEEDS, ft.item_key(monday["id"]), "x")
+    week.note_empty(desk, _at(FRIDAY), "the AI service did not answer")
+    for _ in range(2):
+        week.offer(desk, say, SUNDAY + timedelta(hours=1), [])
+    cards = [t for t, _, i in said if i["key"] == ft.item_key(monday["id"])]
+    assert len(cards) == 1 and "Friday: no draft, because the AI service did not answer" in cards[0]

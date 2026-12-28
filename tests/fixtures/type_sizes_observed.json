@@ -750,14 +750,7 @@
   33.0,
   42.0
  ],
- "map_card:plate_words": [
-  33.0,
-  42.0
- ],
- "map_card:set_title": [
-  38.0,
-  42.0,
-  44.0,
+ "map_card:line_under": [
   53.0,
   55.0,
   57.0,
@@ -769,6 +762,15 @@
   67.0,
   69.0,
   77.0
+ ],
+ "map_card:plate_words": [
+  33.0,
+  42.0
+ ],
+ "map_card:set_title": [
+  38.0,
+  42.0,
+  44.0
  ],
  "masthead:_light_full_lift": [
   53.33

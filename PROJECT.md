@@ -90,6 +90,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
+| `src/slide_words.py` | The words of a carousel's slides as fields of Edit text (rc102): their labels, reading what was typed, what does not fit its slide. |
+| `src/slide_fix.py` | Correct the slides (rc102): an approved carousel that waits gets new words. Checked, drawn again and used only after the operator's own tap; the carousel is held until then, its Reel untouched. |
 | `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
 | `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
 | `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |

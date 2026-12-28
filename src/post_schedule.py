@@ -402,6 +402,17 @@ def first_carousel_slot(reel_at: datetime, now: Optional[datetime] = None,
     return None
 
 
+def last_carousel_slot(reel_at: datetime, slots: Any = lambda day: [carousel_time(day)]) -> datetime | None:
+    """The last carousel slot a carousel whose Reel is out at reel_at may take, or None when it has none."""
+    day, first = carousel_deadline(reel_at).astimezone(tz()).date(), reel_at.astimezone(tz()).date()
+    while day >= first:
+        for slot in reversed(list(slots(day))):
+            if slot and carousel_may_take(slot, reel_at):
+                return slot
+        day -= timedelta(days=1)
+    return None
+
+
 def fmt(when: datetime) -> str:
     """A slot as the operator reads it: their own time first, the audience's zone in brackets when the two
     differ ("Tue 27 Oct 17:00 MDT (19:00 EDT audience)"). The chat showed the audience time first and the

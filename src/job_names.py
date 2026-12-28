@@ -17,6 +17,7 @@ TOPIC, RUN, POST, TRACK, WORDS, GIVEN, NOBODY = "topic", "run", "post", "track",
 KINDS = {
     "fetchimages": TOPIC, "filmfind": TOPIC, "review": TOPIC, "photosubject": TOPIC,
     "ccar": RUN, "rvx": RUN, "ccov": RUN, "covers": RUN, "edittext": RUN,
+    "v2.slideset": RUN,
     "fbtextset": POST,
     "claude-compare": GIVEN,   # the topics compared (rc102)
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
@@ -26,7 +27,8 @@ KINDS = {
     "caccounts": NOBODY, "accounts": NOBODY, "cstat": NOBODY, "status": NOBODY, "v2.figures": NOBODY, "cmusic": NOBODY,
     "music": NOBODY, "mreview": NOBODY, "mlibrary": NOBODY,
 }
-KEEPS = {"claude-compare": "the scripts that were finished are kept",
+KEEPS = {"v2.slideset": "the carousel stays held, and its page on Posting shows which words are saved",
+         "claude-compare": "the scripts that were finished are kept",
          "fetchimages": "what was found is kept"}   # what a cancelled job leaves; the others leave nothing
 WORDS_SHOWN = 60
 LEAST_RECORDS = 3   # as few completed jobs of a kind say how long one usually takes

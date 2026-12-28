@@ -11,7 +11,8 @@ GROUPS = {
         ("produce", "Make the next N topics back to back, each to review · 3"),
         ("progress", "The run being made"),
         ("reviews", "Reviews waiting · history"),
-        ("posts", "Bookings and posts · slots · now 5 · move 5 · cancel 5 · retry 5 · [5: the episode's number on Posting]"),
+        ("posts", "Bookings and posts · slots · now 5 · move 5 · cancel 5 · retry 5 · slides 5 · [slides: correct the "
+                  "words of a waiting carousel's slides. 5: the episode's number on Posting]"),
         ("status", "Full status: production, spend, accounts, issues"),
         ("pause", "Pause scheduled runs"), ("resume", "Resume scheduled runs"),
         ("help", "Commands by group · topics · pictures · diagnostics"),
@@ -51,6 +52,7 @@ GROUPS = {
 # 2026-10-25 (operator: no retired command should still be mentioned or half-work). The others are the names the pages
 # carry now (2026-12-26: /posting was unknown although the page is called Posting): a test types each page's own name.
 ALIASES = {"start": "dashboard", "home": "dashboard", "pictures": "photos", "posting": "posts", "week": "posts slots",
+           "slides": "posts slides",
            "history": "reviews history", "audience": "analytics", "improvements": "improve", "storage": "v2.storage",
            "figures": "v2.figures", "happened": "alerts", "aside": "v2.aside",
            "autopilot": "v2.self"}
@@ -130,7 +132,7 @@ def normalise_command(command, args):
         return ("v2.week", "") if rest.lower() == "week" else ("v2.feed", rest)
     elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
         return ("v2.reelset" if rest else "v2.reels"), rest
-    elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:
+    elif command == "posts" and first in ("now", "move", "cancel", "retry", "slides") and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "photos":
         if not words:

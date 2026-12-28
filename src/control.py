@@ -26,7 +26,7 @@ from .credits import (CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, Poo
                       StalePhotoSelection, available_photo_drops, drop_images, keep_images, load_credits,
                       undo_photo_drop)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, home_page, review_order, today, topic_intake
+from . import anniversaries, config, home_page, review_order, slide_words, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -63,6 +63,8 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
         return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     fields = [(label, own(payload.get(key)) if "caption" in key else (payload.get(key) or "").strip())
               for label, key in EDIT_LABELS]
+    slides = slide_words.fields(payload)   # rc102
+    fields += slides
     template = "\n\n".join(f"{label}: {value}" for label, value in fields if value)  # a blank line between fields
     marker = f"[edit run {run_key}]\n" if "@" in run_key else ""
     paste = ("Paste it within 30 minutes with its [edit run] line." if marker
@@ -75,12 +77,17 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             "• Narration and the words in the video are part of it: use New version for those.")
+             "• Narration and the words in the video are part of it: use New version for those."
+             + ("\n• The words on the carousel's slides can be changed: <code>slide 4:</code> is a slide's text, "
+                "<code>slide 4 heading:</code> its heading. The slides are then drawn again." if slides else ""))
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > EDIT_ROOM:
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
+        if len(intro) + len(short) + len(str(dict(fields).get("caption") or "")) + len(trailer) > EDIT_ROOM:
+            short = "\n".join(f"{label}: {value}" for label, value in fields
+                              if value and "caption" not in label and (label, value) not in slides)
         block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
     buttons = [[{"text": f"📎 Copy {label}", "copy_text": {"text": value}}]
@@ -786,6 +793,10 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
                "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.slides": "Correct the slides", "v2.slidetype": "Type new slide words",
+               "v2.slideset": "New slide words", "v2.slidedraw": "Draw the slides again",
+               "v2.slidedeck": "See the corrected slides", "v2.slideuse": "Use the corrected slides",
+               "v2.slidekeep": "Keep the old slides",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
@@ -4384,16 +4395,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # sent back from an earlier release's card: never a caption's words
             if story_retired.EDIT_LINE.search(text):
                 return story_retired.EDIT_REFUSED
-            fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
-                      "caption": "caption"}
             # Several fields in one reply ("title: X; first comment: Y", or one per line): a reply that did
             # this set the title to the whole text (dev, 2026-10-23).
             # After a label's colon, only spaces on the same line: "title:" left blank above "first comment: …"
             # made the title the whole next line (blank fields are ignored instead).
-            parts = re.split(r"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption)[ \t]*:[ \t]*",
-                             text.strip(), flags=re.IGNORECASE)
-            changes = {fields[label.lower()]: value.strip().rstrip(";").strip()
-                       for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
+            changes = slide_words.typed(text)
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
             action = (run_actions or {}).get("edit")
@@ -4891,6 +4897,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .own_time import answer
             text, buttons = answer(db, command, args, run_actions or {})
             return text, buttons + [[HOME]]
+        if command.startswith("v2.slide"):   # rc102: the words of a waiting carousel's slides (src/slide_fix.py)
+            from . import slide_fix
+            act = (run_actions or {}).get("slidefix")
+            shown = (act(command, args, send_photo) if act else
+                     slide_fix.answer(db, command, args, send_photo=send_photo))
+            return "" if isinstance(shown, str) else (shown[0], shown[1] + [[HOME]])
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
@@ -5023,11 +5035,25 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
+            if verb == "slides":   # rc102
+                from .slide_fix import is_held, waiting
+                carousel = waiting(db, run_id)
+                if carousel:
+                    return handle("v2.slides" if is_held(carousel) else "v2.slidetype", db.run_key(run_id))
+                text, buttons = posting_episode(db, run_id)
+                return (f"✏️ No carousel is waiting for episode {html.escape(number)}.\n\n" + text,
+                        buttons + [[HOME]])
             held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
             if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
                 return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
+            if verb == "cancel" and not held:   # no Reel is booked: its carousel, waiting, held or being sent
+                from .slide_fix import is_held
+                carousel = next((p for p in posts if p["kind"] == "carousel"
+                                 and (p["status"] in ("waiting", "posting") or is_held(p))), None)
+                if carousel:
+                    return handle("cancelask", str(carousel["id"]))
             if verb == "retry":
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:

@@ -688,16 +688,6 @@ def test_only_a_well_sourced_fact_leads_a_post(desk):
         assert ft.select(desk, e.run, sheet, ft.FORMATS[code], used=set()) is None, code
 
 
-def test_a_fact_found_wrong_is_never_told_until_it_is_corrected(monkeypatch):
-    [held] = supply.held_facts()["gobekli_tepe_enclosure_d"]
-    other = _fact("b", "The pillars stand in rings.")
-    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [_fact("a", held["statement"]), other]})
-    assert supply.sheet_of("gobekli_tepe_enclosure_d")["facts"] == [other] and len(supply.sheet_of("x")["facts"]) == 2
-    better = _fact("a", "Digging at Göbekli Tepe began in 1995.")
-    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [better, other]})
-    assert supply.sheet_of("gobekli_tepe_enclosure_d")["facts"] == [better, other]
-
-
 def test_a_date_s_post_names_its_publishers_and_says_what_it_must(desk):
     assert history_dates.unused_reason({**ENTRY, "source_names": []}).startswith("source_names")
     sel, _, sheet = supply.date_selection({**ENTRY, "must": ["f2"], "must_say": ["by the usual account"]})

@@ -115,3 +115,23 @@ def test_an_error_in_the_planning_still_offers_what_is_written(desk, models, clo
     monkeypatch.setattr(ft, where, real)
     _passes(desk, say, 1)
     assert set(_by_day(desk)) == {MONDAY, FRIDAY}
+
+# ------------------------------------------------------------------ B3: a wrong fact is held by what it says
+@pytest.mark.parametrize("statement, told", [
+    ("The ancient temple complex of Göbekli Tepe was discovered in southeastern Turkey in 1995.", False),
+    ("In 1995, a German archaeologist discovered Gobekli Tepe.", False),
+    ("Klaus Schmidt found the temple in 1995.", False),
+    ("The 1995 discovery of Göbekli Tepe rewrote the history of temples.", False),
+    ("The site first came to light in 1995.", False),
+    ("Göbekli Tepe, unearthed in 1995, is older than Stonehenge.", False),
+    ("Excavations at Göbekli Tepe began in 1995.", True),
+    ("In 1995, archaeologists began to excavate the hill and found T-shaped pillars.", True),
+    ("Digging began in 1995, after a survey had found the hill in 1963.", True),
+    ("A survey team discovered the site in 1963.", True),
+])
+def test_the_wrong_year_of_gobekli_tepe_is_held_however_it_is_said(monkeypatch, statement, told):
+    fact = day._fact("a", statement)
+    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [fact]})
+    for topic in ("gobekli_tepe_enclosure_d", "gobekli_tepe_pillars"):
+        assert bool(supply.sheet_of(topic)["facts"]) is told, topic
+    assert supply.sheet_of("nazca_lines_runway_paradox")["facts"] == [fact] or "bekli" in statement

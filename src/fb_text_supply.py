@@ -140,23 +140,27 @@ class HeldUnreadable(ValueError):
     source = "data/held_facts.json (no episode is told until it reads again; the dates go on)"
 
 
-def held_facts() -> dict[str, list[dict[str, str]]]:
-    """{topic: [{"statement", "why"}]}: facts of the sheets found wrong, never told here while they read so. A corrected
-    statement is another one and is told."""
+def held_facts() -> list[tuple[re.Pattern[str], list[re.Pattern[str]]]]:
+    """[(what it is about, what it says)] of data/held_facts.json: facts of the sheets found wrong, never told here in
+    whatever words. `about` is looked for in the topic's id and the fact, `says` in the fact: any one of them holds
+    it."""
     from . import config
     try:
-        return json.loads((config.DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise HeldUnreadable(str(e)) from e
+        read = json.loads((config.DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
+        return [(re.compile(h["about"], re.IGNORECASE), [re.compile(x, re.IGNORECASE) for x in h["says"]])
+                for h in read]
+    except (OSError, ValueError, KeyError, TypeError, re.error) as e:
+        raise HeldUnreadable(f"{type(e).__name__}: {e}") from e
 
 
 def sheet_of(topic_id: str) -> dict[str, Any]:
     from . import fact_sheet
-    sheet = fact_sheet.used_sheet(topic_id) or {}
-    wrong = {ft._norm(f["statement"]) for f in held_facts().get(topic_id, [])}
-    if not wrong:
-        return sheet
-    return {**sheet, "facts": [f for f in sheet.get("facts") or [] if ft._norm(str(f.get("statement"))) not in wrong]}
+    sheet, held = fact_sheet.used_sheet(topic_id) or {}, held_facts()
+
+    def wrong(fact: dict[str, Any]) -> bool:
+        said = str(fact.get("statement") or "")
+        return any(about.search(f"{topic_id} {said}") and any(x.search(said) for x in says) for about, says in held)
+    return {**sheet, "facts": [f for f in sheet.get("facts") or [] if not wrong(f)]} if sheet else sheet
 
 
 # Words of deaths, remains, war, illness, captivity and living faith: wider than topic_policy's (which hold a topic

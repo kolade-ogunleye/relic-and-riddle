@@ -1,8 +1,10 @@
-{
- "gobekli_tepe_enclosure_d": [
-  {
-   "statement": "The ancient temple complex of Göbekli Tepe was discovered in southeastern Turkey in 1995.",
-   "why": "a survey named the hill in 1963, its age was recognised in 1994, and the digging began in 1995"
-  }
- ]
-}
+[
+ {
+  "about": "g[öo]bekli",
+  "says": [
+   "\\b(?:discover\\w*|found|find|unearth\\w*|uncover\\w*|(?:came|come|brought)\\s+to\\s+light)\\b(?:(?!excavat|\\bdig|\\bdug|\\bbegan\\b|\\bbegun\\b|\\bstart|\\bafter\\b|\\bbefore\\b|\\bsince\\b|\\buntil\\b)[^.;]){0,80}\\b1995\\b",
+   "\\b1995\\b(?:(?!excavat|\\bdig|\\bdug|\\bbegan\\b|\\bbegun\\b|\\bstart|\\bafter\\b|\\bbefore\\b|\\bsince\\b|\\buntil\\b)[^.;]){0,80}\\b(?:discover\\w*|found|find|unearth\\w*|uncover\\w*|(?:came|come|brought)\\s+to\\s+light)\\b"
+  ],
+  "why": "a survey named the hill in 1963, its age was recognised in 1994, and the digging began in 1995"
+ }
+]

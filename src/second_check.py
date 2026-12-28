@@ -120,7 +120,8 @@ def make_up(payload: dict[str, Any], run_dir: Path, within: float | None = None,
     # never Claude, also when it was switched off since
     with claude_first.forced_order(), trace_check.within(within), watch_served() as by:
         status, _, audits, notes = trace_check.evidence_check(
-            work, json.loads(sheet.read_text(encoding="utf-8")), **({"only": only} if only is not None else {}))
+            work, json.loads(sheet.read_text(encoding="utf-8")),
+            **({"only": only, "alone": True} if only is not None else {}))
     if status not in ("pass", "fail") or not audits or not by or claude_first.provider(by[-1]) == "claude":
         raise StillMissing(f"it gave no verdict: {notes}")
     write_json(Path(run_dir) / FILE, checker_run("evidence_check", public_fingerprint(payload), by[-1],

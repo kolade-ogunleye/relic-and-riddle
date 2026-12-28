@@ -433,6 +433,13 @@ EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator chan
              "list none of its claims.")
 
 
+# rc102: a correction of an approved carousel. The rest of the episode is out, and may tell it the old, wrong way
+OUT_ALREADY_NOTE = ("Judge only the claims in <package>: the words of a carousel that has not been posted yet. "
+                    "<checked_copy> is the rest of the episode, already published. It may be wrong: read it only for "
+                    "what the package's words refer to, never as support for a claim or against one, and list none of "
+                    "its claims.")
+
+
 # rc90: a headline said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
 # Y"), and each surface traced to a fact of its own. The first check already reads both, so it is asked to compare them
 # in the same call. The rule goes in the prompt and never in SYSTEM, which every stored fact review is signed under
@@ -1052,7 +1059,8 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
     if only is not None:
-        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n{EDIT_NOTE}"
+        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n"
+        trace_hint += OUT_ALREADY_NOTE if alone else EDIT_NOTE
     if traces:
         trace_lines = []
         for t in traces:
@@ -1440,12 +1448,12 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
 
 
 @llm_task("evidence_check")
-def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
-                   only: list[tuple[str, str]] | None = None) -> tuple[str, float, list[dict[str, Any]], str]:
+def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list[tuple[str, str]] | None = None,
+                   alone: bool = False) -> tuple[str, float, list[dict[str, Any]], str]:
     """Free second check: a different model judges each claim against the raw evidence quotes (not the
     fact sheet's wording). Returns (status, confidence, audits, summary) like fact_checker.second_opinion; a failing
     summary is a Findings. `only` (an edit, edit_scope): the sentences judged, questions included, the rest of the
-    copy given as context."""
+    copy given as context; `alone` as in check: that rest is out already."""
     from .reference_facts import with_reference_evidence
     judged = surfaces(payload) if only is None else list(only)
     if only is not None and not judged:   # nothing to judge (main._verify_final_copy asks no checker then)
@@ -1466,7 +1474,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
               + "\n\n" + prompt_fence.fence("package", package, mark))
     if only is not None:
         context = prompt_fence.fence("checked_copy", _edit_context(payload, judged, sheet), mark)
-        prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
+        prompt += f"\n\n{context}\n\n{OUT_ALREADY_NOTE if alone else EDIT_NOTE}"
     if heading := heading_context(payload):
         prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", heading, mark)
     from .llm import ProviderUnavailable, writer_models

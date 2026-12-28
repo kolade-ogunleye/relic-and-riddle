@@ -69,6 +69,7 @@ def world(monkeypatch):
     monkeypatch.setattr(config, "CLAUDE_MODEL", OPUS)
     monkeypatch.setattr(llm, "CLAUDE_FALLBACK_MODELS", [SONNET])
     monkeypatch.setattr(config, "CLAUDE_FALLBACK_MODELS", [SONNET])
+    monkeypatch.setattr(config, "CLAUDE_FIRST_WRITER", [OPUS, SONNET])   # its order: tests/test_rc102_real_client.py
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     w = SimpleNamespace(db=db, asked=[], gemini_asked=[], said=[], claude=_answer,
                         gemini=lambda model: Out(by="gemini"))
@@ -190,12 +191,12 @@ def test_a_checkers_no_is_an_answer(world):
     assert (got.ok, got.by) == (False, "claude") and world.gemini_asked == []
 
 
-def test_claude_is_asked_once_even_when_gemini_fails_too(world):
+def test_each_writer_is_asked_once_even_when_gemini_fails_too(world):
     world.claude = lambda model: _status(400, "messages: something")
     world.gemini = lambda model: gemini.GeminiError("bad request")
     with pytest.raises(llm.LLMError):
         _write()
-    assert world.models() == [OPUS]
+    assert world.models() == [OPUS, SONNET]
 
 
 # ------------------------------------------------------------------ out, back, and what is said

@@ -179,7 +179,7 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
         return None, "each side writes alone in a comparison"
     if claude_first.on() and not any(m.startswith("claude") for m in drafts_by):
         why = claude_first.closed("script_writing")
-        return (None, why) if why else (structured_call, config.CLAUDE_MODEL)
+        return (None, why) if why else (claude_first.write, claude_first.writers()[0])
     if free_llm.enabled() and not claude_first.on():
         if any(m.startswith("claude") for m in drafts_by):
             return None, "Claude already wrote a draft (Gemini was unavailable)"
@@ -207,7 +207,9 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
 
 def writer_name() -> str:
     """The configured writer as a message names it: its model, "(billed)" where heavy work never uses the free tier."""
-    if not free_llm.enabled() or (claude_first.on() and not claude_first.closed("script_writing")):
+    if claude_first.on() and not claude_first.closed("script_writing"):
+        return claude_first.writers()[0]
+    if not free_llm.enabled():
         return config.CLAUDE_MODEL
     return config.FREE_WRITER_MODEL + ("" if config.FREE_TIER_HEAVY else " (billed)")
 

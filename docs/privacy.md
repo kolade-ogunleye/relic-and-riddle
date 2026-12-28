@@ -67,7 +67,9 @@ With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Cla
 
 With Claude first on (off at install; switched in the bot, 📊 Status · 🧠 Claude first, or `SCRIPT_ENGINE=claude-first`),
 the text calls below go to Anthropic Claude first, `/ask` included, and then down the chain above
-(`src/claude_first.py`, `ROUTES`). Of the pictures only the scene plan's go to Claude. The topic proposals stay with
+(`src/claude_first.py`, `ROUTES`). The scripts are written by the models of `CLAUDE_FIRST_WRITER` (Claude Opus 5.6, then
+Opus 5.5), the rest by `CLAUDE_MODEL`. Opus 5.6 takes only requests that Anthropic may keep for 30 days, unless the
+account is cleared for zero data retention. Of the pictures only the scene plan's go to Claude. The topic proposals stay with
 Gemini. The second fact check follows who wrote (`src/trace_check.py`, `_second_check`): after Claude it goes to Gemini
 (unpaid key, then the billed one), then to OpenAI if it is set up, and only for an episode, as the last resort, to a
 Claude model that neither wrote nor traced it; such an episode's check is made again by another provider before anything

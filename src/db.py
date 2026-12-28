@@ -161,6 +161,17 @@ def _timed_out_params() -> tuple[str, str, str]:
     return REVIEW_STALE_PREFIX, since, since
 
 
+def add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    """An additive column, once: another thread or process that adds it at the same moment is not an error."""
+    if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 class PipelineDatabase:
     def __init__(self, db_path: Path = DB_PATH, topic_bank_file: Optional[Path] = None):
         self.db_path = db_path
@@ -379,9 +390,7 @@ class PipelineDatabase:
 
     @staticmethod
     def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str):
-        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        add_column(conn, table, column, decl)
 
     def _seed_topics_from_json(self):
         """

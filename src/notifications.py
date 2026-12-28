@@ -110,6 +110,7 @@ def ensure(db) -> None:
     path = str(getattr(db, "db_path", id(db)))
     if path in _ready:
         return
+    from .db import add_column
     with db._conn() as conn:
         conn.execute("""
         CREATE TABLE IF NOT EXISTS notifications (
@@ -132,7 +133,6 @@ def ensure(db) -> None:
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_notifications_key ON notifications(dedupe_key, state)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_notifications_state ON notifications(state, updated_at)")
-        have = {r[1] for r in conn.execute("PRAGMA table_info(notifications)")}
         for column, decl in (("alert", "TEXT"), ("cond_count", "INTEGER"),   # UI-01b: condition items
                              ("note", "TEXT"),    # why the item's last action was not done (shown on its page)
                              ("checked_at", "REAL"),   # UI-01g: when a condition item was last found to hold
@@ -144,8 +144,7 @@ def ensure(db) -> None:
                              ("parked_until", "REAL"), ("parked_sig", "TEXT"), ("due_at", "REAL"),
                              ("slot_at", "REAL"),
                              ("matter", "TEXT")):   # rc92: what you must do about it, as its last write said it
-            if column not in have:
-                conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {decl}")
+            add_column(conn, "notifications", column, decl)
     _ready.add(path)
 
 

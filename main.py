@@ -2412,10 +2412,10 @@ class PipelineCoordinator:
                 out[f] = without_lone_emoji(keep_attribution(was, keep_hashtags(was, out[f])))
         return out
 
-    def _edit_refused(self, run_id: str, payload: dict[str, Any], approved: dict[str, Any],
-                      changes: dict[str, str]) -> str:
+    def _edit_refused(self, run_id: str, payload: dict[str, Any], approved: dict[str, Any], changes: dict[str, str],
+                      only: list[tuple[str, str]] | None = None) -> str:
         """Why the fact check does not pass `payload`, the text of `approved` with these fields changed (HTML), or "":
-        it passed, and its record is in the payload."""
+        it passed, and its record is in the payload. `only`: as _verify_final_copy's."""
         from src import edit_refusal, slide_words
         run = self.db.get_run(run_id) or {}
         revision = (self.db.get_approval(run_id) or {}).get("revision")
@@ -2424,7 +2424,7 @@ class PipelineCoordinator:
         from src.llm import ProviderUnavailable
         from src.trace_check import FactCheckRefused
         try:
-            self._verify_final_copy(payload, topic, approved=approved)
+            self._verify_final_copy(payload, topic, approved=approved, **({"only": only} if only is not None else {}))
         except FactCheckRefused as e:
             # every refused claim said, and kept with the run for this review (rc87)
             try:   # a reason names a fact in its words, never by its id
@@ -5092,14 +5092,17 @@ class PipelineCoordinator:
             except Exception as e:  # noqa: BLE001 - the card is a courtesy: it never stops the run
                 log.debug("Progress card not updated: %s", e)
 
-    def _verify_final_copy(self, payload, topic, approved=None):
+    def _verify_final_copy(self, payload, topic, approved=None, only=None):
         """Both fact checks on the public copy, then the signed stamp (FactCheckRefused, a ValueError, when either
         refuses: its findings name every refused claim). `approved` (Edit text, rc87): the copy before the edit; when
         its own review is current and signed on this sheet, only the sentences the edit changed or added are judged
-        (trace_check.edit_scope) and the rest keeps that review's verdict, its audits carried into the new record."""
+        (trace_check.edit_scope) and the rest keeps that review's verdict, its audits carried into the new record.
+        `only` (a correction of an approved carousel, rc102): exactly these sentences are judged, on the sheet as it is
+        now, whatever the earlier review was; the record says that nothing else was."""
         from src.fact_evidence import current_fact_review
         from src import fact_sheet, trace_check
-        if current_fact_review(payload):
+        alone = only is not None
+        if not alone and current_fact_review(payload):
             return
         # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
         from src.fact_evidence import require_signing_key
@@ -5110,7 +5113,7 @@ class PipelineCoordinator:
         # checked against the on-subject facts the writer was given (L2 round 3: a left-out fact supports nothing);
         # the signed review still binds the file's digest, a superset of the facts checked
         sheet = fact_sheet.used_sheet(topic["id"], topic, json.loads(sheet_path.read_text(encoding="utf-8")))
-        prior, only = _edit_review(approved, payload, sheet_path)
+        prior, only = (None, only) if alone else _edit_review(approved, payload, sheet_path)
         scope = {} if only is None else {"only": only}
         # the models that ANSWERED go on the gate record, not the configured ones
         from src.llm import watch_served
@@ -5118,7 +5121,8 @@ class PipelineCoordinator:
             if only == []:   # the edit only removed or moved text: nothing new to judge
                 passed, audits, notes = True, [], "Edit: no sentence changed or added."
             else:
-                passed, _, audits, notes = trace_check.check(payload, sheet, **scope)
+                passed, _, audits, notes = trace_check.check(payload, sheet, **scope,
+                                                             **({"alone": True} if alone else {}))
         payload["copy_check_note"] = trace_check.copy_check_note(payload, sheet)   # rc88: advisory, on the card
         payload["guardrail_passed"] = passed
         payload["final_fact_audits"] = audits
@@ -5164,6 +5168,9 @@ class PipelineCoordinator:
             notes, evidence_notes = str(notes) + kept, str(evidence_notes) + kept
             payload["final_fact_audits"] = audits
             payload["second_check"].update(audits=evidence_audits, summary=evidence_notes)
+        if alone:
+            said = "; only the carousel's own sentences were judged"
+            notes, evidence_notes = str(notes) + said, str(evidence_notes) + said
         if key_problem():
             # development with no FACT_RECORD_KEY (production stopped above): no record can be signed, so none is
             # stamped; the release gate says why and nothing publishes, as with an unsigned record before
@@ -7126,8 +7133,6 @@ class PipelineCoordinator:
             self._posting_now = post
             self._post_booking(post, now)
         self._posting_now = None
-        from src import slide_fix
-        slide_fix.resume(self)   # rc102: corrected slides whose drawing a restart stopped
         self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
@@ -11932,6 +11937,19 @@ def start_second_checks(coordinator: "PipelineCoordinator", stop: threading.Even
     return thread
 
 
+def start_slide_fixes(coordinator: "PipelineCoordinator", stop: threading.Event) -> threading.Thread:
+    """Bot mode's own loop for corrected slides still to be drawn or said (rc102; the daemon has a job), also while
+    posting is paused. It ends with the bot loop that started it (`stop`)."""
+    from src import slide_fix
+
+    def loop():
+        while not stop.wait(60):
+            slide_fix.resume(coordinator)
+    thread = threading.Thread(target=loop, name="slide-fixes", daemon=True)
+    thread.start()
+    return thread
+
+
 def start_private_shorts(coordinator: "PipelineCoordinator", stop: threading.Event) -> list[threading.Thread]:
     """Bot mode's private_short_jobs, one loop each; both end with the bot loop that started them (`stop`)."""
     def loop(job):
@@ -12569,6 +12587,7 @@ def main(argv=None) -> int:
                         log.debug("Review sweep failed: %s", e)
             threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
             start_second_checks(coordinator, services)   # rc102
+            start_slide_fixes(coordinator, services)
             start_account_rechecks(db, services, bot.notify)   # P-04: an old account check is redone, no alarm
             from src.control import startup_dashboard_card, when_pools_counted
             # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
@@ -13060,6 +13079,12 @@ def main(argv=None) -> int:
                 log.warning("The missing second fact checks could not be made: %s", e)
 
         scheduler.add_job(second_checks, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        def slide_fixes():   # rc102: corrected slides still to be drawn or said, also while posting is paused
+            from src import slide_fix
+            slide_fix.resume(coordinator)
+
+        scheduler.add_job(slide_fixes, "interval", minutes=1, max_instances=1, coalesce=True)
 
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and

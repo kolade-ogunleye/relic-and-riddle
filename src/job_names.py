@@ -27,7 +27,8 @@ KINDS = {
     "caccounts": NOBODY, "accounts": NOBODY, "cstat": NOBODY, "status": NOBODY, "v2.figures": NOBODY, "cmusic": NOBODY,
     "music": NOBODY, "mreview": NOBODY, "mlibrary": NOBODY,
 }
-KEEPS = {"claude-compare": "the scripts that were finished are kept",
+KEEPS = {"v2.slideset": "the carousel stays held: send your words again, or keep the old slides",
+         "claude-compare": "the scripts that were finished are kept",
          "fetchimages": "what was found is kept"}   # what a cancelled job leaves; the others leave nothing
 WORDS_SHOWN = 60
 LEAST_RECORDS = 3   # as few completed jobs of a kind say how long one usually takes

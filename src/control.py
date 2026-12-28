@@ -4971,6 +4971,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 carousel = waiting(db, run_id)
                 if carousel:
                     return handle("v2.slides" if is_held(carousel) else "v2.slidetype", db.run_key(run_id))
+                text, buttons = posting_episode(db, run_id)
+                return (f"✏️ No carousel is waiting for episode {html.escape(number)}.\n\n" + text,
+                        buttons + [[HOME]])
             held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
             if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
                 return handle("v2.time", f"b{(reel or held)['id']}")

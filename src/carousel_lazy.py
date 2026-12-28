@@ -125,6 +125,11 @@ def _clear_copies(run_dir: Path) -> None:
             (folder / name).unlink(missing_ok=True)
 
 
+def uninstall(run_dir: Path | str) -> None:
+    """Removes a planned carousel's slides from where the publisher posts from: its slot puts them there again."""
+    _clear_copies(Path(run_dir))
+
+
 def discard(run_dir: Path | str) -> None:
     """Removes the staged drawing (a held carousel's slides and its record): the next draw starts afresh."""
     shutil.rmtree(Path(run_dir) / STAGE, ignore_errors=True)

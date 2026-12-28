@@ -94,7 +94,7 @@ def test_a_held_correction_ends_with_it(world, tap, way):
     done = press(tap, asked, "✅ Yes, cancel it")
     assert "and the correction of its slides with it" in done[0]
     assert carousel(world)["status"] == "cancelled" and slide_fix.state(world.db, "r1")["new"] is None
-    assert not (world.dirs["r1"] / f"{carousel_lazy.CORRECTED}1" / carousel_lazy.STAGE).exists()
+    assert not list(world.dirs["r1"].glob(f"{carousel_lazy.CORRECTED}*/{carousel_lazy.STAGE}"))
     assert slide_fix.GONE in slide_fix.use(world, "r1", open_fix["seal"]) and reel_side(world) == before
     assert "Booked again" in world.rebook_followers("r1")
     assert fix._carousels(world, "r1")[-1]["status"] == "waiting"          # not held for what is gone

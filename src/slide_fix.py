@@ -8,17 +8,23 @@ one could only be cancelled.
 - The review you approved is never touched: not its text in the database, nor its carousel plan, nor its card. They bind
   the Reel too, so its booking, its files and its fingerprint stay as they are. A correction is a record of its own
   (setting KEY + the run) with a plan and a drawing in a folder of its own (carousel_lazy.CORRECTED).
-- New words are fact-checked first, under the carousel's lock: a slot that begins meanwhile waits for the answer, and a
-  refused text, or a stop, leaves everything as it was. Accepted, they are saved and the carousel is held in one
-  transaction (`_hold`). A held carousel takes no slot, so another ready one can, and it says what it waits for.
-- The slides are drawn in the background (`draw_new`), again after a restart (`resume`). They go out only after your own
-  tap on ✅ Use the corrected slides, which names the very drawing you were shown (`_seal`). The caption, Facebook's
-  copy, the alt texts and a later Facebook gallery then all come from the corrected words (`of_slides`).
-- ↩️ Keep the old slides puts the booking back as it was.
+- Whoever sends new words says that the old ones are wrong. So the carousel is held first (`_stop`, before any check)
+  and stays held whatever comes of the check: a refusal, an episode being made, a stop. It takes no slot, so another
+  ready one can. Only ✅ Use the corrected slides or ↩️ Keep the old slides ends that. No lock is held during the check.
+- Judged is what the carousel says (all its slides and its own caption), on the facts as they are now, and nothing of
+  the episode that is out already. While only the writer's own provider has checked it (src/second_check.py), the
+  slides cannot be used; the missing check is asked for by itself (`_second`).
+- The slides are drawn in the background (`draw_new`), again after a restart (`resume`), also while posting is paused.
+  They go out only after your own tap on ✅ Use the corrected slides, which names the very drawing you were shown
+  (`_seal`). The caption, Facebook's copy, the alt texts and a later Facebook gallery then all come from the corrected
+  words (`of_slides`).
+- ↩️ Keep the old slides lets the carousel wait again, drawn from what you had approved: never from the files a stop or
+  a full disk left where the publisher posts from.
 - Never once its posting has begun or may have begun: the hold is a compare-and-set on a booking that waits.
 - A correction belongs to the approval it corrects ("was"): an Undo ends it, and what you approve then is what posts.
-- An older release reads the held booking as one held at its slot: it posts nothing by itself. One in use has its slides
-  in its booking, as any drawn carousel has: it posts them, with the caption the review showed.
+- An older release reads the held booking as one held at its slot: it posts nothing of it and offers no way on, so it
+  expires there. One in use has its slides in its booking, as any drawn carousel has: it posts them, with the caption
+  the review showed.
 """
 from __future__ import annotations
 
@@ -39,15 +45,19 @@ from . import carousel_lazy, slide_words
 log = logging.getLogger(__name__)
 
 KEY = "carousel-fix:"        # setting per run: {"n": the last number, "new": the one being decided, "used": in use}
+# "new"'s status: open (no words accepted yet), drawing, second (drawn, its second check missing), ready, held
+CHECKING = "slide-check:"    # + the run: the OS lock held while its new words are checked
 WAIT = "slidewords"          # the bot's one typed input (awaiting_reply) while the page asks for words
 WAIT_SECONDS = 1800
 CAPTION = "carousel_caption"
 CAPTION_MAX = 2200           # Instagram's
-HELD = "correcting"          # a held booking's detail: {"n", "files", "detail"}: what it is put back to
+HELD = "correcting"          # a held booking's detail: {"n", "detail": what it is put back to}
 WHY = "its corrected slides wait for you"
 ROOM = 3900                  # characters of a page, within Telegram's 4,096
 BUSY = "This carousel is being drawn or posted right now. Nothing was changed. Try again in a minute."
 GONE = "This carousel does not wait any more, so its slides stay as they are. Nothing was changed."
+STOPPED = "⛔ This carousel is held: it does not post until you use corrected slides, or keep the old ones."
+NOT_SAVED = "The carousel was changed while your words were checked, so they were not saved."
 MOVED = "The slides changed since you opened them. Nothing was used. Look at them again."
 Rows = list[list[dict[str, str]]]
 
@@ -82,14 +92,28 @@ def used(db: Any, run: dict[str, Any]) -> dict[str, Any] | None:
     return _of(db, run, "used")
 
 
+def _change(db: Any, run_id: str, n: int, **fields: Any) -> bool:
+    """Writes these fields of the open correction `n`, in one transaction; False when another one is open, or none."""
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (KEY + run_id,)).fetchone()
+        kept = json.loads(row["value"]) if row else {}
+        if (kept.get("new") or {}).get("n") != n:
+            return False
+        kept["new"].update(fields)
+        conn.execute("UPDATE settings SET value = ?, updated_at = ? WHERE key = ?",
+                     (json.dumps(kept), datetime.now(UTC).isoformat(), KEY + run_id))
+        return True
+
+
 def words(payload: dict[str, Any], fix: dict[str, Any] | None) -> dict[str, Any]:
     """The run's text with the corrected slides and caption in it; the text as it is without a correction."""
     return {**payload, slide_words.CARDS: fix["cards"], CAPTION: fix["caption"]} if fix else payload
 
 
-def _now(db: Any, run: dict[str, Any], post: dict[str, Any]) -> dict[str, Any]:
-    """The text a new correction starts from: the open one while the carousel is held for it, else what would post."""
-    return words(run["script_payload"], (new(db, run) if is_held(post) else None) or used(db, run))
+def _posts(db: Any, run: dict[str, Any]) -> dict[str, Any]:
+    """The text that would post without the open correction."""
+    return words(run["script_payload"], used(db, run))
 
 
 def _home(run: dict[str, Any], fix: dict[str, Any]) -> Path:
@@ -158,7 +182,8 @@ def _cannot(run: dict[str, Any]) -> str:
     if not run.get("master_video_path"):
         return "That episode has no files here."
     if not carousel_lazy.planned(Path(run["master_video_path"]).parent):
-        return "An older version of the bot drew these slides once, so their words cannot be changed."
+        return ("An older version of the bot drew these slides once, so their words cannot be changed. Cancel carousel "
+                "on its page stops it.")
     return ""
 
 
@@ -172,7 +197,7 @@ def _locked(db: Any, run_id: str, wait: float) -> Iterator[None]:
 def _hold(db: Any, post: dict[str, Any], run_id: str, kept: dict[str, Any]) -> bool:
     """Holds the booking for the correction in `kept` and saves that, together or not at all. False when the booking
     changed since it was read."""
-    before = post["detail"][HELD] if is_held(post) else {"files": post["files"], "detail": post.get("detail") or {}}
+    before = post["detail"][HELD] if is_held(post) else {"detail": post.get("detail") or {}}
     return bool(db.update_scheduled_post(
         post["id"], "failed", expect=post["status"], settings={KEY + run_id: json.dumps(kept)},
         detail={"held": True, "error": WHY, HELD: {**before, "n": kept["new"]["n"]}}))
@@ -193,37 +218,69 @@ def follow(db: Any, post: dict[str, Any]) -> bool:
 
 # ------------------------------------------------------------------ new words
 def correct(coordinator: Any, run_id: str, text: str) -> str:
-    """The operator's new words, checked, saved and the carousel held for them. The answer in HTML; it starts with ✅
-    only when that was done. Takes as long as a fact check: never on the thread that answers the chat."""
-    if why := _cannot(coordinator.db.get_run(run_id) or {}):
+    """The operator's new words: the carousel is held for them, then they are checked and saved. The answer in HTML; it
+    starts with ✅ only when they were saved, and says that the carousel is held whenever it is. Takes as long as a fact
+    check: never on the thread that answers the chat."""
+    from .operator_jobs import JobCancelled
+    from .publication_lock import exclusive
+    db = coordinator.db
+    run = db.get_run(run_id) or {}
+    if why := _cannot(run):
         return f"❌ {why}"
-    said = _under_lock(coordinator.db, run_id, 30, lambda: _correct(coordinator, run_id, text)) or f"❌ {BUSY}"
-    if said.startswith("✅"):
-        start_drawing(coordinator, run_id)
+    with exclusive(db.db_path, CHECKING + run_id) as mine:
+        n = _stop(db, run)
+        if n is None:
+            return f"❌ {GONE}"
+        if not mine:
+            return f"❌ Your last words are still being checked. Send these again when that is done.\n\n{STOPPED}"
+        try:
+            said = _correct(coordinator, run, n, text)
+        except JobCancelled:
+            raise
+        except Exception:  # noqa: BLE001 - its answer must say that the carousel is held
+            log.exception("The new words for the slides of %s could not be checked.", run_id)
+            said = "❌ Not changed: the check could not be finished. Send your words again."
+        if not said.startswith("✅"):
+            post = waiting(db, run_id)
+            if post is None or not is_held(post):   # the old slides were kept, or it was cancelled, meanwhile
+                return said
+            if (new(db, run) or {}).get("status") == "open":
+                _change(db, run_id, n, why=said, told=True)
+            return f"{said}\n\n{STOPPED}"
+    start_drawing(coordinator, run_id)
     return said
 
 
-def _under_lock(db: Any, run_id: str, wait: float, act: Callable[[], str]) -> str | None:
-    """`act()` under the carousel's lock, or None when that is not free within `wait` seconds."""
-    with contextlib.ExitStack() as stack:
-        try:
-            stack.enter_context(_locked(db, run_id, wait))
-        except ValueError:
+def _stop(db: Any, run: dict[str, Any]) -> int | None:
+    """Holds the carousel before anything is checked: the number of the open correction, or None when it does not wait.
+    A compare-and-set: a slot that has already chosen it draws in vain, and one that is sending it wins."""
+    run_id = run["run_id"]
+    for _ in range(3):   # its booking may be written between the read and the hold
+        post = waiting(db, run_id)
+        if post is None:
             return None
-        return act()
+        if is_held(post) and (fix := new(db, run)):
+            return int(fix["n"])
+        now, kept = _posts(db, run), state(db, run_id)
+        kept["n"] = int(kept.get("n") or 0) + 1
+        kept["new"] = {"n": kept["n"], "was": _was(db, run), "cards": now[slide_words.CARDS],
+                       "caption": now.get(CAPTION), "at": datetime.now(UTC).isoformat(), "status": "open", "why": "",
+                       "told": False}
+        if _hold(db, post, run_id, kept):
+            log.info("Carousel %s of %s is held: new words were sent for its slides.", post["id"], run_id)
+            return int(kept["n"])
+    return None
 
 
-def _correct(coordinator: Any, run_id: str, text: str) -> str:
+def _correct(coordinator: Any, run: dict[str, Any], n: int, text: str) -> str:
     from . import edit_refusal
     from .operator_jobs import checkpoint
-    db, run = coordinator.db, coordinator.db.get_run(run_id)
-    post = waiting(db, run_id)
-    if post is None:
-        return f"❌ {GONE}"
+    from .trace_check import carousel_sentences
+    db, run_id = coordinator.db, run["run_id"]
     if broken := coordinator._approval_broken(run_id):
         return f"❌ Not changed: {html.escape(broken)}."
     approved = run["script_payload"]
-    now = _now(db, run, post)
+    now = words(approved, new(db, run))
     typed = slide_words.typed(text)
     changes = {f: t for f, t in typed.items() if slide_words.is_slide(f) or f == CAPTION}
     if not changes:
@@ -243,30 +300,40 @@ def _correct(coordinator: Any, run_id: str, text: str) -> str:
         return why
     after = slide_words.put(now, changes)
     fix: dict[str, Any] = {"was": _was(db, run), "cards": after[slide_words.CARDS], "caption": after.get(CAPTION),
-                           "at": datetime.now(UTC).isoformat(), "status": "drawing", "why": ""}
+                           "at": datetime.now(UTC).isoformat(), "status": "drawing", "why": "", "told": False}
     if fix["caption"] != approved.get(CAPTION):
         said, why = _posted_caption(db, run, after)
         if why:
             return f"❌ Not changed: {html.escape(why)}."
         fix.update(said)
     if db.get_active_progress() is not None:   # the checkers take one call at a time, and the run is using them
-        return ("❌ Not checked: an episode is being made and uses the fact check. Nothing was changed. Send it again "
-                "when it is finished.")
+        return "❌ Not checked: an episode is being made and uses the fact check. Send your words again after it."
     checked = copy.deepcopy(after)
-    if refused := coordinator._edit_refused(run_id, checked, approved, changes):
+    if refused := coordinator._edit_refused(run_id, checked, approved, changes, only=carousel_sentences(checked)):
         return str(refused)
     fix["fact_review"] = checked.get("fact_review")   # the signed record of this check
-    checkpoint()   # Cancel job, asked before anything is put in place, changes nothing
+    checkpoint()   # Cancel job, asked before anything is put in place, saves nothing
     kept = state(db, run_id)
     fix["n"] = kept["n"] = int(kept.get("n") or 0) + 1
     kept["new"] = fix
     home = _home(run, fix)
     carousel_lazy.open_home(home.parent, home, after)
     post = waiting(db, run_id)
-    if post is None or not _hold(db, post, run_id, kept):   # cancelled while it was checked
-        return f"❌ {GONE}"
-    log.info("The slides of %s are corrected (%s); carousel %s is held until they are used.", run_id, names, post["id"])
+    if (post is None or not is_held(post) or (new(db, run) or {}).get("n") != n
+            or not _hold(db, post, run_id, kept)):   # the old slides were kept, or it was cancelled, meanwhile
+        return f"❌ {NOT_SAVED}"
+    log.info("The slides of %s are corrected (%s).", run_id, names)
     return f"✅ Fact-checked and saved: {html.escape(names)}."
+
+
+def _under_lock(db: Any, run_id: str, wait: float, act: Callable[[], str]) -> str | None:
+    """`act()` under the carousel's lock, or None when that is not free within `wait` seconds."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(_locked(db, run_id, wait))
+        except ValueError:
+            return None
+        return act()
 
 
 def _posted_caption(db: Any, run: dict[str, Any], payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -292,14 +359,24 @@ def start_drawing(coordinator: Any, run_id: str) -> None:
 
 
 def resume(coordinator: Any) -> None:
-    """The posting pass: a drawing that a restart stopped is begun again. One that runs is left alone (its lock)."""
+    """Every minute, also while posting is paused: a drawing, or a second check, that is still to be made is begun again
+    (one that runs is left alone: its lock), and what a stop kept from being said is said."""
+    from .publication_lock import exclusive
     db = coordinator.db
     try:
         for post in db.list_scheduled_posts(("failed",)):
-            if is_held(post) and (new(db, db.get_run(post["run_id"]) or {}) or {}).get("status") == "drawing":
+            fix = new(db, db.get_run(post["run_id"]) or {}) if is_held(post) else None
+            if fix is None:
+                continue
+            if fix["status"] in ("drawing", "second"):
                 start_drawing(coordinator, post["run_id"])
-    except Exception:  # noqa: BLE001 - the posting pass goes on, and the next one asks again
-        log.exception("The corrected slides that wait to be drawn could not be read.")
+            elif not fix["told"]:
+                with exclusive(db.db_path, CHECKING + post["run_id"]) as free:   # else the check answers
+                    fix = new(db, db.get_run(post["run_id"]) or {}) if free else None
+                    if fix and not fix["told"] and fix["status"] not in ("drawing", "second"):
+                        _tell(coordinator, post["run_id"], fix)
+    except Exception:  # noqa: BLE001 - the next pass asks again
+        log.exception("The corrected slides that wait could not be read.")
 
 
 def draw_new(coordinator: Any, run_id: str) -> None:
@@ -312,11 +389,11 @@ def draw_new(coordinator: Any, run_id: str) -> None:
             while mine:
                 run = db.get_run(run_id) or {}
                 fix = new(db, run)
-                if fix is None or fix["status"] != "drawing" or fix["n"] == done:
+                if fix is None or fix["status"] not in ("drawing", "second") or fix["n"] == done:
                     return
                 done = fix["n"]
                 _draw(coordinator, run, fix)
-    except Exception:  # noqa: BLE001 - the end of a thread: the next posting pass, or its page, begins it again
+    except Exception:  # noqa: BLE001 - the end of a thread: the next pass, or its page, begins it again
         log.exception("The corrected slides of %s were not drawn.", run_id)
 
 
@@ -324,25 +401,58 @@ def _draw(coordinator: Any, run: dict[str, Any], fix: dict[str, Any]) -> None:
     from .run_cost import run_context, stage_context
     from .video_qa import QualityAuditor
     db, run_id, home = coordinator.db, run["run_id"], _home(run, fix)
-    with run_context(run_id), stage_context("media"):
-        record = carousel_lazy.draw(home.parent, words(run["script_payload"], fix), coordinator.multiformat_gen,
-                                    QualityAuditor(), in_use=coordinator._photo_in_use(run_id), home=home)
-    why = str(record.get("held") or "")
-    if not why:   # what its slot would ask of them, asked now: the credits of its photos, its caption
-        slides = [str(home / carousel_lazy.STAGE / "carousel" / s["name"]) for s in record["slides"]["carousel"]]
+    payload, why = words(run["script_payload"], fix), ""
+    if fix["status"] == "second" and carousel_lazy.ready(home.parent, payload, home):
+        record = carousel_lazy.load(home) or {}
+    else:
+        with run_context(run_id), stage_context("media"):
+            record = carousel_lazy.draw(home.parent, payload, coordinator.multiformat_gen, QualityAuditor(),
+                                        in_use=coordinator._photo_in_use(run_id), home=home)
+        why = str(record.get("held") or "") or _slot_would_refuse(coordinator, run, fix, record)
+    status = "held" if why else "ready"
+    if not why:
+        with run_context(run_id), stage_context("media"):
+            status, why = _second(db, run, fix)
+    found = {"status": status, "why": why, "seal": _seal(fix, record) if status == "ready" else "",
+             "words_only": status == "held" and not record.get("held")}   # drawing them again would change nothing
+    if not _change(db, run_id, fix["n"], **found):   # other words since, or the old slides were kept
+        carousel_lazy.discard(home)
+    elif status != "second":
+        _tell(coordinator, run_id, {**fix, **found})
+
+
+def _slot_would_refuse(coordinator: Any, run: dict[str, Any], fix: dict[str, Any], record: dict[str, Any]) -> str:
+    """What its slot would ask of the slides, asked now: the credits of their photos, their caption. "" when nothing."""
+    folder = _home(run, fix) / carousel_lazy.STAGE / "carousel"
+    try:
+        coordinator._carousel_request(run["run_id"], run["script_payload"],
+                                      [str(folder / s["name"]) for s in record["slides"]["carousel"]], fix)
+    except Exception as e:  # noqa: BLE001 - whatever stops it here would stop it at its slot: said now
+        log.warning("The corrected slides of %s would not post: %s", run["run_id"], e)
+        return str(e) or type(e).__name__
+    return ""
+
+
+def _second(db: Any, run: dict[str, Any], fix: dict[str, Any]) -> tuple[str, str]:
+    """("ready", "") when another provider than the writer's has checked these words too, or none has to; ("second",
+    why) while that check is missing (asked for here, with its growing wait: src/second_check.py); ("held", why) when it
+    said no. It is kept in the correction's own folder: the episode's own check is another."""
+    from . import second_check
+    from .trace_check import carousel_sentences
+    home, payload = _home(run, fix), {**words(run["script_payload"], fix), "fact_review": fix.get("fact_review")}
+    payload["topic_id"] = payload.get("topic_id") or run["topic_id"]
+    got = second_check.state(payload, home)
+    if got == second_check.MISSING:
+        if db.get_active_progress() is not None:   # the checkers are left to the episode being made
+            return "second", second_check.WAITS
         try:
-            coordinator._carousel_request(run_id, run["script_payload"], slides, fix)
-        except Exception as e:  # noqa: BLE001 - whatever stops it here would stop it at its slot: said now
-            log.warning("The corrected slides of %s would not post: %s", run_id, e)
-            why = str(e) or type(e).__name__
-    with _locked(db, run_id, 900):
-        kept = state(db, run_id)
-        if (kept.get("new") or {}).get("n") != fix["n"]:   # other words since, or the old slides were kept
-            carousel_lazy.discard(home)
-            return
-        kept["new"].update(status="held" if why else "ready", why=why, seal="" if why else _seal(fix, record))
-        db.set_setting(KEY + run_id, json.dumps(kept))
-    _tell(coordinator, run_id, why)
+            got = second_check.ask(db, f"{run['run_id']}:slides{fix['n']}", payload, home,
+                                   only=carousel_sentences(payload))
+        except second_check.StillMissing as e:
+            return "second", str(e)
+    if got == second_check.FAILED:
+        return "held", f"the second fact check did not pass: {second_check.why_failed(home)}"
+    return "ready", ""
 
 
 def _seal(fix: dict[str, Any], record: dict[str, Any]) -> str:
@@ -352,17 +462,22 @@ def _seal(fix: dict[str, Any], record: dict[str, Any]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _tell(coordinator: Any, run_id: str, why: str) -> None:
+def _tell(coordinator: Any, run_id: str, fix: dict[str, Any]) -> None:
+    """The message that rings once there is something for you to decide; marked as said only when it was sent."""
     from main import _notice
     db = coordinator.db
-    name = html.escape(db.run_name(run_id))
-    _notice(coordinator, (f"✏️ <b>{name}: the corrected slides would not post</b>\n\n{html.escape(why[:600])}\n\n"
-                          "The carousel stays held. Change the words, draw them again, or keep the old slides."
-                          if why else
-                          f"✏️ <b>{name}: the corrected slides are ready</b>\n\nLook at them, then use them. Until then "
-                          "this carousel does not post."),
-            section="needs", key=f"slide-fix:{run_id}", run=run_id, replace=True,
-            buttons=[[{"text": "👀 See the correction", "callback_data": f"v2.slides:{db.run_key(run_id)}"}]])
+    head, said = {
+        "ready": ("the corrected slides are ready",
+                  "Look at them, then use them. Until then this carousel does not post."),
+        "held": ("the corrected slides would not post", html.escape(str(fix["why"])[:600]) + "\n\nThe carousel stays "
+                 "held. Change the words, or keep the old slides."),
+        "open": ("your new words were not saved", "The bot stopped while it checked them. The carousel stays held. "
+                 "Send them again, or keep the old slides."),
+    }[fix["status"]]
+    if _notice(coordinator, f"✏️ <b>{html.escape(db.run_name(run_id))}: {head}</b>\n\n{said}",
+               section="needs", key=f"slide-fix:{run_id}", run=run_id, replace=True,
+               buttons=[[{"text": "👀 See the correction", "callback_data": f"v2.slides:{db.run_key(run_id)}"}]]):
+        _change(db, run_id, fix["n"], told=True)
 
 
 # ------------------------------------------------------------------ your decision
@@ -414,15 +529,19 @@ def use(coordinator: Any, run_id: str, seal: str) -> str:
     return _decide(coordinator, run_id, act)
 
 
-def keep_old(coordinator: Any, run_id: str) -> str:
-    """↩️ Keep the old slides: the correction goes, and the booking is as it was before it."""
+def keep_old(coordinator: Any, run_id: str, n: str) -> str:
+    """↩️ Keep the old slides: the correction `n`, the one the page showed, goes, and the carousel waits again. Its slot
+    draws, or takes, what was approved before: files left where the publisher posts from are never sent."""
     db = coordinator.db
 
     def act(run: dict[str, Any], post: dict[str, Any], kept: dict[str, Any]) -> str:
         home = _home(run, kept["new"])
+        if str(kept["new"]["n"]) != n:
+            return "✋ That page is older than your last words, so nothing was changed. This is the correction now."
         kept["new"] = None
-        if not _put_back(db, post, run_id, kept, post["detail"][HELD]["files"]):
+        if not _put_back(db, post, run_id, kept, []):
             return f"✋ {GONE}"
+        carousel_lazy.uninstall(home.parent)
         carousel_lazy.discard(home)
         return "↩️ <b>The slides stay as they were.</b> " + _next(coordinator, post["id"])
     return _decide(coordinator, run_id, act)
@@ -448,8 +567,7 @@ def draw_again(coordinator: Any, run_id: str) -> str:
     def act(run: dict[str, Any], post: dict[str, Any], kept: dict[str, Any]) -> str:
         if kept["new"]["status"] == "held":
             carousel_lazy.discard(_home(run, kept["new"]))
-            kept["new"].update(status="drawing", why="")
-            coordinator.db.set_setting(KEY + run_id, json.dumps(kept))
+            _change(coordinator.db, run_id, kept["new"]["n"], status="drawing", why="", told=False)
         return ""
     return _decide(coordinator, run_id, act)
 
@@ -479,7 +597,7 @@ def _next(coordinator: Any, post_id: int) -> str:
 
 
 def _changed(payload: dict[str, Any], fix: dict[str, Any]) -> dict[str, str]:
-    """{field: its corrected words} of all that differs from the approved text."""
+    """{field: its corrected words} of all that differs from `payload`."""
     after = words(payload, fix)
     names = [slide_words.key_of(label) for label, _ in slide_words.fields(after)] + [CAPTION]
     return {f: text for f in names if (text := slide_words.value(after, f)) != slide_words.value(payload, f)}
@@ -487,7 +605,7 @@ def _changed(payload: dict[str, Any], fix: dict[str, Any]) -> dict[str, str]:
 
 # ------------------------------------------------------------------ the pages
 def _head(db: Any, run_id: str, lead: str) -> str:
-    return (f"{lead}\n\n" if lead else "") + f"✏️ <b>Correct the slides</b>\n{html.escape(db.run_name(run_id))}\n\n"
+    return (f"{lead}\n\n" if lead else "") + f"✏️ <b>Correct the slides</b>\n{html.escape(db.run_name(run_id))}"
 
 
 def _own(text: str) -> str:
@@ -496,69 +614,117 @@ def _own(text: str) -> str:
     return "\n".join(ln for ln in text.splitlines() if not is_attribution_line(ln) and not is_hashtag_line(ln)).strip()
 
 
-def ask(db: Any, run_id: str, now: datetime, lead: str = "") -> tuple[str, Rows]:
+def _paged(blocks: list[str], at: int, prefix: str, rows: Rows) -> tuple[str, Rows]:
+    """The blocks as pages of one message each, nothing cut, with the arrows between them."""
+    from .control import pager
+    pages = [""]
+    for block in blocks:
+        if pages[-1] and len(pages[-1]) + 2 + len(block) > ROOM:
+            pages.append("")
+        pages[-1] += ("\n\n" if pages[-1] else "") + block
+    at = max(0, min(at, len(pages) - 1))
+    count = f"\n\n<i>Page {at + 1} of {len(pages)}</i>" if len(pages) > 1 else ""
+    return pages[at] + count, [*pager(prefix, at, len(pages)), *rows]
+
+
+def _parts(text: str, room: int = 3000) -> list[str]:
+    """A long text in parts that each fit a page as HTML, split between words, nothing left out."""
+    parts = []
+    while len(html.escape(text)) > room:
+        size = room
+        while len(html.escape(text[:size])) > room:
+            size -= 100
+        space = text.rfind(" ", size // 2, size)
+        size = space + 1 if space > 0 else size
+        parts.append(text[:size])
+        text = text[size:]
+    return [*parts, text]
+
+
+def _templates(rows: list[tuple[str, str]]) -> list[str]:
+    """The labelled texts to copy, in as few blocks as pages allow."""
+    blocks: list[list[tuple[str, str]]] = [[]]
+    for label, text in rows:
+        for n, part in enumerate(_parts(text)):
+            row = (f"{label} (goes on)" if n else label, part)
+            if blocks[-1] and len(slide_words.template([*blocks[-1], row])) > ROOM - 300:
+                blocks.append([])
+            blocks[-1].append(row)
+    return [slide_words.template(block) for block in blocks]
+
+
+def _keep_button(key: Any, fix: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"text": "↩️ Keep the old slides", "callback_data": f"v2.slidekeep:{key}:{fix['n']}"}]
+
+
+def ask(db: Any, run_id: str, now: datetime, lead: str = "", at: int = 0) -> tuple[str, Rows]:
     """The page that asks for the new words: the operator's next message is they, for half an hour."""
     from .own_time import _review_waits
     run, head, key = db.get_run(run_id) or {}, _head(db, run_id, lead), db.run_key(run_id)
-    back = [[{"text": "🗓 Episode", "callback_data": f"cpost:{key}"}]]
-    post = waiting(db, run_id)
+    rows, post = [[{"text": "🗓 Episode", "callback_data": f"cpost:{key}"}]], waiting(db, run_id)
     if post is None or (why := _cannot(run)):
-        return head + (why if post else GONE), back
+        return f"{head}\n\n{why if post else GONE}", rows
+    fix = new(db, run) if is_held(post) else None
+    if fix:
+        rows = [_keep_button(key, fix), *rows]
+        head += "" if STOPPED in lead else f"\n\n{STOPPED}"
     if _review_waits(db, now):
-        return head + "The open review waits for your text. Finish it first, then come back.", back
+        return head + "\n\nThe open review waits for your text. Finish it first, then come back.", rows
     db.set_setting("awaiting_reply", json.dumps([WAIT, now.timestamp() + WAIT_SECONDS, key]))
-    payload = _now(db, run, post)
-    rows, caption = slide_words.fields(payload), _own(str(payload.get(CAPTION) or ""))
+    payload = words(run["script_payload"], fix or used(db, run))
+    fields, caption = slide_words.fields(payload), _own(str(payload.get(CAPTION) or ""))
     body = ("Send the new text as a message, with its label, such as “slide 4:”. Send only what changes. Below is the "
             "text as it is now, to copy.\n\n"
-            "• The facts are checked again.\n• The slides are drawn again, and you look at them.\n"
-            "• Until you use them, this carousel does not post. Its Reel is not touched.\n\n")
-    block = slide_words.template([*rows, ("carousel caption", caption)] if caption else rows)
-    if len(head) + len(body) + len(block) > ROOM:
-        block = (slide_words.template(rows)
-                 + "\nThe carousel caption is too long to show here. Its label is “carousel caption:”.")
-    return head + body + block, back
+            "• When you send it, this carousel is held: it does not post until you use the new slides, or keep the old "
+            "ones.\n• The facts are checked again.\n• The slides are drawn again, and you look at them.\n"
+            "• Its Reel is not touched.")
+    return _paged([head, body, *_templates([*fields, ("carousel caption", caption)] if caption else fields)], at,
+                  f"v2.slidetype:{key}:", rows)
 
 
-def page(coordinator: Any, db: Any, run_id: str, lead: str = "") -> tuple[str, Rows]:
-    """The correction as it stands: the old and the new wording, and what you can do. Without one: its episode."""
+def page(coordinator: Any, db: Any, run_id: str, lead: str = "", at: int = 0) -> tuple[str, Rows]:
+    """The correction as it stands: the wording that would post and the new one, and what you can do. Without one: its
+    episode."""
     from .posting_view import posting_episode
     run, key, post = db.get_run(run_id) or {}, db.run_key(run_id), waiting(db, run_id)
     fix = new(db, run)
     if fix is None or post is None or not is_held(post):
         text, rows = posting_episode(db, run_id)
         return (f"{lead}\n\n" if lead else "") + text, rows
-    says = {"drawing": "⏳ The new slides are being drawn. It takes about 8 minutes, and a message says when they are "
+    why = html.escape(str(fix["why"]))
+    says = {"open": (fix["why"] + "\n\n" if fix["why"] else "") + "No new words are saved. Send them again.",
+            "drawing": "⏳ The new slides are being drawn. It takes about 8 minutes, and a message says when they are "
                        "ready.",
+            "second": f"⏳ The new slides are drawn, but {why}. It is asked for again by itself, and a message says "
+                      "when they can be used.",
             "ready": "✅ The new slides are drawn. Look at them, then use them.",
-            "held": f"⛔ The new slides would not post: {html.escape(fix['why'][:400])}"}[fix["status"]]
-    tail = ("\n\nUntil you use them, this carousel does not post, and another one can take its time. Its Reel is not "
-            "touched.")
-    text = _head(db, run_id, lead) + says
-    changed = _changed(run["script_payload"], fix)
-    new_size = sum(len(html.escape(t)) + 60 for t in changed.values())   # always whole: they are what you approve
-    room = max(60, (ROOM - len(text) - len(tail) - new_size) // max(1, len(changed)))
-    text += "".join(_pair(f, slide_words.value(run["script_payload"], f), t, room) for f, t in changed.items())
-    rows: Rows = []
+            "held": f"⛔ The new slides would not post: {why}"}[fix["status"]]
+    blocks, old = [_head(db, run_id, lead), says, STOPPED], _posts(db, run)
+    for field, text in _changed(old, fix).items():
+        blocks += _pair(field, slide_words.value(old, field), text)
+    blocks.append("Another carousel can take its time. Its Reel is not touched.")
+    rows = []
     if fix["status"] == "ready":
         rows.append([{"text": "🖼 See the new slides", "callback_data": f"v2.slidedeck:{key}"}])
-    elif fix["status"] == "held":
+    elif fix["status"] == "held" and not fix["words_only"]:
         rows.append([{"text": "🔁 Draw again", "callback_data": f"v2.slidedraw:{key}"}])
-    elif coordinator is not None:
+    elif fix["status"] in ("drawing", "second") and coordinator is not None:
         start_drawing(coordinator, run_id)   # one that a restart stopped; one that runs is left alone
-    rows += [[{"text": "✏️ Change the words", "callback_data": f"v2.slidetype:{key}"}],
-             [{"text": "↩️ Keep the old slides", "callback_data": f"v2.slidekeep:{key}"}]]
-    return text + tail, rows
+    rows += [[{"text": "✏️ Change the words", "callback_data": f"v2.slidetype:{key}"}], _keep_button(key, fix)]
+    return _paged(blocks, at, f"v2.slides:{key}:", rows)
 
 
-def _pair(field: str, old: str, now: str, room: int) -> str:
-    """A field's old and new words."""
+def _pair(field: str, old: str, now: str) -> list[str]:
+    """A field's old and new words, whole: in one block, or in several when they are long."""
     if field == CAPTION:
         old, now = _own(old), _own(now)
-    if len(old) > room:
-        old = old[:room].rsplit(" ", 1)[0] + "…"
     label = slide_words.named([field])
-    return f"\n\n<b>{label[:1].upper() + label[1:]}</b>\nOld: <s>{html.escape(old)}</s>\nNew: {html.escape(now)}"
+    label = label[:1].upper() + label[1:]
+    both = f"<b>{label}</b>\nOld: <s>{html.escape(old)}</s>\nNew: {html.escape(now)}"
+    if len(both) <= 3000:
+        return [both]
+    return [f"<b>{label}, old</b>\n<s>{html.escape(t)}</s>" for t in _parts(old)] + [
+        f"<b>{label}, new</b>\n{html.escape(t)}" for t in _parts(now)]
 
 
 def deck(db: Any, run_id: str, wanted: str, send_photo: Any) -> tuple[str, Rows] | str:
@@ -597,11 +763,11 @@ def answer(db: Any, command: str, args: str, coordinator: Any = None, send_photo
     job."""
     from .posting_view import posting_episode
     ref, _, rest = args.strip().partition(":")
-    run_id, now = db.resolve_run(ref), datetime.now(UTC)
+    run_id, now, at = db.resolve_run(ref), datetime.now(UTC), int(rest) if rest.isdigit() else 0
     if command == "v2.slides":
-        return page(coordinator, db, run_id)
+        return page(coordinator, db, run_id, at=at)
     if command == "v2.slidetype":
-        return ask(db, run_id, now)
+        return ask(db, run_id, now, at=at)
     if command == "v2.slidedeck":
         return deck(db, run_id, rest, send_photo)
     if coordinator is None:
@@ -611,7 +777,7 @@ def answer(db: Any, command: str, args: str, coordinator: Any = None, send_photo
         return page(coordinator, db, run_id, said) if said.startswith("✅") else ask(db, run_id, now, said)
     if command == "v2.slidedraw":
         return page(coordinator, db, run_id, draw_again(coordinator, run_id))
-    said = use(coordinator, run_id, rest) if command == "v2.slideuse" else keep_old(coordinator, run_id)
+    said = use(coordinator, run_id, rest) if command == "v2.slideuse" else keep_old(coordinator, run_id, rest)
     if said.startswith("✋"):
         return page(coordinator, db, run_id, said)
     text, rows = posting_episode(db, run_id)

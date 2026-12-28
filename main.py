@@ -1514,6 +1514,20 @@ class PipelineCoordinator:
             return []
         return [t.get("file") for t in chosen.get("tracks") or [] if t.get("file")] or ([chosen["file"]] if chosen.get("file") else [])
 
+    @staticmethod
+    def _own_music(run_dir: Path) -> dict[str, Any] | None:
+        """The music this run already has, when its script had one line reworded after it (line_rewording.TAKEN): the
+        bed is made again for the new take from it, and no second score is bought, nor on a resume. {} when it
+        cannot be read; None for any other run."""
+        from src import line_rewording
+        if line_rewording.read(run_dir).get("outcome") != line_rewording.TAKEN:
+            return None
+        try:
+            chosen = json.loads((run_dir / "music_selection.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return chosen if isinstance(chosen, dict) else {}
+
     def _previous_music(self, fb: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """A regeneration not about the sound: the music selection of the run it replaces ({} when unreadable), so its
         Eleven Music score is reused and no new one is bought (QF-33 round 3). None for a new run and for
@@ -4207,7 +4221,12 @@ class PipelineCoordinator:
         try:
             return self._run_stages(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
         except MissingAssetsError as refused:
-            if refused.line is None or not self._reword_line(topic, run_id, run_dir, dry_run, refused.line):
+            if refused.line is None:
+                raise
+            said_again, note = self._reword_line(topic, run_id, run_dir, dry_run, refused.line)
+            if not said_again:
+                if note:   # what was tried and what it cost, on the run's own failure card
+                    refused.args = (f"{refused} {note}",)
                 raise
         return self._run_stages(topic, run_id, run_dir, auto_approve, dry_run, previous_status, again=True)
 
@@ -4220,27 +4239,31 @@ class PipelineCoordinator:
         return {"topic": topic_inputs(topic), "engine": config.SCRIPT_ENGINE,
                 "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
 
-    def _reword_line(self, topic, run_id, run_dir, dry_run, line: dict[str, Any]) -> bool:
+    def _reword_line(self, topic, run_id, run_dir, dry_run, line: dict[str, Any]) -> tuple[bool, str]:
         """One sentence of the run's verified script said again toward an unused photo (src/line_rewording.py), through
-        the writer, both fact checks and the length rules. True when the script now has it, with the run's record;
-        False, and the script as it was, when it may not be tried, was tried in this run, or is not taken. Never
-        raises, except a cancel."""
+        the writer, both fact checks and the length rules. (True, "") when the script now has it, with the run's record;
+        (False, what the card says of the try, "" when none was made), and the script as it was, when it may not be
+        tried, was tried in this run, or is not taken. Raises a cancel, and a provider outage: the topic then stays
+        queued and the try is not used up."""
         import copy
 
-        from src import improve
+        from src import fact_sheet, improve
         from src import line_rewording as lw
         from src import prevoice_lines as pl
         from src.checkpoints import Checkpoints
-        from src.fact_evidence import current_fact_review
+        from src.llm import ProviderUnavailable, provider_outage
+        from src.run_cost import summarize_run_cost, voice_cost_usd
         saved_script, feedback = run_dir / "verified_script.json", self._feedback()
 
-        def not_tried(why: str) -> bool:
+        def not_tried(why: str) -> tuple[bool, str]:
             log.info("Beat %s has no photo; its line is not said again: %s.", line["beat"], why)
-            return False
-        if lw.tried(run_dir):
-            return not_tried("this run did that once")
-        if not pl.enabled() or (feedback.get("from_run") and not pl.rewords_for(feedback)):
+            return False, ""
+        before = lw.read(run_dir).get("outcome")
+        if (before == lw.KEPT or getattr(self, "reuse_from", None) or not pl.enabled()
+                or (feedback.get("from_run") and not pl.rewords_for(feedback))):
             return not_tried("the script is kept word for word")
+        if before:
+            return not_tried("this run did that once")
         try:
             payload = json.loads(saved_script.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -4258,45 +4281,75 @@ class PipelineCoordinator:
         if not photos:
             return not_tried("no unused photo has a description")
         title, new, why, photo = topic.get("title", run_id), "", "", ""
-        log.info("Beat %s has no photo: its line is said again once, toward one of %d unused photo(s): “%s”",
-                 line["beat"], len(photos), sentence)
+        try:
+            voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            voice = {}
+        letters = len(payload["narration_script"])
+        price = voice_cost_usd(str(voice.get("provider") or ""), letters, voice.get("tier"))
+        take = f"one voice take of {letters} characters, about ${price:.2f}"
+        spent = summarize_run_cost(self.db, run_id)["total_usd"]
+        log.info("Beat %s has no photo: its line is said again once, toward one of %d unused photo(s): “%s”. It "
+                 "costs the writer, both fact checks and, when it is taken, %s.",
+                 line["beat"], len(photos), sentence, take)
         self._progress_note(run_id, title, 1, "Rewording the one line no photo shows")
         lw.record(run_dir, sentence=sentence, outcome="started")
-        revised: dict[str, Any] = {}
+
+        def as_it_was() -> None:
+            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
+                                                         encoding="utf-8")
+            self.db.update_run(run_id, "producing", script_payload=payload)
+        script: dict[str, Any] = {}
         try:
             draft = copy.deepcopy(payload)   # its credits are added again after the checks, never twice
             draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
             revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
                                                    initial_notes=lw.brief(sentence, photos), keep_opening=True)
-            new, why = lw.problem(payload, revised, sentence)
-            photo = lw.shown_by(pl.judge(revised["narration_script"], photos, title), new, photos) if new else ""
-            if new and not photo:
-                new, why = "", "no unused photo shows it as it is said now"
-            if new and not current_fact_review(revised):
-                self._verify_final_copy(revised, topic)
+            sheet = fact_sheet.used_sheet(topic["id"], topic) or {}
+            new, why = lw.problem(payload, revised, sentence, [
+                *(str(f.get("statement") or "") for f in sheet.get("facts") or []), *(p["text"] for p in photos)])
+            if new:
+                verdicts = pl.judge(revised["narration_script"], photos, title)
+                if verdicts is None:
+                    raise ProviderUnavailable("No model could say whether a photo shows the reworded line")
+                photo = lw.shown_by(verdicts, new, photos)
+                if not photo:
+                    new, why = "", "no unused photo shows it as it is said now"
+            if new:   # the old script with that one sentence, checked as the copy it is
+                script = lw.with_sentence(payload, revised, sentence, new)
+                self._verify_final_copy(script, topic, approved=payload)
         except JobCancelled:
+            as_it_was()
             raise
         except Exception as e:  # noqa: BLE001 - a repair: the run ends as it would have
+            if provider_outage(e) is not None:
+                lw.forget(run_dir)
+                as_it_was()
+                log.info("Beat %s: a provider outage stopped the rewording; it may be tried again.", line["beat"])
+                raise
             new, why = "", f"it did not pass its checks: {pl.clip(str(e), 160)}"
+        cost = max(0.0, summarize_run_cost(self.db, run_id)["total_usd"] - spent)
         if not new:
-            log.info("Beat %s: the reworded line is not taken: %s.", line["beat"], why)
-            lw.record(run_dir, sentence=sentence, outcome="not taken", why=why)
+            log.info("Beat %s: the reworded line is not taken: %s. The writer and the checks cost $%.2f.", line["beat"],
+                     why, cost)
+            lw.record(run_dir, sentence=sentence, outcome="not taken", why=why, cost_usd=round(cost, 4))
             improve.note("video.picture_relevance", f"before the run was given up, the line “{pl.clip(sentence, 120)}” "
                          f"was said again once and not taken: {why}", source="line_rewording")
-            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
-                                                         encoding="utf-8")
-            self.db.update_run(run_id, "producing", script_payload=payload)
-            return False
-        log.info("Beat %s: said again as “%s” (%s shows it); the voice is made for it.", line["beat"], new, photo)
-        lw.record(run_dir, sentence=sentence, outcome="taken", now=new, photo=photo)
-        revised["hook_plan"] = payload.get("hook_plan")
-        revised["picture_lines_note"] = "\n".join(n for n in (
+            as_it_was()
+            return False, (f"That line was said again once and not used: {why}. The writer and the checks for it cost "
+                           f"${cost:.2f}.")
+        log.info("Beat %s: said again as “%s” (%s shows it). The writer and the checks cost $%.2f; now %s.",
+                 line["beat"], new, photo, cost, take)
+        # before the script is saved: a run that dies between the two never buys a second score (_own_music)
+        lw.record(run_dir, sentence=sentence, outcome=lw.TAKEN, now=new, photo=photo, cost_usd=round(cost, 4))
+        script["picture_lines_note"] = "\n".join(n for n in (
             payload.get("picture_lines_note"),
             f"{pl.NOTE_LABEL}: one line was reworded so that a photo shows it, with the same facts: “{new}” "
-            f"(it was “{sentence}”).") if n)
-        saved_script.write_text(json.dumps(revised, indent=2, ensure_ascii=False), encoding="utf-8")
+            f"(it was “{sentence}”). It cost ${cost:.2f} for the writer and the checks, and {take}.") if n)
+        saved_script.write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+        self.db.update_run(run_id, "producing", script_payload=script)
         Checkpoints(run_dir).complete("script", self._script_inputs(topic), [saved_script])
-        return True
+        return True, ""
 
     def _run_stages(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status,
                     again: bool = False) -> dict[str, Any]:
@@ -4383,6 +4436,10 @@ class PipelineCoordinator:
                         # The review was about pictures, sound or the cover: the script it passed stays word for
                         # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
                         payload, kept_words = self._with_operator_copy(topic, run_id, kept), True
+                        from src import line_rewording, prevoice_lines
+                        if not fb.get("from_run") or not prevoice_lines.rewords_for(fb):
+                            # in the run's folder: a resume no longer knows that the words were to be kept
+                            line_rewording.record(run_dir, outcome=line_rewording.KEPT)
                         log.info("Script kept from %s: %s.", fb.get("from_run") or self.reuse_from,
                                  f"the review was about {fb.get('reason')}, not the words" if fb.get("from_run") else "reused as asked")
                     elif library is not None:
@@ -4782,12 +4839,15 @@ class PipelineCoordinator:
                 plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))  # plan None: word cues
                 plan_path = run_dir / "sound_plan.json"
                 plan_path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+                own = self._own_music(run_dir)
+                if own and isinstance(own.get("mood_record"), dict):
+                    mood_record = own["mood_record"]   # one sentence is new: the score it has stays the right one
                 # "Music / sound": not the same track
                 music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
                                   self.audio_engine.voice_quota(),
                                   exclude=self._previous_tracks(self._feedback()),
-                                  mood_record=mood_record, published=self.db.music_published_uses(),
-                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
+                                  mood_record=mood_record, published=self.db.music_published_uses(), dry_run=dry_run,
+                                  previous=self._previous_music(self._feedback()) if own is None else own)
             self.audio_engine.generate_ambient_bed(bed_seconds, bed_path, words=words,
                                                   music_path=music["path"], sr=profile.audio_sample_rate,
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,

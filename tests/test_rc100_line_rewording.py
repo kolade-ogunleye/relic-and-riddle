@@ -13,6 +13,7 @@ from src import line_rewording as lw
 from src import prevoice_lines as pl
 from src.checkpoints import Checkpoints
 from src.visual_engine import MissingAssetsError
+from tests import test_rc98_resume_keeps
 from tests.test_stab_standin import make_set
 
 CASE = json.loads((Path(__file__).parent / "fixtures" / "rc100_angkor.json").read_text(encoding="utf-8"))
@@ -30,7 +31,9 @@ def _payload(sentence=OLD, ids=("fact-6",), **more):
     return {"narration_script": f"{BEFORE} {sentence} {AFTER}", "hook_sentence": BEFORE.split("? ")[0] + "?",
             "closing_sentence": "This delicate balance prompts an enduring question.", "origin": "gemini-free",
             "caption": "Angkor.", "guardrail_passed": True, "hook_plan": {"asked": "question"},
-            "sentence_trace": [{"sentence": sentence, "fact_ids": list(ids)}], **more}
+            "title": "Angkor's Water",
+            "thumbnail": {"line1": "BUILT ON SAND"}, "carousel_slides": [{"heading": "Sand", "body": "Stone on sand."}],
+            "sentence_trace": [{"sentence": sentence, "fact_ids": list(ids), "trace_type": "domain_fact"}], **more}
 
 
 # ------------------------------------------------------------------ why no shot fewer
@@ -99,18 +102,58 @@ def test_the_sentence_of_a_beat_is_the_one_that_says_most_of_it():
     assert lw.sentence_of(text, "words nobody said") == lw.sentence_of(text, "") == ""
 
 
+SHEET = ["Suryavarman II built the temple, and the king ruled from Angkor.", "Below the city runs a canal."]
+
+
 @pytest.mark.parametrize("after, why", [
     (_payload(NEW), ""),
-    (_payload(NEW, ids=()), "no longer states fact-6"),
-    (_payload(NEW.replace("Angkor", "the site")), "lost Angkor"),
+    (_payload(NEW, ids=()), "not traced to the same facts"),
+    (_payload(NEW, ids=("fact-6", "fact-7")), "not traced to the same facts"),              # nothing is added either
+    (_payload(NEW.replace("Angkor", "the site")), "lost angkor"),
+    (_payload(NEW.replace("these stone towers", "the Bayon")), "added bayon"),
+    (_payload(NEW.replace("an intricate", "one intricate")), "numbers are not the same"),
+    (_payload(NEW.replace("Below", "In 1150, below")), "numbers are not the same"),
+    (_payload(NEW.replace("operated as", "never operated as")), "qualifiers are not the same"),
     (_payload(NEW + " It rained."), "one sentence in place of one"),
     (_payload(OLD), "one sentence in place of one"),
     (_payload(NEW, origin="curated"), "another script"),
+    (_payload(NEW, title="Angkor's Lost Water"), "changed more than the narration (title)"),
+    (_payload(NEW, caption="Angkor sank."), "changed more than the narration (caption)"),
+    (_payload(NEW, carousel_slides=[{"heading": "Sand", "body": "Stone."}]), "(carousel_slides)"),
+    (_payload(NEW, stat_cards=[{"value": "9 km", "label": "canal"}]), "(stat_cards)"),
     ({**_payload(NEW), "narration_script": _payload(NEW)["narration_script"].replace("at least 380", "380")},
      "changed another line")])
-def test_only_the_same_script_with_that_sentence_and_its_facts_is_taken(after, why):
-    new, said = lw.problem(_payload(), after, OLD)
-    assert (new == NEW and said == "") if not why else (new == "" and why in said)
+def test_only_the_same_script_with_that_sentence_saying_the_same_is_taken(after, why):
+    new, said = lw.problem(_payload(), after, OLD, SHEET)
+    assert (new == NEW and said == "") if not why else (new == "" and why in said), said
+
+
+@pytest.mark.parametrize("old, new, why", [
+    ("Suryavarman built it with sandstone.", "The king built it with sandstone.", "lost suryavarman"),
+    ("The king built it with sandstone.", "Suryavarman built it with sandstone.", "added suryavarman"),
+    ("Xibalba stood under the temple.", "The hall stood under the temple.", "lost xibalba"),     # in no text: a name
+    ("About 380 miles of canals fed it.", "Canals of 380 miles fed it.", "qualifiers are not the same"),
+    ("Canals of 380 miles fed it.", "Perhaps 380 miles of canals fed it.", "qualifiers are not the same")])
+def test_a_name_that_opens_the_sentence_and_a_hedge_are_kept(old, new, why):
+    assert why in lw.problem(_payload(old), _payload(new), old, SHEET)[1]
+
+
+def test_the_credits_and_the_share_line_of_the_pipeline_are_no_change():
+    credit = "\U0001F4F7 Images via Wikimedia Commons and partner archives: A. Person (CC BY 4.0)"
+    before = _payload(caption=f"Angkor.\n\nSend it to a friend.\n\n{credit}", caption_share="Send it to a friend.")
+    assert lw.problem(before, _payload(NEW, caption="Angkor."), OLD, SHEET)[0] == NEW
+
+
+def test_nothing_but_the_sentence_comes_from_the_revision():
+    after = {**_payload(NEW), "hook_plan": {"asked": "figure"}, "script_rounds": 3, "credits_note": "x",
+             "fact_audits": [{"claim": NEW}]}
+    before = {**_payload(), "fact_review": {"of": "the old copy"}, "fact_audits": [{"claim": OLD}]}
+    made = lw.with_sentence(before, after, OLD, NEW)
+    new = ("narration_script", "sentence_trace", "fact_audits", "fact_review")
+    same = {k: v for k, v in before.items() if k not in new}
+    assert {k: made.get(k) for k in same} == same and "fact_review" not in made and "credits_note" not in made
+    assert made["narration_script"] == after["narration_script"] and made["sentence_trace"] == after["sentence_trace"]
+    assert made["fact_audits"] == [{"claim": NEW}] and made["word_count"] == len(made["narration_script"].split())
 
 
 # ------------------------------------------------------------------ the run
@@ -134,12 +177,23 @@ def world(db, tmp_path, monkeypatch):
     monkeypatch.setattr(coord, "_progress_note", lambda *a, **k: None)
 
     def write(topic, run_id, run_dir, dry_run, initial_payload=None, initial_notes="", keep_opening=False):
+        w.db_cost(0.031)
         assert keep_opening and initial_payload["narration_script"] == _payload()["narration_script"]
         w.asked.append(initial_notes)
         if isinstance(w.revised, Exception):
             raise w.revised
         return dict(w.revised)
     monkeypatch.setattr(coord, "_write_and_check_script", write)
+    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [{"statement": s} for s in SHEET]})
+    (run_dir / "voice.json").write_text(json.dumps({"provider": "elevenlabs", "tier": "creator"}), encoding="utf-8")
+    w.verified = []
+    monkeypatch.setattr(coord, "_verify_final_copy", lambda p, t, approved=None: w.verified.append((p, approved)))
+
+    def db_cost(usd):
+        with db._conn() as conn:
+            conn.execute("INSERT INTO media_usage (run_id, provider, stage, units, cost_usd, created_at) VALUES "
+                         "(?, 'motion', 'writer', 1, ?, '2026-12-28T00:00:00+00:00')", (run_dir.name, usd))
+    w.db_cost = db_cost
 
     def stages(topic, run_id, run_dir, auto, dry, previous, again=False):
         w.stages.append(again)
@@ -160,6 +214,8 @@ def test_the_line_is_said_again_once_and_the_run_goes_on(world):
     assert world.run() == {"status": "ready"} and world.stages == [False, True]
     assert len(world.asked) == 1 and OLD in world.asked[0] and "Stone towers of the Bayon" in world.asked[0]
     kept = world.script()
+    assert world.verified == [(kept, _payload())]      # the copy that is saved, against the one that was checked
+    assert "It cost $0.03 for the writer and the checks, and one voice take of" in kept["picture_lines_note"]
     assert kept["narration_script"] == _payload(NEW)["narration_script"] and NEW in kept["picture_lines_note"]
     assert kept["hook_plan"] == {"asked": "question"} and world.record()["outcome"] == "taken"
     assert world.record()["photo"] == "07.jpg"
@@ -181,18 +237,20 @@ def test_it_never_loops_in_the_run_or_in_its_resume(world):
 
 
 @pytest.mark.parametrize("revised, photo, why", [
-    (_payload(NEW, ids=()), 2, "no longer states fact-6"), (_payload(NEW), None, "no unused photo shows it"),
+    (_payload(NEW, ids=()), 2, "not traced to the same facts"), (_payload(NEW), None, "no unused photo shows it"),
     (RuntimeError("Script rejected by guardrail: 2 claims"), 2, "did not pass its checks")])
 def test_a_rewording_that_is_not_taken_ends_the_run_with_its_script_as_it_was(world, revised, photo, why):
     world.revised, world.photo = revised, photo
-    with pytest.raises(MissingAssetsError, match="beat 6 repeats beat 1"):
+    with pytest.raises(MissingAssetsError, match="beat 6 repeats beat 1") as refused:
         world.run()
+    assert "said again once and not used" in str(refused.value) and "cost $0.03" in str(refused.value)   # on its card
     assert world.script() == _payload() and world.stages == [False] and why in world.record()["why"]
     assert world.coord.db.get_run(world.dir.name)["script_payload"]["narration_script"] == \
         _payload()["narration_script"]
 
 
-@pytest.mark.parametrize("change", ["no line", "protected", "no time", "a person's script", "kept words", "off"])
+@pytest.mark.parametrize("change", ["no line", "protected", "no time", "a person's script", "kept words", "off",
+                                    "reused", "a resume of a reused one"])
 def test_what_is_never_said_again(world, monkeypatch, change):
     if change == "no line":
         world.line = None
@@ -204,11 +262,127 @@ def test_what_is_never_said_again(world, monkeypatch, change):
         (world.dir / "verified_script.json").write_text(json.dumps(_payload(human_reviewed=True)), encoding="utf-8")
     elif change == "kept words":
         monkeypatch.setattr(world.coord, "_feedback", lambda: {"from_run": "r", "reason": "sound"})
+    elif change == "reused":
+        world.coord.reuse_from = "run_01_topic_0"
+    elif change == "a resume of a reused one":
+        lw.record(world.dir, outcome=lw.KEPT)
     else:
         monkeypatch.setattr(pl, "enabled", lambda: False)
     with pytest.raises(MissingAssetsError):
         world.run()
-    assert world.asked == [] and world.stages == [False] and not (world.dir / lw.RECORD).exists()
+    assert world.asked == [] and world.stages == [False] and lw.read(world.dir).get("outcome") in (None, lw.KEPT)
+
+
+@pytest.mark.parametrize("where", ["the writer", "the look at the photos", "the final check"])
+def test_a_provider_outage_is_an_outage_and_uses_up_nothing(world, monkeypatch, where):
+    from src.llm import ProviderUnavailable
+    if where == "the writer":
+        world.revised = ProviderUnavailable("Gemini and Claude are out")
+    elif where == "the look at the photos":
+        monkeypatch.setattr(pl, "judge", lambda *a: None)
+    else:
+        def out(*_a, **_k):
+            raise ProviderUnavailable("no checker answers")
+        monkeypatch.setattr(world.coord, "_verify_final_copy", out)
+    with pytest.raises(ProviderUnavailable):
+        world.run()
+    assert lw.read(world.dir) == {} and world.script() == _payload() and world.stages == [False]
+
+
+# ------------------------------------------------------------------ the whole second pass, and its music
+resumed = test_rc98_resume_keeps.world
+
+
+def _second_pass(resumed, monkeypatch, beds):
+    """A run whose bed stage refuses its plan for one line, then ends; every bed stage's narration is noted."""
+    coord = resumed.coord
+    monkeypatch.setattr(coord, "_spoken_length_now", lambda saved: "")
+    refused = MissingAssetsError("Reel photo coverage: beat 2 repeats beat 1.")
+    refused.line = {"beat": 2, "text": "Behind it lay a city", "unused": [Path("7.jpg")]}
+
+    def bed(topic, run_id, run_dir, payload, *_a, **_k):
+        beds.append((payload["narration_script"], coord._own_music(run_dir)))
+        (run_dir / "music_selection.json").write_text('{"source": "elevenlabs", "mood": "epic"}', encoding="utf-8")
+        raise refused if len(beds) == 1 else test_rc98_resume_keeps.Stop("after")
+    monkeypatch.setattr(coord, "_produce_bed_and_render", bed)
+
+
+def test_a_reused_script_is_kept_in_the_run_and_in_its_resume(resumed, monkeypatch):
+    beds: list = []
+    _second_pass(resumed, monkeypatch, beds)
+    coord = resumed.coord
+    kept = {"title": "T", "topic_id": "01_topic", "narration_script": test_rc98_resume_keeps.SCRIPT, "caption": "c",
+            "guardrail_passed": True, "reviewed": True, "origin": "claude"}
+    monkeypatch.setattr(coord, "_script_from_previous", lambda fb: dict(kept))
+    monkeypatch.setattr(coord, "_with_operator_copy", lambda topic, run_id, script: script)
+    coord.reuse_from = "r0"
+    topic = coord.db.get_topic_by_id("01_topic")
+    with pytest.raises(MissingAssetsError):
+        coord._produce_and_publish(topic, "r1", resumed.run, True, True, "queued")
+    assert lw.read(resumed.run)["outcome"] == lw.KEPT and len(beds) == 1 and resumed.made["scripts"] == 0
+    coord.reuse_from = None                                   # another process resumes it, which was told nothing
+    beds.clear()
+    with pytest.raises(MissingAssetsError):
+        coord._produce_and_publish(topic, "r1", resumed.run, True, True, "queued")
+    assert resumed.made["scripts"] == 0 and len(beds) == 1
+
+
+def test_the_second_pass_voices_the_new_words_and_has_its_own_music(resumed, monkeypatch):
+    beds: list = []
+    _second_pass(resumed, monkeypatch, beds)
+    coord, words = resumed.coord, "Behind it lay a city cut into the rock, eighteen floors deep."
+    new = "Tunnels led to a city cut into the rock, eighteen floors deep."
+    first = coord._write_and_check_script
+
+    def write(*a, initial_payload=None, **k):
+        made = first(*a, **k)
+        made["origin"] = "claude"
+        if initial_payload is not None:
+            made = {**initial_payload, "narration_script": initial_payload["narration_script"].replace(words, new)}
+        return made
+    monkeypatch.setattr(coord, "_write_and_check_script", write)
+    monkeypatch.setattr(coord, "_verify_final_copy", lambda p, t, approved=None: p.update(reviewed=True))
+    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [{"statement": "It has tunnels."}]})
+    monkeypatch.setattr(pl, "enabled", lambda: True)
+    monkeypatch.setattr(pl, "protected_sentences", lambda p: [])
+    monkeypatch.setattr(pl, "pool_descriptions", lambda *a: PHOTOS)
+    monkeypatch.setattr(pl, "judge", lambda *a: [{"sentence": new, "kind": "shown", "photo": 1}])
+    with pytest.raises(test_rc98_resume_keeps.Stop):
+        coord._produce_and_publish(coord.db.get_topic_by_id("01_topic"), "r1", resumed.run, True, True, "queued")
+    assert [new in said for said, _own in beds] == [False, True] and resumed.made["voices"] == 2
+    assert [own for _said, own in beds] == [None, {"source": "elevenlabs", "mood": "epic"}]      # none is bought again
+    assert coord._own_music(resumed.run)["mood"] == "epic"                                        # nor on a resume
+
+
+def test_the_bed_is_made_again_from_the_score_the_run_has(resumed, monkeypatch):
+    from src import music, sound_plan
+    run = resumed.run
+    own = {"source": "elevenlabs", "mood": "epic", "mood_record": {"mood": "epic"}, "path": "score.mp3"}
+    (run / "music_selection.json").write_text(json.dumps(own), encoding="utf-8")
+    lw.record(run, outcome=lw.TAKEN)
+    monkeypatch.undo()
+    asked = {}
+
+    class Asked(Exception):
+        pass
+
+    def music_for(*_a, **k):
+        asked.update(k)
+        raise Asked
+    monkeypatch.setattr(main, "music_for", music_for)
+    monkeypatch.setattr(music, "load_library", lambda: [])
+    monkeypatch.setattr(sound_plan, "plan_and_mood", lambda *a: (None, {"mood": "calm"}))
+    monkeypatch.setattr(main, "_reel_beats", lambda *a: [{"start": 0.0, "end": 3.0}])
+    coord = resumed.coord
+    monkeypatch.setattr(coord.audio_engine, "voice_quota", lambda: None)
+    for name in ("voiceover.wav", "words.json"):
+        (run / name).write_bytes(b"x")
+    from src.checkpoints import Checkpoints as Kept, file_inputs
+    with pytest.raises(Asked):
+        coord._produce_bed_and_render({"id": "01_topic", "title": "T"}, "r1", run, {"title": "T", "caption": "c"}, [],
+                                      None, run / "voiceover.wav", run / "words.json", 46.0, [], Kept(run), file_inputs,
+                                      True, True, "queued", None)
+    assert asked["previous"] == own and asked["mood_record"] == {"mood": "epic"}
 
 
 def test_the_real_plan_gate_names_the_line(tmp_path, monkeypatch, db):

@@ -25,6 +25,7 @@ import contextlib
 import contextvars
 import functools
 import html
+import inspect
 import json
 import re
 import os
@@ -511,6 +512,15 @@ def look_for_a_line(db) -> str:
         except Exception as e:  # noqa: BLE001 - one topic's failure never ends the nightly pass
             log.warning("More pictures of %s could not be looked for: %s", topic["id"], e)
     return ""
+
+
+def _takes(planner: Any, name: str) -> bool:
+    """Whether the planner takes the argument `name`."""
+    try:
+        args = inspect.signature(planner).parameters
+    except (ValueError, TypeError):
+        return True
+    return name in args or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in args.values())
 
 
 def _reel_beats(payload, words, vo_dur, scene_media):
@@ -5943,6 +5953,8 @@ class PipelineCoordinator:
         # reserve against a repeat; what is still short is held over two lines (_hold_short_pool) or said.
         reserve = self._reserve_stills(topic, beats, candidates)
         reserve_arg = {"reserve": reserve} if reserve else {}
+        # rc100: a Reel's opening fills the 9:16 frame with its subject large (src/opening_shot.py)
+        reel_title = {"title": str(topic.get("title") or "")} if _takes(plan_scenes, "title") else {}
         self._fit_reserve = reserve   # the fit check prefers one over holding a shot across two lines
         master_mp4 = run_dir / f"{tid}_master.mp4"
         caption_base, feedback, qa = payload["caption"], "", None
@@ -6009,15 +6021,9 @@ class PipelineCoordinator:
                 from src.scene_planner import picture_id
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
                 beats = plan_beats
-                plan_kwargs = dict(reserve_arg)
-                if attempt >= 2 and pinned_beats:
-                    import inspect
-                    try:
-                        sig = inspect.signature(plan_scenes)
-                        if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                            plan_kwargs["pinned"] = pinned_beats
-                    except (ValueError, TypeError):
-                        plan_kwargs["pinned"] = pinned_beats
+                plan_kwargs = {**reserve_arg, **reel_title}
+                if attempt >= 2 and pinned_beats and _takes(plan_scenes, "pinned"):
+                    plan_kwargs["pinned"] = pinned_beats
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
                 from src.scene_planner import STORYBOARD_NOTES, last_footage_trace
                 plan_trace = last_footage_trace()
@@ -6076,7 +6082,8 @@ class PipelineCoordinator:
                 candidates, used, used_footage = scene_media + own_graphics, [], []
                 beats = plan_beats    # a fresh plan: from the narration's own beats again
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
-                scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **reserve_arg)
+                scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **reserve_arg,
+                                                            **reel_title)
                 from src.scene_planner import last_footage_trace
                 plan_trace = last_footage_trace()
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, [],

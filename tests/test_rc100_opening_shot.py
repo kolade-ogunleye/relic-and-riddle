@@ -1,0 +1,124 @@
+"""rc100: a Reel opens on a photo that fills the 9:16 frame with its subject large (a run on Monte Albán opened on a
+wide landscape between black bars). Photos and looks here are test data."""
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from src import config, opening_shot as op, parallax, photo_focus, scene_planner as sp
+
+WIDE, WIDER, PLAIN = "Wide view of the site.", "Wide aerial overview of the site.", "Shows the site."
+LARGE, SMALL = [0.35, 0.2, 0.65, 0.9], [0.4, 0.45, 0.6, 0.55]
+
+
+@pytest.fixture
+def looks(monkeypatch):
+    """What the look says of each photo, by its name; the photos asked about."""
+    said: dict[str, dict] = {}
+    asked: list[str] = []
+
+    def of(path, ask=True, title=""):
+        name = Path(path).name
+        if name in asked or not ask:
+            return said.get(name) if name in asked else None
+        asked.append(name)
+        return said.get(name)
+    monkeypatch.setattr(photo_focus, "of", of)
+    said_of = {"said": said, "asked": asked}
+    return said_of
+
+
+def _look(box, parts=()):
+    return {"heads": [], "parts": list(parts), "telling": {"name": "pyramid", "box": box}}
+
+
+def _pool(folder: Path, looks, rows):
+    """Photos (name, what its record says, the subject's box or None: nobody could look, size)."""
+    images = []
+    for name, reason, box, size in rows:
+        Image.effect_noise(size, 40).convert("RGB").save(folder / name)
+        images.append({"file": name, "title": name, "width": size[0], "height": size[1], "vision_review": {
+            "shows_topic": "yes", "usable": True, "safe": True, "duplicate_of": None, "reason": reason}})
+        if box:
+            looks["said"][name] = _look(box)
+    (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": images}), encoding="utf-8")
+    sp._folder_credits.cache_clear()
+    return [folder / r[0] for r in rows]
+
+
+BIG = (2800, 2100)
+
+
+def _open(planned, stills, line="How was it built?"):
+    return sp.open_on_scale([planned, stills[-1]], stills, None, op.judge_for(line, "The Site"))[0].name
+
+
+def test_the_widest_view_wins_only_among_photos_that_open_well(tmp_path, looks):
+    stills = _pool(tmp_path, looks, [("widest.jpg", WIDER, SMALL, BIG), ("wide.jpg", WIDE, LARGE, BIG),
+                                     ("plain.jpg", PLAIN, LARGE, BIG), ("last.jpg", PLAIN, LARGE, BIG)])
+    assert sp.open_on_scale([stills[2]], stills)[0] == stills[0]        # as a carousel still does
+    assert _open(stills[2], stills) == "wide.jpg"
+    assert op.judge(stills[0]).why == "its subject takes 7% of the frame"
+
+
+def test_a_small_planned_opening_gives_way_and_with_none_that_opens_well_the_plan_stands(tmp_path, looks):
+    stills = _pool(tmp_path, looks, [("small.jpg", PLAIN, SMALL, BIG), ("large.jpg", PLAIN, LARGE, BIG),
+                                     ("last.jpg", PLAIN, SMALL, BIG)])
+    assert _open(stills[0], stills) == "large.jpg"
+    looks["said"]["large.jpg"] = _look(SMALL)
+    assert _open(stills[0], stills) == "small.jpg"
+
+
+def test_an_enlarged_or_low_photo_does_not_open(tmp_path, looks):
+    low, sharp = (1600, 1200), BIG
+    stills = _pool(tmp_path, looks, [("low.jpg", WIDER, LARGE, low), ("plain.jpg", PLAIN, LARGE, sharp),
+                                     ("enlarged.jpg", WIDER, LARGE, sharp)])
+    from src.lineage import record_derived
+    assert _open(stills[1], stills[:2]) == "plain.jpg"
+    assert op.judge(stills[2]).opens
+    record_derived(stills[2], [stills[0]], "upscale")
+    assert op.judge(stills[2]).opens is False and "low.jpg" not in looks["asked"]   # no look is spent on it
+
+
+def test_nobody_could_look_leaves_the_planners_choice(tmp_path, looks):
+    stills = _pool(tmp_path, looks, [("wide.jpg", WIDER, None, BIG), ("plain.jpg", PLAIN, None, BIG)])
+    assert _open(stills[1], stills) == "plain.jpg"
+
+
+def test_the_looks_for_one_opening_are_bounded(tmp_path, looks):
+    stills = _pool(tmp_path, looks, [(f"{i:02d}.jpg", PLAIN, SMALL, BIG) for i in range(op.LOOKS_MOST + 4)])
+    assert _open(stills[0], stills) == "00.jpg" and len(looks["asked"]) == op.LOOKS_MOST
+
+
+def test_a_subject_the_frame_cuts_is_not_shown_large_unless_it_runs_across():
+    size, window = (1000, 1000), (0.0, 0.0, 500.0, 900.0)
+    assert op._share([0.3, 0.1, 0.9, 0.8], window, size) == 0.0        # half of it is outside
+    assert op._share([0.0, 0.1, 1.0, 0.8], window, size) == pytest.approx(0.7 * 1000 / 900, rel=0.01)
+    assert op._share([0.1, 0.1, 0.4, 0.8], window, size) > op.SHARE_MIN
+
+
+def test_the_opening_never_puts_a_wide_named_part_between_bars(tmp_path, monkeypatch):
+    """The run's own case: the line said "mountain", a ridge as wide as the picture stood behind the site."""
+    photo = tmp_path / "site.jpg"
+    Image.effect_noise(BIG, 40).convert("RGB").save(photo)
+    ridge = {"name": "mountain", "box": [0.0, 0.4, 1.0, 0.5]}
+    monkeypatch.setattr(photo_focus, "of", lambda *a, **k: _look(LARGE, [ridge]))
+    line = "How did builders sculpt a mountain?"
+    _, later = parallax.framed(photo, line, "", "push", 0, lambda: None)
+    _, first = parallax.framed(photo, line, "", parallax.HOOK_PRESET, 0, lambda: None)
+    assert later and later["ground"]                  # as every other shot shows it
+    assert not (first and first["ground"])
+    assert op.judge(photo, line).opens
+
+
+def test_only_a_reel_is_judged(tmp_path, looks, monkeypatch):
+    """plan_scenes judges its opening when it is told the topic's title (a Reel); a carousel's plan is as before."""
+    stills = _pool(tmp_path, looks, [("widest.jpg", WIDER, SMALL, BIG), ("plain.jpg", PLAIN, LARGE, BIG)])
+    monkeypatch.setattr(sp.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(sp, "claude_available", lambda: False)
+    monkeypatch.setattr(sp, "caption_order", lambda beats, photos: [1, 0])
+    beats = [{"start": 3.0 * i, "end": 3.0 * i + 3, "text": f"Line {i}."} for i in range(2)]
+    assert sp.plan_scenes(beats, stills)[0][0].name == "widest.jpg"
+    assert sp.plan_scenes(beats, stills, title="The Site")[0][0].name == "plain.jpg"
+    assert config.VIDEO_HEIGHT > config.VIDEO_WIDTH

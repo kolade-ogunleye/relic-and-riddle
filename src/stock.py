@@ -14,7 +14,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import config, recovery
+from . import recovery
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ def worst(db: Any) -> tuple[set[str], set[str], bool]:
 
 def to_renew(db: Any, now: datetime | None = None) -> list[str]:
     """The reviews to be recorded anew: those that would close within RENEW, and those an earlier version recorded,
-    which cannot be approved until it has succeeded. Never of a video older than KEEP."""
+    which cannot be approved until it has succeeded; documentaries too. Never of a video older than KEEP."""
     now = now or datetime.now(UTC)
     if not target(db):
         return []
@@ -142,7 +142,7 @@ def to_renew(db: Any, now: datetime | None = None) -> list[str]:
             left = float(closes) - now.timestamp()
         except (TypeError, ValueError):
             continue
-        if run.get("content_format") == config.LONG_RUN or left <= 0 or not made or now - made > KEEP:
+        if left <= 0 or not made or now - made > KEEP:
             continue
         if left <= RENEW.total_seconds() or _of_before(hold(db, run_id)):
             out.append(run_id)

@@ -4150,6 +4150,7 @@ class PipelineCoordinator:
                 return f"🚀 Not posted: {html.escape(_unprefixed(e) if isinstance(e, ValueError) else _error_words(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())
         label = html.escape(self.db.run_label(run_id))
+        later: list[str] = []
         try:
             if booked:
                 res = self.schedule_run(run_id, **({"at": at} if at else {}))
@@ -4157,16 +4158,22 @@ class PipelineCoordinator:
                 return (f"🚀 <b>{label}</b> is booked for real posting: Reel at {html.escape(when)}, the carousel in "
                         "its next slot. This daemon posts it when due; you get the receipt here.")
             res = self.publish_run(run_id, dry_run=False, previous_status="published" if run.get("times_published") else "queued")
-        except ValueError as e:
-            self.db.set_setting(PROMOTED_PREFIX + run_id, "")
-            return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
-        except Exception as e:  # noqa: BLE001 - said, never raised; what may be out stays marked as posted for real
-            log.exception("Posting %s for real failed.", run_id)
-            if (self.db.get_run(run_id) or {}).get("status") == "publish_unknown":
+        except Exception as e:  # noqa: BLE001 - said, never raised; what is or may be out, or is booked, keeps its mark
+            why = html.escape(_unprefixed(e) if isinstance(e, ValueError) else _error_words(e))
+            stands = (self.db.get_run(run_id) or {}).get("status")
+            if not isinstance(e, ValueError) or stands not in PROMOTABLE_STATUSES:
+                log.exception("Posting %s for real failed.", run_id)
+            if stands in ("publishing", "publish_unknown"):
                 return (f"🚀 <b>Outcome unknown</b>: the upload started and no answer came "
-                        f"({html.escape(_error_words(e))}). Check Facebook and Instagram before trying again.")
-            self.db.set_setting(PROMOTED_PREFIX + run_id, "")
-            return f"🚀 Not posted: {html.escape(_error_words(e))}"
+                        f"({why}). Check Facebook and Instagram before trying again.")
+            if stands == "scheduled" or (booked and any(
+                    p["kind"] == "reel" for p in self.db.list_scheduled_posts(("pending",), run_id=run_id))):
+                return (f"🚀 <b>{label}</b> is booked for real posting. A later step failed: {why}. Look at Posting for "
+                        "its time and its carousel.")
+            if stands != "published":
+                self.db.set_setting(PROMOTED_PREFIX + run_id, "")
+                return f"🚀 Not posted: {why}"
+            res, later = {"status": "published"}, [f"⚠️ The Reel is out. A later step failed: {why}"]
         if res.get("status") == "published":
             followers = []
             if POST_SCHEDULING and run.get("content_format") != "deep_dive" and run.get("master_video_path"):
@@ -4174,7 +4181,8 @@ class PipelineCoordinator:
                     followers = self._book_followers(run_id, Path(run["master_video_path"]).parent, datetime.now(timezone.utc))
                 except Exception as e:
                     log.warning("Could not book the carousel after posting %s: %s", run_id, e)
-            return f"🚀 <b>{label}</b> is posted." + ("\n" + "\n".join(html.escape(x) for x in followers) if followers else "")
+                    later.append(f"⚠️ What follows the Reel could not all be booked: {html.escape(_error_words(e))}")
+            return "\n".join([f"🚀 <b>{label}</b> is posted.", *later, *(html.escape(x) for x in followers)])
         return f"🚀 <b>{label}</b>: publishing ended with status '{html.escape(str(res.get('status')))}'; see the receipt above."
 
     def _may_post(self, run_id: str) -> bool:
@@ -8461,8 +8469,9 @@ class PipelineCoordinator:
         from src import second_check
         self._say_feed_day(slot, now)   # cand14 review S5: a text post or photo card holds today's Facebook feed
         tried: set = set()
+        unchecked: set = set()   # rc102: held for their second check in this pass, so the plan names the next one
         while True:
-            outlook = carousel_outlook(self.db, now, may_post=self._may_post)
+            outlook = carousel_outlook(self.db, now, may_post=lambda r: r not in unchecked and self._may_post(r))
             for post in waiting:
                 for at, problem in outlook["refused"].get(post["id"], ()):
                     if at == slot:
@@ -8477,6 +8486,7 @@ class PipelineCoordinator:
                 self._need_second_check(run or {})
             except (ValueError, second_check.StillMissing) as e:
                 self._hold_booking(post, e)
+                unchecked.add(post["run_id"])
                 continue
             refused = self._carousel_refused(post, run)
             if not refused:
@@ -12109,13 +12119,10 @@ def main(argv=None) -> int:
             print(refused, file=sys.stderr)
             return 2
 
-        # rc102: what Claude writes needs a signed check of another provider before it posts
+        # rc102: said and never a reason not to start, or the booked posts would stop too (the notice: announce)
         from src import claude_first
-        refused = claude_first.refused_at_start()
-        if refused:
-            log.error(refused)
-            print(refused, file=sys.stderr)
-            return 2
+        if held := claude_first.without_key():
+            log.error(held)
 
     if args.command == "bot":
         from src.local_time import log_zone

@@ -199,6 +199,23 @@ def test_only_the_episode_that_takes_each_slot_is_drawn(coord):
     assert coord.posted[0][2] == winner["files"]
 
 
+def test_one_held_for_its_second_check_leaves_its_slot_to_the_next_and_takes_a_later_one(coord, monkeypatch):
+    from src.second_check import StillMissing
+    for n in range(2):
+        coord.make(f"r{n}", TUE - timedelta(days=3, hours=n))
+    missing = {"r1"}
+
+    def need(run, posting=True):
+        if run.get("run_id") in missing:
+            raise StillMissing("still missing")
+    monkeypatch.setattr(coord, "_need_second_check", need)
+    _slot(coord, TUE)
+    assert [run for run, _, _ in coord.posted] == ["r0"] and _carousels(coord, "r1")[0]["status"] == "waiting"
+    missing.clear()
+    _slot(coord, TUE + timedelta(days=1))
+    assert [run for run, _, _ in coord.posted] == ["r0", "r1"]
+
+
 def test_a_photo_changed_since_the_run_holds_the_carousel(coord):
     run_dir, _ = coord.make("r1", TUE - timedelta(days=3))
     _photo(run_dir / "photos" / "p2.jpg", 200)

@@ -333,7 +333,7 @@ def test_what_is_made_next_is_unlike_what_is_ahead(play):
 
 
 def test_a_review_is_kept_open_for_two_weeks_before_its_reminder_rings(play):
-    from src import stock
+    from src import config, stock
     sim = play(ORDER, stock=3, days=0)
     db, now = sim.db, week.START + week.timedelta(hours=12)
     for n, (left, old) in enumerate(((80, 1), (200, 1), (80, 15), (-5, 1))):
@@ -345,6 +345,9 @@ def test_a_review_is_kept_open_for_two_weeks_before_its_reminder_rings(play):
         with db._conn() as conn:
             conn.execute("UPDATE approvals SET expires_at = ? WHERE run_id = ?", (
                 now.timestamp() + left * 60, f"run_{n}"))
+    assert stock.to_renew(db, now) == ["run_0"]
+    with db._conn() as conn:   # a documentary's too
+        conn.execute("UPDATE runs SET content_format = ? WHERE run_id = 'run_0'", (config.LONG_RUN,))
     assert stock.to_renew(db, now) == ["run_0"]
     stock.set_target(db, "0")
     assert stock.to_renew(db, now) == []

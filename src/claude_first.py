@@ -6,7 +6,8 @@ src/claude_first.py
 Off at install. It is switched on in the bot (📊 Status · 🧠 Claude first), where the cap and the day the billing cycle
 starts are set too. They are kept in the database, so a change holds at the next call, in every process, with no
 restart. Before anything is chosen: SCRIPT_ENGINE=claude-first means on, CLAUDE_MONTHLY_BUDGET_USD is the cap
-(DEFAULT_CAP when it is 0) and the cycle is the calendar month.
+(DEFAULT_CAP when it is 0) and the cycle is the calendar month. Chosen or not, it stays off without FACT_RECORD_KEY
+(`without_key`): the bot runs on as with SCRIPT_ENGINE=free, and says which key is missing.
 
 The order of one call: Claude, free Gemini, billed Gemini (its own caps), OpenAI if it is set up. The evidence, the
 prompts and the records are the free engine's whoever answers (Wikipedia and its cited pages, quoted in the prompt, no
@@ -57,6 +58,9 @@ DEFAULT_BRAKE, BRAKE_RANGE = 12.0, (3, 200)   # dollars a day; with less no scri
 RESERVE_AT = 0.70                     # of the cap: from here on the small tasks go to Gemini
 NOTICES_KEPT = 10                     # lines kept while none can be sent
 USED_UP = 1.0                         # dollars: with less than this left, a limit counts as reached
+WITHOUT_KEY = ("Claude first is chosen but stays off: FACT_RECORD_KEY is missing in the settings, or shorter than 32 "
+               "characters. Without it no fact check can be signed. Everything else runs on, and Gemini writes and "
+               "checks as before. Set the key and restart.")
 HOLD_MINUTES = 25                     # a hold outlives any request; one older belongs to a process that died
 LIGHT_TIMEOUT, HEAVY_TIMEOUT = 90.0, 300.0   # seconds a request may take before Gemini is asked
 RUN_PATIENCE = 600.0                  # seconds a slow or silent Claude may cost one run in all
@@ -168,11 +172,22 @@ def forced_order() -> Iterator[None]:
         _forced.reset(token)
 
 
+def chosen(db: Any = None) -> bool:
+    """What the bot's switch says, or SCRIPT_ENGINE before it was ever used."""
+    switch = _read(SWITCH, db)
+    return switch == "on" if switch in ("on", "off") else config.SCRIPT_ENGINE == ENGINE
+
+
+def without_key(db: Any = None) -> str:
+    """Why it stays off although it is chosen, or "": what Claude wrote needs a signed check of another provider."""
+    from .record_signing import key_problem
+    return WITHOUT_KEY if chosen(db) and key_problem() else ""
+
+
 def on(db: Any = None) -> bool:
     if _forced.get() is not None:
         return bool(_forced.get())
-    chosen = _read(SWITCH, db)
-    return chosen == "on" if chosen in ("on", "off") else config.SCRIPT_ENGINE == ENGINE
+    return chosen(db) and not without_key(db)
 
 
 def cap(db: Any = None) -> float:
@@ -533,8 +548,20 @@ def _patience() -> float:
     return RUN_PATIENCE - _waited.get(current_run_id() or "", 0.0)
 
 
+def _note_key(db: Any) -> None:
+    """The missing key is one line for you, by whichever process sees it first, and again only after it was there."""
+    words = without_key(db)
+    if _state(db).get("no_key", "") == words:
+        return
+    with _changing(db) as (state, lines):
+        if (said := state.get("no_key", "")) != words:
+            state["no_key"] = words
+            lines[:] = [x for x in lines if x != f"⚠️ {said}"] + ([f"⚠️ {words}"] if words else [])
+
+
 def announce(db: Any, bot: Any) -> int:
     """Sends the lines that wait (daemon and bot, every two minutes). What could not be sent stays for next time."""
+    _note_key(db)
     if not json.loads(_read(NOTICES, db) or "[]"):
         return 0
     with _changing(db) as (_, lines):   # taken in one step: two processes never send the same line
@@ -784,15 +811,6 @@ def counts_here() -> str:
     return f"This counts {here} only. {other.capitalize()} spends the same credit and has a cap of its own."
 
 
-def refused_at_start() -> str:
-    """Why a bot set to it in its settings must not start (main's bot and daemon), or ""."""
-    from .record_signing import key_problem
-    if config.SCRIPT_ENGINE != ENGINE or not key_problem():
-        return ""
-    return ("Not started: SCRIPT_ENGINE=claude-first needs FACT_RECORD_KEY, a key of at least 32 characters. Without "
-            "it no fact check can be signed and nothing Claude writes could post. Set the key, or SCRIPT_ENGINE=free.")
-
-
 def _figures(db: Any, now: datetime) -> list[str]:
     limit, (start, end) = cap(db), cycle(now, db)
     used, ahead = spent(db, start), projected(db, now)
@@ -812,9 +830,10 @@ def _figures(db: Any, now: datetime) -> list[str]:
 
 def screen(db: Any, note: str = "", now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
     is_on, limit, day, stop = on(db), cap(db), cycle_day(db), brake(db)
+    held = without_key(db)
     lines = ["🧠 <b>Claude first</b>", *(["", note] if note else []), "", f"Now: <b>{'on' if is_on else 'off'}</b>", "",
              "Claude writes, checks and plans. When its cap is used up or it does not answer, Gemini takes over by "
-             "itself." if is_on else "Gemini does the work, as before."]
+             "itself." if is_on else f"⚠️ {held}" if held else "Gemini does the work, as before."]
     lines += _figures(db, now or datetime.now(UTC)) if is_on else [
         "", f"Set for when it is on: ${limit:.0f} a billing cycle, from day {day} of the month, at most "
         f"${brake(db):.0f} a day"]
@@ -822,7 +841,7 @@ def screen(db: Any, note: str = "", now: datetime | None = None) -> tuple[str, l
     lines += ["", f"<i>From {RESERVE_AT:.0%} of the cap on, small tasks go to Gemini. Looks at pictures stay with "
                   "Gemini; which photo goes with which sentence is Claude's. Credit you do not use ends "
                   "with the cycle: set the day your plan is billed.</i>"]
-    rows = [[{"text": "⏹ Turn it off", "callback_data": "v2.claudeset:off"} if is_on else
+    rows = [[{"text": "⏹ Turn it off", "callback_data": "v2.claudeset:off"} if is_on or held else
              {"text": "▶️ Turn it on", "callback_data": "v2.claudeask:"}],
             [{"text": f"{'➖' if n < limit else '➕'} Cap ${n}", "callback_data": f"v2.claudeset:cap {n}"}
              for n in (int(limit) - 10, int(limit) + 10) if CAP_RANGE[0] <= n <= CAP_RANGE[1]],
@@ -844,7 +863,7 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
     """The screen, its question and its settings (control.make_command_handler)."""
     what, _, number = args.strip().lower().partition(" ")
     if command == "v2.claudeset" and what == "off":
-        if not on(db):
+        if not chosen(db):
             return screen(db, "Already off.")
         _set(db, SWITCH, "off", "off")
         return screen(db, "⏹ Turned off. The next call is Gemini's.")

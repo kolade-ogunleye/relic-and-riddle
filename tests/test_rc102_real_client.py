@@ -674,6 +674,32 @@ def test_posting_for_real_asks_first_never_raises_and_leaves_nothing_half_done(w
     assert "Not posted: held" in episode.owner.promote_run("r1", now=True) and marked() == ""
 
 
+@pytest.mark.parametrize("error", [RuntimeError("the receipt broke"), ValueError("the receipt broke")])
+@pytest.mark.parametrize("stands", ["published", "scheduled", "half booked", "publish_unknown", "simulated"])
+def test_a_later_step_that_fails_never_unsays_what_is_out_or_booked(world, episode, monkeypatch, error, stands):
+    world.db.update_run("r1", "simulated")
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {})
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main.PipelineCoordinator, "_ask_second_check", lambda self, run: None)
+    monkeypatch.setattr(main.PipelineCoordinator, "_book_followers", lambda self, *a, **k: ["🖼 Carousel: Tuesday"])
+
+    def breaks(self, run_id, *a, **k):
+        if stands in ("scheduled", "half booked"):
+            self.db.add_scheduled_post(run_id, "reel", datetime.now(UTC).isoformat(), [], status="pending")
+        if stands != "half booked":
+            self.db.update_run(run_id, stands)
+        raise error
+    monkeypatch.setattr(main.PipelineCoordinator, "publish_run", breaks)
+    monkeypatch.setattr(main.PipelineCoordinator, "schedule_run", breaks)
+    said = episode.owner.promote_run("r1", now=stands not in ("scheduled", "half booked"))
+    marked = bool(world.db.get_setting(main.PROMOTED_PREFIX + "r1"))
+    assert marked == (stands != "simulated") and ("Not posted" in said) == (stands == "simulated")
+    assert "the receipt broke" in said or isinstance(error, RuntimeError)
+    assert {"published": "The Reel is out. A later step failed", "simulated": "Not posted",
+            "publish_unknown": "Outcome unknown"}.get(stands, "is booked for real posting. A later step failed") in said
+    assert ("Carousel: Tuesday" in said) == (stands == "published")   # its followers are booked all the same
+
+
 def test_a_rehearsal_says_the_check_is_missing_and_asks_nobody(world, episode):
     from src import rehearsal
     seen = SimpleNamespace(note="")
@@ -790,17 +816,92 @@ def test_what_was_made_without_claude_first_is_left_as_it_was(world, episode):
     assert episode.sweep() == []
 
 
-def test_a_bot_set_to_claude_first_without_the_signing_key_does_not_start(monkeypatch, capsys):
-    from src.bot_identity import DEVELOPMENT_BOT_ID
-    monkeypatch.setattr(config, "ENV_FILE_IGNORED", False)
-    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
-    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", f"{DEVELOPMENT_BOT_ID}:x")
-    monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude-first")
+@pytest.fixture(params=["settings", "switch"])
+def keyless(world, monkeypatch, request):
+    """Claude first chosen in the settings or by the switch, and nothing to sign a check with."""
+    if request.param == "settings":
+        monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude-first")
+        with world.db._conn() as conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (claude_first.SWITCH,))
+    assert claude_first.on()
     monkeypatch.setattr(config, "FACT_RECORD_KEY", "")
-    for command in ("bot", "daemon"):
-        assert main.main([command]) == 2 and "needs FACT_RECORD_KEY" in capsys.readouterr().err
-    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
-    assert claude_first.refused_at_start() == ""
+    return world
+
+
+def test_without_the_signing_key_bot_and_daemon_start_and_the_daemon_posts_what_is_booked(
+        keyless, monkeypatch, caplog):
+    import apscheduler.schedulers.blocking as blocking
+
+    from src.bot_identity import DEVELOPMENT_BOT_ID
+    db, due = keyless.db, datetime.now(UTC) - timedelta(minutes=1)
+    posted, notices, jobs = [], [], {}
+    for name, value in {"ENV_FILE_IGNORED": False, "RELIC_ENVIRONMENT": "development",
+                        "TELEGRAM_BOT_TOKEN": f"{DEVELOPMENT_BOT_ID}:x"}.items():
+        monkeypatch.setattr(config, name, value)
+    with db._conn() as conn:
+        conn.execute("INSERT INTO topics (id, title, status) VALUES ('t', 'The Tunnel', 'in_production')")
+    db.create_run("r1", "t")
+    db.update_run("r1", "published")
+    booked = db.add_scheduled_post("r1", "fb_text", due.isoformat(), [], status="pending",
+                                   detail={"text": "The tunnel is 85 m deep.", "topic_id": "t"})
+
+    class Scheduler:
+        def __init__(self, *a, **k):
+            pass
+
+        def add_job(self, func, trigger=None, **k):
+            jobs[func.__name__] = func
+            return SimpleNamespace(next_run_time=None)
+
+        def start(self):
+            raise KeyboardInterrupt
+
+    def polled(handler):
+        jobs["polled"] = True
+        raise KeyboardInterrupt
+    coordinator = main.PipelineCoordinator(db=db, schedule_posts=True)
+    coordinator.only_promoted = False
+    bot = coordinator.telegram_bot
+    for name, value in {"is_configured": lambda: "polled" not in jobs, "register_commands": lambda: None,
+                        "poll_once": polled, "notify": lambda text, **k: notices.append((k.get("key"), text)) or True,
+                        "_api": lambda *a, **k: {}, "show_dashboard": lambda *a, **k: None,
+                        "warm_up": lambda: None}.items():
+        monkeypatch.setattr(bot, name, value)
+    monkeypatch.setattr(coordinator, "publisher", SimpleNamespace(
+        publish_text=lambda run, topic, text, key, dry_run: posted.append((text, dry_run)) or {
+            "status": "published"}))
+    monkeypatch.setattr(blocking, "BlockingScheduler", Scheduler)
+    monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "start_post_ticker", lambda *a, **k: None)
+
+    def said():
+        return [r for r in caplog.records if "FACT_RECORD_KEY" in r.getMessage() and r.name == main.log.name]
+    assert main.main(["bot"]) == 0 and jobs["polled"] and len(said()) == 1
+    assert main.main(["daemon", "--time", "07:00"]) == 0 and len(said()) == 2   # one line a start
+
+    coordinator.post_due()
+    assert posted == [("The tunnel is 85 m deep.", False)]
+    assert next(p for p in db.list_scheduled_posts(("published",)) if p["id"] == booked)
+    jobs["say_claude_first"]()
+    jobs["say_claude_first"]()
+    named = [text for key, text in notices if key == "claude-first"]
+    assert len(named) == 1 and "FACT_RECORD_KEY is missing" in named[0]
+    assert _ask().by == "gemini" and _ask("beat_queries", task_class="light").by == "gemini" and keyless.sent == []
+
+
+def test_the_missing_key_is_said_once_until_it_changes_and_shown_on_the_screen(keyless, monkeypatch):
+    lines = []
+    bot = SimpleNamespace(notify=lambda text, **k: lines.append(text) or True)
+    text, rows = claude_first.screen(keyless.db)
+    assert "Now: <b>off</b>" in text and "FACT_RECORD_KEY" in text and "Turn it off" in rows[0][0]["text"]
+    assert [claude_first.announce(keyless.db, bot) for _ in range(3)] == [1, 0, 0]
+    monkeypatch.setattr(config, "FACT_RECORD_KEY", "k" * 40)
+    assert claude_first.on() and claude_first.announce(keyless.db, bot) == 0
+    monkeypatch.setattr(config, "FACT_RECORD_KEY", "short")
+    assert not claude_first.on() and claude_first.announce(keyless.db, bot) == 1 and len(lines) == 2
+    assert "Turned off" in claude_first.answer(keyless.db, "v2.claudeset", "off")[0]
+    assert "FACT_RECORD_KEY" not in claude_first.screen(keyless.db)[0] and claude_first.announce(keyless.db, bot) == 0
 
 
 def test_a_documentarys_run_is_compared_with_the_word_production_writes():

@@ -75,6 +75,20 @@ def checked(world, monkeypatch, tmp_path):
     return c
 
 
+def test_the_checkers_are_told_that_the_rest_is_out_and_may_be_wrong(checked, monkeypatch):
+    prompts = []
+    for name in ("call", "structured"):
+        real = getattr(trace_check.free_llm, name)
+        monkeypatch.setattr(trace_check.free_llm, name,
+                            lambda system, prompt, *a, real=real, **k: prompts.append(prompt) or real(
+                                system, prompt, *a, **k))
+    assert fix.send(checked, "r1", f"slide 4: {NEW}").startswith("✅")
+    assert len(prompts) == 2 and all("already published. It may be wrong" in p for p in prompts)
+    assert not any("already checked" in p for p in prompts)
+    text, _ = slide_fix.page(None, checked.db, "r1")
+    assert "The video still says" not in text
+
+
 def status(c):
     return (slide_fix.new(c.db, c.db.get_run("r1")) or {}).get("status")
 
@@ -83,7 +97,7 @@ def test_only_what_the_carousel_says_is_judged_and_never_what_is_out_already(che
     """Its sheet changed since, which made an edit judge the whole episode: it was refused for its own narration."""
     c = checked
     assert main._edit_review(c.payload, {**c.payload, "caption": "x"}, main.fact_sheet_path("t"))[1] is None
-    said = slide_fix.correct(c, "r1", f"slide 4: {NEW}\ncarousel caption: It has rooms on many levels. Look inside.")
+    said = fix.send(c, "r1", f"slide 4: {NEW}\ncarousel caption: It has rooms on many levels. Look inside.")
     assert said.startswith("✅"), said
     for kind in ("first", "second"):
         asked = " ".join(c.asked[kind])
@@ -97,14 +111,14 @@ def test_only_what_the_carousel_says_is_judged_and_never_what_is_out_already(che
 
 def test_a_wrong_slide_is_refused_also_one_you_did_not_change(checked):
     checked.wrong = ["part six"]
-    said = slide_fix.correct(checked, "r1", f"slide 4: {NEW}")
+    said = fix.send(checked, "r1", f"slide 4: {NEW}")
     assert "failed the fact check" in said and "part six" in said and slide_fix.STOPPED in said
 
 
 def test_a_number_no_fact_has_is_refused_on_a_slide_and_not_asked_of_the_narration(checked):
     checked.approve(narration_script="It is 777 metres deep.")
-    assert slide_fix.correct(checked, "r1", f"slide 4: {NEW}").startswith("✅")
-    assert "999" in slide_fix.correct(checked, "r1", "slide 4: It is 999 metres deep.")
+    assert fix.send(checked, "r1", f"slide 4: {NEW}").startswith("✅")
+    assert "999" in fix.send(checked, "r1", "slide 4: It is 999 metres deep.")
 
 
 def test_before_the_approval_an_edited_slide_is_judged_alone(checked):
@@ -123,7 +137,7 @@ def alone(checked, monkeypatch):
     c.approve(llm_models=c.models)
     monkeypatch.setattr(config, "SCRIPT_ENGINE", claude_first.ENGINE)
     c.by = "claude-fable-5-1"
-    assert slide_fix.correct(c, "r1", f"slide 4: {NEW}").startswith("✅")
+    assert fix.send(c, "r1", f"slide 4: {NEW}").startswith("✅")
     checked_by = {**c.payload, "fact_review": slide_fix.new(c.db, c.db.get_run("r1"))["fact_review"]}
     assert second_check.needed(checked_by)
     return c
@@ -152,6 +166,21 @@ def test_checked_by_claude_alone_the_slides_cannot_be_used_and_the_check_is_made
     assert slide_fix.use(c, "r1", slide_fix.new(c.db, c.db.get_run("r1"))["seal"]).startswith("✅")
 
 
+def test_a_second_check_missing_for_an_hour_is_said_once(alone):
+    from datetime import UTC, datetime, timedelta
+    c = alone
+    c.by = None
+    slide_fix.draw_new(c, "r1")
+    said = len(c.alerts)
+    slide_fix.resume(c)
+    assert len(c.alerts) == said
+    n = slide_fix.new(c.db, c.db.get_run("r1"))["n"]
+    slide_fix._change(c.db, "r1", "new", n, missing_since=(datetime.now(UTC) - timedelta(minutes=61)).isoformat())
+    slide_fix.resume(c)
+    slide_fix.resume(c)
+    assert len(c.alerts) == said + 1 and "the corrected slides still wait" in c.alerts[-1]
+
+
 def test_a_second_check_that_says_no_holds_the_slides_for_other_words(alone):
     c = alone
     c.by, c.wrong_second = "gemini-3.7-flash", ["go down many levels"]
@@ -173,7 +202,7 @@ def test_another_provider_that_checked_is_enough(checked, monkeypatch):
     c = checked
     c.approve(llm_models=c.models)
     monkeypatch.setattr(config, "SCRIPT_ENGINE", claude_first.ENGINE)
-    assert slide_fix.correct(c, "r1", f"slide 4: {NEW}").startswith("✅")
+    assert fix.send(c, "r1", f"slide 4: {NEW}").startswith("✅")
     slide_fix.draw_new(c, "r1")
     assert status(c) == "ready"
 

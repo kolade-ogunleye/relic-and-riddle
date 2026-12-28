@@ -3098,11 +3098,11 @@ class PipelineCoordinator:
         if post is None:
             return "⏹ That booking is no longer pending."
         run_id = post["run_id"]
-        if slide_fix.is_held(post):   # rc102: held for a correction of its slides, which ends with it
+        if slide_fix.is_held(post):   # rc102: held for a correction of its slides, which waits for it
             from src.posting_view import carousel_again
             return slide_fix.cancel(self, run_id) or (
-                f"⏹ Carousel booking cancelled for {html.escape(self.db.run_label(run_id))}, and the correction of its "
-                f"slides with it. {html.escape(carousel_again(self.db, run_id))}")
+                f"⏹ Carousel booking cancelled for {html.escape(self.db.run_label(run_id))}. "
+                f"{html.escape(carousel_again(self.db, run_id))}")
         if post["kind"] != "reel":
             # QF-69b: one compare-and-set with the poster's claim (db.cancel_photo_booking), never a blind write
             cancelled = (self.db.cancel_photo_booking(post["id"]) if hasattr(self.db, "cancel_photo_booking") else
@@ -5133,7 +5133,7 @@ class PipelineCoordinator:
             if only == []:
                 evidence = ("pass", 100.0, [], "Edit: no sentence changed or added.")
             else:
-                evidence = trace_check.evidence_check(payload, sheet, **scope)
+                evidence = trace_check.evidence_check(payload, sheet, **scope, **({"alone": True} if alone else {}))
         status, confidence, evidence_audits, evidence_notes = evidence
         payload["second_check"] = {"status": status, "confidence": confidence,
                                     "audits": evidence_audits, "summary": evidence_notes}
@@ -9105,8 +9105,9 @@ class PipelineCoordinator:
         # A credit hold's reason is written to be read whole (QF-126): it is never cut inside a clause.
         why = str(held) if isinstance(held, CarouselCreditHold) else str(held)[:400]
         if binding or final:
-            _write_booking(self.db, post["id"], "failed", detail={
-                "error": f"held {when}: {held}", "held": True, ("binding" if binding else "final"): True}, expect=post.get("status"))
+            if not _write_booking(self.db, post["id"], "failed", expect=post.get("status"), detail={
+                    "error": f"held {when}: {held}", "held": True, ("binding" if binding else "final"): True}):
+                return   # rc102: cancelled, or held for new words, since it was read: that has its own message
             _notice(self, f"❌ <b>Carousel not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                     f"{html.escape(why)}." + chr(10) * 2
                     + "This carousel will not post. Nothing was posted, and its Reel and other posts are not "
@@ -9115,7 +9116,9 @@ class PipelineCoordinator:
                     section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
             return
         record = getattr(held, "record", None) or {}
-        _write_booking(self.db, post["id"], "failed", detail={"error": f"held at its slot: {held}", "held": True}, expect=post.get("status"))
+        if not _write_booking(self.db, post["id"], "failed", expect=post.get("status"),
+                              detail={"error": f"held at its slot: {held}", "held": True}):
+            return
         found = carousel_lazy.summary(record, limit=2400)
         # The clean chat (UI-01): one Needs-you item per held booking (its key), its Redraw an item action that
         # closes it only when redraw_carousel says it was done (notifications.Outcome); the earlier chat's message

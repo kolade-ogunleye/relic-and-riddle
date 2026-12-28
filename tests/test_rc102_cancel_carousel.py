@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from src import carousel_lazy, slide_fix
+from src import slide_fix
 from src.control import make_command_handler
 from src.posting_view import NOT_CANCELLED_PHOTOS, REBOOK_LABEL
 from src.telegram_commands import normalise_command
@@ -42,10 +42,10 @@ def test_it_is_asked_then_cancelled_alone_and_can_be_booked_again(world, tap, wa
     page = tap("cpost", key)
     assert list(taps(page)).index("⏹ Cancel carousel") == list(taps(page)).index("🕐 Change carousel time") + 1
     asked = press(tap, page, "⏹ Cancel carousel") if way == "button" else typed(tap)
-    assert "Cancel this booking?" in asked[0] and "Its Reel is not touched. It can be booked again until " in asked[0]
+    assert "Cancel this booking?" in asked[0] and "Its Reel is not touched. It can be booked again: " in asked[0]
     assert carousel(world)["status"] == "waiting"
     done = press(tap, asked, "✅ Yes, cancel it")
-    assert "Carousel booking cancelled" in done[0] and "It can be booked again until " in done[0]
+    assert "Carousel booking cancelled" in done[0] and "It can be booked again: " in done[0]
     assert carousel(world)["status"] == "cancelled" and reel_side(world) == before
     assert "⏹ Cancel carousel" not in taps(done)
     assert "Book carousel again?" in press(tap, done, REBOOK_LABEL)[0]
@@ -57,7 +57,7 @@ def test_with_no_time_left_it_says_so_and_offers_nothing(world, tap):
     _Frozen.now_value = TUE + timedelta(days=20)
     key = str(world.db.run_key("r1"))
     done = press(tap, press(tap, tap("cpost", key), "⏹ Cancel carousel"), "✅ Yes, cancel it")
-    assert "It can&#x27;t be booked again: no carousel time is left before its deadline, " in done[0]
+    assert "It can&#x27;t be booked again: no carousel time is left for it. The last one was " in done[0]
     assert REBOOK_LABEL not in taps(done) and REBOOK_LABEL not in done[0]
     assert "not offered" in tap("rebookask", key)[0]                      # an older page's button
 
@@ -86,18 +86,21 @@ def test_one_being_posted_is_not_cancelled(world, tap):
 
 
 @pytest.mark.parametrize("way", ["button", "typed"])
-def test_a_held_correction_ends_with_it(world, tap, way):
+def test_a_held_correction_comes_back_with_the_carousel(world, tap, way):
     before = reel_side(world)
     open_fix = corrected(world)
     asked = typed(tap) if way == "typed" else press(tap, tap("cpost", str(world.db.run_key("r1"))), "⏹ Cancel carousel")
-    assert "the correction of its slides goes with it" in asked[0]
+    comes_back = "It then comes back held, with the correction of its slides as it is now."
+    assert comes_back in asked[0]
     done = press(tap, asked, "✅ Yes, cancel it")
-    assert "and the correction of its slides with it" in done[0]
-    assert carousel(world)["status"] == "cancelled" and slide_fix.state(world.db, "r1")["new"] is None
-    assert not list(world.dirs["r1"].glob(f"{carousel_lazy.CORRECTED}*/{carousel_lazy.STAGE}"))
-    assert slide_fix.GONE in slide_fix.use(world, "r1", open_fix["seal"]) and reel_side(world) == before
-    assert "Booked again" in world.rebook_followers("r1")
-    assert fix._carousels(world, "r1")[-1]["status"] == "waiting"          # not held for what is gone
+    assert comes_back in done[0] and carousel(world)["status"] == "cancelled" and reel_side(world) == before
+    assert slide_fix.GONE in slide_fix.use(world, "r1", open_fix["seal"])
+    said = len(world.alerts)
+    slide_fix.resume(world)
+    assert len(world.alerts) == said                                       # nothing rings for what is cancelled
+    world.rebook_followers("r1")
+    assert slide_fix.is_held(fix._carousels(world, "r1")[-1])              # never the words you called wrong
+    assert slide_fix.use(world, "r1", open_fix["seal"]).startswith("✅")
 
 
 def test_a_failed_booking_that_no_correction_holds_is_still_nothing_to_cancel(world, tap):

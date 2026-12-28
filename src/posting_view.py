@@ -130,9 +130,9 @@ def expiry_words(p: dict[str, Any]) -> str:
 def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     """A booking's state as the operator reads it; a cancelled one says why and what can be done."""
     words = STATUS.get(p["status"], p["status"])
-    from .slide_fix import is_held
+    from .slide_fix import is_held, standing
     if is_held(p):   # rc102
-        return "held: its corrected slides wait for you"
+        return f"held: {standing(db, p)}"
     if expiry_words(p):   # UI-01g round 3: its true reason, not "it waited over 7 days"
         return "expired: " + expiry_words(p)
     if p["status"] == "expired" and (p.get("detail") or {}).get("reason") in PLAN_REASONS:   # QF-73: its true reason
@@ -753,12 +753,12 @@ def cancel_carousel(p: dict[str, Any]) -> list[dict[str, str]]:
     return [{"text": "⏹ Cancel carousel", "callback_data": f"cancelask:{p['id']}"}]
 
 
-def _again_by(db, run_id: str) -> tuple[bool, datetime]:
-    """(whether a carousel time is left for this episode's carousel, its deadline)."""
+def _again_by(db, run_id: str) -> tuple[bool, datetime | None]:
+    """(whether a carousel time is left for this episode's carousel, its last one)."""
     from . import cadence
-    reel_at = post_schedule.carousel_reel(db, {"run_id": run_id})[1]
-    return (post_schedule.first_carousel_slot(reel_at, slots=cadence.carousel_slots(db)) is not None,
-            post_schedule.carousel_deadline(reel_at))
+    reel_at, slots = post_schedule.carousel_reel(db, {"run_id": run_id})[1], cadence.carousel_slots(db)
+    return (post_schedule.first_carousel_slot(reel_at, slots=slots) is not None,
+            post_schedule.last_carousel_slot(reel_at, slots))
 
 
 def rebook_too_late(db, run_id: str) -> bool:
@@ -770,13 +770,18 @@ def rebook_too_late(db, run_id: str) -> bool:
 
 
 def carousel_again(db, run_id: str) -> str:
-    """Whether and how a carousel that is cancelled alone can be booked again."""
+    """Whether and how a carousel that is cancelled alone can be booked again, and with which slides."""
+    from .slide_fix import new
+    held = " It then comes back held, with the correction of its slides as it is now." if new(
+        db, db.get_run(run_id) or {}) else ""
     if (db.get_run(run_id) or {}).get("status") != "published":
-        return "Once its Reel has posted, its page offers to book the carousel again."
-    left, deadline = _again_by(db, run_id)
-    until = post_schedule.fmt(deadline)
-    return (f"It can be booked again until {until}: {REBOOK_LABEL} on its page takes the next free carousel time." if left
-            else f"It can't be booked again: no carousel time is left before its deadline, {until}.")
+        return "Once its Reel has posted, its page offers to book the carousel again." + held
+    left, last = _again_by(db, run_id)
+    if not left:
+        return "It can't be booked again: no carousel time is left for it" + (
+            f". The last one was {post_schedule.fmt(last)}." if last else ".")
+    return (f"It can be booked again: {REBOOK_LABEL} on its page takes the next free carousel time. The last one for it "
+            f"is {post_schedule.fmt(last) if last else 'today'}." + held)
 
 
 def _at(value: Any) -> str:
@@ -2187,7 +2192,7 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
             else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
     if post["kind"] == "carousel":
-        what += ("; the correction of its slides goes with it" if is_held(post) else "") + (
+        what += (
             f". Its Reel is not touched. {carousel_again(db, post['run_id']).rstrip('.')}")
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])

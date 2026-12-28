@@ -21,7 +21,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
-from typing import Dict, Any, ClassVar, Iterator, List, Optional
+from typing import Any, Callable, ClassVar, Dict, Iterator, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
@@ -1907,18 +1907,22 @@ class PipelineDatabase:
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
                               expect: str | None = None, expect_due: str | None = None,
-                              settings: dict[str, str] | None = None) -> bool | None:
+                              settings: dict[str, str] | None = None,
+                              when: Callable[[sqlite3.Connection], bool] | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
         brought the cancelled Reel back to be posted). With `expect`, returns whether it applied (None without it, as
-        before). `settings`: written with it, or not at all (a correction of its slides: src/slide_fix.py)."""
+        before). `settings`: written with it, or not at all (a correction of its slides: src/slide_fix.py). `when`:
+        asked inside the transaction; the write applies only when it says so."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and self._as_read(row["status"]) != expect):
                 return False if expect is not None else None
             if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
+                return False
+            if when is not None and not when(conn):
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)

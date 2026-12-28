@@ -930,8 +930,8 @@ new day while its 14 days run, or expires with one quiet notice.
 (Correct the slides, or `/slides N`; src/slide_fix.py). Nothing the review binds changes: the correction is a setting
 `carousel-fix:<run>` with a plan and a drawing of its own in the run's folder (`carousel_fix_<n>/`). From the moment new
 words are sent the carousel's booking is held (`failed`, its detail `held` and `correcting`), whatever comes of their
-check, and takes no slot. It ends with the operator's tap on Use the corrected slides or Keep the old slides, or with
-Cancel carousel.
+check, and takes no slot. It ends with the operator's tap on Use the corrected slides or Keep the old slides. Cancel
+carousel takes it off the plan and keeps the correction: booked again, the carousel comes back held for it.
 
 **Before a rollback to rc101 or older**, open every carousel that is held for a correction (Posting names them) and tap
 one of the three. After the rollback an undecided one is a dead end: that release shows it as held, posts nothing of it

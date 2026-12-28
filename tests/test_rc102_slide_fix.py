@@ -99,8 +99,14 @@ def rows(db):
         conn.close()
 
 
+def send(c, run_id, text):
+    """A message with new words: its arrival, then its job."""
+    slide_fix.sent(c.db, run_id)
+    return slide_fix.correct(c, run_id, text)
+
+
 def corrected(c, text=f"slide 4: {RIGHT}", run_id="r1"):
-    said = slide_fix.correct(c, run_id, text)
+    said = send(c, run_id, text)
     assert said.startswith("✅"), said
     slide_fix.draw_new(c, run_id)
     return slide_fix.new(c.db, c.db.get_run(run_id))
@@ -178,7 +184,7 @@ def test_a_refused_fact_check_keeps_the_carousel_held_and_the_words_as_they_were
     """The old words were called wrong: they never go out because the new ones were refused."""
     world.refuse = True
     side = reel_side(world)
-    said = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    said = send(world, "r1", f"slide 4: {RIGHT}")
     assert said.startswith("❌ Not changed: the new slide 4 failed the fact check") and slide_fix.STOPPED in said
     assert world.started == [] and not list(world.dirs["r1"].glob(carousel_lazy.CORRECTED + "*"))
     assert slide_fix.new(world.db, world.db.get_run("r1"))["cards"][3]["body"] == words(world)
@@ -194,7 +200,7 @@ def test_a_refused_fact_check_keeps_the_carousel_held_and_the_words_as_they_were
     ("title: Another", "Only the slides and the carousel caption"),
 ])
 def test_words_that_cannot_be_used_are_answered_and_the_carousel_is_held(world, text, said):
-    answer = slide_fix.correct(world, "r1", text)
+    answer = send(world, "r1", text)
     assert answer.startswith("❌") and said in answer and answer.endswith(slide_fix.STOPPED) and world.checked == []
     nothing_old_goes_out(world)
     assert keep(world).startswith("↩️")                              # the way out
@@ -203,14 +209,14 @@ def test_words_that_cannot_be_used_are_answered_and_the_carousel_is_held(world, 
 
 def test_while_an_episode_is_made_the_words_wait_and_the_carousel_is_held(world, monkeypatch):
     monkeypatch.setattr(world.db, "get_active_progress", lambda: {"run_id": "r9"})
-    answer = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    answer = send(world, "r1", f"slide 4: {RIGHT}")
     assert "an episode is being made" in answer and slide_fix.STOPPED in answer and world.checked == []
     nothing_old_goes_out(world)
 
 
 def test_a_check_that_breaks_is_answered_and_the_carousel_is_held(world, monkeypatch):
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: 1 / 0)
-    answer = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    answer = send(world, "r1", f"slide 4: {RIGHT}")
     assert "could not be finished" in answer and slide_fix.STOPPED in answer
     nothing_old_goes_out(world)
 
@@ -218,14 +224,14 @@ def test_a_check_that_breaks_is_answered_and_the_carousel_is_held(world, monkeyp
 def test_refused_words_after_slides_that_are_ready_leave_those_to_be_used(world):
     fix = corrected(world)
     world.refuse = True
-    assert slide_fix.STOPPED in slide_fix.correct(world, "r1", "slide 4: Worse words.")
+    assert slide_fix.STOPPED in send(world, "r1", "slide 4: Worse words.")
     assert slide_fix.use(world, "r1", fix["seal"]).startswith("✅")
 
 
 def test_unchanged_and_blank_fields_are_ignored(world):
     same = slide_words.fields(world.db.get_run("r1")["script_payload"])
     template = "\n".join(f"{k}: {v}" for k, v in same)
-    assert "is the text it has" in slide_fix.correct(world, "r1", template)
+    assert "is the text it has" in send(world, "r1", template)
     fix = corrected(world, template.replace(words(world), RIGHT) + "\nslide 5:")
     cards, now = world.db.get_run("r1")["script_payload"]["carousel_slides"], fix["cards"]
     assert [n for n in range(7) if cards[n] != now[n]] == [3] and now[3]["heading"] == cards[3]["heading"]
@@ -243,7 +249,7 @@ def test_a_slot_that_begins_during_the_fact_check_neither_waits_nor_posts_the_ol
         took.append(slot.is_alive())
         verify(*a, **k)
     monkeypatch.setattr(world, "_verify_final_copy", during)
-    said = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    said = send(world, "r1", f"slide 4: {RIGHT}")
     assert said.startswith("✅") and took == [False] and [run for run, *_ in world.posted] == ["r2"]
 
 
@@ -251,7 +257,7 @@ def test_words_sent_while_the_slot_draws_the_old_slides_stop_them(world, monkeyp
     """The slot has chosen it and draws for minutes: its claim then fails, and the slot is left to another."""
     monkeypatch.setattr("src.posting_view.carousel_outlook", _first(world, "r1"))
     world.refuse = True
-    world.on_draw = lambda facebook: None if facebook else slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    world.on_draw = lambda facebook: None if facebook else send(world, "r1", f"slide 4: {RIGHT}")
     _slot(world, TUE)
     assert world.drawn and world.posted == [] and slide_fix.is_held(carousel(world))
     assert not world.db.get_setting("carousel_posted_on")
@@ -297,7 +303,7 @@ def test_never_once_it_posts_or_may_have_posted(world, status):
     post = carousel(world)
     world.db.update_scheduled_post(post["id"], status)
     before = rows(world.db)
-    answer = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    answer = send(world, "r1", f"slide 4: {RIGHT}")
     assert slide_fix.GONE in answer and slide_fix.STOPPED not in answer
     assert rows(world.db) == before
     assert slide_fix.button(world.db, world.db.get_run("r1"), {**post, "status": status}) is None
@@ -307,17 +313,18 @@ def test_never_once_it_posts_or_may_have_posted(world, status):
 def test_a_tap_that_ends_it_during_the_check_wins_and_nothing_is_said_to_be_held(world, monkeypatch, tap):
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: (
         world.cancel_post(carousel(world)["id"]) if tap == "cancel" else keep(world)) and None)
-    said = slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    said = send(world, "r1", f"slide 4: {RIGHT}")
     assert said == f"❌ {slide_fix.NOT_SAVED}" and world.started == []
     assert carousel(world)["status"] == ("cancelled" if tap == "cancel" else "waiting")
-    assert slide_fix.state(world.db, "r1")["new"] is None
+    # a cancelled one keeps its correction, without the words that came too late: booked again it is held for it
+    assert (slide_fix.state(world.db, "r1")["new"] or {}).get("status") == ("open" if tap == "cancel" else None)
 
 
 def test_two_messages_at_once_the_second_is_told_to_wait(world, monkeypatch):
     seen = []
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: seen.append(
-        slide_fix.correct(world, "r1", "slide 5: The fifth.")) if not seen else None)
-    assert slide_fix.correct(world, "r1", f"slide 4: {RIGHT}").startswith("✅")
+        send(world, "r1", "slide 5: The fifth.")) if not seen else None)
+    assert send(world, "r1", f"slide 4: {RIGHT}").startswith("✅")
     assert "still being checked" in seen[0] and slide_fix.STOPPED in seen[0]
 
 
@@ -380,7 +387,7 @@ def test_a_correction_of_a_correction_starts_from_it_and_can_be_dropped_alone(wo
 
 # ------------------------------------------------------------------ a restart
 def test_a_restart_during_the_drawing_draws_it_again(world):
-    slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    send(world, "r1", f"slide 4: {RIGHT}")
 
     def stop(facebook):
         raise KeyboardInterrupt
@@ -405,8 +412,11 @@ def test_a_stop_during_the_check_leaves_it_held_and_is_said(world, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(world, "_verify_final_copy", stop)
         with pytest.raises(KeyboardInterrupt):
-            slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+            send(world, "r1", f"slide 4: {RIGHT}")
     said = len(world.alerts)
+    slide_fix.resume(world)
+    assert len(world.alerts) == said                                # its own process may still have them
+    monkeypatch.setattr(slide_fix, "THIS_START", "the next one")
     slide_fix.resume(world)
     slide_fix.resume(world)
     assert len(world.alerts) == said + 1 and "your new words were not saved" in world.alerts[-1]   # once
@@ -416,11 +426,11 @@ def test_a_stop_during_the_check_leaves_it_held_and_is_said(world, monkeypatch):
 def test_while_words_are_checked_nothing_says_that_they_were_lost(world, monkeypatch):
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: slide_fix.resume(world))
     said = len(world.alerts)
-    assert slide_fix.correct(world, "r1", f"slide 4: {RIGHT}").startswith("✅") and len(world.alerts) == said
+    assert send(world, "r1", f"slide 4: {RIGHT}").startswith("✅") and len(world.alerts) == said
 
 
 def test_a_stop_between_ready_and_its_message_the_message_comes(world, monkeypatch):
-    slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    send(world, "r1", f"slide 4: {RIGHT}")
     with monkeypatch.context() as m:
         m.setattr(slide_fix, "_tell", lambda *a: None)
         slide_fix.draw_new(world, "r1")
@@ -464,9 +474,9 @@ def test_a_use_that_did_not_finish_then_keep_posts_the_slides_you_had_approved(w
 
 
 def test_words_changed_while_they_are_drawn_are_drawn_next(world):
-    slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    send(world, "r1", f"slide 4: {RIGHT}")
     world.on_draw = lambda facebook: (setattr(world, "on_draw", None),
-                                      slide_fix.correct(world, "r1", "slide 4: The second words."))
+                                      send(world, "r1", "slide 4: The second words."))
     slide_fix.draw_new(world, "r1")
     fix = slide_fix.new(world.db, world.db.get_run("r1"))
     assert (fix["status"], fix["cards"][3]["body"]) == ("ready", "The second words.")
@@ -475,6 +485,110 @@ def test_words_changed_while_they_are_drawn_are_drawn_next(world):
 
 
 # ------------------------------------------------------------------ its caption, its captions elsewhere, its records
+def test_a_text_without_a_label_holds_and_waits_for_no_more_words(world):
+    """It may have been meant for something else: the next message is not taken for a slide."""
+    tap, key = handler(world), str(world.db.run_key("r1"))
+    tap("v2.slidetype", key)
+    world.db.set_setting("awaiting_reply", "")                      # the message took it
+    slide_fix.sent(world.db, "r1")
+    text, buttons = tap("v2.slideset", f"{key}:What about tomorrow?")
+    assert "start each text with its label" in text and slide_fix.STOPPED in text
+    assert "✏️ Change the words" in [b["text"] for row in buttons for b in row]
+    assert not world.db.get_setting("awaiting_reply")
+    nothing_old_goes_out(world)
+
+
+# ------------------------------------------------------------------ what came in meanwhile is never written over
+@pytest.mark.parametrize("tap", ["use", "keep"])
+def test_words_saved_while_a_tap_ends_the_correction_are_kept(world, monkeypatch, tap):
+    """The tap read the state before the job saved new words: its write compares the correction's number."""
+    fix = corrected(world)
+    real, once = slide_fix._put_back, []
+
+    def late(*a, **k):
+        if not once:
+            once.append(send(world, "r1", "slide 4: The newest words."))
+        return real(*a, **k)
+    monkeypatch.setattr(slide_fix, "_put_back", late)
+    said = slide_fix.use(world, "r1", fix["seal"]) if tap == "use" else keep(world)
+    assert once[0].startswith("✅") and said.startswith("✋")
+    now = slide_fix.new(world.db, world.db.get_run("r1"))
+    assert now["cards"][3]["body"] == "The newest words." and slide_fix.is_held(carousel(world))
+    nothing_old_goes_out(world)
+
+
+def test_words_that_come_in_while_the_slot_installs_the_slides_are_kept(world, monkeypatch):
+    slide_fix.use(world, "r1", corrected(world)["seal"])
+    run = world.db.get_run("r1")
+    real = slide_fix._digests
+    monkeypatch.setattr(slide_fix, "_digests", lambda files: (slide_fix.sent(world.db, "r1"), real(files))[1])
+    slide_fix.installed(world.db, run, carousel(world)["files"])
+    assert slide_fix.new(world.db, run)["status"] == "open" and slide_fix.used(world.db, run)
+    assert slide_fix.is_held(carousel(world))
+
+
+def test_a_hold_that_came_too_late_says_nothing(world, monkeypatch):
+    """The slot held a carousel that new words had held already: no "Carousel held ... Redraw" beside it."""
+    post, said = carousel(world), len(world.alerts)
+    slide_fix.sent(world.db, "r1")
+    for how in ({}, {"final": True}):
+        world._hold_carousel(post, ValueError("its audit found something"), **how)
+    assert len(world.alerts) == said and slide_fix.is_held(carousel(world))
+
+
+# ------------------------------------------------------------------ what waits long is said
+def test_an_open_correction_rings_once_a_day_before_its_last_slot(world, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src import cadence
+    from src import post_schedule as ps
+    corrected(world)
+    last = ps.last_carousel_slot(ps.carousel_reel(world.db, carousel(world))[1], cadence.carousel_slots(world.db))
+    said = len(world.alerts)
+    for before, more in ((25, 0), (23, 1), (22, 1)):
+        at = (last - timedelta(hours=before)).astimezone(UTC)
+        monkeypatch.setattr(slide_fix, "datetime", SimpleNamespace(
+            now=lambda tz=None, at=at: at, fromisoformat=datetime.fromisoformat))
+        slide_fix.resume(world)
+        assert len(world.alerts) == said + more
+    assert "still open" in world.alerts[-1] and ps.fmt(last) in world.alerts[-1]
+
+
+@pytest.mark.parametrize(("status", "why", "said"), [
+    ("open", "", "no corrected words were saved"), ("second", "x", "had no second fact check"),
+    ("held", "slide 4: text cut off", "slide 4: text cut off"), ("ready", "", "were not used")])
+def test_its_expiry_gives_the_true_reason(world, monkeypatch, status, why, said):
+    monkeypatch.setattr("src.config.TELEGRAM_CLEAN_CHAT", True)
+    fix = corrected(world)
+    slide_fix._change(world.db, "r1", "new", fix["n"], status=status, why=why)
+    _Frozen.now_value = TUE + timedelta(days=20)
+    world._expire_held_carousels(_Frozen.now_value)
+    assert said in carousel(world)["detail"]["reason"] and said in world.alerts[-1].lower()
+
+
+def test_posting_says_where_the_correction_stands(world):
+    from src.posting_view import status_words
+    slide_fix.sent(world.db, "r1")
+    assert status_words(world.db, carousel(world)) == "held: no new words are saved yet"
+    assert send(world, "r1", f"slide 4: {RIGHT}").startswith("✅")
+    assert status_words(world.db, carousel(world)) == "held: its new slides are being drawn"
+    slide_fix.draw_new(world, "r1")
+    assert status_words(world.db, carousel(world)) == "held: its corrected slides wait for you"
+
+
+@pytest.mark.parametrize(("narration", "old", "now", "still"), [
+    ("Look down. The trench is 75 metres long and 2 metres wide.", "The trench is 75 metres long and 2 metres wide.",
+     "The trench is 2 metres long and 75 metres wide.", True),
+    ("The trench is 2 metres long and 75 metres wide.", "The trench is 75 metres long and 2 metres wide.",
+     "The trench is 2 metres long and 75 metres wide.", False),
+    ("Nobody knows who built it.", "The trench is 75 metres long.", "The trench is 70 metres long.", False),
+    ("It was made in 1701 for the palace in Berlin.", "Made in 1701 for the palace in Berlin.",
+     "Made in 1707 for the palace in Berlin.", True)])
+def test_the_page_says_when_the_video_still_tells_it_the_old_way(narration, old, now, still):
+    said = slide_fix.video_says({"narration_script": narration}, old, now)
+    assert bool(said) is still and said in narration
+
+
 def test_the_corrected_caption_goes_out_with_the_corrected_slides(world):
     fix = corrected(world, f"slide 4: {RIGHT}\ncarousel caption: {CAPTION}")
     slide_fix.use(world, "r1", fix["seal"])
@@ -492,7 +606,7 @@ def test_the_corrected_caption_goes_out_with_the_corrected_slides(world):
 
 
 def test_a_caption_one_platform_would_get_twice_says_what_helps(world):
-    said = slide_fix.correct(world, "r1", "carousel caption: One sentence.")
+    said = send(world, "r1", "carousel caption: One sentence.")
     assert "Give it more than one sentence." in said and "new version" not in said
 
 
@@ -566,6 +680,7 @@ def test_the_pages_tap_by_tap(world):
     pages.append(tap("v2.slidetype", str(key)))
     assert f"slide 4: {words(world)}" in pages[-1][0].replace("&#x27;", "'")
     assert json.loads(world.db.get_setting("awaiting_reply"))[0::2] == [slide_fix.WAIT, str(key)]
+    slide_fix.sent(world.db, "r1")
     pages.append(tap("v2.slideset", f"{key}:slide 4: {RIGHT}"))
     assert pages[-1][0].startswith("✅ Fact-checked and saved: slide 4.") and "are being drawn" in pages[-1][0]
     slide_fix.draw_new(world, "r1")
@@ -640,7 +755,7 @@ def test_the_old_and_new_words_of_a_long_caption_are_shown_whole_on_pages(world)
     world.db.update_run("r1", "published", script_payload={**run["script_payload"], "carousel_caption": old})
     _approve_on_card(world, "r1")
     new = "New & <right> words. " * 100
-    said = slide_fix.correct(world, "r1", f"carousel caption: {new}\n" + "\n".join(
+    said = send(world, "r1", f"carousel caption: {new}\n" + "\n".join(
         f"slide {n}: Another text for slide {n}." for n in range(1, 8)))
     assert said.startswith("✅"), said
     pages, n = [], 0
@@ -656,6 +771,7 @@ def test_the_old_and_new_words_of_a_long_caption_are_shown_whole_on_pages(world)
 
 def test_a_refusal_as_long_as_one_can_be_still_fits(world, monkeypatch):
     monkeypatch.setattr(world, "_edit_refused", lambda *a, **k: "❌ " + "Why it is refused. " * 180)
+    slide_fix.sent(world.db, "r1")
     text, _ = handler(world)("v2.slideset", f"{world.db.run_key('r1')}:slide 4: {RIGHT}")
     assert len(text) < 4096 and text.count("Why it is refused.") == 180
 
@@ -687,7 +803,7 @@ def test_a_drawing_goes_on_while_posting_is_paused(world):
 
     import main
     from src.control import PAUSED_KEY
-    slide_fix.correct(world, "r1", f"slide 4: {RIGHT}")
+    send(world, "r1", f"slide 4: {RIGHT}")
     world.db.set_setting(PAUSED_KEY, "true")
     world.started.clear()
 

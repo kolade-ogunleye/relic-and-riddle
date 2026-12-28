@@ -6451,6 +6451,16 @@ class TelegramApprovalBot:
         elif page_wait is not None:   # rc93: a post's day and time (src/own_time.py); rc102: a slide's words
             command, args = page_wait[0], f'{page_wait[1]}:{text}'
             audit_payload = f'{command}:{page_wait[1]}:{text[:80]}'
+            if command == 'v2.slideset':   # held here and now: their check may wait for its turn (rc102)
+                from . import slide_fix
+                try:
+                    slide_fix.sent(self.db, self.db.resolve_run(page_wait[1]))
+                except sqlite3.Error as e:   # nothing is held, so nothing may look as if it were
+                    log.warning("New words for the slides of %s could not hold its carousel: %s", page_wait[1], e)
+                    self.keep_words()
+                    self.answer_typed("❌ Your words were not taken: the database is busy, and the carousel is not "
+                                      "held. Open Correct the slides and send them again.")
+                    return
         elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'
@@ -6609,7 +6619,12 @@ class TelegramApprovalBot:
                                             lambda: command_handler(command, args.strip()),
                                             resource=f'{command}:{args.strip()}')
             except NotNow as e:   # rc97: the same job runs already, or too many wait: it was only logged
-                self.answer_typed(self._given_back(f"⏳ {html.escape(str(e))}.\nNothing new was started."),
+                held = ""
+                if command == 'v2.slideset':
+                    from .slide_fix import STOPPED
+                    self.keep_words()
+                    held = f"\n\n{STOPPED}\nSend your words again when a job has ended."
+                self.answer_typed(self._given_back(f"⏳ {html.escape(str(e))}.\nNothing new was started.{held}"),
                                   [[{"text": "Jobs", "callback_data": "jobs:"}], [DONE_BUTTON]])
         else:
             self._run_command(command_handler, command, args.strip(), target)

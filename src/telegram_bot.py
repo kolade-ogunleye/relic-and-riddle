@@ -2025,6 +2025,26 @@ class TelegramApprovalBot:
             self._awaiting = None
         return taken_by[waiting[0]], waiting[2]
 
+    def _not_taken(self) -> None:
+        """The database could not be written, so the words in hand did nothing: said also when nothing can be recorded
+        of the answer."""
+        said = ("❌ Your words were not taken: the database is busy. Nothing was done, and no carousel is held for them. "
+                "Open the page again and send them once more.")
+        try:
+            self.keep_words()
+            self.answer_typed(said)
+        except sqlite3.Error as e:
+            log.warning("The answer to typed words could not be recorded: %s", e)
+            self._api("sendMessage", data={"chat_id": self.chat_id, "text": said, "disable_notification": "true"})
+
+    def _slides_answered(self, ref: str, job_id: str = "") -> None:
+        """No check will come of new words for run `ref`'s slides (its job was cancelled, or never queued). Not while
+        another message of the same run still waits: a restart must then say that it was lost."""
+        from . import slide_fix
+        if not any(job["resource"].startswith(f"v2.slideset:{ref}:") for job, _event in list(self.jobs.active.values())
+                   if job["id"] != job_id):
+            slide_fix.answered(self.db, self.db.resolve_run(ref))
+
     def _fb_text_edit(self, reply: dict | None) -> str | None:
         """The "<post>@<revision>" of the Facebook text post whose open Edit text prompt `reply` answers
         (fb_text_post.open_edit), or None: only a reply to that prompt is taken as the new text."""
@@ -2140,6 +2160,8 @@ class TelegramApprovalBot:
             # words that were typed are given back whole below: not begun twice
             words = typed and job_names.KINDS.get(job_names.split(resource)[0]) == job_names.WORDS
             about = "" if words else whom(job)
+            if job["state"] == "cancelled" and resource.startswith("v2.slideset:"):
+                self._slides_answered(resource.split(":")[1], job["id"])
             if job["state"] == "completed":
                 if result is None:
                     return None  # the work drew its own screen (a photo or audio panel): shown, not lost
@@ -6400,7 +6422,13 @@ class TelegramApprovalBot:
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
-        page_wait = None if text.startswith('/') else self._page_wait(reply_to)
+        slides_held = False
+        try:
+            page_wait = None if text.startswith('/') else self._page_wait(reply_to)
+        except sqlite3.Error as e:
+            log.warning("Typed words could not be taken: %s", e)
+            self._not_taken()
+            return
         if not text.startswith('/') and not reply_to and page_wait is None:
             from .review_panel import INPUT
             with self._panel_lock:
@@ -6454,12 +6482,10 @@ class TelegramApprovalBot:
             if command == 'v2.slideset':   # held here and now: their check may wait for its turn (rc102)
                 from . import slide_fix
                 try:
-                    slide_fix.sent(self.db, self.db.resolve_run(page_wait[1]))
+                    slides_held = slide_fix.sent(self.db, self.db.resolve_run(page_wait[1]))
                 except sqlite3.Error as e:   # nothing is held, so nothing may look as if it were
                     log.warning("New words for the slides of %s could not hold its carousel: %s", page_wait[1], e)
-                    self.keep_words()
-                    self.answer_typed("❌ Your words were not taken: the database is busy, and the carousel is not "
-                                      "held. Open Correct the slides and send them again.")
+                    self._not_taken()
                     return
         elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
@@ -6623,7 +6649,8 @@ class TelegramApprovalBot:
                 if command == 'v2.slideset':
                     from .slide_fix import STOPPED
                     self.keep_words()
-                    held = f"\n\n{STOPPED}\nSend your words again when a job has ended."
+                    self._slides_answered(args.partition(":")[0])
+                    held = (f"\n\n{STOPPED}" if slides_held else "") + "\nSend your words again when a job has ended."
                 self.answer_typed(self._given_back(f"⏳ {html.escape(str(e))}.\nNothing new was started.{held}"),
                                   [[{"text": "Jobs", "callback_data": "jobs:"}], [DONE_BUTTON]])
         else:

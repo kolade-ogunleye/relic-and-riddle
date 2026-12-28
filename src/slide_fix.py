@@ -255,6 +255,13 @@ def sent(db: Any, run_id: str) -> bool:
     return not _cannot(run) and _stop(db, run) is not None
 
 
+def answered(db: Any, run_id: str) -> None:
+    """Words that were taken in will not be checked, and the operator was told so: a restart has nothing to say of
+    them."""
+    if fix := new(db, db.get_run(run_id) or {}):
+        _change(db, run_id, "new", fix["n"], asked="")
+
+
 def correct(coordinator: Any, run_id: str, text: str) -> str:
     """The operator's new words, whose arrival held the carousel (`sent`), are checked and saved. The answer in HTML; it
     starts with ✅ only when they were saved, and says that the carousel is held whenever it is. Takes as long as a fact
@@ -301,10 +308,12 @@ def _stop(db: Any, run: dict[str, Any]) -> int | None:
         post = waiting(db, run_id)
         if post is None:
             return None
-        if is_held(post) and (fix := new(db, run)) and _change(db, run_id, "new", fix["n"], asked=THIS_START):
-            return int(fix["n"])
-        now, kept = _posts(db, run), state(db, run_id)
-        before = _open_n(kept)
+        kept = state(db, run_id)   # read before `new`: whatever is saved from here on makes the hold below fail
+        if is_held(post) and (fix := new(db, run)):
+            if _change(db, run_id, "new", fix["n"], asked=THIS_START):
+                return int(fix["n"])
+            continue   # other words were saved since the read: those are the open correction, never the old ones again
+        now, before = _posts(db, run), _open_n(kept)
         kept["n"] = int(kept.get("n") or 0) + 1
         kept["new"] = {"n": kept["n"], "was": _was(db, run), "cards": now[slide_words.CARDS],
                        "caption": now.get(CAPTION), "at": datetime.now(UTC).isoformat(), "status": "open", "why": "",

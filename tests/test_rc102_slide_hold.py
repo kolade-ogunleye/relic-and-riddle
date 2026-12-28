@@ -114,8 +114,82 @@ def test_the_old_slides_kept_while_the_check_waits_are_not_held_again(chat):
     assert words(c) != RIGHT
 
 
-def test_a_database_that_cannot_hold_it_never_says_that_it_is_held(chat, monkeypatch):
-    import sqlite3
-    monkeypatch.setattr(slide_fix, "sent", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+def rings_after_a_restart(c, monkeypatch):
+    monkeypatch.setattr(slide_fix, "THIS_START", "the next process")
+    slide_fix.resume(c)
+    return any("your new words were not saved" in a for a in c.alerts)
+
+
+def test_a_cancelled_check_or_a_full_queue_was_answered_so_a_restart_says_nothing(chat, monkeypatch):
+    c = chat.c
+    chat.busy()
     chat.send()
-    assert "the carousel is not held" in chat.shown() and carousel(chat.c)["status"] == "waiting"
+    job = next(j for j, _event in chat.bot.jobs.active.values() if j["resource"].startswith("v2.slideset"))
+    chat.bot.jobs.cancel(job["id"])
+    chat.done()
+    with monkeypatch.context() as m:
+        m.setattr(chat.bot.jobs, "active", {str(n): ({"id": str(n), "resource": "", "title": "x", "state": "queued"},
+                                                     threading.Event()) for n in range(12)})
+        chat.send()
+    assert not rings_after_a_restart(c, monkeypatch) and slide_fix.is_held(carousel(c))
+
+
+def test_one_of_two_waiting_messages_cancelled_a_restart_still_says_the_other_is_lost(chat, monkeypatch):
+    c = chat.c
+    chat.busy()
+    chat.send()
+    chat.send("slide 5: The fifth.")
+    first = next(j for j, _event in chat.bot.jobs.active.values() if j["resource"].startswith("v2.slideset"))
+    chat.bot._slides_answered(first["resource"].split(":")[1], first["id"])      # what its end does
+    assert rings_after_a_restart(c, monkeypatch)
+
+
+def test_a_full_queue_says_held_only_when_it_is(chat, monkeypatch):
+    c = chat.c
+    c.db.update_scheduled_post(carousel(c)["id"], "published")
+    monkeypatch.setattr(chat.bot.jobs, "active", {str(n): ({"id": str(n), "resource": "", "title": "x",
+                                                            "state": "queued"}, threading.Event()) for n in range(12)})
+    chat.send()
+    assert "queue is full" in chat.shown() and slide_fix.STOPPED not in chat.shown()
+
+
+def test_words_saved_as_the_next_message_arrives_are_kept(world, monkeypatch):
+    """Slide 4's words are saved between the next message's read and its write: they stay the open correction."""
+    c = world
+    slide_fix.sent(c.db, "r1")
+    real, once = slide_fix._change, []
+
+    def change(db, run_id, which, n, **fields):
+        if fields == {"asked": slide_fix.THIS_START} and not once:
+            once.append(1)
+            once[0] = slide_fix.correct(c, "r1", f"slide 4: {RIGHT}")
+        return real(db, run_id, which, n, **fields)
+    monkeypatch.setattr(slide_fix, "_change", change)
+    assert slide_fix.sent(c.db, "r1") and once[0].startswith("✅")
+    now = slide_fix.new(c.db, c.db.get_run("r1"))
+    assert (now["status"], now["cards"][3]["body"]) == ("drawing", RIGHT)
+    assert slide_fix.correct(c, "r1", "slide 5: The fifth slide.").startswith("✅")
+    cards = slide_fix.new(c.db, c.db.get_run("r1"))["cards"]
+    assert (cards[3]["body"], cards[4]["body"]) == (RIGHT, "The fifth slide.")
+
+
+@pytest.mark.parametrize("where", ["the hold", "the wait", "the answer too"])
+def test_a_locked_database_is_answered_and_never_said_to_hold(chat, monkeypatch, where):
+    import sqlite3
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    sent = []
+    if where == "the hold":
+        monkeypatch.setattr(slide_fix, "sent", locked)
+    else:
+        monkeypatch.setattr(chat.bot, "_page_wait", locked)
+    if where == "the answer too":
+        monkeypatch.setattr(chat.bot, "answer_typed", locked)
+        real = chat.bot._api
+        monkeypatch.setattr(chat.bot, "_api", lambda method, **k: sent.append(k.get("data", {}).get("text", ""))
+                            or real(method, **k))
+    chat.send()
+    said = "\n".join(sent) if sent else chat.shown()
+    assert "the database is busy" in said and "no carousel is held" in said and slide_fix.STOPPED not in said
+    assert carousel(chat.c)["status"] == "waiting"

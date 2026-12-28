@@ -114,6 +114,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
 | `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
+| `src/review_state.py` | Where each waiting review stands (rc99): ready, one step of yours first, or only a new version: one answer for the pinned card, Reviews, Home and the count. |
 | `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |
 | `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |
@@ -122,7 +123,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/end_card.py` | The 9:16 Reel ends on the loop bridge (loop_bridge, below) |
 | `src/engagement_learning.py` | Which share-and-follow ask and which audience question a Reel is written with, learned from what its viewers did (2026-11-01). |
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
+| `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): the stored choice wins over `FB_TEXT_POSTS` and `FB_PHOTO_CARDS`, the starting values; the one reader of all three |
 | `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
+| `src/fb_gallery.py` | The photo grid on Facebook of a carousel that went to Instagram alone because of its day: owed, and posted alone on a later free Facebook day, once, never at a booked Reel's cost |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |
@@ -284,6 +287,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/today.py` | Today's video, or why there is none, and whether everything is in order (rc92): one answer for Home, Status and the pinned card. |
 | `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
 | `src/topic_intake.py` | The queue's gate (rc92): a topic is made once it has 9 usable, approved pictures and 6 proven facts; what every other one waits for, and the nightly search for its pictures. |
+| `src/topic_names.py` | A topic's name in little room (rc99): the part of its title that holds its proper name and that no other topic shares. |
 | `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |
 | `src/topic_proposer.py` | Keeps the topic queue full. |
 | `src/topic_store.py` | Serialize topic-bank mutations and recover interrupted metadata commits. |

@@ -28,7 +28,8 @@ PLAN_REASONS = (SPACING, NO_SLOT)     # an expiry the carousel plan caused: its 
 AFTER_REEL = "after its Reel, in a carousel slot"   # a waiting carousel with no planned slot, nothing held against it
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
 # ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
-KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞", "tiktok": "🎵"}
+KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞", "fb_gallery": "🖼",
+             "tiktok": "🎵"}
 SHORT_UNCONFIRMED = "YouTube Short: unconfirmed; check YouTube before retrying"
 FOLLOWER_LIVE = ("pending", "waiting", "published", "unknown", "posting")   # main.rebook_followers refuses beside these
 REBOOK_LABEL = "📱 Rebook missing posts"   # within the 28-character label cap
@@ -215,6 +216,8 @@ def wont_post(db, run_id: str, outlook: dict[str, Any] | None = None) -> Optiona
 
 def post_error(detail: Dict[str, Any]) -> str:
     """What went wrong, in words: "Instagram didn't post", not "partial: failed=['instagram']"."""
+    if detail.get("alone"):   # a Facebook gallery: its own reason, no other platform had it to post
+        return clip_words(str(detail.get("error") or detail.get("reason") or ""), 300)
     failed = list((detail.get("failed") or {}).keys())
     if not failed:
         m = re.search(r"failed=\[([^\]]*)\]", str(detail.get("error") or ""))
@@ -246,7 +249,7 @@ def carousel_reach(post: dict[str, Any] | None = None, slot: datetime | None = N
 SET_ASIDE_CLIP = 40   # characters of a set-aside FACEBOOK_CAROUSEL_DAYS value Status quotes
 
 
-def facebook_days_line() -> str:
+def facebook_days_line(db: Any = None) -> str:
     """Status's one line about FACEBOOK_CAROUSEL_DAYS, plain text (Status escapes it: it may quote operator text).
     While the setting narrows Facebook (some carousel day is Instagram only, by post_schedule.carousel_platforms):
     the days a carousel also goes to Facebook, or that there is none. While its value was set aside because it could
@@ -257,7 +260,8 @@ def facebook_days_line() -> str:
     if config.FACEBOOK_CAROUSEL_DAYS is None and config.facebook_carousel_days_note:
         written = clip_words(" ".join(config.FACEBOOK_CAROUSEL_DAYS_RAW.split()), SET_ASIDE_CLIP)
         return f'FACEBOOK_CAROUSEL_DAYS "{written}" not used: carousels go to Facebook on every carousel day'
-    reach = {day: post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS}
+    feed = post_schedule.feed_posts_on(db)
+    reach = {day: post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS}
     if not any(sent and "facebook" not in sent for sent in reach.values()):
         return ""
     days = [day.capitalize() for day, sent in reach.items() if "facebook" in sent]
@@ -368,6 +372,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
                            "load": (0, 0), "own": set()}
     if not waiting:
         return out
+    feed_on = post_schedule.feed_posts_on(db)
     runs = {p["id"]: db.get_run(p["run_id"]) or {} for p in waiting}
     plan: dict[int, datetime] = out["plan"]
     for p in waiting:   # at your own time, or right after its late Reel, while spacing allows it
@@ -388,6 +393,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
             if at.date() in feed or (taken or "").startswith(at.date().isoformat()) or any(
                     s.date() == at.date() and s < at for s in [*plan.values(), *gone]):
                 plan[pid] = post_schedule.InstagramSlot.combine(at.date(), at.timetz())
+        for pid, at in plan.items():     # each slot keeps the platforms this plan gives it
+            plan[pid] = post_schedule.with_reach(at, feed_on)
     if not waiting:
         instagram_only()
         out["load"] = (len(everyone), len(plan))
@@ -413,7 +420,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         slot = post_schedule.second_of_day(slot, taken, [*plan.values(), *gone])
         eligible = []
         feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
-                    and "facebook" in post_schedule.carousel_platforms(slot))
+                    and "facebook" in post_schedule.carousel_platforms(slot, feed_on))
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
@@ -803,7 +810,13 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
                 buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
-            lines.append("  " + e(reach_line(p, plan.get(p["id"]))))
+            lines.append("  " + e(reach_line(p, plan.get(p["id"]), any(x["kind"] == "fb_gallery" for x in posts), db)))
+        if p["kind"] == "fb_gallery" and p["status"] == "pending":
+            lines.append("  Its carousel's pictures, on Facebook alone. It moves to a later day if a carousel needs "
+                         "this one.")
+            buttons.append([{"text": "⏹ Cancel gallery", "callback_data": f"cancelask:{p['id']}"}])
+        if p["kind"] == "fb_gallery" and p["status"] == "unknown":   # its upload never answered: you say which
+            buttons.append(tiktok_settle_row(p["id"]))
         if p["status"] == "published":
             lines.append(f"  Went out: {e(_at(detail.get('posted_at') or p.get('updated_at')))}")
             links = _post_links(db, run_id, p["kind"])
@@ -850,7 +863,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] == "tiktok" and p["status"] == "unknown":   # its upload never answered: you say which
             buttons.append(tiktok_settle_row(p["id"]))
-        if p["kind"] == "carousel" and p["status"] in ("unknown", "failed") and (
+        if p["kind"] in ("carousel", "fb_gallery") and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
@@ -921,15 +934,24 @@ def _own(post: dict[str, Any], outlook: dict[str, Any]) -> str:
     return ", your own time" if outlook["plan"].get(post["id"], at) == at else ", right after its late Reel"
 
 
-def reach_line(post: dict[str, Any], slot: datetime | None = None) -> str:
-    """The episode page's line under a carousel that goes or went to Instagram only (carousel_reach): why, and that
-    nothing goes to Facebook. A waiting one names its slot's day; the day counts as the slot loop reads it there."""
+def instagram_why(slot: datetime, day: str = "", db: Any = None) -> str:
+    """Why a carousel at `slot` goes to Instagram alone (post_schedule.carousel_platforms): its day is no Facebook
+    carousel day, or Facebook has its one picture or text post that day. `day`: the word for it, else its name."""
+    day = day or slot.astimezone(post_schedule.tz()).strftime("%A")
+    plain = slot.astimezone(post_schedule.tz()).date()
+    if "facebook" in post_schedule.carousel_platforms(plain, post_schedule.feed_posts_on(db)):
+        return f"Facebook has its one picture or text post {day if day == 'today' else 'on ' + day}"
+    return f"{day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)"
+
+
+def reach_line(post: dict[str, Any], slot: datetime | None = None, gallery: bool = False, db: Any = None) -> str:
+    """The episode page's line under a carousel that goes or went to Instagram only (carousel_reach): why, and that its
+    Facebook gallery is below when it has one (`gallery`: src/fb_gallery.py). One that is not booked is not promised. A
+    waiting one names its slot's day; the day counts as the slot loop reads it there."""
     if post.get("status") == "waiting" and slot:
-        day = slot.astimezone(post_schedule.tz()).strftime("%A")
-        return (f"{INSTAGRAM_ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing goes to "
-                "Facebook, and nothing is owed there.")
-    return (f"{INSTAGRAM_ONLY}: its slot was not on a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
-            "sent to Facebook, and nothing is owed there.")
+        return f"{INSTAGRAM_ONLY}: {instagram_why(slot, db=db)}."
+    return f"{INSTAGRAM_ONLY}: Facebook was left out for its day" + (
+        ". Its Facebook gallery is below." if gallery else ".")
 
 
 def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
@@ -1222,6 +1244,19 @@ def carousel_standing(db, run_id: str) -> str | None:
     return None
 
 
+def carousel_elsewhere(db, post: dict[str, Any]) -> str:
+    """Where a held carousel already is under another booking, in words, or "": one that is booked, being sent, out, or
+    may be out is never drawn and posted again (production, 27 December: a carousel held on the 26th and posted on the
+    27th still offered "Redraw and post next slot")."""
+    said = {"published": "is posted already", "posting": "is being posted now", "waiting": "is booked again already",
+            "pending": "is booked again already", "unknown": "may be posted already: look at the accounts first"}
+    others = [p["status"] for p in db.list_scheduled_posts(tuple(said), run_id=post["run_id"])
+              if p["kind"] == "carousel" and p["id"] != post["id"]]
+    others += [p["status"] for p in db.list_publications(post["run_id"])
+               if p.get("channel") == "upload-post:carousel" and p.get("status") in ("published", "unknown")]
+    return next((words for status, words in said.items() if status in others), "")
+
+
 def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None) -> str | None:
     """Why a carousel's retry may not go to Facebook today, or None (cand14 review S5): a text post or photo card holds
     today's one non-Reel Facebook feed post, or today's carousels go to Instagram only
@@ -1232,9 +1267,10 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
         return None
     from .fb_text_post import feed_post_on
     today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
-    reach = post_schedule.carousel_platforms(today)
+    feed = post_schedule.feed_posts_on(db)
+    reach = post_schedule.carousel_platforms(today, feed)
     if reach and "facebook" not in reach:
-        left = any("facebook" in post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS)
+        left = any("facebook" in post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS)
         return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): "
                 + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
                    "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
@@ -1329,6 +1365,15 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
     if post is None:
         return "Posting", "", "That booking is no longer recorded."
     name = POST_NAME.get(post["kind"], post["kind"])
+    if verb == "retrypost" and post["kind"] == "fb_gallery":
+        from . import fb_gallery
+        slot = None if (why := fb_gallery.retry_problem(post)) else fb_gallery.retry_slot(db, post, datetime.now(UTC))
+        if why or slot is None:
+            return "Retry gallery", "", why or "Facebook has no free day in the next two weeks."
+        tries = int((post.get("detail") or {}).get("retries") or 0)
+        return ("Retry gallery", f"Its gallery is booked again for {post_schedule.fmt(slot)}, on Facebook alone (retry "
+                f"{tries + 1} of {fb_gallery.RETRIES}), and checked again "
+                "there. Look at the Facebook Page first: if it is there after all, it would post twice.", None)
     if verb == "retrypost":
         if post["kind"] == "story":   # an older notice's button
             from .story_retired import REASON
@@ -1373,6 +1418,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
     detail = post.get("detail") or {}
     if post["status"] != "failed" or not detail.get("held"):
         return "Redraw carousel", "", "That carousel is not held any more."
+    if other := carousel_elsewhere(db, post):
+        return "Redraw carousel", "", f"That carousel {other}."
     return ("Redraw carousel", "Its held slides are discarded and it is drawn again for its next carousel slot, "
             "ahead of the other waiting carousels; the new drawing is checked again there before it posts.", None)
 
@@ -1382,7 +1429,7 @@ def feed_also(db, slot: datetime) -> str:
     that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or "":
     also for a day whose carousel goes to Instagram only (it is no Facebook feed post)."""
     from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
-    if carousel_reach(slot=slot):
+    if carousel_reach(slot=post_schedule.with_reach(slot, post_schedule.feed_posts_on(db))):
         return ""
     day = slot.astimezone(post_schedule.tz()).date()
     posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
@@ -2003,10 +2050,10 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
         state = ("<i>passed</i>" if at < now else "no TikTok with this Reel" if "reel" in kinds
                  else "<b>free</b> (follows the Reel)")
         rows.append((at, f"  🎵 TikTok {_clock(at)} · {state}"))
-    lanes = [(ft.KIND, ft.slot_on, "text post")] if config.FB_TEXT_POSTS else []
-    lanes += [(fb_photo_card.KIND, fb_photo_card.slot_on, "photo card")] if fb_photo_card.enabled() else []
+    lanes = [(ft.KIND, ft.slot_on, "text post")] if ft.enabled(db) else []
+    lanes += [(fb_photo_card.KIND, fb_photo_card.slot_on, "photo card")] if fb_photo_card.enabled(db) else []
     for kind, slot_on, noun in lanes:
-        at = slot_on(day)
+        at = slot_on(day, db)
         if not at or kind in kinds:
             continue
         name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"
@@ -2102,9 +2149,9 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                 else STATUS.get(booked["status"], booked["status"]))
             label = html.escape(db.run_name_within(booked["run_id"], 26))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
-        slots = carousel_slots(day)
+        slots, feed = carousel_slots(day), post_schedule.feed_posts_on(db)
         own = [at for at in plan if at.date() == day and at not in slots]   # at your own time, beside the slots
-        for car in (post_schedule.second_of_day(c, mark, plan) for c in [*slots, *own]):
+        for car in (post_schedule.with_reach(post_schedule.second_of_day(c, mark, plan), feed) for c in [*slots, *own]):
             taken = waiting.get(plan.get(car))
             if not taken and any(abs(car - at) < post_schedule.APART for at in own):
                 continue
@@ -2146,6 +2193,8 @@ def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
     kind = post["kind"]
     if kind == "tiktok":
         return "TikTok, then say whether it posted", tiktok_settle_row(post["id"])
+    if kind == "fb_gallery":
+        return "the Facebook Page, then say whether it posted", tiktok_settle_row(post["id"])
     from .fb_text_post import LANES
     if kind in LANES:
         lane = LANES[kind]
@@ -2157,7 +2206,8 @@ def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
 
 
 def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:
-    """The one-use answer for a TikTok whose upload never answered (QF-152, as the other kinds): it posted or not."""
+    """The one-use answer for a TikTok, or a carousel's Facebook gallery, whose upload never answered (QF-152, as the
+    other kinds): it posted or not."""
     return [{"text": "✅ It posted", "callback_data": f"ttok:{post_id}"},
             {"text": "✖ It didn't post", "callback_data": f"ttno:{post_id}"}]
 
@@ -2167,7 +2217,15 @@ def tiktok_settle(db, post_id: int, posted: bool) -> tuple[str, list[list[dict[s
     (they are freed). Once only: a second tap, or one after it was settled otherwise, changes nothing and says so."""
     from . import notifications
     post = next((p for p in db.list_scheduled_posts(("unknown", "published", "failed", "cancelled", "expired"))
-                 if p["id"] == int(post_id) and p["kind"] == "tiktok"), None)
+                 if p["id"] == int(post_id) and p["kind"] in ("tiktok", "fb_gallery")), None)
+    if post is not None and post["kind"] == "fb_gallery":
+        from . import fb_gallery
+        done = post["status"] == "unknown" and fb_gallery.settle(db, post, posted)
+        if done:
+            notifications.close_key(db, f"post-failed:{post['id']}")
+        text, rows = posting_episode(db, post["run_id"])
+        return ("Nothing changed: it was settled before." if not done else "✅ Recorded: the gallery is on Facebook."
+                if posted else "Recorded: the gallery did not post.") + "\n\n" + text, rows
     if post is None:
         return "🎵 That TikTok is no longer recorded.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] != "unknown":

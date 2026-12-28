@@ -422,7 +422,7 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
 
 
 # What an added topic is told (rc92): it is not queued yet, and what makes it so
-JOINS = (f"⏳ It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
+JOINS = (f"🟡 It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
          "nightly check looks for them.")
 
 
@@ -780,6 +780,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
+               "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
@@ -1487,7 +1489,7 @@ def next_made(db: PipelineDatabase,
 def intake_note(db: PipelineDatabase, topic_id: str, assets_dir: Path | None = None) -> str:
     """What a topic just added or put back waits for, in one sentence, or "" when it is in the queue."""
     s = topic_intake.state(db.get_topic_by_id(topic_id) or {"id": topic_id}, assets_dir)
-    return "" if s.ready else f"⏳ It waits: {html.escape(s.why[:1].lower() + s.why[1:])}. It joins the queue by itself."
+    return "" if s.ready else f"🟡 It waits: {html.escape(s.why[:1].lower() + s.why[1:])}. It joins the queue by itself."
 
 
 def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[dict[str, Any] | None, bool]:
@@ -1702,18 +1704,19 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
             when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else carousel_slot_words(slot) if slot else "after its Reel")
-            lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
+            what = names.get(p["kind"]) or POST_NAME.get(p["kind"], p["kind"])
+            lines.append(f"   ◦ {what} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
             lines.append(f"   <i>…and {len(upcoming) - 6} more in Posting</i>")
     from .posting_view import facebook_days_line
-    facebook_days = facebook_days_line()   # only while FACEBOOK_CAROUSEL_DAYS narrows Facebook or was set aside
+    facebook_days = facebook_days_line(db)   # only while FACEBOOK_CAROUSEL_DAYS narrows Facebook or was set aside
     if facebook_days:
         lines.append("• " + e(facebook_days))
 
     icons = {"failed": "❌", "simulated": "🧪", "published": "✅", "pending_approval": "🎬", "producing": "⏳",
              "rejected": "✖", "approved": "👍", "scheduled": "🗓", "cancelled": "⏹", "regenerate": "🔄",
              # every status an icon (Regenerated had a bare bullet)
-             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱", WAITED: "⏳"}
+             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱", WAITED: "🗓"}
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
@@ -2386,16 +2389,16 @@ def analytics_video(db: PipelineDatabase, ref: str, now: Optional[datetime] = No
     if present:
         short = {"ig": "IG", "fb": "FB", "yt": "YT", "ytlong": "YT-L"}
         snaps = sorted({s for k, _, _ in present for s in v["channels"][k]}, key=lambda s: audience.SNAPSHOT_ORDER.get(s, 9))
-        table = ["      " + "".join(f"{short[k]:>7}" for k, _, _ in present)]
+        table = []
         for s in snaps:
             cells = []
             for k, _, _ in present:
                 m = v["channels"][k].get(s)
-                cells.append("·" if m is None else "×" if not m.get("measured") else
-                             audience.compact(m["views"]) if m.get("views") is not None else "✓")
-            table.append(f"{s:<6}" + "".join(f"{c:>7}" for c in cells))
-        blocks.append("<b>Views by snapshot</b>\n<pre>" + html.escape("\n".join(table)) + "</pre>\n"
-                      "<i>× not measurable, · not taken yet</i>")
+                said = "not yet" if m is None else "not measurable" if not m.get("measured") else (
+                    audience.compact(m["views"]) if m.get("views") is not None else "✓")
+                cells.append(f"{short[k]} {said}")
+            table.append(f"{s}: " + " · ".join(cells))
+        blocks.append("<b>Views by snapshot</b>\n" + html.escape("\n".join(table)))
         latest_lines = []
         for k, n, i in present:
             snap, m = audience.latest(v["channels"][k]) or audience.latest(v["channels"][k], measured=False)
@@ -2590,7 +2593,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
     cost_line = format_run_cost_line(db, run_id)
     lines = [f"📄 <b>{e(db.run_label(run_id))}</b>",        # the label carries the time, in your zone
-             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>"]
+             f"{e(word[:1].upper() + word[1:])} · Run ID: {e(run_id)}"]
     if cost_line:
         lines.append(cost_line)
     lines.append("")
@@ -2643,11 +2646,11 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     return "\n".join(lines), [[HOME]]
 
 
-POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
+POST_ICON = {"pending": "🗓", "waiting": "🕒", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
 # ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
-             "fb_photo": "Facebook photo card",
+             "fb_photo": "Facebook photo card", "fb_gallery": "Facebook gallery",
              "tiktok": "TikTok"}
 
 
@@ -2663,14 +2666,15 @@ def _channel_kind(channel: str) -> str:
 def _post_links(db: PipelineDatabase, run_id: str, kind: Optional[str] = None) -> str:
     """The links from a run's publication receipts, one per platform; with `kind`, only that post's own (another
     post's line showed the Reel's YouTube link: operator, 2026-10-25)."""
+    from .fb_gallery import is_gallery_receipt
     urls: Dict[str, str] = {}
     unlinked: List[str] = []  # posted, but the platform gave no link
     for pub in db.list_publications(run_id):
-        if kind and _channel_kind(pub.get("channel", "")) != kind:
-            continue
         try:
             payload = json.loads(pub.get("response_payload_json") or "{}")
         except ValueError:
+            continue
+        if kind and ("fb_gallery" if is_gallery_receipt(payload) else _channel_kind(pub.get("channel", ""))) != kind:
             continue
         for platform, url in (payload.get("post_urls") or {}).items():
             if url and platform not in urls:
@@ -4160,7 +4164,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                        "callback_data": f"ccov:{key}:grid"})
                 buttons.extend(back)
                 label = (html.escape(db.run_label(run_dir.name)) if run_rec
-                         else f"<code>{html.escape(run_dir.name)}</code>")
+                         else html.escape(run_dir.name))
                 surface = "Profile-grid tile" if cover_view == "grid" else "Final cover"
                 caption = (f"🎨 <b>{surface}</b> · {label}\n\n"
                            "The cover style is fixed while cover tests are paused. They resume once a "
@@ -4190,7 +4194,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if reviewable:
                 buttons.append([{"text": f"🔒 Lock Variant {selected.upper()}", "callback_data": f"covlock:{run_ref}:{selected}"}])
             buttons.append([HOME])
-            label = html.escape(db.run_label(run_dir.name)) if run_rec else f"<code>{html.escape(run_dir.name)}</code>"
+            label = html.escape(db.run_label(run_dir.name)) if run_rec else html.escape(run_dir.name)
             caption = (
                 f"🎨 <b>Cover Studio</b> · {label}\n\n"
                 f"Previewing: <b>Variant {selected.upper()}</b>\n"
@@ -4255,7 +4259,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             return f"{locked}. The review shows it when you open it next."
                         except Exception as e:
                             log.warning("Review card not re-sent after the cover lock for %s: %s", r_name, e)
-                    return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
+                    return (f"{locked} for {html.escape(r_name)}. Its review card no longer matches it, so it cannot "
                             "be approved until the review is sent again.")
             return "Cover was not changed: the requested variant is missing or invalid."
         if command == "audit" and args.split()[:1] == ["agent"]:
@@ -4283,14 +4287,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
 
                 act = str(l.get("action") or l.get("event_type") or "").strip()
                 raw_pl = str(l.get("payload") or "").strip()
-                header = f"{st_icon} <code>{ts}</code> • <b>{html.escape(actor)}</b>"
+                header = f"{st_icon} {ts} • <b>{html.escape(actor)}</b>"
                 if act:
                     header += f" (<i>{html.escape({'callback_query': 'button'}.get(act, act))}</i>)"
 
                 if len(raw_pl) <= 35 and "\n" not in raw_pl:
                     # What was done, then the raw record as evidence (it showed only "cdash:", "rsn:16:other").
                     name = audit_action_name(raw_pl)
-                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + f"<code>{html.escape(raw_pl)}</code>")
+                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + html.escape(raw_pl))
                 else:
                     lines.append(f"{header}:\n<blockquote expandable>{html.escape(raw_pl)}</blockquote>")
             return "\n".join(lines)
@@ -4330,7 +4334,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])
             if not active_prog:
-                return ("⏳ <b>Nothing is being made right now</b>",
+                return ("💤 <b>Nothing is being made right now</b>",
                         [[{"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Status", "callback_data": "cstat:"}], [HOME]])
             step = active_prog.get("step", 1)
             total_steps = active_prog.get("total_steps", 5)
@@ -4438,9 +4442,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append("")
             for w in shown:
                 run_id = w.run_id
+                from . import review_state
                 from .review_evidence import MADE_BEFORE_NOTE, made_before_release
                 stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
-                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale}")
+                found = review_state.state(db, run_id)
+                yet = " yet" if found.yours else ""
+                blocked = f" · cannot be approved{yet}: {found.words}" if found.words else ""
+                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale or blocked}")
             buttons = number_buttons([f"rvshow:{db.run_key(w.run_id)}" for w in shown], page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
@@ -4830,7 +4838,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
             text, buttons = slots_screen(db, int(args) if args.strip().isdecimal() else 0)
-            return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
+            from .feed_switch import slot_buttons
+            buttons += [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], slot_buttons(db)]
+            return text, buttons + [[HOME]]
         if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
             from . import cadence
             before = cadence.two(db)
@@ -4839,6 +4849,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = cadence.screen(db)
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
+            return text, buttons + [[HOME]]
+        if command in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff"):   # rc100: Facebook text posts, photo cards
+            from .feed_switch import answer as feed_answer
+            text, buttons = feed_answer(db, command, args)
             return text, buttons + [[HOME]]
         if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock"):   # rc98: work by itself
             from . import autopilot

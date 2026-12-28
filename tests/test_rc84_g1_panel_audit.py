@@ -98,7 +98,7 @@ def test_book_again_from_its_item_is_named_in_activity(tmp_path, monkeypatch):
     assert row["action"] == "callback_query" and row["payload"].startswith(f"movepost:{reel}:")
     assert audit_action_name(row["payload"]) == "Next free slot / Book again"
     activity = make_command_handler(db, lambda: None, lambda: "")("audit", "5")
-    assert "(<i>button</i>) → Next free slot / Book again <code>movepost:" in activity, activity
+    assert "(<i>button</i>) → Next free slot / Book again movepost:" in activity, activity
 
 
 def _polled(bot, fake, monkeypatch):

@@ -186,8 +186,8 @@ def _today(db, active, paused: bool) -> tuple[str, bool]:
         said = today.video(db)
     except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
         return "", False
-    waits = config.TELEGRAM_CLEAN_CHAT and "waits for you" in said.line and db.count_reviews_waiting()
-    if (paused and not said.ok) or (active and said.icon == "⏳") or waits:
+    waits = config.TELEGRAM_CLEAN_CHAT and "waits for you" in said.line and notifications.reviews_to_decide(db)
+    if (paused and not said.ok) or (active and (said.icon == "⏳" or "waits for the run" in said.line)) or waits:
         return "", False
     return f"{said.icon} {said.line}", not said.ok
 
@@ -307,7 +307,7 @@ def _stopped_run(db, run: dict[str, Any], what: str) -> str:
     from .hold_advice import FAILED, for_surface
 
     reason = short_reason(for_surface(run.get("error") or "", FAILED), limit=1200)
-    return f"{what}\n  • {html.escape(db.run_label(run['run_id']))}\n  <code>{html.escape(run['run_id'])}</code>" + (
+    return f"{what}\n  • {html.escape(db.run_label(run['run_id']))}\n  {html.escape(run['run_id'])}" + (
         f"\n<blockquote expandable>{html.escape(reason)}</blockquote>" if reason else ""
     )
 

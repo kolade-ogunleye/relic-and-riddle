@@ -82,13 +82,14 @@ def test_qf188_a_failed_first_scan_says_checks_incomplete_never_all_clear(db, tm
     a_pending_review(db, tmp_path, "rvA")
     bot, chat = real_bot(db, monkeypatch)
 
-    real, broken = db.list_pending_approvals, {"now": True}
+    from src import review_state
+    real, broken = review_state.states, {"now": True}
 
-    def reads():
+    def reads(db_):
         if broken["now"]:
             raise RuntimeError("database is locked")
-        return real()
-    monkeypatch.setattr(db, "list_pending_approvals", reads)
+        return real(db_)
+    monkeypatch.setattr(review_state, "states", reads)
     text = pin(bot, chat)
     assert "All clear" not in text and "Nothing needs you, and there is nothing new" not in text
     # an empty panel says "Checks incomplete"; one with another condition (photo sets) says it beside the counts

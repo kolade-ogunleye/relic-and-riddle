@@ -27,6 +27,11 @@ import pytest
 
 from src import config
 from src import documentary_length as dl
+from src import picture_set
+
+# Loaded here, before a test below stands in for credits.rights_gap: loaded first inside such a test it kept the
+# stand-in for good, and every later test of the same worker read a photo without a licence as usable (rc101 CI).
+assert picture_set.ON
 
 ROOT = Path(__file__).resolve().parents[1]
 

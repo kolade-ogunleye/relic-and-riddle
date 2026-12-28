@@ -24,7 +24,7 @@ import re
 import time
 from datetime import UTC, datetime, timezone
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Dict, Any, List, Optional, Tuple
 
 import requests
@@ -292,7 +292,7 @@ class UploadPostPublisher:
 
     def publish_short(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         """The approved 9:16 Reel to YouTube. YouTube makes a vertical video of 3 minutes or less a Short
-        by itself (no flag exists); a custom thumbnail is not sent, since Shorts take a frame. Its own
+        by itself (no flag exists); its cover follows once it is processed (src/short_cover.py). Its own
         idempotency key: reusing the Reel's would return the Reel's upload instead of making this one."""
         _assert_recovery_unlocked()
         if not self.configured():
@@ -330,23 +330,29 @@ class UploadPostPublisher:
     def set_youtube_thumbnail(self, video_id: str, image: Path) -> Dict[str, Any]:
         """A custom thumbnail for a published YouTube video or Short (Upload-Post's youtube/thumbnail endpoint:
         JPG/PNG at most 2 MB, 1080x1920 recommended for a Short, verified channel required). Best-effort:
-        returns {"set": bool, "error": str|None}; never raises (operator, 2026-10-24: the first Short had none)."""
+        returns {"set": bool, "error": str|None, "status": the HTTP status}, and "pending" when YouTube still processes
+        the video (HTTP 202: Upload-Post sets the cover then, so it is not set yet); never raises (operator, 2026-10-24: the first Short had none). Since 3
+        November 2026 YouTube shows a Short's on the Shorts tab too. A bigger file is sent as a smaller copy
+        (_thumbnail_file)."""
         image = Path(image)
         if not image.is_file():
             return {"set": False, "error": "thumbnail file missing"}
-        if image.stat().st_size > 2 * 1024 * 1024:
-            return {"set": False, "error": f"thumbnail over 2 MB ({image.stat().st_size // 1024} KB)"}
         try:
-            with open(image, "rb") as handle:
+            with _thumbnail_file(image) as sent, open(sent, "rb") as handle:
                 response = requests.post(f"{self.base_url}/uploadposts/youtube/thumbnail", headers=self._headers(),
                                          data=[("user", self.user), ("video_id", video_id)],
                                          files={"thumbnail": (image.name, handle, "image/jpeg")}, timeout=300)
         except requests.RequestException as e:
             return {"set": False, "error": f"could not reach Upload-Post: {e}"}
-        body = self._json(response)
-        if response.status_code < 400 and body.get("success"):
+        except (OSError, ValueError) as e:   # it cannot be read as a picture, or no quality fits
+            return {"set": False, "error": f"thumbnail over 2 MB, and no smaller copy could be made: {e}"[:300]}
+        body, status = self._json(response), response.status_code
+        if status < 400 and (status == 202 or body.get("pending")):
+            return {"set": False, "pending": True, "error": None, "status": status}
+        if status < 400 and body.get("success"):
             return {"set": True, "error": None, "thumbnails": body.get("thumbnails")}
-        return {"set": False, "error": f"HTTP {response.status_code}: {body.get('error') or body.get('message') or body}"[:300]}
+        return {"set": False, "status": status,
+                "error": f"HTTP {status}: {body.get('error') or body.get('message') or body}"[:300]}
 
     def publish_photos(self, kind: str, photos: List[str], caption: str, platforms: List[str], key: str,
                        alt_texts: Optional[List[str]] = None, first_comment: str = "",
@@ -1326,6 +1332,54 @@ class ApprovedCaptions(str):
         return caption
 
 
+# The most a custom thumbnail is sent with. Upload-Post's page says "max 50 MB" (read 28 December 2026); 2 MB is what
+# YouTube has always taken, and no Short's cover shows a difference above it.
+THUMBNAIL_LIMIT = 2 * 1024 * 1024
+SHORT_COVER = (1080, 1920)
+
+
+@contextlib.contextmanager
+def _thumbnail_file(image: Path) -> Iterator[Path]:
+    """The file to send as a Short's thumbnail: the run's own cover, or, when it is over THUMBNAIL_LIMIT, a temporary
+    JPEG of it at SHORT_COVER in the highest quality that fits, without chroma subsampling as every cover
+    (visual_engine.COVER_SUBSAMPLING). The run's file is only read."""
+    if image.stat().st_size <= THUMBNAIL_LIMIT:
+        yield image
+        return
+    import io
+    import tempfile
+
+    from PIL import Image, ImageOps
+    with Image.open(image) as source:
+        profile = source.info.get("icc_profile")
+        cover = source.convert("RGB")
+    if cover.size != SHORT_COVER:
+        cover = ImageOps.fit(cover, SHORT_COVER, Image.Resampling.LANCZOS)
+
+    def made(quality: int) -> bytes | None:
+        out = io.BytesIO()
+        try:
+            cover.save(out, "JPEG", quality=quality, subsampling=0, optimize=True,
+                       **({"icc_profile": profile} if profile else {}))
+        except OSError:     # Pillow's buffer for an optimized JPEG ends at 2 bytes a pixel, twice the limit
+            return None
+        return out.getvalue()
+    low, high, best = 50, 100, b""       # a cover is never sent under quality 50 (visual_engine.COVER_QUALITIES)
+    while low <= high:
+        quality = (low + high) // 2
+        data = made(quality)
+        if data is not None and len(data) <= THUMBNAIL_LIMIT:
+            best, low = data, quality + 1
+        else:
+            high = quality - 1
+    if not best:
+        raise ValueError("it does not fit at quality 50")
+    with tempfile.TemporaryDirectory(prefix="short-cover-") as folder:
+        smaller = Path(folder) / "cover.jpg"
+        smaller.write_bytes(best)
+        yield smaller
+
+
 def facebook_slides(photos: list[str]) -> list[str]:
     """The pictures of a carousel's Facebook post, from its slides: its own copies when the run made them
     (carousel_fb/), at most FACEBOOK_PHOTOS of them (multi_format.facebook_pick)."""
@@ -1699,8 +1753,8 @@ class MetaPublisher:
                 "error": str(e), "request_id": e.request_id or key, "last_status": e.last_status,
                 "caption": caption})
             return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None)}
-        # No thumbnail request follows (QF-83): the Shorts feed shows a frame of the video, which only the YouTube
-        # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
+        # No cover is sent here: YouTube takes one only once the video is processed, so the recurring worker does it
+        # (src/short_cover.py), and the button on Posting (main.set_youtube_thumbnail).
         # QF-127: only now is it "posted". Recorded once (L7): a lookup that recorded it meanwhile keeps its record.
         meta = envelope.get("metadata")
         self._short_published(run_id, self.short_rows(run_id), dict(res, request_id=key), None, gate=gate, topic=tid,
@@ -2156,6 +2210,9 @@ class MetaPublisher:
         link = (link or "").strip() or None
         if link is not None and (len(link) > 300 or not _youtube_url(link)):
             return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+        from .short_cover import link_problem
+        if why := link_problem(self.db, run_id, link):
+            return {"status": "refused", "error": why}
         with self.short_action(run_id) as held:
             if not held:
                 return self._busy(run_id)

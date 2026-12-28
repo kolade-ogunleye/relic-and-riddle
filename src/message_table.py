@@ -106,6 +106,7 @@ TABLE = (
          "Posting"),
     Kind("gallery-booked:", WAITS, 16, "A carousel's Facebook gallery is booked, or does not go out", "Posting"),
     Kind("went-out:", AS_TODAY, 14, "A carousel, Short, TikTok or Facebook post went out", "Posting", 6, hours=6),
+    Kind("cover-missing:", WAITS, 16, "YouTube did not take a Short's cover in any try", "Posting"),
     Kind("short:", AS_TODAY, 5, "A YouTube Short: not sure, or failed", "Posting", 6),
     Kind("short-", AS_TODAY, 7, "A private YouTube Short needs a look", "Posting", 6),
     Kind("tiktok-not-booked:", AS_TODAY, 6, "TikTok was not booked", "Posting", 6),

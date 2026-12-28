@@ -115,6 +115,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
 | `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
 | `src/review_state.py` | Where each waiting review stands (rc99): ready, one step of yours first, or only a new version: one answer for the pinned card, Reviews, Home and the count. |
+| `src/short_cover.py` | A YouTube Short's cover, set by itself a few minutes after the Short is out (rc99), with a few spaced tries and one notice if YouTube never takes it. |
 | `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |
 | `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |

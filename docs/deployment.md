@@ -894,17 +894,38 @@ Facebook on every carousel day`). Setting or narrowing it moves no booking. Remo
 already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
 for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
 
-**One Meta token (rc99).** `META_ACCESS_TOKEN` holds the token of a system user of the business that has the channel's
-Page and its Instagram account. The Page's own token, which Facebook's covers, captions and figures need, comes from it
-at each start and stays in memory (src/meta_token.py). `META_PAGE_ACCESS_TOKEN`, an older app's, is used only while the
-one token gives none for this Page. Put the token and `META_IG_ACCOUNT_ID` in `.env`, restart, and read Status: "Meta:
-one token for everything" with "The old app is not used any more and can be deleted" means just that; then empty
-`META_PAGE_ACCESS_TOKEN`. Once a day the bot asks which Pages and Instagram accounts the token reaches and says so once
-when the channel lacks something. Another channel is another `META_PAGE_ID` and `META_IG_ACCOUNT_ID`, with no new token.
-Adding the token changes no posting: Upload-Post posts, and Meta's own API is a fallback only with
-`META_DIRECT_FALLBACK=true`. Before rc99 that fallback was on wherever a token was set, so production's
-`META_PAGE_ACCESS_TOKEN` made it one for Facebook; it is off now. Facebook's retention graphs of the posts already out
-are read again by the hourly audience pass, five posts at a time, each three times at most.
+**One Meta token (from rc101).** `META_ACCESS_TOKEN` holds the token of a system user of the business that has the
+channel's Page and its Instagram account. The Page's own token, which Facebook's covers, captions and figures need, comes
+from it and stays in memory (src/meta_token.py). `META_PAGE_ACCESS_TOKEN`, the older app's, makes up for whatever the one
+token may not do yet: each kind of call remembers which of the two worked, and its receipt says so.
+
+The owner's steps, in this order:
+
+1. Install the release first. **Never put the new token under rc100 or an older release**: they post straight to
+   Instagram and Facebook with any token they find whenever Upload-Post says that it failed, and this token can publish.
+2. Keep a private copy of the present `META_*` lines of `.env`.
+3. In Meta Business settings, give the system user the app, the Page (content, community and insights) and the Instagram
+   account that is linked to that Page (content, community and insights).
+4. Generate its token for that app, without an end, with these permissions: `instagram_basic`,
+   `instagram_manage_insights`, `instagram_content_publish`, `instagram_manage_comments`, `pages_show_list`,
+   `pages_read_engagement`, `pages_read_user_content`, `pages_manage_posts`, `pages_manage_engagement`, `read_insights`,
+   `business_management`, `ads_read`.
+5. In `.env` set `META_ACCESS_TOKEN` to it and `META_IG_ACCOUNT_ID` to the Instagram account. `META_PAGE_ID` and
+   `UPLOAD_POST_FACEBOOK_PAGE_ID` name the same Page. Leave `META_PAGE_ACCESS_TOKEN` as it is, and
+   `META_DIRECT_FALLBACK=false`.
+6. Restart, and look at Status some minutes later: it says what the token lacks, or what it has not done yet.
+7. Only when Status says "one token for everything. The old app is not used any more and can be deleted" (after the next
+   Reel has had its cover, its captions and its figures): empty `META_PAGE_ACCESS_TOKEN`, restart, then delete the old app.
+
+**Before a rollback to rc100 or older, put the previous `META_*` lines back and restart**; only then roll back. Those
+releases would arm the direct Instagram fallback with a token that can publish.
+
+The bot asks what the token may do at each start, once a day and when it or an id changed, and says once when the channel
+lacks something. While the old app's token still does it, that stands on Status alone. Another channel is another
+`META_PAGE_ID` and `META_IG_ACCOUNT_ID`, with no new token. Adding the token changes no posting: Upload-Post posts, and
+Meta's own API is a fallback only with `META_DIRECT_FALLBACK=true`. Production's `META_PAGE_ACCESS_TOKEN` had made it one
+for Facebook; it is off now. Facebook's retention graphs of the posts already out are read by the hourly audience pass,
+five posts at a time, each at most three times, a day apart, and anew with another token.
 
 **When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
 text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every

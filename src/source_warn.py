@@ -32,8 +32,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import config
 from .atomic_files import write_json
-from .check_call import NotChecked, Purse, booked, writers
+from .check_call import ONLY_THE_WRITER, NotChecked, Purse, anybody, booked, writers
 from .operator_jobs import JobCancelled, checkpoint
 from .own_quotes import DROPPED, NOT_CHECKED, REWORDED, Claim, Result, settle
 
@@ -46,6 +47,8 @@ LIMIT_USD, LIMIT_SECONDS = 1.00, 300.0
 GROUP = 15                          # sentences in one question: a group is finished before the next one begins
 MEASURED = "claude-opus-5-5"        # the model this check was measured with (2026-12-28: 24 of 25 faults, no false one)
 NOT_COMPARED = "The facts of this episode were not compared with their sources."
+BY_ITSELF = (" Only the model that wrote them could be asked, and it never checks itself. With Claude first on (/claude), "
+             "Claude compares them.")
 NOT_SHOWN = "What the source check found could not be shown."
 CLEAN = "\U0001f50e"                 # how the line begins that names nothing: no note to look at
 Screen = tuple[str, list[list[dict[str, str]]]]
@@ -74,6 +77,8 @@ def screen(db: Any, note: str = "") -> Screen:
             "review card then names each one that may say more than its source, with a better wording. It only warns: "
             "no text, voice or booking changes.\n\n"
             f"At most ${LIMIT_USD:.2f} and {LIMIT_SECONDS / 60:.0f} minutes an episode, usually about $0.30.")
+    if is_on and not anybody([config.FREE_WRITER_MODEL]):
+        text += "\n\n\u26a0\ufe0f Now it compares nothing that Gemini writes." + BY_ITSELF
     button = ({"text": "\u23f9 Turn it off", "callback_data": "v2.srcset:off"} if is_on else
               {"text": f"\u25b6\ufe0f Turn it on \u00b7 max ${LIMIT_USD:.0f} each", "callback_data": "v2.srcset:on"})
     return text, [[button]]
@@ -330,7 +335,7 @@ def _card_lines(payload: dict[str, Any], run_dir: Path) -> list[str]:
     compared = [r for _, r in there if _settled(r)]
     left = len(now) - len(compared)
     if not compared:
-        return [f"\u26a0\ufe0f {NOT_COMPARED}"]
+        return [f"\u26a0\ufe0f {NOT_COMPARED}{BY_ITSELF if kept.get('failed') == ONLY_THE_WRITER else ''}"]
     if left:
         out.append(f"\u26a0\ufe0f {left} of {len(now)} sentences were not compared with their sources.")
     if not out:

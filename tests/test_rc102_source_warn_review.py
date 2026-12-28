@@ -49,7 +49,7 @@ def answers(monkeypatch, *rounds):
 def settle(claims=CLAIMS, **kw):
     purse = check_call.Purse(5, 60)
     with purse.open("t"):
-        return own_quotes.settle(claims, purse, ["gemini-3.8-flash"], **kw)
+        return own_quotes.settle(claims, purse, ["claude-opus-5-6"], **kw)
 
 
 def reword(put="about 1210", **kw):
@@ -296,9 +296,7 @@ def test_5_a_billed_gemini_request_is_counted_with_all_it_may_think(monkeypatch)
 
     def call(system, prompt, schema, **kw):
         assert kw["openai_ok"] is False
-        price = free_llm.paid_price(config.FREE_CHECKER_MODEL)
-        tokens = claude_first.tokens_of(system, prompt)
-        llm.before_request.get()((tokens * price[0] + 16_000 * price[1]) / 1e6)  # as free_llm asks
+        llm.before_request.get()(free_llm._most(config.FREE_CHECKER_MODEL, system, prompt))  # as free_llm asks
         spent.append(purse.spent())
         raise llm.LLMError("no schema")
 

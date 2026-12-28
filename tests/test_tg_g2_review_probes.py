@@ -187,6 +187,6 @@ def test_probe_f2_receipt_platforms_follow_the_accounts(desk, monkeypatch, accou
         assert not any(c.startswith("retryreel:") for c in _cbs(asked))
         assert desk.co.publisher.calls == []
         return
-    assert "to Facebook (retry 1 of 2)" in _said(asked) and "Instagram" not in _said(asked)
+    assert "to Facebook (retry 1 of 2)" in _said(asked) and "Instagram" not in _said(asked).split("⚠️")[0]
     desk.tap(_yes_in(asked, "retryreel"))
     assert desk.co.publisher.calls == [("reel", ["facebook"], False)]

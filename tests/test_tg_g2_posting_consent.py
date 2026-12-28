@@ -720,7 +720,8 @@ def test_r3_r2_1_an_older_receipts_platform_without_an_account_is_never_named_or
     run_id, topic, key, _ = _not_posted(desk, monkeypatch)
     _accounts(monkeypatch, "facebook")
     asked = desk.tap(f"retryreelask:{key}")
-    assert "sent again now to Facebook (retry 1 of 2)" in _said(asked) and "Instagram" not in _said(asked)
+    assert "sent again now to Facebook (retry 1 of 2)" in _said(asked)
+    assert "Instagram" not in _said(asked).split("⚠️")[0]                       # what it does; then: look there first
     desk.tap(_yes_in(asked, "retryreel"))
     assert desk.co.publisher.calls == [("reel", ["facebook"], False)]
 

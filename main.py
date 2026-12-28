@@ -9183,7 +9183,9 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=pub.get("error"))
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             log.error("Publishing failed for %s: %s", run_id, pub.get("error"))
-            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\nNothing was posted. "
+            from src.posting_view import LOOK_FIRST
+            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\n"
+                    + (f"{LOOK_FIRST} " if "upload-post:" in str(pub.get("error") or "") else "Nothing was posted. ")
                     # QF-194: its topic is set aside (failed), never "back in the queue for a retry"
                     + html.escape(topic_disposition(self.db, run_id)
                                   or "Open Queue to see where its topic stands."),
@@ -9306,7 +9308,10 @@ class PipelineCoordinator:
             elif status == "blocked_unlicensed":
                 text = "🛑 <b>Approved · blocked</b>: the voice has no commercial licence; nothing was posted."
             else:
+                from src.posting_view import LOOK_FIRST
                 text = "❌ <b>Approved · not posted</b>: " + html.escape(str(pub.get("error") or status)[:300])
+                if "upload-post:" in str(pub.get("error") or ""):
+                    text += f"\n{LOOK_FIRST}"
             self.telegram_bot.stamp_review_outcome(run_id, text)
         except Exception as e:
             log.debug("Could not stamp the review card for %s: %s", run_id, e)

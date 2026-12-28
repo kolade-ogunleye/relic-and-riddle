@@ -8,6 +8,7 @@ waiting carousel will actually take (one posts in a carousel slot: the one whose
 """
 import html
 import json
+import logging
 import re
 import time as clock
 from datetime import UTC, datetime, timedelta, timezone
@@ -18,6 +19,8 @@ from . import post_schedule
 from .control import (POST_ICON, POST_NAME, _episode_bookings, _post_links, _when, clip_words, is_paused)
 from .hold_advice import BOOKED, for_surface
 from .notifications import QUOTE_LIMIT
+
+log = logging.getLogger(__name__)
 
 STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "posted", "failed": "didn't post",
           "unknown": "not sure it posted: check the platform", "cancelled": "cancelled", "posting": "posting now",
@@ -1447,6 +1450,51 @@ def feed_also(db, slot: datetime) -> str:
     return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
 
 
+LOOK_FIRST = "Upload-Post says it failed. Look at the Page and Instagram first: it has said so of posts that were up."
+HISTORY_SECONDS = 12     # what the look at Upload-Post's record may take before a Retry Reel's question is asked
+
+
+def reel_record(db, run_id: str) -> str:
+    """What Upload-Post's own upload history says of this run's Reel, for the question before it is sent again: each
+    platform posted (with its link) or failed. It decides nothing; read only. "" while no uploader is set up."""
+    from .publisher import UploadPostPublisher
+    asker = UploadPostPublisher()
+    if not asker.configured():
+        return ""
+    rows = [p for p in db.list_publications(run_id) if p.get("channel") in ("upload-post", "reel-retry")]
+    ids, sent = [run_id], None
+    for row in sorted(rows, key=lambda p: p["id"]):
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            said = {}
+        sent = sent or post_schedule._parse(row.get("created_at"))
+        ids += [str(said["request_id"])] if said.get("request_id") else []
+        ids += [f"{run_id}-{said['retry']}"] if said.get("retry") else []
+    found: dict[str, str] = {}
+    unread, until = False, clock.monotonic() + HISTORY_SECONDS
+    for rid in dict.fromkeys(ids):
+        answer = asker.upload_history(rid, sent, timeout=(4, 6)) if clock.monotonic() < until else None
+        unread = unread or answer is None
+        for item in (answer or {}).get("history") or []:
+            platform = str(item.get("platform") or "").lower()
+            if platform not in ("facebook", "instagram") or str(item.get("request_id") or rid) != rid:
+                continue
+            if item.get("success") is True:
+                link = str(item.get("post_url") or "")
+                found[platform] = "posted" + (f", {link}" if link.startswith("https://") else ", no link given")
+            else:
+                found.setdefault(platform, "failed")
+        for item in (answer or {}).get("in_progress") or []:
+            platform = str(item.get("platform") or "").lower()
+            if platform in ("facebook", "instagram") and str(item.get("request_id") or rid) == rid:
+                found.setdefault(platform, "still being uploaded")
+    lines = [f"• {PLATFORM_WORDS.get(p, p)}: {said}" for p, said in sorted(found.items())]
+    if not lines:
+        return "Upload-Post's record " + ("could not be read now." if unread else "names no post of it.")
+    return "Upload-Post's record:\n" + "\n".join(lines) + ("\nPart of it could not be read now." if unread else "")
+
+
 RUN_VERBS = ("retryreel", "rebook", "npqueue")   # ASKED_ACTIONS addressed by run key; the rest by booking id
 
 
@@ -1471,7 +1519,15 @@ def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, st
     if verb == "npqueue" and run_id:   # cand14 review S6 (QF-151 C2): its text post and photo card stay booked
         from .fb_text_post import stays
         text_post, cancels = stays(db, run_id)
-    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}"
+    record = ""
+    if verb == "retryreel" and run_id:
+        try:
+            said = reel_record(db, run_id)
+        except Exception as e:  # noqa: BLE001 - the look at the record never keeps the question from being asked
+            log.warning("Upload-Post's record of %s could not be looked up: %s", run_id, type(e).__name__)
+            said = "Upload-Post's record could not be read now."
+        record = f"\n\n⚠️ {LOOK_FIRST}" + (f"\n{html.escape(said)}" if said else "")
+    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}{record}"
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
             [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], *[[c] for c in cancels], back])
 

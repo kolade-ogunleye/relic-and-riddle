@@ -45,6 +45,7 @@ TABLE = (
     Kind("regen:", NOTED, 0, "You asked for a new version", "Progress"),
     Kind("autoapprove-illustration:", NOTED, 0, "Not approved by itself: a drawing or a new voice", "Reviews"),
     Kind("autoapprove-flash:", NOTED, 0, "Not approved by itself: a possible flash", "Reviews"),
+    Kind("slides-edited:", WAITS, 16, "The slides you edited would not post as they are drawn", "Reviews", each=True),
     Kind("cond:candidate:", WAITS, 16, "A finished dry run can be posted", "Reviews"),
     # ---- runs
     Kind("worker-crash", RINGS, 8, "The process that makes the video crashed"),
@@ -101,6 +102,8 @@ TABLE = (
     Kind("second-check-passed:", WAITS, 16, "The second fact check that was missing is made up", "Posting"),
     Kind("post-failed:", AS_TODAY, 6, "Not posted, held, no free time, or not sure", "Posting", 6),
     Kind("carousel-expired:", AS_TODAY, 6, "A carousel ran out of time", "Posting", 6),
+    Kind("slide-fix:", RINGS, 3, "The slides you corrected are drawn: look and use them (or why they cannot be used)",
+         each=True),
     Kind("rehearsal:", RINGS, 6, "A booked post would not go out, found in a rehearsal days before its slot"),
     Kind("rehearsal-redrawn:", WAITS, 16, "A carousel its look had held was drawn again and passes", "Posting"),
     Kind("carousel-feed-day:", AS_TODAY, 15, "A carousel waits for its Facebook day", "Posting", 6),
@@ -163,8 +166,7 @@ TABLE = (
     Kind("digest-ready", NOTED, 0, "The weekly report is ready", "Status"),
     Kind("ideas-low", RINGS, 9, "The ideas left to check are enough for under four weeks, although it looks for more"),
     Kind("ideas-added:", NOTED, 0, "Topics that Keep the queue full added by itself, with Undo", "What happened"),
-    Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
-    Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
+    Kind("cond:proposals", WAITS, 19, "A new writing rule won its test", "Digest"),
     # ---- places kept for the other changes of rc92
     Kind("daily-message", WAITS, 19, "The day: what was made, what waits for you, what is stuck", "Home and Status"),
     Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "The week"),
@@ -190,6 +192,7 @@ CARDS = {
     "_edit": "the review's two messages, changed in place",
     "notify": "an answer, or the earlier chat's message", "send_photo": "a picture page", "send_audio": "a music page",
     "nudge": "the earlier chat's short answer",
+    "_not_taken": "the answer to typed words while the database is locked and no page can be drawn; silent",
 }
 # A message whose arrival ends another: "rc93 runs now" ends "rc93 is being installed"
 ENDS = {"release:": "release"}

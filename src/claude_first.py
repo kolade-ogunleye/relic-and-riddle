@@ -18,8 +18,8 @@ paid web search), so a run may change provider between two calls, and a resume o
 - The scripts are written by CLAUDE_FIRST_WRITER's models in their order (`write`), everything else by CLAUDE_MODEL's.
 - A failed call goes to Gemini. A checker's "no" is an answer and is never asked again elsewhere.
 - After a clear sign that Claude is out, nobody waits for it for a while: the small calls and the large ones rest apart,
-  longer each time (_FIRST_REST), and Claude is asked again by itself. A call you wait for (/ask) starts no rest. What a
-  slow Claude costs one run is counted: past RUN_PATIENCE that run goes on with Gemini.
+  longer each time (_FIRST_REST), and Claude is asked again by itself. A call you wait for (an /issue's
+  sorting) starts no rest. What a slow Claude costs one run is counted: past RUN_PATIENCE that run goes on with Gemini.
 - The money: `hold` reserves the most a request may cost before it is sent, and the real cost takes its place after it
   (llm._record). A request that told no usage, and one whose process died, is booked at the most. Two limits: the cap of
   the billing cycle and the brake of the day. They count what this database has seen: development and production each

@@ -205,12 +205,13 @@ def rate_limit_holds_per_test():
     yield
     if (commons := sys.modules.get("src.commons")) is not None:
         commons._held_until.clear()
+        commons._search_rests_until.clear()   # rc100: a run a later test starts waited out ten real minutes of it
     if (film := sys.modules.get("src.archive_film")) is not None:
         film._held_until = 0.0
     if (evidence := sys.modules.get("src.free_evidence")) is not None:
         evidence._openalex_held_until, evidence._openalex_waited = None, False
     if (pool := sys.modules.get("src.asset_pipeline")) is not None:
-        pool._held_until = None
+        pool._held_until = pool._search_rests_until = None
 
 
 @pytest.fixture(autouse=True)
@@ -536,10 +537,9 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr("src.photo_focus.CACHE_FILE", sandbox / "cache" / "photo_focus.json")
     monkeypatch.setattr("src.photo_focus._outage", {"fails": 0, "until": 0.0})
     monkeypatch.setattr("src.photo_pool.SIGNATURE_CACHE_FILE", sandbox / "cache" / "photo_signatures.json")
-    # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt) and
-    # its improvement queue: a test reads none of the host's rules and adds none to them.
+    # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt):
+    # a test reads none of them and adds none to them.
     monkeypatch.setattr("src.improve.PATCHES_FILE", sandbox / "prompt_patches.json")
-    monkeypatch.setattr("src.improve.QUEUE_FILE", sandbox / "improvements" / "queue.md")
 
 
 @pytest.fixture(autouse=True)

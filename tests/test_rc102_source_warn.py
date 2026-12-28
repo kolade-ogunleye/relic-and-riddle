@@ -299,9 +299,9 @@ def test_the_thinking_claude_first_adds_is_held_against_the_limit(monkeypatch):
     for first in (False, True):
         monkeypatch.setattr(claude_first, "on", lambda db=None, first=first: first)
         check_call.ask("s", "p", dict, purse=purse, wrote=["claude-opus-5-6"], what="x")
-    dearest = llm.MODEL_PRICES["claude-fable-5-1"][1] / 1e6  # of the chain, not of its first model
+    out = llm.MODEL_PRICES["claude-opus-5-5"][1] / 1e6  # of the model asked first, not of the dearest behind it
     route = claude_first.ROUTES["own_quotes"]
-    assert held[1] == pytest.approx((check_call.VISIBLE_TOKENS + route.thinking) * dearest, rel=0.05)
+    assert held[1] == pytest.approx((check_call.VISIBLE_TOKENS + route.thinking) * out, rel=0.05)
     assert check_call.VISIBLE_TOKENS + route.thinking == 12_000  # as it was measured
     assert route.claude and route.to_the_end is False  # the last of the cap is for writing and the fact checks
 

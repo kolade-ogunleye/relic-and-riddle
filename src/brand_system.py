@@ -780,8 +780,10 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "youtube_thumbnail:mast_size_rule": "B",       # freeze c6 M4: the mark's one size, its feed capitals recorded
     "youtube_thumbnail:_qual_font": "B",
     "youtube_thumbnail:_qual_px": "B",             # captype c8 r8: the qualifier's display_m step (role_sizes)
+    "map_card:line_under": "A",            # rc100: set_title's own line, moved as it was: fitted to its room
     "map_card:plate_words": "A",
     "map_card:set_title": "A",             # rc92: the Reel's cards: a name, a figure as large as its column holds
+    "map_card:stacked": "A",               # rc100: the same name on two rows, at display_m's own steps (role_sizes)
     "number_card:_faces": "A",
     "number_card:_px_of": "A",
     "number_card:set_line.fitted": "A",

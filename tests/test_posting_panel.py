@@ -46,8 +46,8 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     # rc93: one page has every time (at once, the next free ones, your own); Cancel asks first
     tiktok = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
     carousel = next(p["id"] for p in db.list_scheduled_posts(("waiting",)))
-    assert callbacks == [f"v2.time:b{reel}", f"cancelask:{reel}", f"v2.time:b{carousel}", f"cancelask:{tiktok}",
-                         "cposts:"]
+    assert callbacks == [f"v2.time:b{reel}", f"cancelask:{reel}", f"v2.time:b{carousel}", f"cancelask:{carousel}",
+                         f"cancelask:{tiktok}", "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")

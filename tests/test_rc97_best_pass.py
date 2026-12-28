@@ -315,8 +315,10 @@ def test_a_making_puts_the_kept_pass_back_before_its_records_are_read():
     import inspect
 
     from main import PipelineCoordinator
-    source = inspect.getsource(PipelineCoordinator._produce_and_publish)
+    source = inspect.getsource(PipelineCoordinator._run_stages)      # both passes of a run (rc100) go through it
     assert source.index("best_pass.resume(run_dir)") < source.index("checkpoints = Checkpoints(run_dir)")
+    whole = inspect.getsource(PipelineCoordinator._produce_and_publish)
+    assert whole.count("self._run_stages(") == 2 and "Checkpoints" not in whole
 
 
 def test_a_reader_that_still_has_a_file_open_is_waited_for(tmp_path, monkeypatch):

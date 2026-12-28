@@ -150,6 +150,7 @@ class _Open:
     note: str = ""             # what was wrong with the last answer
     first: Judged | None = None    # the answer that found the fault
     drops: int = 0
+    faulted: bool = False      # a reword stands: from then on the old words are never cleared
 
 
 def _flat(text: Any) -> str:
@@ -219,7 +220,7 @@ def _asked(claims: Sequence[_Open], purse: Purse, wrote: Sequence[str]
                 out[n] = (j, named)
                 continue
             if j.changes_meaning:
-                claims[n].first = claims[n].first or j      # asked again, and named whatever comes of that
+                claims[n].first, claims[n].faulted = claims[n].first or j, True   # asked again, and named anyhow
         if j.verdict in ("fits", "reword") and not named:
             log.info("Own quotes: the verdict on %s names no quote of its own (%s).", claims[n].claim.id, j.quote_ids)
             continue
@@ -354,9 +355,10 @@ def _plain_detail(judged: Judged, claim: Claim, wording: str) -> str | None:
 
 def _step(o: _Open, judged: Judged, named: list[dict[str, Any]], room: int) -> Result | None:
     """What one answer makes of a claim: its result, or None when it is asked again (`o` then holds what is asked)."""
-    first = o.first
+    faulted = o.faulted
     result = _verdict(o, judged, named, room)
-    if result is not None and result.result == FITS and first is not None and first.verdict == "reword":
+    o.faulted = faulted or judged.verdict == "reword" or o.drops > 1
+    if result is not None and result.result == FITS and faulted:
         # a fault was found and nothing put it right: the old words are not cleared by a refused or empty wording
         return _unsettled(o, "a later look did not settle it")
     return result

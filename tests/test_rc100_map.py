@@ -309,6 +309,38 @@ def test_the_pin_falls_a_short_way_onto_its_site():
     assert all(b.drop >= a.drop for a, b in zip(poses, poses[1:], strict=False) if a.visible)
 
 
+@pytest.mark.parametrize(("seconds", "rings"), [(3.0, 1), (4.5, 2), (4.96, 2), (6.0, 2), (8.5, 4)])
+def test_a_ring_runs_out_as_the_pin_lands_and_calm_ones_follow_none_cut_off(seconds, rings):
+    """The operator, 2026-12-28: where has the circle round the pin gone?"""
+    clock, last_s = beat_cues.map_clock(seconds), seconds - 1 / 30
+    on = [map_card.rung(t / 1000, clock, last_s) for t in range(round(last_s * 1000) + 1)]
+    begins = [k / 1000 for k in range(1, len(on)) if on[k] and (not on[k - 1] or on[k][0] < on[k - 1][0])]
+    assert len(begins) == rings and begins[0] == pytest.approx(clock.pin, abs=0.002) and on[-1] is None
+    assert np.diff(begins) == pytest.approx([1.6] * (rings - 1), abs=0.002)
+    ends = [on[k - 1][2] for k in range(1, len(on)) if on[k - 1] and not on[k]]
+    assert len(ends) == rings and max(ends) < 0.01                                           # each fades right out
+    landing, calm = (max((r[2] for r in on if r and r[1] == of[3]), default=0) for of in (
+        map_card.LANDING_RING, map_card.CALM_RING))
+    assert landing > 0.9 and (rings == 1 or 0.4 < calm < 0.7 * landing)
+
+
+def test_a_ring_shows_on_the_lit_country_and_keeps_off_free_words_and_captions():
+    lit = Image.new("RGB", (1080, 1920), (216, 168, 70))
+    at, ring = (540.0, 700.0), (120.0, 8.0, 0.9)
+    got = np.asarray(map_card.draw_ring(lit.copy(), at, 1.0, ring, 500.0)).astype(int)
+    changed = np.abs(got - np.asarray(lit).astype(int)).max(axis=2) > 25
+    ys, xs = changed.nonzero()
+    assert xs.min() == pytest.approx(540 - 70, abs=4) and ys.max() == pytest.approx(700 + 70, abs=4)       # centred
+    assert (np.asarray(lit).astype(int) - got)[changed].max() > 90                           # its casing: gold on gold
+    free = map_card.Title((), None, (), None, "ls", (100, 760, 500, 900))
+    room = map_card.ring_room(free, at, False, 1080, 1920, 1.0)
+    assert room == pytest.approx(math.hypot(40, 60) - map_card.RING_AIR)
+    small = np.asarray(map_card.draw_ring(lit.copy(), at, 1.0, (230.0, 8.0, 0.9), room)).astype(int)
+    assert not (np.abs(small - np.asarray(lit).astype(int)).max(axis=2) > 25)[760:900, 100:500].any()
+    assert map_card.ring_room(free, at, True, 1080, 1920, 1.0) > 300                         # under the plate
+    assert map_card.ring_room(free, (540.0, 1085.0), True, 1080, 1920, 1.0) < 60             # over the captions
+
+
 def test_the_site_glides_from_the_middle_of_the_first_frame_and_is_there_as_the_pin_lands():
     """Borobudur's layout holds it high in the frame, over its name: the flight opened on Australia and Antarctica."""
     clock, pin = beat_cues.map_clock(4.4), (480.0, 480.0)

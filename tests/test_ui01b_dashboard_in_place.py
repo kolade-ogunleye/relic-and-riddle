@@ -191,15 +191,15 @@ def test_an_empty_queue_and_account_problems_are_needs_you_items(db, tmp_path, m
 
 def test_a_dismissed_info_condition_stays_dismissed_until_it_changes(db, monkeypatch):
     from src import improve
-    ready = [{"id": "p1", "title": "Rule 1", "status": "ready"}]
+    ready = [{"id": "p1", "tier": "prompt", "change": {"rule": "Never one."}, "status": "ready"}]
     monkeypatch.setattr(improve, "proposals", lambda db_, status=None: list(ready))
     conditions().sync(db)
     [item] = open_by_key(db, "cond:proposals")
-    assert item["section"] == "info" and item["actions"] == [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]
+    assert item["section"] == "info" and item["actions"] == [{"text": "🧭 Yes or no", "callback_data": "impinfo:p1"}]
     notes().dismiss_all_info(db)
     conditions().sync(db)
     assert open_by_key(db, "cond:proposals") == []
-    ready.append({"id": "p2", "title": "Rule 2", "status": "ready"})
+    ready.append({"id": "p2", "tier": "prompt", "change": {"rule": "Never two."}, "status": "ready"})
     conditions().sync(db)
     assert len(open_by_key(db, "cond:proposals")) == 1
 

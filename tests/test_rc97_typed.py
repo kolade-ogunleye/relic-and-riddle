@@ -99,22 +99,22 @@ def test_a_busy_bot_leaves_no_command(rig):
 
 
 @pytest.mark.parametrize("typed", [
-    "/requeu 27", "/isue the label on the map covers the pin", "/photos 999", "/covers 999", "/photos nowhere upload",
+    "/requeu 27", "/isue the label on the map covers the pin", "/photos 999", "/posts 999", "/photos nowhere upload",
     "/footage 999 | source: https://example.org/01_commons.jpg | licence: CC BY 4.0", "/queue bump 999", "/produce 9",
-    "/ask what is wrong with run 999?", "/photos subject 999 Labyrinth of Hawara", "/render 999", "/queue requeue 999"])
+    "/queue 9999", "/photos subject 999 Labyrinth of Hawara", "/render 999", "/queue requeue 999"])
 def test_a_command_that_was_not_done_leaves_and_is_given_back(rig, typed):
     number = rig.say(typed)
     assert _standing(rig, number) == [] == rig.bot.words_left() and _back(rig, typed), _said(rig)
 
 
 @pytest.mark.parametrize("typed", ["/queue", "/photos 1", "/status", "/help", "/reviews", "/pause", "/progress",
-                                   "/issue The label covers the pin", "/add The Lost Labyrinth", "/ask", "/jobs"])
+                                   "/issue The label covers the pin", "/add The Lost Labyrinth", "/issue", "/jobs"])
 def test_a_command_that_was_done_leaves_and_nothing_is_given_back(rig, typed):
     assert _standing(rig, rig.say(typed)) == [] and "You sent:" not in _said(rig)
 
 
 @pytest.mark.parametrize("typed", ["/add The Lost Labyrinth of Egypt", "/issue The label <b> covers & hides the pin",
-                                   "/photos subject 1 Labyrinth of Hawara", "/ask why is the pin hidden?"])
+                                   "/photos subject 1 Labyrinth of Hawara"])
 def test_a_job_that_fails_gives_its_command_back(rig, typed):
     rig.broken = True
     assert _standing(rig, rig.say(typed)) == [] and _back(rig, typed)

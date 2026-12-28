@@ -1,6 +1,6 @@
 """Continuous improvement: findings are filed per run, recurring ones become proposals, a writing
 rule is only put to you after it wins on the eval, adopting and reverting work, your reasons after
-Reject/Regenerate are kept, /issue and /ask work from the run's records, and audience maths."""
+Reject/Regenerate are kept, /issue works from the run's records, and audience maths."""
 
 import json
 
@@ -13,7 +13,6 @@ from src.control import make_command_handler
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(improve, "PATCHES_FILE", tmp_path / "prompt_patches.json")
-    monkeypatch.setattr(improve, "QUEUE_FILE", tmp_path / "queue.md")
     monkeypatch.setattr("src.free_llm.ready", lambda: False)  # no model: deterministic paths
 
 
@@ -35,7 +34,7 @@ def test_a_run_files_its_findings_from_notes_and_records(db, tmp_path):
     assert {"script.poll", "release.asset_rights", "check.second_unavailable"} <= classes
 
 
-def test_recurring_script_problem_becomes_a_tested_rule_and_others_a_code_card(db, monkeypatch):
+def test_recurring_script_problem_becomes_a_tested_rule_and_others_ask_nothing(db, monkeypatch):
     for i in range(3):
         rid = _run(db, f"run_{i}")
         improve.record(db, "script.poll", f"yes/no poll {i}", "structure", run_id=rid)
@@ -43,8 +42,7 @@ def test_recurring_script_problem_becomes_a_tested_rule_and_others_a_code_card(d
     monkeypatch.setattr(improve, "_draft_rule", lambda k, ex: "Ask either/or poll questions whose two options answer them.")
     made = {p["klass"]: p for p in improve.make_proposals(db)}
     assert made["script.poll"]["status"] == "testing" and made["script.poll"]["tier"] == "prompt"
-    # protected class: never a writing rule, only a card for a code fix
-    assert made["release.asset_rights"]["tier"] == "code" and made["release.asset_rights"]["status"] == "ready"
+    assert set(made) == {"script.poll"}   # anything else is counted, never a rule and never a question
     assert improve.make_proposals(db) == []  # one open proposal per class
 
 
@@ -72,6 +70,8 @@ def test_adopt_and_revert_a_rule(db, monkeypatch):
         improve.record(db, "script.poll", "long option", "structure", run_id=_run(db, f"run_{i}"))
     pid = improve.make_proposals(db)[0]["id"]
     h = make_command_handler(db, lambda: None, lambda: "")
+    assert "Nothing was done" in h("impok", pid)      # not before it has won its test
+    improve._set_status(db, pid, "ready")
     assert "Adopted" in h("impok", pid)
     assert "Keep poll options under 24 characters." in improve.learned_rules()
     assert "Reverted" in h("imprev", pid)
@@ -88,7 +88,7 @@ def test_reason_chip_and_reply_reach_the_regenerated_run(db):
     h("whytext", f"{key} the hook shows the wrong temple")
     fb = improve.operator_feedback(db, run_id)
     assert fb == {"reason": "pictures", "text": "the hook shows the wrong temple", "decision": "regenerate"}
-    assert any(r["klass"] == "review.pictures" for r in improve.recurring(db, min_count=1))
+    assert improve.recurring(db, min_count=1) == []   # your wish for the next version, no fault of the pipeline
 
 
 def test_issue_is_filed_with_its_run_and_class(db):
@@ -100,14 +100,6 @@ def test_issue_is_filed_with_its_run_and_class(db):
     assert issue["run_id"] == run_id and "map label" in issue["critique"]
 
 
-def test_ask_answers_from_the_runs_records_without_inventing(db):
-    run_id = _run(db)
-    db.update_run(run_id, "failed", error="ReleaseBlocked: asset_rights")
-    res = make_command_handler(db, lambda: None, lambda: "")("ask", "why did the last run fail?")
-    assert "ReleaseBlocked" in res                     # the recorded error, shown as recorded
-    assert "AGY" not in res and "nominal" not in res and "LUFS" not in res
-
-
 def test_audience_rates_use_the_measured_length():
     d = audience.derived({"views": 1000, "reach": 800, "ig_reels_avg_watch_time": 21000, "shares": 8, "saved": 4,
                           "reels_skip_rate": 35.0}, 42.0)
@@ -115,15 +107,15 @@ def test_audience_rates_use_the_measured_length():
                  "share_rate": 0.01, "save_rate": 0.005, "likes": None, "comments": None}
 
 
-def test_proposals_need_separate_runs_and_open_reports(db, monkeypatch, tmp_path):
+def test_rules_need_separate_runs_and_a_fixed_report_counts_no_more(db, monkeypatch, tmp_path):
     from src import config, improve
-    monkeypatch.setattr(improve, "_draft_rule", lambda klass, examples: None)
+    monkeypatch.setattr(improve, "_draft_rule", lambda klass, examples: "Never claim it.")
     for i in range(5):  # one run's drafts rejected five times: one problem, not a recurring one
         improve.record(db, "script.facts", f"claim {i}", "guardrail", run_id="r1")
     for n in range(3):
         db.record_issue(f"iss_{n}", "the bot panel is cut off")
         improve.record(db, "issue.bot", "panel cut off", f"issue:iss_{n}")
-    assert [p["klass"] for p in improve.make_proposals(db)] == ["issue.bot"]   # three open linked reports
+    assert improve.make_proposals(db) == []
     monkeypatch.setattr(config, "ISSUES_DIR", tmp_path)
     for n in range(3):
         (tmp_path / f"iss_{n}.md").write_text("- Status: fixed — done\n", encoding="utf-8")

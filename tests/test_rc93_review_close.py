@@ -97,10 +97,21 @@ def _waiting(db, monkeypatch, closes_in, run_id="rv", bot=None):
 
 
 def test_it_rings_once_an_hour_before_whatever_restarts(db, monkeypatch):
+    """Each wait ends when it has looked for the reminder, not after a time (0.3 s was too short on a busy machine)."""
     bot, rang = _waiting(db, monkeypatch, 3590)
-    now = time.time()
     for _ in range(2):  # the wait, and the same wait taken up by the next process
-        bot.wait_for_decision("rv", timeout_seconds=9000, poll_interval=0.01, hand_off_at=now + 0.3)
+        looked, remind = [], bot.review.remind
+
+        def then_hand_off(*args, looked=looked, remind=remind, **kwargs):
+            remind(*args, **kwargs)
+            looked.append(1)
+
+        class HandOff:   # reached once it has looked twice
+            def __le__(self, _now, looked=looked):
+                return len(looked) >= 2
+        monkeypatch.setattr(bot.review, "remind", then_hand_off)
+        bot.wait_for_decision("rv", timeout_seconds=9000, poll_interval=0.01, hand_off_at=HandOff())
+        assert len(looked) == 2
         bot.wait_for_decision("rv", timeout_seconds=9000, poll_interval=0.01, hand_off_at=time.time() - 1)
         bot, more = _waiting(db, monkeypatch, 3590)
         rang += more

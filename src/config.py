@@ -293,7 +293,7 @@ GEMINI_FREE_API_KEY = (os.getenv("GEMINI_FREE_API_KEY") or "").strip()
 GEMINI_FREE_API_KEY_SPARE = (os.getenv("GEMINI_FREE_API_KEY_SPARE") or "").strip()
 GEMINI_SPARE_KEY_PERMITTED = (os.getenv("GEMINI_SPARE_KEY_PERMITTED") or "false").strip().lower() in ("1", "true", "yes")
 FREE_WRITER_MODEL = (os.getenv("FREE_WRITER_MODEL") or "gemini-3.8-flash").strip()
-# Light text-only tasks (sound plan, /ask, issue sorting, rule drafting, callouts, search terms) on their
+# Light text-only tasks (sound plan, issue sorting, rule drafting, callouts, search terms) on their
 # own free Gemini model, which has its own free limits in the same project; empty = the writer/checker
 # models. Set only after scripts/compare_light_engines.py --candidate gemini:<model> holds up.
 FREE_LIGHT_MODEL = (os.getenv("FREE_LIGHT_MODEL") or "").strip()

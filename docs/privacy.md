@@ -12,8 +12,7 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 - the `settings` rows named `decision_reason:<run>`: the reason and any words the operator typed with a Reject or
   Regenerate (`src/improve.py:572-577`); the words typed with a Regenerate also go into the next run's prompts
   (see the table below). The same words are filed as a finding of that run (the `findings` table, kept 365 days;
-  `src/improve.py:574-575`), and an `/ask` about that run sends its findings with the question
-  (`src/probe.py:232-235`). The words typed with a Regenerate are also in the `regenerating:<run>` setting, cut
+  `src/improve.py:574-575`). The words typed with a Regenerate are also in the `regenerating:<run>` setting, cut
   to 160 characters (`main.py:3080-3082`), and in `pipeline.log` (`main.py:915`);
 - the operator's `/issue` reports: the issues table and the files in `docs/issues` (`src/config.py:37`);
 - `approvals.decided_by`: the Telegram user id that decided a review (`src/db.py:1131`).
@@ -66,7 +65,7 @@ these keys in this order ("the model chain" below):
 With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Claude first instead of Gemini.
 
 With Claude first on (off at install; switched in the bot, 📊 Status · 🧠 Claude first, or `SCRIPT_ENGINE=claude-first`),
-the text calls below go to Anthropic Claude first, `/ask` included, and then down the chain above
+the text calls below go to Anthropic Claude first, and then down the chain above
 (`src/claude_first.py`, `ROUTES`). The scripts are written by the models of `CLAUDE_FIRST_WRITER` (Claude Opus 5.6, then
 Opus 5.5), the rest by `CLAUDE_MODEL`. Opus 5.6 takes only requests that Anthropic may keep for 30 days, unless the
 account is cleared for zero data retention. Of the pictures only the scene plan's go to Claude. The topic proposals stay with
@@ -105,8 +104,7 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | Photo search terms, from the topic, its fact sheet and the narration lines | The first search terms: the unpaid key when set, else `GEMINI_API_KEY`; then Claude when `ANTHROPIC_API_KEY` is set. The searches per line: the unpaid key, Groq if enabled, then the billed key within its cap, with no Claude or OpenAI behind them (on `SCRIPT_ENGINE=claude`: Claude) | When photos are searched for | `src/shot_archetypes.py:107-138`; `src/beat_images.py:445-490` |
 | The narration, for the sound plan, the music mood and the line check before voicing | The model chain, full chain | Every run | `src/sound_plan.py:89`, `src/music.py:68`, `src/prevoice_lines.py:210` |
 | The narration, to be spoken | ElevenLabs or Azure Speech (the licensed voice, `VOICE_PREFER`); Microsoft's Edge read-aloud service through `edge-tts`, to measure the spoken length and as the unlicensed fallback voice | Every run | `src/audio_engine.py:147-157`, `:635`, `:681-700`, `:727` |
-| The operator's `/ask` question with the run's or the studio's records (up to 60,000 characters) | Unpaid key first, then Groq if enabled, then the billed key within its cap; no Claude or OpenAI behind it (on `SCRIPT_ENGINE=claude`: Claude, then OpenAI if enabled; with Claude first on: Claude, then that chain) | Each `/ask` that is not a plain count | `src/probe.py:353-363` |
-| The operator's `/issue` text | As `/ask` | Each `/issue` | `src/improve.py:615-622`, from `src/control.py:5093` |
+| The operator's `/issue` text | Unpaid key first, then Groq if enabled, then the billed key within its cap; no Claude or OpenAI behind it (on `SCRIPT_ENGINE=claude`: Claude, then OpenAI if enabled; with Claude first on: Claude, then that chain) | Each `/issue` | `src/improve.py:615-622`, from `src/control.py:5093` |
 | The operator's words typed with a Regenerate ("Their words: ..."), and the reason chosen | In the writer's prompt when the reason concerns the script, and in the scene-plan prompt when it concerns the pictures: the model chain, full chain, unpaid key first | The regenerated run | Stored at `src/improve.py:572-577`; `main.py:3131-3137` (writer), `main.py:4438-4441` then `src/scene_planner.py:576,592` (scene plan) |
 | Examples of a recurring problem, to draft a writing rule | The unpaid key (and the spare unpaid key if permitted); Groq's free plan with `GROQ_LIGHT_FALLBACK=true`; never a billed key | The improvement cycle, on the free engine | `src/improve.py:862-876`, `src/free_llm.py:256-264` |
 
@@ -147,7 +145,7 @@ stays in older snapshots until those snapshots are removed.
 | `assets/**` | Anthropic Claude; OpenAI | Only with `CLAUDE_FALLBACK=true` / `OPENAI_FALLBACK=true` (both off by default), or `SCRIPT_ENGINE=claude` | The pictures of a call the tiers before could not answer |
 | `assets/**` | Kling | With `KLING_API_KEY` set and `MOTION_MAX_CLIPS` above 0 | The opening still |
 | `assets/**` | Telegram | Every review; each `/photos` review of a topic's pool | The review video, cover and cards sent to the operator's chat; for `/photos`, a contact sheet of the pool's photos as fetched (`src/control.py:3287-3312`) |
-| `audit_log` | Google (Gemini API, unpaid tier first, then the billed key within its cap); Groq with `GROQ_LIGHT_FALLBACK=true`; Anthropic Claude on `SCRIPT_ENGINE=claude` | Each `/ask` and `/issue`; each Regenerate with typed words (there also Claude and OpenAI when their fallbacks are on) | The operator's typed question or report; for `/ask`, the run's or studio's records with it; the words typed with a Regenerate, in the next run's writer or scene-plan prompt |
+| `audit_log` | Google (Gemini API, unpaid tier first, then the billed key within its cap); Groq with `GROQ_LIGHT_FALLBACK=true`; Anthropic Claude on `SCRIPT_ENGINE=claude` | Each `/issue`; each Regenerate with typed words (there also Claude and OpenAI when their fallbacks are on) | The operator's typed report; the words typed with a Regenerate, in the next run's writer or scene-plan prompt |
 
 ## 4. Deletion
 

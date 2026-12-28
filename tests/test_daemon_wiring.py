@@ -59,8 +59,9 @@ def test_daemon_registers_scheduled_posting(daemon_env, monkeypatch):
     assert main.main(["daemon", "--time", "07:00"]) == 0
     jobs = FakeScheduler.instances[-1].jobs
     interval_jobs = [(f, t, k) for f, t, k in jobs if t == "interval" and k.get("minutes") == 1]
-    # each minute: the posting pass, and the Facebook posts you asked another one for (rc100: Swap)
-    assert [f.__name__ for f, _, _ in interval_jobs] == ["post_due", "swap_fb_posts"]
+    # each minute: the posting pass, corrected slides still to be drawn or said (rc102), and the Facebook posts you
+    # asked another one for (rc100: Swap)
+    assert [f.__name__ for f, _, _ in interval_jobs] == ["post_due", "slide_fixes", "swap_fb_posts"]
     interval_jobs[0][0]()  # the registered job publishes due posts
     assert daemon_env == [1]
 
@@ -199,7 +200,7 @@ def test_daemon_dry_run_posts_only_promoted_runs(daemon_env, monkeypatch):
     monkeypatch.setattr(main, "POST_SCHEDULING", True)
     assert main.main(["daemon", "--time", "07:00", "--dry-run"]) == 0
     jobs = [f for f, t, k in FakeScheduler.instances[-1].jobs if t == "interval" and k.get("minutes") == 1]
-    assert [f.__name__ for f in jobs] == ["post_due", "swap_fb_posts"]    # the second writes drafts, it posts nothing
+    assert [f.__name__ for f in jobs] == ["post_due", "slide_fixes", "swap_fb_posts"]    # only the first posts
     jobs[0]()
     assert daemon_env == [1]                                    # the posting pass ran...
     assert main.PipelineCoordinator().only_promoted is True     # ...and it posts only promoted runs
@@ -393,12 +394,36 @@ def test_the_run_command_regenerates_with_the_earlier_runs_feedback(monkeypatch)
             return {"reason": "sound"}
 
         def run_cycle(self, topic_id, auto_approve, dry_run, require_live=False, content_format="reel", _regenerations=0, run_id=None,
-                      named=False):
+                      named=False, offered=False):
             seen.update(topic=topic_id, regenerations=_regenerations, feedback=self._operator_feedback)
             return {"status": "simulated"}
     monkeypatch.setattr(main, "PipelineCoordinator", FakeCoordinator)
     main.main(["run", "--dry-run", "--topic-id", "amber_room_heist", "--regenerate-from", "run_old"])
     assert seen == {"from": "run_old", "topic": "amber_room_heist", "regenerations": 1, "feedback": {"reason": "sound"}}
+
+
+def test_your_reason_and_words_reach_the_steps_of_the_new_version(db, monkeypatch, tmp_path):
+    """The same with the real coordinator: the reason and note on record are what its steps read (_feedback), and the
+    worker's call is one the real run_cycle takes (a stand-in that did not know a new option hid the call's refusal)."""
+    import inspect
+
+    from src import improve
+    real, made, seen = main.PipelineCoordinator, inspect.signature(main.PipelineCoordinator.run_cycle), {}
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_old", topic)
+    db.update_run("run_old", "rejected", script_payload={"title": "T", "topic_id": topic})
+    improve.record_reason(db, "run_old", "sound", "regenerate", "Too loud under the voice")
+
+    def run_cycle(self, *args, **kwargs):
+        asked = made.bind(self, *args, **kwargs).arguments
+        seen.update(self._feedback(), topic=asked["topic_id"], count=asked["_regenerations"], named=asked["named"])
+        return {"status": "simulated"}
+    monkeypatch.setattr(real, "run_cycle", run_cycle)
+    monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: real(db, **kw))
+    assert main.main(["run", "--dry-run", "--regenerate-from", "run_old"]) == 0
+    assert {k: seen[k] for k in ("reason", "text", "from_run", "topic", "count", "named")} == {
+        "reason": "sound", "text": "Too loud under the voice", "from_run": "run_old", "topic": topic, "count": 1,
+        "named": False}
 
 
 def test_the_sweep_resumes_only_decided_reviews_nothing_waits_on(db):
@@ -462,14 +487,14 @@ def test_the_regeneration_limit_holds_across_restarts(db, monkeypatch):
     assert made == [2]
 
 
-def test_a_bare_ask_survives_a_restart(db):
-    # /ask without text waits for the next message; that wait lived only in memory.
+def test_a_bare_issue_survives_a_restart(db):
+    # /issue without text waits for the next message; that wait lived only in memory.
     import time as clock
     from src.telegram_bot import TelegramApprovalBot
     first = TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())
-    first._awaiting = ("ask", clock.time() + 600)
+    first._awaiting = ("issue", clock.time() + 600)
     restarted = TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())
-    assert restarted._awaiting[0] == "ask"
+    assert restarted._awaiting[0] == "issue"
     restarted._awaiting = None
     assert TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())._awaiting is None
 

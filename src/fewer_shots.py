@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -79,8 +80,9 @@ def _shot(old: int, was: tuple[int, int], now: tuple[int, int], times: tuple[flo
     return _Shot(old, first, end, *times, needs, needs or late > SPILL_SECONDS, blind), 2 * (early + late)
 
 
-def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
-    """Every way to give beat `gone`'s time to the photos beside it, the least change first."""
+def _cuts(gone: int, plan: Any, limit: float, refused: list[str] | None = None) -> list[_Cut]:
+    """Every way to give beat `gone`'s time to the photos beside it, the least change first. `refused` gets, for each
+    window of shots that has none, why."""
     from .scene_planner import MIN_BEAT, spoken_wholes
     beats, words, spans, still, fits = plan
     wholes, sentence, found = spoken_wholes(words), _sentences(words), []
@@ -91,8 +93,17 @@ def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
         for a in range(max(1, gone - size + 1), min(gone, len(beats) - size) + 1):   # never the hook
             window = range(a, a + size)
             start, stop = float(beats[a]["start"]), float(beats[a + size - 1]["end"])
-            if not all(still[i] and spans[i] for i in window) or stop - start > (size - 1) * limit + 1e-6:
+            named, why = f"beats {a + 1}-{a + size}", refused if refused is not None else []
+            if moving := [i + 1 for i in window if not still[i]]:
+                why.append(f"{named}: beat {' and '.join(map(str, moving))} is no photo")
                 continue
+            if silent := [i + 1 for i in window if not spans[i]]:
+                why.append(f"{named}: beat {' and '.join(map(str, silent))} has no words")
+                continue
+            if stop - start > (size - 1) * limit + 1e-6:
+                why.append(f"{named}: {stop - start:.1f} s for {size - 1} photo(s), {(size - 1) * limit:.1f} s at most")
+                continue
+            had, no_time = len(found), 0
             stay = [i for i in window if i != gone]
             least = [min(MIN_BEAT, float(beats[i]["end"]) - float(beats[i]["start"])) for i in stay]
             inside = [i for i in range(spans[a][0] + 1, spans[a + size - 1][1])
@@ -101,6 +112,7 @@ def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
                 times = [start, *(at(c) for c in cuts), stop]
                 lengths = [y - x for x, y in itertools.pairwise(times)]
                 if any(x > limit + 1e-6 or x < m - 1e-6 for x, m in zip(lengths, least, strict=True)):
+                    no_time += 1
                     continue
                 edges = [spans[a][0], *cuts, spans[a + size - 1][1]]
                 made = [_shot(old, spans[old], now, t, old in fits, at, sentence, words) for old, now, t in
@@ -114,6 +126,10 @@ def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
                 cost = (sum(m[1] for m in made if m) + 0.3 * (max(lengths) - min(lengths))
                         - sum(1.5 if e in ".!?" else 0.8 if e in ",;:" else 0.0 for e in ends) + 0.8 * split)
                 found.append(_Cut((gone in fits, size, cost), gone, a, tuple(m[0] for m in made if m)))
+            if len(found) == had:
+                why.append(f"{named}: " + (f"no cut on a word leaves each photo {min(least):.1f} to {limit:.1f} s"
+                                           if no_time == math.comb(len(inside), size - 2) else
+                                           "every cut takes more than half of its own line from a photo"))
     return sorted(found, key=lambda c: c.cost)
 
 
@@ -129,6 +145,20 @@ def _named(gate: Mapping[str, Any]) -> list[list[int]]:
 
 def _line(words: Sequence[Mapping[str, Any]], shot: _Shot) -> str:
     return " ".join(str(w["word"]) for w in words[shot.first:shot.end])
+
+
+def _reasons(refused: Sequence[str]) -> str:
+    """What `recut` refused, for the log: each reason once, with the shots or the cuts it was said of."""
+    said: dict[str, list[str]] = {}
+    for row in refused:
+        what, _, why = row.partition(": ")
+        said.setdefault(why, []).append(what)
+    return "; ".join(f"{', '.join(dict.fromkeys(what))}: {why}" for why, what in said.items()) or "Nothing beside it"
+
+
+def _said(cut: _Cut) -> str:
+    """A cut as the log names it: its shots, with how long each would stay."""
+    return "cut into " + " + ".join(f"beat {s.old + 1} for {s.stop - s.start:.1f} s" for s in cut.shots)
 
 
 def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], words: list[dict[str, Any]],
@@ -167,17 +197,23 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
         spans = [(f[0], f[-1] + 1) if f else None for f in found]
         plan = (beats, words, spans, [_shot_kind(p) is not None for p in scenes], fits)
         again = {row[0] for row in _named(gate) if row}   # the later gives way where neither line loses more
-        options = sorted((c for b in {b for row in _named(gate) for b in row} for c in _cuts(b, plan, limit)),
+        refused: dict[int, list[str]] = {b: [] for row in _named(gate) for b in row}
+        options = sorted((c for b in refused for c in _cuts(b, plan, limit, refused[b])),
                          key=lambda c: (c.cost[0], c.gone not in again, *c.cost[1:]))
         done, fallback, tried = None, None, 0
         for cut in options:
             sure = True
             if any(s.asks for s in cut.shots):
                 if tried >= ASK_MOST:
+                    refused[cut.gone].append(f"every other cut: not looked at, {ASK_MOST} were")
                     continue
                 tried += 1
                 said = [(s, look(scenes[s.old], s)) for s in cut.shots if s.asks]
-                if any(s.needs and yes is not True and not (yes is None and s.blind) for s, yes in said):
+                if noes := [(s, yes) for s, yes in said
+                            if s.needs and yes is not True and not (yes is None and s.blind)]:
+                    refused[cut.gone] += [f"{_said(cut)}: {scenes[s.old].name} "
+                                          + ("does not show" if yes is False else "could not be looked at for")
+                                          + f" “{_line(words, s)}”" for s, yes in noes]
                     continue
                 sure = all(yes is True or s.needs for s, yes in said)
             a, size = cut.first, len(cut.shots) + 1
@@ -198,8 +234,13 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
                 if sure:   # else a photo stays long into another sentence without a yes: only where no cut does better
                     done = (cut, trial, after)
                     break
+                refused[cut.gone].append(f"{_said(cut)}: a photo would stay over a sentence it does not show")
+            else:
+                refused[cut.gone].append(f"{_said(cut)}: the plan would still fail ({'; '.join(after['problems'])})")
         done = done or (None if strict else fallback)
         if done is None:
+            for b, why in refused.items():   # rc100: a run ended here with no word of why
+                log.info("Beat %d: its words cannot go to the photos beside it. %s.", b + 1, _reasons(why))
             return None
         cut, trial, gate = done
         old = beats[cut.gone]

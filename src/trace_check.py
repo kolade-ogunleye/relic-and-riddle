@@ -368,7 +368,7 @@ def _finding(claim: str, where: str, why: str) -> dict[str, str]:
 _HEADLINE_SURFACES = ("title", "YouTube title", "on-screen cover")
 # The surfaces an edit can reach (Edit text's fields; their credit lines go through the credit rewrite). Any other
 # surface that differs leaves nothing to reduce: the whole copy is checked, as before.
-_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title")
+_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title", "slide")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
 
 
@@ -383,6 +383,13 @@ def _norm(text: str) -> str:
 
 def _units(where: str, text: str) -> list[str]:
     return [text.strip()] if where in _HEADLINE_SURFACES and text.strip() else sentences(text)
+
+
+def carousel_sentences(payload: dict[str, Any]) -> list[tuple[str, str]]:
+    """The (where, sentence) of everything a carousel says of its own: its slides and its caption (rc102: a correction
+    after the approval is judged on these alone; the episode's other words are out already)."""
+    return [(where, unit) for where, text in surfaces(payload) if where in ("slide", "carousel caption")
+            for unit in _units(where, text)]
 
 
 def edit_scope(approved: dict[str, Any], payload: dict[str, Any]) -> list[tuple[str, str]] | None:
@@ -424,6 +431,13 @@ def _package(pairs: list[tuple[str, str]]) -> str:
 EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator changed or added. <checked_copy> is the "
              "rest of the published copy, already checked: read it only for what the package's words refer to, and "
              "list none of its claims.")
+
+
+# rc102: a correction of an approved carousel. The rest of the episode is out, and may tell it the old, wrong way
+OUT_ALREADY_NOTE = ("Judge only the claims in <package>: the words of a carousel that has not been posted yet. "
+                    "<checked_copy> is the rest of the episode, already published. It may be wrong: read it only for "
+                    "what the package's words refer to, never as support for a claim or against one, and list none of "
+                    "its claims.")
 
 
 # rc90: a headline said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
@@ -1023,23 +1037,30 @@ def _clip_words(text: str, limit: int) -> str:
 
 @llm_task("trace_check")
 def check(payload: dict[str, Any], sheet: dict[str, Any], *,
-          only: list[tuple[str, str]] | None = None) -> tuple[bool, float, list[dict[str, Any]], str]:
+          only: list[tuple[str, str]] | None = None,
+          alone: bool = False) -> tuple[bool, float, list[dict[str, Any]], str]:
     """(passed, % of claims traced, audits, message), in the same shape as the fact checker's verify(); a failing
     message is a Findings carrying each blocking finding. `only` (an edit, edit_scope): the sentences the model
     judges, questions included, the rest of the copy given as context; the deterministic layers (numbers, headlines,
-    readings) still read the whole copy, as they are free and give the verdict they gave at generation."""
+    readings) still read the whole copy, as they are free and give the verdict they gave at generation. `alone` (a
+    correction of an approved carousel, rc102): they read those sentences only too, so nothing that is out already is
+    judged again."""
     from .reference_facts import with_reference_evidence
     sheet = with_reference_evidence(sheet, payload)
     pairs = surfaces(payload) if only is None else list(only)
-    numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
-    headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
-    readings = disputed_readings(surfaces(payload), sheet)   # rc88's copy checks are advisory: copy_check_note
+    numbers = untraced_numbers(payload, sheet, pairs) if alone else (
+        untraced_numbers(payload, sheet) + card_numbers_off_narration(payload))
+    # deterministic, on the finished payload (the cover gate above)
+    headlines = [] if alone else headline_gate(payload, sheet)
+    # rc88's copy checks are advisory: copy_check_note
+    readings = disputed_readings(pairs if alone else surfaces(payload), sheet)
     shown, converted = unit_trace.in_fact_units(pairs, sheet)   # a faithful conversion read as its fact's figure
     package = _package(shown)
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
     if only is not None:
-        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n{EDIT_NOTE}"
+        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n"
+        trace_hint += OUT_ALREADY_NOTE if alone else EDIT_NOTE
     if traces:
         trace_lines = []
         for t in traces:
@@ -1427,12 +1448,12 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
 
 
 @llm_task("evidence_check")
-def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
-                   only: list[tuple[str, str]] | None = None) -> tuple[str, float, list[dict[str, Any]], str]:
+def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list[tuple[str, str]] | None = None,
+                   alone: bool = False) -> tuple[str, float, list[dict[str, Any]], str]:
     """Free second check: a different model judges each claim against the raw evidence quotes (not the
     fact sheet's wording). Returns (status, confidence, audits, summary) like fact_checker.second_opinion; a failing
     summary is a Findings. `only` (an edit, edit_scope): the sentences judged, questions included, the rest of the
-    copy given as context."""
+    copy given as context; `alone` as in check: that rest is out already."""
     from .reference_facts import with_reference_evidence
     judged = surfaces(payload) if only is None else list(only)
     if only is not None and not judged:   # nothing to judge (main._verify_final_copy asks no checker then)
@@ -1453,7 +1474,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
               + "\n\n" + prompt_fence.fence("package", package, mark))
     if only is not None:
         context = prompt_fence.fence("checked_copy", _edit_context(payload, judged, sheet), mark)
-        prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
+        prompt += f"\n\n{context}\n\n{OUT_ALREADY_NOTE if alone else EDIT_NOTE}"
     if heading := heading_context(payload):
         prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", heading, mark)
     from .llm import ProviderUnavailable, writer_models

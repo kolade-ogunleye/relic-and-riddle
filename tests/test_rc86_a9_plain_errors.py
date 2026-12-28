@@ -4,7 +4,8 @@ A mistyped topic or set number became a "failed" job ("Inspect /jobs before expl
 exception's text or a failed request's address reached the screen ("⚠️ /images failed: 'str' object has no attribute
 'append'", "HTTPSConnectionPool(host=...)"); a screen whose topic or set was gone said "Could not open this screen.
 Please try again." with a Try again that was refused the same way; `filmlist:` with no topic raised a bad unpack; and
-`/posts 9999` showed the last page without saying so. The real handler runs behind the real bot here."""
+`/posts 9999` showed the last page without saying so (since rc102 the
+number is an episode's). The real handler runs behind the real bot here."""
 import json
 
 import pytest
@@ -159,12 +160,12 @@ def test_a_job_its_handler_refuses_is_not_a_failed_job_and_offers_no_retry(db, t
     assert rows[-1] == ["🏠 Home"] and ["Jobs"] not in rows
 
 
-def test_posts_past_the_last_page_says_so_and_shows_the_last_page(db, tmp_path, monkeypatch):
+def test_an_episode_that_is_not_on_posting_is_said_above_the_page(db, tmp_path, monkeypatch):
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _type(bot, handle, "/posts 9999")
     text, rows = _shown(wire, panel)
-    assert text.startswith("<i>That page does not exist: Posting has 1 page. This is the last one.</i>\n\n"
-                           "🗓 <b>Posting</b>")
+    assert text.startswith("🗓 There is no episode 9999 on Posting.\n\n🗓 <b>Posting</b>")
+    assert handle("cposts", "9999")[0].startswith("<i>That page does not exist: Posting has 1 page.")   # an old arrow
     _type(bot, handle, "/posts", 5002)
     panel = bot._current_panel(panel)                                  # rc92: it came down under the text that stays
     assert _shown(wire, panel)[0].startswith("🗓 <b>Posting</b>")       # a page that exists says nothing more

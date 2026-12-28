@@ -666,7 +666,7 @@ MIN_CAPACITY_PAUSE = 1.0   # less than this left of FAILOVER_WAIT_SECONDS: no wa
 def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class: str = "heavy",
          interactive: bool = False, openai_ok: bool = True, **claude_kwargs) -> T:
     """The free model when SCRIPT_ENGINE=free, otherwise Claude (llm.structured_call with claude_kwargs).
-    interactive: an operator is waiting (/ask, issue triage): one retry and a short request timeout, so a
+    interactive: an operator is waiting (issue triage): one retry and a short request timeout, so a
     stalled free model gives way to the caller's fallback in about a minute instead of five. A timeout is
     not a quota error, so it never triggers the billed fallback. rc-openai: OpenAI, when ready, is the last tier
     behind Gemini and Claude (and behind Claude on the Claude engine); `openai_ok` False keeps it out of a call (a

@@ -71,7 +71,7 @@ def test_clear_keeps_review_cards_waiting_for_a_decision(db, monkeypatch):
 
 
 def test_slow_commands_run_beside_the_poller(db, monkeypatch):
-    updates = [{"update_id": 1, "message": {"message_id": 5, "text": "/ask why", "date": int(time.time()),
+    updates = [{"update_id": 1, "message": {"message_id": 5, "text": "/issue why", "date": int(time.time()),
                                             "from": {"id": 555}, "chat": {"id": 555}}}]
     bot, calls = _bot(db, monkeypatch, updates)
     # By order, not by the clock (a loaded machine took 0.81 s against a 0.8 s bound): the command cannot finish

@@ -25,7 +25,8 @@ import html
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,7 +34,7 @@ from typing import Any
 
 from .atomic_files import write_json
 from .check_call import NotChecked, Purse, booked, writers
-from .operator_jobs import JobCancelled
+from .operator_jobs import JobCancelled, checkpoint
 from .own_quotes import DROPPED, NOT_CHECKED, REWORDED, Claim, Result, settle
 
 log = logging.getLogger(__name__)
@@ -150,16 +151,36 @@ def look(db: Any, payload: dict[str, Any], run_id: str, run_dir: Path, *, stop: 
          seconds: float | None = None) -> None:
     """Compares the texts of a run whose review is about to open, those that were not compared before, within `seconds`
     (LIMIT_SECONDS), and never raises: a Cancel (`stop`) ends it with what was found. One look at a time for a run,
-    in all processes: a second one waits for the first, at most as long as one may take, and asks what is left."""
+    in all processes: a second one waits for the first, inside its own time, and asks what is left."""
     if not on(db):
         return
-    from .publication_lock import publication_lock
-    beside = getattr(db, "db_path", None) or Path(run_dir) / FILE
+    began, most = time.monotonic(), min(seconds or LIMIT_SECONDS, LIMIT_SECONDS)
     try:
-        with publication_lock(beside, f"source-check:{run_id}", wait=LIMIT_SECONDS):
-            _look(payload, run_id, Path(run_dir) / FILE, stop, min(seconds or LIMIT_SECONDS, LIMIT_SECONDS))
+        with _alone(getattr(db, "db_path", None) or Path(run_dir) / FILE, run_id, began + most, stop):
+            _look(payload, run_id, Path(run_dir) / FILE, stop, most - (time.monotonic() - began))
+    except JobCancelled:
+        log.info("The source check of %s was cancelled while it waited for another one.", run_id)
     except Exception as e:  # noqa: BLE001 - a warning that cannot be given never holds up a review
         log.warning("The source check of %s was not made (%s: %s).", run_id, type(e).__name__, e)
+
+
+@contextmanager
+def _alone(beside: Path, run_id: str, until: float, stop: Callable[[], bool] | None) -> Iterator[None]:
+    """The run's one look, in all processes. Waits until `until` (TimeoutError), or a Cancel (JobCancelled)."""
+    from .publication_lock import publication_lock
+    with ExitStack() as held:
+        while True:
+            checkpoint()
+            if stop is not None and stop():
+                raise JobCancelled("Cancelled by operator")
+            try:
+                held.enter_context(publication_lock(beside, f"source-check:{run_id}"))
+                break
+            except ValueError:      # another look has it
+                if time.monotonic() + 0.5 >= until:
+                    raise TimeoutError("another look at this run took all its time") from None
+                time.sleep(0.5)
+        yield
 
 
 def _settled(row: dict[str, Any]) -> bool:
@@ -199,7 +220,8 @@ def _look(payload: dict[str, Any], run_id: str, file: Path, stop: Callable[[], b
         usd: float | None = round(booked(run_id), 4)
     except NotChecked:
         usd = None
-    put(failed=failed, asked_for=asked_for, ended=time.time(), usd=usd)     # usd: to read, never counted from here
+    # usd: to read, never counted from here. ended: not when another look had taken most of the time
+    put(failed=failed, asked_for=asked_for, ended=time.time() if seconds > LIMIT_SECONDS / 2 else 0, usd=usd)
 
 
 def _ask(payload: dict[str, Any], run_id: str, todo: list[Unit], texts: dict[str, Any], purse: Purse,

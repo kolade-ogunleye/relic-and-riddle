@@ -177,11 +177,11 @@ def test_typed_answer_is_delivered_even_if_its_screen_was_left(db):
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     bot._api = lambda method, **kw: calls.append((method, kw.get("data") or {})) or {"message_id": next(ids)}
 
-    def slow_ask(command, args):
+    def slow(command, args):
         panel = int(db.get_setting("telegram_dashboard_id"))
         bot._panel_revisions[panel] = bot._panel_revisions.get(panel, 0) + 1   # the operator taps Dashboard meanwhile
         return "the recorded answer"
-    _typed(bot, "/ask what failed?", slow_ask)
+    _typed(bot, "/issue what failed", slow)
     sent = [d.get("text", "") for m, d in calls if m == "sendMessage"]
     assert any("the recorded answer" in text for text in sent)                 # opened as the panel, not dropped
     assert ("deleteMessage", 300) in [(m, d.get("message_id")) for m, d in calls]  # the typed command is removed
@@ -209,30 +209,6 @@ def test_dashboard_failure_reason_is_readable():
     assert not reason.startswith("ScriptUnavailableError") and reason.endswith("…")
     assert len(reason) <= 281 and not reason[:-1].endswith(("wor", "wo"))   # cut at a word
     assert short_reason("Plain short reason") == "Plain short reason"
-
-
-def test_ask_about_the_bot_uses_bot_evidence_not_the_last_video(db, monkeypatch):
-    from src import free_llm, probe
-    db.create_run("r1", "01_topic")
-    seen = {}
-    monkeypatch.setattr(free_llm, "ready", lambda: True)
-    def model(system, prompt, schema, **k):
-        seen["system"], seen["prompt"] = system, prompt
-        return probe._Answer(answer="Yes, it answered you just now.", records=["recent bot jobs"], recorded=True)
-    monkeypatch.setattr(free_llm, "call", model)
-    out = probe.probe_system("Is the bot's ask command actively working now?", db=db)
-    assert "the bot and studio" in out and "recent bot jobs" in seen["prompt"] and '"run"' not in seen["prompt"]
-    assert "plain everyday words" in seen["system"] and "Based on: recent bot jobs" in out
-    out = probe.probe_system("why did the last run fail?", db=db)
-    assert "About:</b> " in out and "the bot and studio" not in out    # a video question gets the run
-
-
-def test_ask_says_plainly_when_records_do_not_cover_it(db, monkeypatch):
-    from src import free_llm, probe
-    monkeypatch.setattr(free_llm, "ready", lambda: True)
-    monkeypatch.setattr(free_llm, "call", lambda *a, **k: probe._Answer(answer="I can't tell; try /status.", records=[], recorded=False))
-    out = probe.probe_system("is the scheduler healthy?", db=db)
-    assert "Not fully covered by the records" in out and "⚪" not in out
 
 
 def test_start_after_cleared_history_gives_one_visible_panel(db):
@@ -321,17 +297,6 @@ def test_jobs_screen_is_plain(db):
     assert "Nothing is running." in text and "✅" in text and "Panel delivery" not in text and "suppressed" not in text
 
 
-def test_counting_questions_are_answered_exactly_without_a_model(db, monkeypatch):
-    from src import free_llm, music, probe
-    monkeypatch.setattr(free_llm, "call", lambda *a, **k: pytest.fail("a count needs no model"))
-    monkeypatch.setattr(music, "load_library", lambda: [{"reviewed": True, "mood": "epic"}, {"reviewed": False, "mood": "tense"}])
-    monkeypatch.setattr(music, "pending_tracks", lambda: [{"mood": "tense"}])
-    out = probe.probe_system("how many music asset do we have approved and in-review?", db=db)
-    assert "1 approved · 1 waiting for review" in out and "Reviews" not in out and "studio's records" in out
-    assert not probe.about_production("how many music tracks are approved?")
-    assert probe.about_production("why did the last run fail?")
-
-
 def test_typed_propose_shows_the_research_not_an_empty_completed(db):
     import threading
     calls, ids, release = [], iter(range(800, 850)), threading.Event()
@@ -372,16 +337,16 @@ def test_covers_skip_runs_without_covers_and_preview_when_nothing_is_in_review(d
     assert not any(b["callback_data"].startswith("covlock:") for row in buttons for b in row)  # no Lock outside review
 
 
-def test_bare_ask_waits_for_the_next_message(db):
+def test_bare_issue_waits_for_the_next_message(db):
     calls, ids = [], iter(range(950, 999))
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     bot._api = lambda method, **kw: calls.append((method, kw.get("data") or {})) or {"message_id": next(ids)}
     asked = []
     handler = lambda command, args: asked.append((command, args)) or ("usage" if not args else f"answer to {args}")
-    _typed(bot, "/ask", handler, message_id=320)                 # from Help: no question
-    _typed(bot, "how many music tracks?", handler, message_id=321)
-    assert ("ask", "how many music tracks?") in asked              # the next message is the question
-    _typed(bot, "this plain text is not a question", handler, message_id=322)
+    _typed(bot, "/issue", handler, message_id=320)               # from Help: no words yet
+    _typed(bot, "the music is too loud", handler, message_id=321)
+    assert ("issue", "the music is too loud") in asked            # the next message is the report
+    _typed(bot, "this plain text is no report", handler, message_id=322)
     assert len(asked) == 2                                         # only once, not every later message
 
 

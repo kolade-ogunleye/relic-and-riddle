@@ -105,6 +105,23 @@ def test_3_a_cancel_in_the_second_round_keeps_what_the_first_found(desk, monkeyp
     assert done["a"].seen
 
 
+DROP = {"verdict": "drop", "fault": "date", "quote_ids": [1], "why": "about 1210"}
+
+
+@pytest.mark.parametrize(
+    "second, third", [(reword(), {"verdict": "no_claim"}), (reword("1191"), {"verdict": "fits", "quote_ids": [1]})]
+)
+def test_1_nor_does_one_that_came_after_a_drop(monkeypatch, second, third):
+    answers(monkeypatch, DROP, second, third)
+    out = settle()["a"]
+    assert out.seen and out.result == own_quotes.NOT_CHECKED and out.fault == "date"
+
+
+def test_1_a_drop_followed_by_fits_is_the_second_opinion_that_was_measured(monkeypatch):
+    answers(monkeypatch, DROP, {"verdict": "fits", "quote_ids": [1]})
+    assert settle()["a"].result == own_quotes.FITS
+
+
 # ------------------------------------------------------------------ 4: two looks at one run
 def test_4_two_looks_at_once_lose_nothing(desk, monkeypatch):
     old = {**desk.payload, "narration_script": "The old wall was built in 1100.", "carousel_slides": []}
@@ -131,6 +148,50 @@ def test_4_two_looks_at_once_lose_nothing(desk, monkeypatch):
     second.join()
     assert QUAKES in desk.card()[0] and not any("were not compared" in x for x in desk.card())
     assert not any("not compared" in x for x in desk.card(old))
+
+
+@pytest.fixture
+def another_look(desk):
+    """Another process looks at the run, and does not end."""
+    from src.publication_lock import publication_lock
+
+    with publication_lock(desk.db.db_path, "source-check:run_x"):
+        yield desk
+
+
+def test_4_the_wait_is_part_of_the_looks_time(another_look, monkeypatch):
+    began = time.monotonic()
+    source_warn.look(another_look.db, another_look.payload, "run_x", another_look.dir, seconds=1.5)
+    assert time.monotonic() - began < 3 and another_look.model.prompts == []
+
+
+def test_4_what_the_wait_took_is_gone(desk, monkeypatch):
+    from src.publication_lock import publication_lock
+
+    given = []
+    monkeypatch.setattr(source_warn, "_look", lambda *a: given.append(a[-1]))
+    held = threading.Event()
+
+    def other():
+        with publication_lock(desk.db.db_path, "source-check:run_x"):
+            held.set()
+            time.sleep(1.2)
+
+    threading.Thread(target=other).start()
+    held.wait(5)
+    source_warn.look(desk.db, desk.payload, "run_x", desk.dir, seconds=100)
+    assert 90 < given[0] < 99
+
+
+def test_4_a_cancel_ends_the_wait(another_look):
+    asked, began = [], time.monotonic()
+
+    def stop():
+        asked.append(1)
+        return len(asked) > 2
+
+    source_warn.look(another_look.db, another_look.payload, "run_x", another_look.dir, stop=stop)
+    assert time.monotonic() - began < 5 and len(asked) == 3 and another_look.model.prompts == []
 
 
 # ------------------------------------------------------------------ 5: the limit holds
@@ -235,7 +296,9 @@ def test_5_a_billed_gemini_request_is_counted_with_all_it_may_think(monkeypatch)
 
     def call(system, prompt, schema, **kw):
         assert kw["openai_ok"] is False
-        llm.before_request.get()(0.01)
+        price = free_llm.paid_price(config.FREE_CHECKER_MODEL)
+        tokens = claude_first.tokens_of(system, prompt)
+        llm.before_request.get()((tokens * price[0] + 16_000 * price[1]) / 1e6)  # as free_llm asks
         spent.append(purse.spent())
         raise llm.LLMError("no schema")
 
@@ -243,6 +306,27 @@ def test_5_a_billed_gemini_request_is_counted_with_all_it_may_think(monkeypatch)
     with purse.open("t"), pytest.raises(check_call.NotChecked):
         check_call.ask("s", "p", Judged, purse=purse, wrote=[], what="x")
     assert spent[0] >= 65_536 * free_llm.paid_price(config.FREE_CHECKER_MODEL)[1] / 1e6
+
+
+def test_5_in_january_claude_is_still_held_at_its_own_price(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr(free_llm, "_today", lambda: date(2027, 1, 2))
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+    monkeypatch.setattr(claude_first, "on", lambda db=None: True)
+    purse, held = check_call.Purse(1, 60), []
+
+    def call(system, prompt, schema, **kw):
+        llm.before_request.get()(0.28)  # one request to Claude
+        held.append(purse.spent())
+        raise llm.LLMError("x")
+
+    monkeypatch.setattr(free_llm, "call", call)
+    with purse.open("t"):
+        purse.owe(0.7)  # Gemini's request would not fit any more
+        with pytest.raises(check_call.NotChecked, match="failed"):
+            check_call.ask("s", "p", Judged, purse=purse, wrote=[], what="x")
+    assert held == [pytest.approx(0.98)]
 
 
 def test_a_call_that_was_given_up_asks_no_further_model():

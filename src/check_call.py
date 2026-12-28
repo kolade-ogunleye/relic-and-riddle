@@ -53,7 +53,7 @@ class _Requests:
     def __init__(self, purse: Purse, what: str):
         from .llm import before_request
         self._purse, self._what, self._outer = purse, what, before_request.get()
-        self._least, self._rows = purse.least, purse.paid_rows()
+        self._gemini, self._rows = purse.gemini, purse.paid_rows()
         self.over = threading.Event()
         self.told, self.asked = False, list[float]()
 
@@ -65,7 +65,9 @@ class _Requests:
         self.told = True
         if usd <= 0:
             return
-        usd = max(usd, self._least)
+        short, whole = self._gemini
+        if abs(usd - short) < 1e-9:
+            usd = whole
         self._purse.make_room(usd, self._what)
         self.asked.append(usd)
         self._purse.tell()
@@ -94,7 +96,9 @@ class Purse:
         self._ends, self._started = time.monotonic() + seconds, time.monotonic()
         self._unseen = 0.0           # requests the ledger has no row of, at the most they may cost
         self._now: _Requests | None = None
-        self.least = 0.0             # what a billed request is counted at at least (ask)
+        # What free_llm asks for a billed Gemini request (16,000 tokens of answer), and what one may cost: its thinking
+        # has no limit. Once free_llm asks for all of it (src/cost_ledger.py) the first never comes and this can go.
+        self.gemini = (-1.0, 0.0)
         self._run, self._from = "", 0
         self.answered: list[str] = []
         self.last = ""               # the model that gave the last answer
@@ -324,12 +328,14 @@ def ask(system: str, prompt: str, schema: type[T], *, purse: Purse, wrote: Seque
         answer = max_tokens + (claude_first.ROUTES["own_quotes"].thinking or claude_first.HEAVY_THINKING)
     tokens = claude_first.tokens_of(system, prompt)
     rate = free_llm.paid_price(config.FREE_CHECKER_MODEL)
-    most = purse.least = 0.0 if direct else (tokens * rate[0] + GEMINI_TOKENS * rate[1]) / 1e6
+    short, whole = ((tokens * rate[0] + n * rate[1]) / 1e6 for n in (16_000, GEMINI_TOKENS))
+    purse.gemini = (short, whole)
+    most = whole       # of the first request; each one after it is held at its own model's price (_Requests)
     if models and _claude_may(direct):
         cost = {m: (tokens * 1.25 * _prices(m, tokens)[0] + answer * _prices(m, tokens)[1]) / 1e6 for m in models}
         room = purse.room()     # the best one decides: a lesser model does not finish what it began
         models = [m for m in models if cost[m] <= room] if cost[models[0]] <= room else models[:1]
-        most = max(cost[m] for m in models)
+        most = cost[models[0]] if direct or first or not free_llm.enabled() else min(whole, cost[models[0]])
 
     def call() -> tuple[T, list[str]]:
         with watch_served() as by:

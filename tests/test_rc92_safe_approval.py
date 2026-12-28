@@ -814,7 +814,7 @@ def test_every_button_drawn_is_known_and_no_typed_command_is_a_button():
     assert _drawn_codes() - telegram_ui.BUTTONS == set()
     assert len(_drawn_codes()) > 120                                      # the scan reads what it is meant to read
     typed = {m["command"] for m in menu()} & telegram_ui.BUTTONS
-    assert typed == {"covers", "jobs"}                                    # both only show a page
+    assert typed == {"jobs"}                                              # it only shows a page
     handled = (review_panel.REVIEW_ACTIONS | telegram_bot.PANEL_ACTIONS | telegram_bot.ONE_SHOT | telegram_bot.JOB_TAPS
                | telegram_bot.EDIT_IN_PLACE | telegram_bot.PROPOSAL_DECISIONS | telegram_bot.DELETE_FIRST)
     assert handled - telegram_ui.BUTTONS == set()

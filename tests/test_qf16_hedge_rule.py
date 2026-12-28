@@ -266,14 +266,13 @@ def test_an_unchanged_qualified_close_gets_no_second_edit(monkeypatch, curated_p
 
 
 def test_the_hedge_flag_is_on_the_review_card_and_never_published(curated_payload):
-    from src import probe, publishable
+    from src import publishable
     qualified = draft(curated_payload, QUALIFIED_PAYOFF)
     note = engine.hedge_note(qualified.narration_script, None)
     card = card_text({"title": "T", "narration_script": qualified.narration_script,
                                                  "caption": "c", "hedge_note": note}, "run_x")
     assert "Hedged payoff:" in card and "Judge whether it should stand on a firmer fact" in card
     assert "hedge_note" not in publishable.ENVELOPE_FIELDS and "hedge_note" not in publishable.PUBLISHABLE_FIELDS
-    assert "hedge_note" in probe.NOTE_KEYS
     blocked = draft(curated_payload, CLEAN_PAYOFF, "By one estimate, " + LONG_LOOP[0].lower() + LONG_LOOP[1:])
     assert engine.hedge_note(blocked.narration_script, None) == ""          # a blocking fault is never a flag
     assert engine.hedge_note(draft(curated_payload, CLEAN_PAYOFF).narration_script, None) == ""

@@ -1050,29 +1050,6 @@ def test_prefer_azure_with_the_paid_tier_declared_voices_a_real_run_with_azure(m
     assert "prebuilt neural voices" in eng.last_licence_basis            # what S0 covers, said with the status
 
 
-def test_ask_does_not_present_an_old_azure_masters_saved_note_as_licensed(db, tmp_path, monkeypatch):
-    """Review 1, note 4: /ask's evidence (src/probe.py) passed the saved voice_note and voice.json on unread."""
-    from src import probe
-    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(config, "VOICE_REQUIRE_LICENSED", True)
-    (tmp_path / "r1").mkdir()
-    (tmp_path / "r1" / "voice.json").write_text(json.dumps({"provider": "azure", "licensed": True}), encoding="utf-8")
-    (tmp_path / "r1" / "release_report.json").write_text(json.dumps({"checks": [
-        {"name": "voiceover_rights", "status": "pass", "detail": ""}, {"name": "asset_rights", "status": "pass"}]}),
-        encoding="utf-8")
-    db.create_run("r1", "01_topic")
-    db.update_run("r1", "simulated", script_payload={"title": "T", "voice_note": "🎙️ Voice: Azure (🟢 Commercially Licensed)"})
-    ev = probe.evidence(db, db.get_run("r1"))
-    assert "Commercially Licensed" not in json.dumps(ev, ensure_ascii=False)
-    assert FLAG in ev["review card notes"]["voice_note"]
-    assert ev["voice.json"]["licensed"] is False and ev["voice.json"].get("licensed_as_saved") is True
-    rights = {c["name"]: c for c in ev["release_report.json"]}
-    assert rights["voiceover_rights"]["status"] == "needs_review" and rights["asset_rights"]["status"] == "pass"
-    (tmp_path / "r1" / "voice.json").write_text(json.dumps({"provider": "elevenlabs", "licensed": True}), encoding="utf-8")
-    ev = probe.evidence(db, db.get_run("r1"))                            # a licensed master: its records as they are
-    assert "Commercially Licensed" in ev["review card notes"]["voice_note"] and ev["voice.json"]["licensed"] is True
-
-
 def test_the_s0_entry_says_what_it_covers():
     from src import voice_licence
     assert "prebuilt neural voices only" in voice_licence.__doc__ and "custom" in voice_licence.__doc__

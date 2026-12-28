@@ -17,17 +17,19 @@ TOPIC, RUN, POST, TRACK, WORDS, GIVEN, NOBODY = "topic", "run", "post", "track",
 KINDS = {
     "fetchimages": TOPIC, "filmfind": TOPIC, "review": TOPIC, "photosubject": TOPIC,
     "ccar": RUN, "rvx": RUN, "ccov": RUN, "covers": RUN, "edittext": RUN,
+    "v2.slideset": RUN,
     "fbtextset": POST,
     "claude-compare": GIVEN,   # the topics compared (rc102)
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
     "source-check": GIVEN,   # the list that is checked (rc102)
-    "add": WORDS, "ask": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
+    "add": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
     # its starter knows: the idea's name or the field, the topic of a picture you send
     "topic-research": GIVEN, "guided-image": GIVEN, "telegram-upload": GIVEN,
     "caccounts": NOBODY, "accounts": NOBODY, "cstat": NOBODY, "status": NOBODY, "v2.figures": NOBODY, "cmusic": NOBODY,
     "music": NOBODY, "mreview": NOBODY, "mlibrary": NOBODY,
 }
 KEEPS = {"source-check": "the groups that were finished are kept",
+         "v2.slideset": "the carousel stays held, and its page on Posting shows which words are saved",
          "claude-compare": "the scripts that were finished are kept",
          "fetchimages": "what was found is kept"}   # what a cancelled job leaves; the others leave nothing
 WORDS_SHOWN = 60

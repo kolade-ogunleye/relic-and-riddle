@@ -202,14 +202,13 @@ def test_a_payoff_naming_no_opening_noun_gets_one_edit_then_ships_flagged(monkey
 
 
 def test_the_payoff_flag_is_on_the_review_card_and_never_published(curated_payload):
-    from src import probe, publishable
+    from src import publishable
     unlinked = draft(curated_payload, curated_payload["hook_sentence"], UNLINKED)
     note = engine.payoff_note(unlinked.narration_script, unlinked.payoff_sentence)
     payload = {"title": "T", "narration_script": unlinked.narration_script, "caption": "c", "payoff_note": note}
     card = card_text(payload, "run_x")
     assert "Weak payoff:" in card and "Judge whether it answers the opening" in card
     assert "payoff_note" not in publishable.ENVELOPE_FIELDS and "payoff_note" not in publishable.PUBLISHABLE_FIELDS
-    assert "payoff_note" in probe.NOTE_KEYS
     assert engine.payoff_note(curated_payload["narration_script"], curated_payload["payoff_sentence"]) == ""
     missing = engine.payoff_note(curated_payload["narration_script"], "")      # a blocking fault is never a flag
     assert missing == ""

@@ -236,8 +236,8 @@ def test_one_shorts_fault_never_stops_the_others(world, monkeypatch):
     for n, name in enumerate(("run_a", "run_b")):
         _run(w, name)
         _out(w, name, video=f"video_{n}_ab")
-    real = w.db.record_publication
-    monkeypatch.setattr(w.db, "record_publication",
+    real = w.db.record_upkeep
+    monkeypatch.setattr(w.db, "record_upkeep",
                         lambda t, run_id, *a: 1 / 0 if run_id == "run_a" else real(t, run_id, *a))
     assert _pass(w, START + 5 * MINUTE) == {"video_1_ab": True}
 

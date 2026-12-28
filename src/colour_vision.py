@@ -227,13 +227,13 @@ _CACHE: dict = {}
 
 
 def run_check(run_dir: Path, accent=None) -> list:
-    """The check of every rendered graphic in a run (graphics/graphic_*.jpg, each clip's drawn last frame). The
+    """The check of every graphic of a run that goes out (graphics/graphic_*.jpg, each clip's drawn last frame). The
     review card re-runs the gate each time it is shown: a graphic already checked with the same bytes and accent is
     not read again (the key is its sha256)."""
     from .credits import sha256_file
     out = []
-    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is in no post, so it blocks nothing
-    for p in shown(run_dir, sorted(Path(run_dir).glob("graphics/graphic_*.jpg"))):
+    from .graphic_repair import judged   # D-16b, rc100: a drawing in no post (withdrawn, not used) blocks nothing
+    for p in judged(run_dir, "graphic_*.jpg"):
         key = (sha256_file(p), tuple(accent) if accent is not None else None)
         if key not in _CACHE:
             _CACHE[key] = check(p, accent)

@@ -1701,7 +1701,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
             when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
-                spacing_words(wait, slot) if wait else carousel_slot_words(slot) if slot else "after its Reel")
+                spacing_words(wait, slot) if wait else carousel_slot_words(db, slot) if slot else "after its Reel")
             what = names.get(p["kind"]) or POST_NAME.get(p["kind"], p["kind"])
             lines.append(f"   ◦ {what} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:

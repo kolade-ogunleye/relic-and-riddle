@@ -343,7 +343,7 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
         assert booking["status"] == "published" and pv.SENT_TO not in booking["detail"]
         assert [(s, r["platforms"]) for s, r in _carousel_receipts(db, one)] == [
             ("published", ["instagram"]), ("published", ["facebook"])]
-        assert pv.carousel_reach(booking) == ""
+        assert pv.carousel_reach(db, booking) == ""
     for name in ("gol_gumbaz", "colossi"):
         one = ids[name]
         assert _requests(coord, one) == _both(one)[:1], name                 # 1 request: Instagram's, unchanged

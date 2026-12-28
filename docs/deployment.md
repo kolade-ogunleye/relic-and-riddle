@@ -899,7 +899,8 @@ the last 14 days whose booking says `carousel_platforms: ["instagram"]` get thei
 
 After a rollback nothing of it is posted, and nothing of it holds an install: a booked gallery is kept in the database
 under the status `gallery`, which older releases (up to v1.0.0-rc100) neither list nor count in
-`scripts/release_gate.py`. It is not on Posting there either. The next release with galleries finds it again: it gets a
+`scripts/release_gate.py`. It is not on Posting there either, and the ⏹ Cancel gallery button of an earlier message
+does nothing there. The next release with galleries finds it again: it gets a
 new day while its 14 days run, or expires with one quiet notice.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the

@@ -477,7 +477,7 @@ def test_the_spacing_notice_asks_the_one_reader_whether_its_slot_is_instagram_on
     the reader every screen uses."""
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     assert "!= post_schedule.fmt(" not in source
-    assert 'if outcome["slot"] and carousel_reach(slot=outcome["slot"]):' in source
+    assert 'if outcome["slot"] and carousel_reach(self.db, slot=outcome["slot"]):' in source
 
 
 def test_the_document_says_that_widening_the_setting_later_can_move_a_waiting_carousel():

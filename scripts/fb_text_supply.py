@@ -9,6 +9,8 @@ the checks see it.
           Reel and carousel said is not told again. A topic without one counts as if its Reel had said nothing
 --assets  the licensed photo pools (<topic>/credits.json): with it the weekend's photo cards are counted too
 --dates   with the calendar of history dates (src/history_dates.py)
+
+A topic whose sheet the bot would not use (none, or one of older rules, which it researches again first) gives nothing.
 """
 from __future__ import annotations
 
@@ -59,8 +61,10 @@ def main() -> int:
         db = PipelineDatabase(Path(tmp) / "supply.db")
         with db._conn() as conn:
             for t in topics:
-                conn.execute("INSERT OR IGNORE INTO topics (id, title, editorial_json, status) VALUES (?, ?, '{}', "
-                             "'published')", (t, t.replace("_", " ")))
+                known = fact_sheet.topic_record(t) or {}
+                conn.execute("INSERT OR REPLACE INTO topics (id, title, editorial_json, status) VALUES (?, ?, ?, "
+                             "'published')", (t, known.get("title") or t.replace("_", " "), json.dumps(
+                                 {k: known[k] for k in ("sensitivity", "hold") if k in known})))
         for n, t in enumerate(topics):
             run_id, script = said.get(t, (f"run_{t}_0", {}))
             db.create_run(run_id, t)
@@ -68,8 +72,10 @@ def main() -> int:
             with db._conn() as conn:
                 conn.execute("UPDATE runs SET created_at = ?, updated_at = ? WHERE run_id = ?",
                              (*[f"2026-12-{n + 1:02d}T00:00:00+00:00"] * 2, run_id))
-        sheets = {t: _sheet(fact_sheet, t) for t in topics}
+        sheets = {t: supply.sheet_of(t) for t in topics}
         supply.sheet_of = lambda topic: sheets.get(topic) or {}
+        refused = [t for t in topics if not sheets[t].get("facts")]
+        print(f"{len(refused)} topics without a sheet the bot uses: {', '.join(refused) or 'none'}")
         total = sum(len(s.get("facts") or []) for s in sheets.values())
         spare = {t: len(sheets[t].get("facts") or []) - len(ft.run_used(
             db.get_run(said.get(t, (f"run_{t}_0",))[0]) or {}, sheets[t])) for t in topics}
@@ -83,7 +89,7 @@ def main() -> int:
 
         def book(slot: datetime, kind: str, sel: ft.Selection) -> None:
             detail = {"slot": slot.isoformat(), "format": sel.format.code, "run_id": sel.run_id,
-                      "topic_id": sel.topic_id, "facts": sel.facts, "text": "",
+                      "topic_id": sel.topic_id, "facts": sel.facts, "text": "", "sensitive": sel.sensitive,
                       "subject": (sel.entry or {}).get("subject")}
             pid = db.add_scheduled_post(sel.run_id, kind, slot.isoformat(), [], status="published", detail=detail)
             content_ledger.record(db, content_ledger.PostPlan(
@@ -116,7 +122,9 @@ def main() -> int:
                     book(slot, ft.KIND, offer[0])
                 line[slot] = offer[0].format.code if offer else "-"
             counts.update(v for v in line.values())
-            print(f"week {week + 1}: " + " ".join(f"{s:%a} {line[s]}" for s in sorted(line)))
+            filled = sum(v != "-" for v in line.values())
+            print(f"week {week + 1} from {now:%d %b}: {filled} of 7 days: " + " ".join(
+                f"{s:%a} {line[s]}" for s in sorted(line)))
             if full is None and "-" in line.values():
                 full = week
             if set(line.values()) == {"-"}:
@@ -125,16 +133,6 @@ def main() -> int:
         print("in all:", ", ".join(f"{ft.ALL_FORMATS[c].name} {n}" for c, n in sorted(made.items())),
               f"= {sum(made.values())} posts;", "no empty day in", full if full is not None else args.weeks, "weeks")
     return 0
-
-
-def _sheet(fact_sheet, topic: str) -> dict:
-    """The topic's sheet as the bot reads it, or, when its file is of older rules (the bot would research it again), the
-    file as it stands."""
-    found = fact_sheet.used_sheet(topic)
-    if not found:
-        found = json.loads((fact_sheet.SHEETS_DIR / f"{topic}.json").read_text(encoding="utf-8"))
-        print(f"  ({topic}: a sheet of older rules, counted as it stands)")
-    return found
 
 
 def _gives(db, ft, supply, topic: str, sheet: dict, code: str, day: date) -> bool:

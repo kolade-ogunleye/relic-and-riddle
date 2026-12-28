@@ -451,7 +451,12 @@ def test_today_reads_the_reason_from_jobs(scheduled, monkeypatch):
         conn.execute("SELECT 1")
     record_not_started(scheduled, "Render Nazca Lines", "its photo set is not ready")   # a named one is not the day's
     record_not_started(scheduled, "Daily run", "skipped: another run was still in progress when it was due.")
-    now = time.time()
+    now = datetime(2026, 12, 24, 19, 0, tzinfo=UTC).timestamp()   # never the real clock: at midnight nothing was due
+    with scheduled._conn() as conn:
+        for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE 'operator_job:%'").fetchall():
+            at = datetime.fromtimestamp(now - 60, UTC).isoformat()
+            conn.execute("UPDATE settings SET value = ?, updated_at = ? WHERE key = ?",
+                         (json.dumps({**json.loads(value), "updated_at": at}), at, key))
     scheduled.set_setting(today.SCHEDULE_KEY, json.dumps({"time": "00:00", "timezone": "America/Edmonton"}))
     assert today.video(scheduled, now).why in ("Another run was still in progress when it was due.",)
 

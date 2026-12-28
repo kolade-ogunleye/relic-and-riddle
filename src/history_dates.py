@@ -126,8 +126,8 @@ def problems(entry: Any) -> list[str]:
     if not isinstance(entry.get("must_say", []), list) or not all(
             isinstance(x, str) and x.strip() for x in entry.get("must_say", [])):
         out.append("must_say must be a list of phrases")
-    if not entry.get("source_names"):
-        out.append("source_names must name one or two publishers")
+    if not set(map(str, entry.get("source_names") or [])) - {"Wikipedia"}:
+        out.append("source_names must name one or two publishers, one of them not Wikipedia")
     for name in entry.get("source_names") or []:
         if not isinstance(name, str) or not name.strip() or _ADDRESS.search(name):
             out.append(f"source name {name!r} is not a publisher's name (never an address)")

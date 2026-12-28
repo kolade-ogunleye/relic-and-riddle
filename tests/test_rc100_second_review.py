@@ -7,7 +7,7 @@ import pytest
 import test_rc100_daily_text as day
 
 from src import config, fb_text_post as ft, fb_text_supply as supply, fb_text_week as week
-from src import narrative_payoff, script_engine
+from src import history_dates, narrative_payoff, script_engine
 
 desk, models, clock, planned = day.desk, day.models, day.clock, day.planned
 SUNDAY, MONDAY, _at, _said, _by_day = day.SUNDAY, day.MONDAY, day._at, day._said, day._by_day
@@ -282,3 +282,10 @@ def test_the_starting_plan_is_two_a_week():
     assert "two" in out.stdout.split() and "mon:f1" in out.stdout, out.stdout + out.stderr[-400:]
     template = (root / ".env.example").read_text(encoding="utf-8")
     assert re.search(r"^FB_TEXT_POST_DAYS=mon:F1,fri:F2$", template, re.M)
+
+# ------------------------------------------------------------------ 10: no date on Wikipedia's word alone
+def test_every_date_names_a_publisher_beside_wikipedia():
+    assert [e["subject"] for e in day.SHIPPED if set(e["source_names"]) <= {"Wikipedia"}] == []
+    [metro] = [e for e in day.SHIPPED if e["year"] == 1863 and e["month_day"] == "01-10"]
+    assert metro["source_names"] == ["EBSCO", "Wikipedia"]
+    assert "source_names" in history_dates.unused_reason({**day.ENTRY, "source_names": ["Wikipedia"]})

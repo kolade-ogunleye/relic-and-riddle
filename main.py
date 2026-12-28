@@ -4037,7 +4037,9 @@ class PipelineCoordinator:
                     else "🔁 No posting account is set up, so nothing was sent.")
         if retries >= 2:
             return "🔁 This Reel has been retried twice; check the platforms by hand."
-        last = next((p for p in reversed(self.db.list_publications(run_id)) if "retry" in (p.get("response_payload_json") or "")), None)
+        # rc100: a Reel retry's own receipt only: a later cover, thumbnail or Short receipt with "retry" in its words hid
+        # a retry of unknown outcome, and the next tap sent the Reel again
+        last = next((p for p in reversed(self.db.list_publications(run_id)) if p.get("channel") == "reel-retry"), None)
         if last and last.get("status") == "unknown":
             return "🔁 The last Reel retry's outcome is unknown: check the platform before another, so nothing posts twice."
         try:   # a tap tries the fact re-check once more even after its automatic tries ran out

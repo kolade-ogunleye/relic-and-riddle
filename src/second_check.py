@@ -102,9 +102,11 @@ def key_missing() -> str:
     return "FACT_RECORD_KEY is missing in the settings, so no check can be signed" if key_problem() else ""
 
 
-def make_up(payload: dict[str, Any], run_dir: Path, within: float | None = None) -> str:
+def make_up(payload: dict[str, Any], run_dir: Path, within: float | None = None,
+            only: list[tuple[str, str]] | None = None) -> str:
     """Asks a provider that did not write for the check, keeps its signed answer and returns PASSED or FAILED. `within`:
-    the seconds all of it may take. Raises llm.LLMError or StillMissing while nobody gives one."""
+    the seconds all of it may take. `only`: the sentences that are judged (a carousel's correction: src/slide_fix.py),
+    None for all. Raises llm.LLMError or StillMissing while nobody gives one."""
     from . import trace_check
     from .atomic_files import write_json
     from .fact_evidence import checker_run, public_fingerprint, recheck_sheet
@@ -117,7 +119,8 @@ def make_up(payload: dict[str, Any], run_dir: Path, within: float | None = None)
     work = copy.deepcopy(payload)
     # never Claude, also when it was switched off since
     with claude_first.forced_order(), trace_check.within(within), watch_served() as by:
-        status, _, audits, notes = trace_check.evidence_check(work, json.loads(sheet.read_text(encoding="utf-8")))
+        status, _, audits, notes = trace_check.evidence_check(
+            work, json.loads(sheet.read_text(encoding="utf-8")), **({"only": only} if only is not None else {}))
     if status not in ("pass", "fail") or not audits or not by or claude_first.provider(by[-1]) == "claude":
         raise StillMissing(f"it gave no verdict: {notes}")
     write_json(Path(run_dir) / FILE, checker_run("evidence_check", public_fingerprint(payload), by[-1],
@@ -136,10 +139,10 @@ def _waiting(db: Any, run_id: str) -> dict[str, Any]:
 
 
 def ask(db: Any, run_id: str, payload: dict[str, Any], run_dir: Path, *, within: float | None = None,
-        at_once: bool = False, at_slot: bool = False) -> str:
+        at_once: bool = False, at_slot: bool = False, only: list[tuple[str, str]] | None = None) -> str:
     """state(), with a missing check asked for once: by one process at a time, and after a failure only when its wait is
     over. `at_once`: your own tap does not wait. `at_slot`: nor does a slot, but it asks at most every SOON seconds.
-    Raises StillMissing with why while there is none."""
+    `only`: as make_up's. Raises StillMissing with why while there is none."""
     from .publication_lock import exclusive
     got = state(payload, run_dir)
     if got != MISSING:
@@ -157,7 +160,7 @@ def ask(db: Any, run_id: str, payload: dict[str, Any], run_dir: Path, *, within:
         if got != MISSING:
             return got
         try:
-            got = make_up(payload, run_dir, within)
+            got = make_up(payload, run_dir, within, **({"only": only} if only is not None else {}))
         except Exception as e:
             from .operator_jobs import refusal_of
             tries = int(kept.get("tries") or 0) + 1

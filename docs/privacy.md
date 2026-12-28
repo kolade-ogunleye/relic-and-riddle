@@ -65,6 +65,15 @@ these keys in this order ("the model chain" below):
 
 With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Claude first instead of Gemini.
 
+With Claude first on (off at install; switched in the bot, 📊 Status · 🧠 Claude first, or `SCRIPT_ENGINE=claude-first`),
+the text calls below go to Anthropic Claude first, `/ask` included, and then down the chain above
+(`src/claude_first.py`, `ROUTES`). Of the pictures only the scene plan's go to Claude. The topic proposals stay with
+Gemini. The second fact check follows who wrote (`src/trace_check.py`, `_second_check`): after Claude it goes to Gemini
+(unpaid key, then the billed one), then to OpenAI if it is set up, and only for an episode, as the last resort, to a
+Claude model that neither wrote nor traced it; such an episode's check is made again by another provider before anything
+of it posts (`src/second_check.py`). A documentary's acts are traced by another provider than wrote them. In development
+`/claude compare` sends scripts and their facts to Claude and Gemini to be scored (`src/claude_compare.py`).
+
 Google's terms for the unpaid tier (Gemini API Additional Terms of Service, effective 23 March 2026, read
 2026-12-11) say: "Google uses the content you submit to the Services and any generated responses to provide,
 improve, and develop" its products; "human reviewers may read, annotate, and process your API input and output";
@@ -94,7 +103,7 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | Photo search terms, from the topic, its fact sheet and the narration lines | The first search terms: the unpaid key when set, else `GEMINI_API_KEY`; then Claude when `ANTHROPIC_API_KEY` is set. The searches per line: the unpaid key, Groq if enabled, then the billed key within its cap, with no Claude or OpenAI behind them (on `SCRIPT_ENGINE=claude`: Claude) | When photos are searched for | `src/shot_archetypes.py:107-138`; `src/beat_images.py:445-490` |
 | The narration, for the sound plan, the music mood and the line check before voicing | The model chain, full chain | Every run | `src/sound_plan.py:89`, `src/music.py:68`, `src/prevoice_lines.py:210` |
 | The narration, to be spoken | ElevenLabs or Azure Speech (the licensed voice, `VOICE_PREFER`); Microsoft's Edge read-aloud service through `edge-tts`, to measure the spoken length and as the unlicensed fallback voice | Every run | `src/audio_engine.py:147-157`, `:635`, `:681-700`, `:727` |
-| The operator's `/ask` question with the run's or the studio's records (up to 60,000 characters) | Unpaid key first, then Groq if enabled, then the billed key within its cap; no Claude or OpenAI behind it (on `SCRIPT_ENGINE=claude`: Claude, then OpenAI if enabled) | Each `/ask` that is not a plain count | `src/probe.py:353-363` |
+| The operator's `/ask` question with the run's or the studio's records (up to 60,000 characters) | Unpaid key first, then Groq if enabled, then the billed key within its cap; no Claude or OpenAI behind it (on `SCRIPT_ENGINE=claude`: Claude, then OpenAI if enabled; with Claude first on: Claude, then that chain) | Each `/ask` that is not a plain count | `src/probe.py:353-363` |
 | The operator's `/issue` text | As `/ask` | Each `/issue` | `src/improve.py:615-622`, from `src/control.py:5093` |
 | The operator's words typed with a Regenerate ("Their words: ..."), and the reason chosen | In the writer's prompt when the reason concerns the script, and in the scene-plan prompt when it concerns the pictures: the model chain, full chain, unpaid key first | The regenerated run | Stored at `src/improve.py:572-577`; `main.py:3131-3137` (writer), `main.py:4438-4441` then `src/scene_planner.py:576,592` (scene plan) |
 | Examples of a recurring problem, to draft a writing rule | The unpaid key (and the spare unpaid key if permitted); Groq's free plan with `GROQ_LIGHT_FALLBACK=true`; never a billed key | The improvement cycle, on the free engine | `src/improve.py:862-876`, `src/free_llm.py:256-264` |

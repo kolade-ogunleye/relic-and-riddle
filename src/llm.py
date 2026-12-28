@@ -27,9 +27,9 @@ import contextvars
 import logging
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
-from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar
 
 import anthropic
 from pydantic import BaseModel
@@ -56,14 +56,23 @@ _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _REFUSAL_FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-fable-5", "claude-sonnet-5-5")
 _MAX_CONTINUATIONS = 5
 
-# USD per million tokens (input, output); web search is $10 per 1,000 searches.
+# USD per million tokens (input, output); web search is $10 per 1,000 searches. With CACHE_READ and LONG_PROMPT from
+# platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27. Writing the 5-minute cache costs 1.25 x the input.
 MODEL_PRICES = {
+    "claude-fable-5-2": (8.00, 40.00),
     "claude-fable-5-1": (10.00, 50.00),
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-opus-5": (5.00, 25.00),
+    "claude-opus-4-8": (5.00, 25.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
 }
+CACHE_READ = {"claude-fable-5-2": 0.025, "claude-fable-5-1": 0.025, "claude-opus-5-6": 0.05, "claude-opus-5-5": 0.05,
+              "claude-sonnet-5-6": 0.05, "claude-sonnet-5-5": 0.05}   # of the input price; every other model 0.1
+LONG_PROMPT = {"claude-haiku-5-5": (100_000, 0.50, 2.50)}   # a longer prompt pays these prices for all its tokens
 WEB_SEARCH_PRICE = 0.01
 
 
@@ -118,11 +127,21 @@ def writer_models(payload: dict | None) -> list[str]:
     return [str(m) for m in models if m]
 
 
+def may_have_written(payload: dict | None) -> list[str]:
+    """writer_models, and with Claude first on, where nobody recorded who wrote, every model Claude may have written
+    with: an unknown writer is never taken for somebody else."""
+    from . import claude_first, config
+    found = writer_models(payload)
+    if found or not claude_first.on():
+        return found
+    return list(dict.fromkeys([config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS, *config.LIGHT_TASK_MODELS]))
+
+
 def independent_models(candidates, payload: dict | None) -> list[str]:
     """`candidates` (in order, once each) without the Claude models that wrote this draft (L-2): the second check
     never runs on the model that wrote what it checks. Only Claude models are compared: the Gemini writer and checker
     are different models by configuration."""
-    wrote = {base_model(m) for m in writer_models(payload) if m.startswith("claude")}
+    wrote = {base_model(m) for m in may_have_written(payload) if m.startswith("claude")}
     return [m for m in dict.fromkeys(c for c in candidates if c) if base_model(m) not in wrote]
 
 
@@ -223,6 +242,13 @@ def note_served(model: str | None, key: str = "") -> None:
         named.append(f"{model} ({'billed' if key == 'billed' else 'free tier'})" if key else str(model))
 
 
+def pass_on(models: list[str]) -> None:
+    """Tells an outer watch_served what an inner one saw. watch_named saw each of them already."""
+    got = _served.get()
+    if got is not None:
+        got.extend(models)
+
+
 @contextmanager
 def watch_named():
     """Collects, in order, every model that answered inside the block as a person should read it: with the key that
@@ -258,26 +284,122 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, max_retries=0)
 
 
+def _prices(model: str, tokens_in: int = 0) -> tuple[float, float]:
+    model = base_model(model)
+    longer = LONG_PROMPT.get(model)
+    if longer and tokens_in > longer[0]:
+        return longer[1:]
+    return MODEL_PRICES.get(model) or max(MODEL_PRICES.values(), key=lambda p: p[1])   # one not listed: the dearest
+
+
+def _input_parts(usage) -> tuple[int, int, int]:
+    """(plain, written to the cache, read from it): together a request's whole input."""
+    return tuple(int(getattr(usage, f"{part}input_tokens", 0) or 0) for part in ("", "cache_creation_", "cache_read_"))
+
+
+def _attempts(model: str, usage) -> list[tuple[str, Any]]:
+    """(model, usage) of each attempt inside one request, priced apart: a declined one and the model that took over
+    (usage.iterations). The top-level figures alone where the answer lists none."""
+    found = getattr(usage, "iterations", None)
+    if not isinstance(found, list) or not found:
+        return [(model, usage)]
+    return [(getattr(i, "model", None) or model, i) for i in found]
+
+
 def call_cost(model: str, usage) -> float:
-    in_price, out_price = MODEL_PRICES.get(model, MODEL_PRICES["claude-opus-5-5"])
-    inputs = (getattr(usage, "input_tokens", 0) or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) * 1.25 \
-        + (getattr(usage, "cache_read_input_tokens", 0) or 0) * 0.1
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
-    return inputs / 1e6 * in_price + (getattr(usage, "output_tokens", 0) or 0) / 1e6 * out_price + searches * WEB_SEARCH_PRICE
+    return sum(_attempt_cost(m, u) for m, u in _attempts(model, usage)) + searches * WEB_SEARCH_PRICE
+
+
+def _attempt_cost(model: str, usage) -> float:
+    plain, written, read = _input_parts(usage)
+    in_price, out_price = _prices(model, plain + written + read)
+    inputs = plain + written * 1.25 + read * CACHE_READ.get(base_model(model), 0.1)
+    return inputs / 1e6 * in_price + (getattr(usage, "output_tokens", 0) or 0) / 1e6 * out_price
+
+
+# "Claude first" (src/claude_first.py): what the request being answered may cost is held against the cap until _record
+# puts its real cost there: (the hold, the model asked, its input guessed high, the most it costs).
+_hold: contextvars.ContextVar[tuple[str, str, int, float] | None] = contextvars.ContextVar("llm_hold", default=None)
+_TAKES_OVER = (5.00, 25.00)   # the dearest model a declined request may be sent on to (claude-opus-4-8)
+
+
+# Asked before every request to a model, with the most it may cost (0 where that is not worked out): it may raise to
+# stop the work. Nobody sets it but a job with a limit of its own (src/claude_compare.py).
+before_request: contextvars.ContextVar[Callable[[float], None] | None] = contextvars.ContextVar(
+    "llm_before_request", default=None)
+
+
+def _metered(send: Callable[[str], object], system, messages, max_tokens: int, searches: int = 0
+             ) -> Callable[[str], object]:
+    """`send`, with each request's most possible cost held against the cap before it goes out; as it is while Claude
+    first is off. `messages` is read at each send (a paused answer makes it longer)."""
+    from . import claude_first
+    if not claude_first.on():
+        return send
+
+    def metered(model: str):
+        tokens = claude_first.tokens_of(system, messages) + searches * 15_000   # what a search puts in the prompt
+        in_price, out_price = _prices(model, tokens)
+        read = tokens / 1e6 * in_price * 1.25 + searches * WEB_SEARCH_PRICE
+        most = read + max_tokens / 1e6 * out_price
+        both = most + (tokens * 1.25 * _TAKES_OVER[0] + max_tokens * _TAKES_OVER[1]) / 1e6 * (
+            model in _REFUSAL_FALLBACK_MODELS)
+        if (before := before_request.get()) is not None:
+            before(both)
+        key = claude_first.hold(both)
+        try:
+            response = send(model)
+        except anthropic.APIStatusError as e:   # refused before it began: not billed; in its middle: it was
+            if e.status_code >= 400:
+                claude_first.release(key)
+            else:
+                claude_first.settle(key, model, tokens, most)
+            raise
+        except BaseException:
+            # no answer in time, a connection that dropped, or an answer that cannot be read (most often one that ran
+            # on to its last token): it may all have been billed
+            claude_first.settle(key, model, tokens, most)
+            raise
+        _hold.set((key, model, tokens, most))
+        return response
+    return metered
 
 
 def _record(response) -> None:
-    usage = getattr(response, "usage", None)
-    if usage is None or _record_usage is None:
+    held, written = _hold.get(), _record_answer(response)
+    if held is None:
         return
+    from . import claude_first
+    _hold.set(None)
+    key, model, tokens, most = held
+    if written:
+        claude_first.release(key)
+    elif getattr(response, "usage", None) is None:   # an answer that tells no usage: the most it may have cost
+        claude_first.settle(key, model, tokens, most)
+    # else the ledger could not be written: the hold stays, and is booked at the most when it runs out
+
+
+def _record_answer(response) -> bool:
+    """Whether the answer's cost is in the ledger."""
+    usage = getattr(response, "usage", None)
+    record = _record_usage
+    if record is None and _hold.get():   # a process that wired no ledger (a script): the cap still counts it
+        from .db import PipelineDatabase
+        record = PipelineDatabase().record_llm_usage
+    if usage is None or record is None:
+        return False
     model = getattr(response, "model", CLAUDE_MODEL)
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
     try:
-        _record_usage(model=model, input_tokens=getattr(usage, "input_tokens", 0) or 0,
-                      output_tokens=getattr(usage, "output_tokens", 0) or 0,
-                      web_searches=searches, cost_usd=round(call_cost(model, usage), 6), task=_task.get())
+        parts = [u for _, u in _attempts(model, usage)]
+        record(model=model, input_tokens=sum(sum(_input_parts(u)) for u in parts),
+               output_tokens=sum(getattr(u, "output_tokens", 0) or 0 for u in parts),
+               web_searches=searches, cost_usd=round(call_cost(model, usage), 6), task=_task.get())
     except Exception as e:  # accounting must never break a run
         log.warning("Could not record Claude usage: %s", e)
+        return False
+    return True
 
 
 def month_spent() -> float:
@@ -288,6 +410,10 @@ def month_spent() -> float:
 def model_chain(models: Optional[List[str]] = None) -> List[str]:
     """Models to try, best first (or `models` if given), honouring the monthly budget."""
     chain = list(models) if models else [CLAUDE_MODEL] + [m for m in CLAUDE_FALLBACK_MODELS if m != CLAUDE_MODEL]
+    from . import claude_first
+    if claude_first.on():   # its own cap and cycle; at the cap Gemini takes over, not another Claude model
+        claude_first.check_cap()
+        return chain
     if CLAUDE_MONTHLY_BUDGET_USD > 0 and _month_spend is not None:
         spent = month_spent()
         if spent >= CLAUDE_MONTHLY_BUDGET_USD:
@@ -323,7 +449,8 @@ RETRY_PAUSE_SECONDS = 5
 # unreachable: the next model is tried, and when every one failed this way the call is a ProviderUnavailable.
 _CAPACITY_ERRORS: tuple[type, ...] = tuple(
     c for c in (anthropic.InternalServerError, anthropic.RateLimitError, anthropic.APIConnectionError,
-                getattr(anthropic, "OverloadedError", None), getattr(anthropic, "ServiceUnavailableError", None))
+                getattr(anthropic, "OverloadedError", None), getattr(anthropic, "ServiceUnavailableError", None),
+                getattr(anthropic, "DeadlineExceededError", None))
     if isinstance(c, type))
 
 
@@ -343,11 +470,27 @@ def _send_again(send: Callable[[str], object], model: str):
                                   providers=("Claude",)) from e
 
 
+_IN_THE_MIDDLE = ("overloaded_error", "api_error", "timeout_error", "rate_limit_error")   # of an answer that had begun
+
+
+def _own_error(e: Exception, model: str) -> LLMError:
+    """An SDK error nobody else names: no caller meets the SDK's own classes (a 403 or a broken stream passed every
+    `except LLMError` and ended the run)."""
+    status = int(getattr(e, "status_code", 0) or 0)
+    if status == 402:
+        return CreditExhausted("Anthropic refused the call for billing reasons (HTTP 402); see the Claude Console.")
+    if status == 403:
+        return LLMRefusal("ANTHROPIC_API_KEY may not use this model (HTTP 403).")
+    if status >= 500 or (status < 400 and str(getattr(e, "type", "") or "") in _IN_THE_MIDDLE):
+        return ProviderUnavailable(f"{model} failed ({type(e).__name__}).", providers=("Claude",))
+    return LLMError(f"Claude refused the request ({type(e).__name__}, HTTP {status or '-'}): {str(e)[:200]}")
+
+
 def _first_request(send: Callable[[str], object], models: Optional[List[str]] = None) -> Tuple[object, str]:
     """Sends the first request down the model chain. Returns (response, model used)."""
     last: Optional[Exception] = None
     failures: list[Exception] = []
-    from . import provider_status
+    from . import claude_first, provider_status
     chain = model_chain(models)
     for position, model in enumerate(chain):
         tries = PRIMARY_TRIES if position == 0 else FALLBACK_TRIES
@@ -379,6 +522,10 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
             except _CAPACITY_ERRORS as e:
                 last = e
                 failures.append(e)
+                if isinstance(e, anthropic.APIConnectionError) and claude_first.on():
+                    # Gemini stands behind it: a request that waited its time, or broke off, is not sent again
+                    raise ProviderUnavailable(f"{model} did not answer ({type(e).__name__}).",
+                                              providers=("Claude",)) from e
                 if attempt < tries:
                     log.warning("%s failed (%s); trying it once more.", model, type(e).__name__)
                     time.sleep(RETRY_PAUSE_SECONDS)
@@ -386,6 +533,8 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
             except anthropic.AuthenticationError as e:
                 raise LLMRefusal("ANTHROPIC_API_KEY was rejected.") from e
+            except anthropic.AnthropicError as e:   # every other error of the SDK, as this pipeline's own
+                raise _own_error(e, model) from e
     if failures and all(isinstance(f, _CAPACITY_ERRORS) for f in failures):
         # every model was overloaded, rate-limited, failing on its side or unreachable: an outage (L-3)
         raise ProviderUnavailable(f"All Claude models failed; last error: {last}", providers=("Claude",)) from last
@@ -393,7 +542,8 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
 
 
 def _check_stop(response) -> None:
-    log.info("Claude %s: stop_reason=%s, request_id=%s", response.model, response.stop_reason, response._request_id)
+    log.info("Claude %s: stop_reason=%s, request_id=%s", response.model, response.stop_reason,
+             getattr(response, "_request_id", None))   # a streamed answer has none
     if response.stop_reason == "refusal":
         raise LLMError(f"Claude declined the request ({getattr(response.stop_details, 'category', None)}).")
     if response.stop_reason == "max_tokens":
@@ -434,7 +584,7 @@ class _CallRecord:
 
     def add(self, response) -> None:
         usage = getattr(response, "usage", None)
-        self.tokens_in += int(getattr(usage, "input_tokens", 0) or 0)
+        self.tokens_in += sum(_input_parts(usage))
         self.tokens_out += int(getattr(usage, "output_tokens", 0) or 0)
         self.searches += int(getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0)
 
@@ -471,6 +621,7 @@ def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "h
                 )
             raise
 
+    send = _metered(send, system, messages, max_tokens, web_search_uses)
     record, model = _CallRecord(), "claude"
     try:
         response, model = _first_request(send, models)
@@ -529,6 +680,7 @@ def research_with_evidence(system: str, prompt: str, *, web_search_uses: int, ef
                 )
             raise
 
+    send = _metered(send, system, messages, max_tokens, web_search_uses)
     record, model = _CallRecord(), "claude"
     try:
         response, model = _first_request(send, models)
@@ -578,10 +730,49 @@ def image_block(path, max_side: int = 512) -> dict:
                                         "data": base64.standard_b64encode(buf.getvalue()).decode("ascii")}}
 
 
-def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, effort: str = "high",
-                    max_tokens: int = 16000, models: Optional[List[str]] = None) -> T:
+def _streamed(endpoint, within: float, **kw):
+    """One request as a stream, whole within `within` seconds or not at all: the clock is outside the stream, so neither
+    pings nor a trickle of words keep it open. An answer that ends without saying why it ended broke off. Raises the
+    SDK's own errors, also for what breaks off in the middle of an answer."""
+    import threading
+
+    import httpx2
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")   # what the SDK's errors name
+    box: dict[str, Any] = {}
+    over = threading.Event()
+
+    def read() -> None:
+        try:
+            with endpoint.stream(**{**kw, "timeout": anthropic.Timeout(min(90.0, within), connect=10.0)}) as stream:
+                box["stream"] = stream
+                box["answer"] = stream.get_final_message()
+        except BaseException as e:  # noqa: BLE001 - raised again on the caller's thread
+            box["error"] = e
+        finally:
+            over.set()
+    threading.Thread(target=read, name="claude-stream", daemon=True).start()
+    if not over.wait(within):
+        if (stream := box.get("stream")) is not None:
+            with suppress(Exception):   # the thread ends with it
+                stream.close()
+        raise anthropic.APITimeoutError(request=request)
+    error = box.get("error")
+    if isinstance(error, httpx2.TimeoutException):
+        raise anthropic.APITimeoutError(request=request) from error
+    if isinstance(error, httpx2.HTTPError):
+        raise anthropic.APIConnectionError(request=request) from error
+    if error is not None:
+        raise error
+    if box["answer"].stop_reason is None:
+        raise anthropic.APIConnectionError(message="The answer broke off before its end.", request=request)
+    return box["answer"]
+
+
+def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, effort: str = "high",
+                    max_tokens: int = 16000, models: Optional[List[str]] = None,
+                    request_timeout: float | None = None, stream: bool = False) -> T:
     """One request whose answer must validate against `schema` (no tools).
-    `prompt` may be a string or a list of content blocks (e.g. images then text)."""
+    `prompt` may be a string or a list of content blocks (e.g. images then text), `system` too (a cache mark)."""
     client = _client()
 
     parse_fn = getattr(client.beta.messages, "parse", None)
@@ -593,6 +784,11 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
 
     def send(model: str):
         kw = _model_kwargs(model, effort)
+        if request_timeout:
+            kw["timeout"] = request_timeout
+        if stream and request_timeout and hasattr(client.beta.messages, "stream"):
+            return _streamed(client.beta.messages, request_timeout, model=model, max_tokens=max_tokens, system=system,
+                             messages=[{"role": "user", "content": prompt}], output_format=schema, **kw)
         try:
             return parse_fn(
                 model=model, max_tokens=max_tokens, system=system,
@@ -611,6 +807,7 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
 
     from .ops import record_llm_call
     import time as _time
+    send = _metered(send, system, prompt, max_tokens)
     started = _time.perf_counter()
     for attempt in (1, 2):
         try:
@@ -630,7 +827,7 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
             raise
     usage = getattr(response, "usage", None)
     record_llm_call(current_task(), model_used, _time.perf_counter() - started,
-                    tokens_in=int(getattr(usage, "input_tokens", 0) or 0), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
+                    tokens_in=sum(_input_parts(usage)), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
     _record(response)
     _check_stop(response)
     if response.parsed_output is None:

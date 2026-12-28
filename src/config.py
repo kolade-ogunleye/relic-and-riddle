@@ -142,6 +142,9 @@ CLAUDE_MODEL = (os.getenv("CLAUDE_MODEL") or "claude-opus-5-5").strip()
 CLAUDE_FALLBACK_MODELS = [m.strip() for m in (os.getenv("CLAUDE_FALLBACK_MODELS") or "claude-sonnet-5-5").split(",") if m.strip()]
 # Optional monthly spend cap in USD (0 = no cap). When reached: use CLAUDE_BUDGET_MODEL, or stop if empty.
 CLAUDE_MONTHLY_BUDGET_USD = float(os.getenv("CLAUDE_MONTHLY_BUDGET_USD") or 0)
+# The day of the month the plan's API credit is renewed: what 🧠 Claude first suggests as its cycle's start (the
+# Console shows each grant with its end; read 2026-12-28: the 3rd). Only suggested: what is chosen in the bot counts.
+CLAUDE_CREDIT_DAY = min(31, max(1, int(os.getenv("CLAUDE_CREDIT_DAY") or 3)))
 
 
 def plate_form_setting() -> str:
@@ -207,6 +210,11 @@ VIDEO_FORMATS = [f for f in (x.strip().lower() for x in (os.getenv("VIDEO_FORMAT
                  if f in ("reel", "documentary")] or ["reel"]
 
 
+# A documentary's runs.content_format, as produce_deep_dive writes it. The format asked for on the command line is
+# spelled "deep-dive"; the two were taken for each other in eight places (rc102), so a run is compared with this only.
+LONG_RUN = "deep_dive"
+
+
 def documentary_enabled() -> bool:
     return "documentary" in VIDEO_FORMATS
 
@@ -267,7 +275,8 @@ MOTION_MAX_CLIPS = int(os.getenv("MOTION_MAX_CLIPS") or 1)  # the opening still;
 KLING_API_KEY = (os.getenv("KLING_API_KEY") or "").strip()
 # Script research, writing and fact checks: "free" = Gemini free tier on GEMINI_FREE_API_KEY (a key from a
 # Google project WITHOUT billing, so it can never be charged) with Wikipedia + cited pages as evidence;
-# "claude" = the paid Claude pipeline with web search. The free path never falls back to a paid key.
+# "claude" = the paid Claude pipeline with web search; "claude-first" = the free engine's evidence with Claude asked
+# before Gemini (src/claude_first.py; also switched on, off and capped in the bot, which wins over this).
 SCRIPT_ENGINE = (os.getenv("SCRIPT_ENGINE") or "free").strip().lower()
 GEMINI_FREE_API_KEY = (os.getenv("GEMINI_FREE_API_KEY") or "").strip()
 # A spare free key from another Google project. Google's API terms (developers.google.com/terms, 2d) say

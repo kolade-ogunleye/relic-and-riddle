@@ -91,7 +91,7 @@ def ahead(db: Any, checked: bool = True) -> tuple[list[str], list[str]]:
     waiting = {run for run, _ in db.waiting_reviews() if not checked or counts(db, run, None, kept)[0]}
     lately = (datetime.now(UTC) - BOOKED_IN).isoformat()
     with db._conn() as conn:
-        rows = conn.execute("SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep-dive' AND "
+        rows = conn.execute("SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND "
                             "status IN ('pending_approval', 'approved', 'scheduled')").fetchall()
         booked = {r[0] for r in conn.execute("SELECT run_id FROM scheduled_posts WHERE kind = 'reel' AND status IN "
                                              "('pending', 'posting')")}   # a held one is no video ahead
@@ -130,7 +130,7 @@ def worst(db: Any) -> tuple[set[str], set[str], bool]:
 
 def to_renew(db: Any, now: datetime | None = None) -> list[str]:
     """The reviews to be recorded anew: those that would close within RENEW, and those an earlier version recorded,
-    which cannot be approved until it has succeeded. Never of a video older than KEEP."""
+    which cannot be approved until it has succeeded; documentaries too. Never of a video older than KEEP."""
     now = now or datetime.now(UTC)
     if not target(db):
         return []
@@ -142,7 +142,7 @@ def to_renew(db: Any, now: datetime | None = None) -> list[str]:
             left = float(closes) - now.timestamp()
         except (TypeError, ValueError):
             continue
-        if run.get("content_format") == "deep-dive" or left <= 0 or not made or now - made > KEEP:
+        if left <= 0 or not made or now - made > KEEP:
             continue
         if left <= RENEW.total_seconds() or _of_before(hold(db, run_id)):
             out.append(run_id)

@@ -17,15 +17,20 @@ The same claim gets the same verdict every time, because it is judged against th
 The independent web-searching second check (fact_checker.second_opinion) still runs afterwards.
 """
 
+import contextvars
 import logging
 import re
+import sqlite3
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from itertools import product
 from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import free_llm, prompt_fence, unit_trace
+from . import claude_first, free_llm, prompt_fence, unit_trace
 from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
@@ -164,7 +169,8 @@ def checker_models() -> dict[str, str]:
     """The models check() and evidence_check() run on, as configured: recorded only when no call reported the model
     that answered (llm.watch_served; card_fields.check_field and main._verify_final_copy record that one)."""
     from . import config
-    trace = config.FREE_CHECKER_MODEL if free_llm.enabled() else config.CLAUDE_MODEL
+    claude = not free_llm.enabled() or (claude_first.on() and not claude_first.closed("trace_check"))
+    trace = config.CLAUDE_MODEL if claude else config.FREE_CHECKER_MODEL
     evidence = config.FREE_CHECKER_MODEL if gemini_checker_available() else trace
     return {"trace_check": trace, "evidence_check": evidence}
 
@@ -1003,7 +1009,12 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
             prompt += f"\n\n{note}"
         if context := heading_context(payload):
             prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
-        report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
+        from .llm import pass_on, watch_served
+        with watch_served() as traced:
+            report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
+        pass_on(traced)   # the caller's own watch sees it too
+        if claude_first.on() and traced:   # who traced it does not give the second check either
+            payload["llm_models"] = {**(payload.get("llm_models") or {}), "first_check": list(dict.fromkeys(traced))}
         report = _validate_trace(report, sheet)
         _as_published(report, converted)
     else:   # nothing to judge (main._verify_final_copy asks no checker then)
@@ -1103,8 +1114,42 @@ def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bo
     return passed, findings
 
 
+def _by_another(writers: list[str], prompt: str) -> TraceReport:
+    """An act's trace with Claude first on: by a provider that did not write the act (the act has no second check).
+    None there is an outage, never a check of one's own writing."""
+    from .llm import LLMError, ProviderUnavailable, may_have_written
+    wrote = {claude_first.provider(m) for m in may_have_written({"llm_models": {"writer": writers}})}
+
+    def gemini() -> TraceReport:
+        with claude_first.gemini():
+            return free_llm.structured(SYSTEM, prompt, TraceReport, role="checker", thinking="medium")
+
+    def claude() -> TraceReport | None:
+        return claude_first.ask(SYSTEM, prompt, TraceReport, effort="medium", max_tokens=4000)
+
+    def openai() -> TraceReport:
+        return free_llm._openai_takes(SYSTEM, prompt, TraceReport, "checker", "heavy", [],
+                                      {"effort": "medium", "max_tokens": 4000})
+    asks: dict[str, Callable[[], TraceReport | None]] = {"gemini": gemini, "claude": claude}
+    if free_llm.openai_fallback_ready():
+        asks["openai"] = openai
+    tried = []
+    for name, ask in asks.items():
+        if name in wrote:
+            continue
+        tried.append(name.capitalize())
+        try:
+            if (report := ask()) is not None:
+                return report
+        except LLMError as e:
+            log.warning("%s could not check the act (%s).", name.capitalize(), e)
+    raise ProviderUnavailable("No provider other than the act's own writer could check it.",
+                              providers=tuple(tried) or ("Gemini",))
+
+
 @llm_task("trace_check_act")
-def trace_act(act_text: str, sheet: dict[str, Any], act_number: int) -> tuple[bool, list[str], list[str]]:
+def trace_act(act_text: str, sheet: dict[str, Any], act_number: int, writers: list[str] | None = None
+              ) -> tuple[bool, list[str], list[str]]:
     """check_act, with the ids of the facts the act's traced claims rest on, in order of first use (doc-S2: an act
     may restate at most a few facts an earlier act told)."""
     [(_, shown)], converted = unit_trace.in_fact_units([("narration", act_text)], sheet)
@@ -1112,7 +1157,8 @@ def trace_act(act_text: str, sheet: dict[str, Any], act_number: int) -> tuple[bo
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
         f"<act_{act_number}_narration>\n{shown}\n</act_{act_number}_narration>"
     )
-    report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000)
+    report = (_by_another(writers or [], prompt) if claude_first.on() else
+              free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000))
     report = _validate_trace(report, sheet)
     _as_published(report, converted)
     if not report.claims:
@@ -1218,6 +1264,113 @@ def _evidence_on_openai(prompt: str, failed: list):
     return report, free_llm.config.OPENAI_MODEL
 
 
+# Whether the check under way may, as its last resort, be given by a Claude model when Claude wrote: an episode's may
+# (it is finished, marked and checked again before it posts: src/second_check.py); a text post's or a card's may not.
+_may_be_missing: contextvars.ContextVar[bool] = contextvars.ContextVar("second_check_may_be_missing", default=False)
+
+
+@contextmanager
+def may_be_missing() -> Iterator[None]:
+    token = _may_be_missing.set(True)
+    try:
+        yield
+    finally:
+        _may_be_missing.reset(token)
+
+
+# When the second check under way must have ended (time.monotonic), None for no limit of its own
+_until: contextvars.ContextVar[float | None] = contextvars.ContextVar("second_check_until", default=None)
+ONE_REQUEST = 60.0   # seconds of it that one request may take
+
+
+@contextmanager
+def within(seconds: float | None) -> Iterator[None]:
+    """One limit for the whole second check inside, whoever is asked and how often (a post waits for it:
+    src/second_check.py): no request begins that could end after it."""
+    from .llm import ProviderUnavailable, before_request
+    if seconds is None:
+        yield
+        return
+    until = time.monotonic() + seconds
+
+    def in_time(most: float) -> None:
+        if time.monotonic() + ONE_REQUEST > until:
+            raise ProviderUnavailable(f"No provider gave the second fact check within {seconds:.0f} s.")
+    token, asked = _until.set(until), before_request.set(in_time)
+    try:
+        yield
+    finally:
+        _until.reset(token)
+        before_request.reset(asked)
+
+
+def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport, str]:
+    """(the evidence check, the model that gave it) with Claude first on, by whoever did not write. After Claude, or a
+    writer nobody recorded: Gemini on the free key, on the billed key, then OpenAI, and only where may_be_missing
+    allows it a Claude model that neither wrote nor traced. After Gemini alone: the other Gemini model as always, then
+    Claude, then OpenAI. Nobody left is an outage, never a reached cap."""
+    from . import config
+    from .llm import (
+        LLMError,
+        ProviderUnavailable,
+        base_model,
+        may_have_written,
+        pass_on,
+        second_check_pool,
+        structured_call,
+        watch_served,
+    )
+    wrote = may_have_written(payload)
+    who = {claude_first.provider(m) for m in wrote}
+    traced = {base_model(m) for m in (payload.get("llm_models") or {}).get("first_check") or []}
+    pool = second_check_pool(config.SECOND_CHECK_MODELS, payload)
+    if "claude" in who:
+        pool = [m for m in pool if base_model(m) not in traced] if _may_be_missing.get() else []
+
+    def gemini() -> EvidenceReport:
+        with claude_first.gemini():
+            return free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium",
+                                       request_timeout=ONE_REQUEST if _until.get() else None)
+
+    def claude() -> EvidenceReport:
+        try:
+            return structured_call(EVIDENCE_SYSTEM, prompt, EvidenceReport, effort="medium", max_tokens=24_000,
+                                   models=pool, request_timeout=claude_first.HEAVY_TIMEOUT, stream=True)
+        except LLMError as e:
+            claude_first.note_failure(e)
+            raise
+
+    def openai() -> EvidenceReport:
+        if _until.get():
+            from . import openai_llm
+            return openai_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
+                                         max_tokens=8000, request_timeout=ONE_REQUEST)
+        return free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", [],
+                                      {"effort": "medium", "max_tokens": 8000})
+    asks: list[tuple[str, bool, Callable[[], EvidenceReport]]] = [
+        ("Gemini", gemini_checker_available() and config.FREE_CHECKER_MODEL not in wrote, gemini),
+        ("OpenAI", "openai" not in who and free_llm.openai_fallback_ready(), openai),
+        ("Claude", bool(pool) and free_llm.paid_fallback_allowed() and claude_first.stands_in(), claude)]
+    if "claude" not in who:
+        asks[1], asks[2] = asks[2], asks[1]
+    failed = []
+    for name, possible, ask in asks:
+        until = _until.get()
+        if not possible or (until is not None and time.monotonic() + ONE_REQUEST > until):
+            continue
+        try:
+            with watch_served() as got:
+                report = ask()
+        except (LLMError, sqlite3.Error) as e:
+            log.warning("%s could not give the second fact check (%s).", name, e)
+            failed.append(name)
+            continue
+        pass_on(got)   # the caller's own watch sees it too
+        return report, got[-1] if got else name
+    raise ProviderUnavailable("Nobody but the writer's own provider could give the second fact check now.",
+                              providers=tuple(failed) or ("Gemini",))
+
+
 @llm_task("evidence_check")
 def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
                    only: list[tuple[str, str]] | None = None) -> tuple[str, float, list[dict[str, Any]], str]:
@@ -1251,7 +1404,10 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
-        if gemini_checker_available():
+        if claude_first.on():
+            report, model = _second_check(prompt, payload)
+            name = f"evidence re-check ({model})"
+        elif gemini_checker_available():
             # On Gemini whatever the writer engine: a different model family from a Claude writer, and a
             # fraction of a cent (the web-searching second opinion on the Claude engine cost $1.70 a call for
             # scripts that already had a verified fact sheet; writer trial, 2026-10-24).

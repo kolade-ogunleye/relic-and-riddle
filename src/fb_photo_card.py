@@ -413,13 +413,15 @@ def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, An
                ) -> tuple[str | None, str | None, list[dict[str, Any]], list[str]]:
     """(the overlay, the caption's full text, its trace, []) once a draft passes every rule, the ledger's gate (fact,
     caption and photo) and both fact checks; else (None, None, trace, the last draft's problems). One revision."""
+    from .llm import watch_served
     sel = choice.sel
     payload = run.get("script_payload") or {}
     title = str(payload.get("title") or run.get("topic_id") or "")
     problems: list[str] = []
     trace: list[dict[str, Any]] = []
     for _ in range(ft.MAX_ATTEMPTS):
-        draft = ft._write(WRITER_SYSTEM, ft._prompt(sel, title, problems), PhotoCardDraft, "fb_photo_card")
+        with watch_served() as wrote:
+            draft = ft._write(WRITER_SYSTEM, ft._prompt(sel, title, problems), PhotoCardDraft, "fb_photo_card")
         body, trace = ft.assemble(ft.TextPostDraft(paragraphs=draft.paragraphs))
         overlay = " ".join(draft.overlay.text.split())
         text = ft.full_text(body, sel.sources(sheet))
@@ -431,7 +433,8 @@ def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, An
                                   label=getattr(db, "run_label", None)).reasons)
         if not problems:
             both = [{"sentence": overlay, "fact_ids": list(draft.overlay.fact_ids), "trace_type": "domain_fact"}]
-            problems = ft.fact_check(f"{overlay}\n\n{body}", both + trace, sheet)
+            problems = ft.fact_check(f"{overlay}\n\n{body}", both + trace, sheet,
+                                     *([wrote] if wrote else []))
         if not problems:
             return overlay, text, trace, []
     return None, None, trace, problems

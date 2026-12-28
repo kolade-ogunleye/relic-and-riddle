@@ -415,11 +415,14 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
     listing = "\n".join(f"Q{i}: [{_host(q['url'])}, tier {quote_tier(q)}] {q['quote'][:600]}" for i, q in enumerate(quotes, 1))
     # Quoted web text is fenced with a mark made for this call, its tags escaped (QF-41).
     mark = prompt_fence.new_token()
-    draft = free_llm.call((system_prompt(True) if deep else system_prompt()), prompt_fence.fence_note(mark) + "\n\n"
-                          + "\n\n".join((prompt_fence.fence("topic_focus", topic_focus, mark),
-                                      prompt_fence.fence("research_notes", notes, mark),
-                                      prompt_fence.fence("evidence_quotes", listing, mark))),
-                          FactSheetDraft, effort="high", max_tokens=DEEP_MAX_TOKENS if deep else 12000)
+    from .llm import pass_on, watch_served
+    with watch_served() as wrote:
+        draft = free_llm.call((system_prompt(True) if deep else system_prompt()), prompt_fence.fence_note(mark) + "\n\n"
+                              + "\n\n".join((prompt_fence.fence("topic_focus", topic_focus, mark),
+                                             prompt_fence.fence("research_notes", notes, mark),
+                                             prompt_fence.fence("evidence_quotes", listing, mark))),
+                              FactSheetDraft, effort="high", max_tokens=DEEP_MAX_TOKENS if deep else 12000)
+    pass_on(wrote)   # the caller's own watch sees it too
     prompt_fence.check_reply(draft, mark)
     facts, dropped = _apply_rules(draft.facts, quotes, auto_hedge=True, key_facts=key_facts)
     draft_cards = draft.cards
@@ -471,6 +474,9 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
              "dropped": [{"id": i, "reason": r} for i, r in dropped], "sources": sources}
     if deep:
         sheet["depth"] = DEEP
+    from . import claude_first
+    if claude_first.on() and wrote:   # who wrote its card fields, so that nobody checks its own
+        sheet["written_by"] = list(dict.fromkeys(wrote))
     # Card fields: the writer's proposals on the kept facts, each text then checked by the same fact checker as the
     # narration and the cover copy (card_fields.check_cards); only a "supported" verdict is ever drawn.
     from . import card_fields

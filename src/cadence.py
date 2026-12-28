@@ -372,6 +372,9 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A
              "task LIKE 'openai-fallback:%'", ()),
             ("the AI pictures and motion cap", config.MEDIA_MONTHLY_BUDGET_USD, "media_usage", "SUM(cost_usd)", media,
              (*MEDIA_CAP_EXCLUDED_PROVIDERS, *MEDIA_CAP_EXCLUDED_STAGES))]
+    from . import claude_first
+    if claude_first.on(db):   # at its cap Gemini goes on, so it keeps no episode back
+        caps = [c for c in caps if c[0] != "the Claude cap"]
     caps, voice = [c for c in caps if c[1] > 0], quota()
     if voice is None:
         return None

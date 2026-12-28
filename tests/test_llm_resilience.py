@@ -96,8 +96,8 @@ def test_refusal_fallback_sent_only_to_supporting_models(wire):
 def test_cost_includes_searches_and_cache():
     usage = SimpleNamespace(input_tokens=100_000, output_tokens=10_000, cache_creation_input_tokens=0,
                             cache_read_input_tokens=1_000_000, server_tool_use=SimpleNamespace(web_search_requests=6))
-    # opus-5-5: 0.1M*$4 + 1M cached*0.1*$4 + 0.01M*$20 + 6*$0.01
-    assert llm.call_cost("claude-opus-5-5", usage) == pytest.approx(0.4 + 0.4 + 0.2 + 0.06)
+    # opus-5-5: 0.1M*$4 + 1M cached*0.05*$4 (the page's price since Opus 5.5) + 0.01M*$20 + 6*$0.01
+    assert llm.call_cost("claude-opus-5-5", usage) == pytest.approx(0.4 + 0.2 + 0.2 + 0.06)
 
 
 def test_db_month_spend(db):

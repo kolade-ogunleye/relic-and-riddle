@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src import autopilot, recovery
+from src import autopilot, config, recovery
 from src.control import topic_disposition
 
 NOW = datetime(2027, 1, 4, 15, 0, tzinfo=UTC)
@@ -228,7 +228,7 @@ def test_nothing_is_made_beside_an_open_review_of_its_topic(db, world):
 def test_a_rejected_a_cancelled_and_a_documentary_run_are_no_failures(db, world):
     for n, how in enumerate(("rejected", "cancelled", "regenerate"), 1):
         assert recovery.note(db, fail(db, "x", status=how, run=f"r{n}"), NOW) is None
-    db.create_run("doc", "02_topic", content_format="deep-dive")
+    db.create_run("doc", "02_topic", content_format=config.LONG_RUN)
     db.update_run("doc", "failed", error=SCRIPT)
     assert recovery.note(db, "doc", NOW) is None
 

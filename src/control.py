@@ -824,7 +824,7 @@ def audit_action_name(payload: str) -> str:
     """A button's or command's plain name for the audit log ("" when unknown or already readable)."""
     if payload.startswith("/"):   # words you sent to a page that asked for them: recorded by the page's own name
         word, _, words = payload[1:].partition(" ")
-        return f"{AUDIT_WORDS[word]}: {words}" if word in AUDIT_WORDS else payload
+        return f"{AUDIT_WORDS[word]}: {words}" if word in AUDIT_WORDS else ""
     # A screen's name comes from telegram_ui.SCREENS, the one table of names (these said "Full status" and
     # "Images", and Alerts, Audience or Help had none: review, 2026-10-25); actions keep their own.
     from .telegram_ui import SCREENS

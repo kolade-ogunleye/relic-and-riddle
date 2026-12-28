@@ -342,12 +342,16 @@ def facebook_insights(video_id: str) -> Dict[str, Any]:
     if not _fb_ready():
         return {}
     from .meta_token import with_page_token
-    out, errors = with_page_token(lambda token: _insights(
-        f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS, token, "FB"), "insights")
+
+    def read(token: str) -> dict[str, Any]:     # an answer without figures proves nothing of the token: raised in here
+        found, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS, token,
+                                  "FB")
+        if not found:
+            raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
+        return found
+    out = with_page_token(read, "insights")
     if isinstance(graph := out.get(RETENTION), dict):
         out[RETENTION] = _shares(graph)
-    if not out:
-        raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
     out["video_id"] = video_id
     return out
 

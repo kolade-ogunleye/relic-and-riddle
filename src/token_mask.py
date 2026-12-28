@@ -13,8 +13,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Every Meta token begins with "EAA". One inside a longer run of base64 (a signature) is none.
-META_TOKEN = re.compile(r"(?<![A-Za-z0-9+/])EAA[0-9A-Za-z]{20,}")
+# Every Meta token begins with "EAA", also right after a percent-encoded sign ("%3DEAA...") or glued to a word. Glued it
+# must be as long as a token is (well over 100 characters): Telegram's file ids hold "EAA" in their first letters
+# ("AgACAgEAAxkBAA...") and are kept in this database. One inside base64 (a signature) is none.
+META_TOKEN = re.compile(r"(?:(?<![A-Za-z0-9+/])|(?<=%[0-9A-Fa-f]{2}))EAA[0-9A-Za-z]{20,}|EAA[0-9A-Za-z]{80,}")
 
 # What a refusal means, in words of ours
 WORDS = {190: "Meta does not accept the token any more", 283: "a permission is missing", 10: "a permission is missing",

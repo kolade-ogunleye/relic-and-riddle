@@ -285,7 +285,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/then_now.py` | "Then and now": an old photograph of the site (1960 or earlier) and a recent one (2000 or later), revealed with a wipe, each labelled with the year its own... |
 | `src/timeline_dense.py` | Five-event timelines retain dates and words inside the existing safe box. |
 | `src/today.py` | Today's video, or why there is none, and whether everything is in order (rc92): one answer for Home, Status and the pinned card. |
-| `src/token_mask.py` | What is kept of a Meta refusal (rc101): its numbers alone, and anything of the form of a Meta token masked whole before it is cut, logged, shown or stored. |
+| `src/token_mask.py` | What is kept of a Meta refusal: its numbers alone, and anything of the form of a Meta token masked whole before it is cut, logged, shown or stored. |
 | `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
 | `src/topic_intake.py` | The queue's gate (rc92): a topic is made once it has 9 usable, approved pictures and 6 proven facts; what every other one waits for, and the nightly search for its pictures. |
 | `src/topic_names.py` | A topic's name in little room (rc99): the part of its title that holds its proper name and that no other topic shares. |

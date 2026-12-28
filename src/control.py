@@ -1654,7 +1654,7 @@ def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
     out += provider_status.dashboard_lines() + voice_gate_lines(db)
     beat = heartbeat_line(db, on_demand=today.due_time(db, now or clock.time()) is None) or ""
     out.append(beat if beat.startswith("⚠️") else "")
-    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "cond:disk")
+    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "cond:disk", "meta-token")
     if config.TELEGRAM_CLEAN_CHAT:
         for item in notes.shown_items(db):
             kind = message_table.find(item["dedupe_key"])

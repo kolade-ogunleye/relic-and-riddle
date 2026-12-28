@@ -232,6 +232,11 @@ def test_every_place_that_stores_or_shows_masks_a_meta_token_by_its_form(db):
         rows = [tuple(r) for table in ("settings", "publications", "notifications")
                 for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
     assert not _pieces(json.dumps(rows, default=str))
+    for glued in (f"next=x%3D{BROKEN}&y", f"token{BROKEN}", f"9{BROKEN}", f"/{BROKEN}/x"):
+        assert not _pieces(ops.SecretMasker().mask(glued)), glued[:12]
+    file_id = "AgACAgEAAxkBAAIBcGZ1abcdefghijklmnopqrstuvwxyz0123456789abcdef-x_yQ"   # Telegram's: sent again
+    db.set_setting("photo", file_id)
+    assert db.get_setting("photo") == file_id
     signature = "abc/EAA" + "q" * 40                                           # a signature is no token
     db.set_setting("sig", signature)
     assert db.get_setting("sig") == signature
@@ -358,6 +363,19 @@ def _raise(e):
     raise e
 
 
+@pytest.mark.parametrize("each", [0.1, 2.0, 9.0])
+def test_asking_for_a_pages_token_never_takes_longer_than_twenty_seconds(meta, monkeypatch, each):
+    now = [100.0]
+    monkeypatch.setattr(mt, "_clock", lambda: now[0])
+    monkeypatch.setattr(mt, "_sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    def slow(url, timeout=None, **k):
+        now[0] += min(each, sum(timeout))       # as long as each try may last: to connect, then to answer
+        raise requests.Timeout("slow")
+    monkeypatch.setattr(requests, "get", slow)
+    assert mt.page_token() == "" and now[0] - 100 <= 20
+
+
 # ------------------------------------------------------------------ 2. when the old app may go
 
 def _quiet(*a, **k):
@@ -374,16 +392,16 @@ def test_the_old_app_may_go_only_when_everything_was_read_and_has_worked(meta, d
     monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", OLD)
     assert "not checked yet" in mt.line(db)
     mt.check(db, _quiet, NOW)
-    assert "can be deleted" not in mt.line(db) and "has not set a cover, added captions, read" in mt.line(db)
+    assert "can be emptied" not in mt.line(db) and "has not set a cover, added captions, read" in mt.line(db)
     assert not mt.old_idle(db)
     _prove(tmp_path, "cover", "captions")
-    assert "It has not read a Reel's figures yet. Keep the old app" in mt.line(db) and mt.line(db).startswith("▫️")
+    assert "It has not read a Reel's figures yet. Leave META" in mt.line(db) and mt.line(db).startswith("▫️")
     _prove(tmp_path, "insights")
-    assert mt.line(db) == ("✅ Meta: one token for everything. The old app is not used any more and can be deleted.")
+    assert mt.line(db) == "✅ Meta: one token for everything. META_PAGE_ACCESS_TOKEN can be emptied."
     assert mt.old_idle(db) and "All in order" in status_page.text(db)
     meta.scopes = [s for s in SCOPES if s != "read_insights"]
     mt.check(db, _quiet, NOW + timedelta(days=1))
-    assert mt.line(db).startswith("⚠️") and "without read_insights" in mt.line(db) and "Keep the old app" in mt.line(db)
+    assert mt.line(db).startswith("⚠️") and "without read_insights" in mt.line(db) and mt.KEEP in mt.line(db)
 
 
 def test_a_kind_that_only_the_old_token_does_keeps_the_old_app(meta, db, tmp_path, monkeypatch):
@@ -392,7 +410,7 @@ def test_a_kind_that_only_the_old_token_does_keeps_the_old_app(meta, db, tmp_pat
     _prove(tmp_path, "cover", "captions")
     meta.denies = {"EAApage": (403, 283, None)}
     _prove(tmp_path, "insights")
-    assert mt.line(db).startswith("⚠️") and "read a Reel's figures. Keep the old app" in mt.line(db)
+    assert mt.line(db).startswith("⚠️") and "read a Reel's figures. Leave META" in mt.line(db)
     text = status_page.text(db)
     assert "All in order" not in text and "Needs a look" in text               # a fault never stands under it
 
@@ -402,7 +420,7 @@ def test_scopes_that_cannot_be_read_never_say_that_the_old_app_can_go(meta, db, 
     meta.scopes = None
     assert mt.check(db, lambda *a, **k: None, NOW)["scopes"] is None
     _prove(tmp_path, *mt.KINDS)
-    assert "Meta does not say what it may do. Keep the old app" in mt.line(db) and not mt.old_idle(db)
+    assert "Meta does not say what it may do. Leave META_PAGE" in mt.line(db) and not mt.old_idle(db)
 
 
 @pytest.mark.parametrize("how", ["the check", "a call"])
@@ -426,6 +444,49 @@ def test_a_revoked_token_never_shows_a_green_tick(meta, db, tmp_path, how):
 def test_a_scope_that_is_given_for_another_page_alone_is_missing(meta, db):
     meta.only = {"pages_manage_engagement": ["999"], "read_insights": [PAGE, "999"], "instagram_basic": [IG]}
     assert mt.check(db, lambda *a, **k: True, NOW)["missing"] == ["scope:pages_manage_engagement"]
+
+
+def test_an_answer_without_figures_proves_nothing(meta, db, tmp_path):
+    mt.check(db, _quiet, NOW)
+    _prove(tmp_path, "cover", "captions")
+    meta.insights = {}
+    with pytest.raises(RuntimeError, match="no video insights returned yet"):
+        audience.facebook_insights("77")
+    assert "It has not read a Reel's figures yet" in mt.line(db)
+
+
+@pytest.mark.parametrize("one, old, state", [("", "", "none set yet"), ("", OLD, "META_PAGE_ACCESS_TOKEN does"),
+                                             (ONE, "", "not checked yet"), (ONE, OLD, "lacks"), (ONE, OLD, "done")])
+def test_status_always_has_the_line_that_is_looked_for_before_pasting(meta, db, tmp_path, monkeypatch, one, old, state):
+    """The rule of the steps, whatever a release is called: a release that shows neither may not be given the token."""
+    from pathlib import Path
+
+    from src import control, notifications
+    monkeypatch.setattr(config, "META_ACCESS_TOKEN", one)
+    monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", old)
+    if state in ("lacks", "done"):
+        meta.pages = [] if state == "lacks" else meta.pages
+        monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", "" if state == "lacks" else old)
+        mt.check(db, lambda text, **k: notifications.post(db, notifications.NEEDS, mt.KEY, "The Meta token lacks", text)
+                 and True, NOW)
+        monkeypatch.setattr(control, "wrong_lines", lambda d: [f"⚠️ fault {n}" for n in range(9)])
+        _prove(tmp_path, *mt.KINDS) if state == "done" else None
+    text = status_page.text(db)
+    assert "Meta token:" in text or "Meta: one token" in text
+    assert "can be deleted" not in text and "old app" not in text              # that is in the owner's steps alone
+    steps = (Path(mt.__file__).resolve().parents[1] / "docs" / "deployment.md").read_text(encoding="utf-8")
+    steps = steps[steps.index("\n## One Meta token\n"):]
+    assert "“Meta token:”" in steps and "“Meta: one token”" in steps
+
+
+def test_the_fallbacks_scopes_are_asked_for_only_while_it_is_on(meta, db, monkeypatch):
+    """The token is made without them: an older release then cannot post on Instagram a second time."""
+    assert mt.check(db, _quiet, NOW)["missing"] == []
+    monkeypatch.setattr(config, "META_DIRECT_FALLBACK", True)
+    found = mt.check(db, _quiet, NOW + timedelta(minutes=1))                   # at once: a setting changed
+    assert found["missing"] == ["scope:pages_manage_posts", "scope:instagram_content_publish",
+                                "scope:instagram_manage_comments"]
+    assert "without pages_manage_posts, instagram_content_publish" in mt.line(db)
 
 
 # ------------------------------------------------------------------ 3. when it is asked
@@ -693,7 +754,7 @@ def test_what_the_old_token_does_today_is_no_alarm(meta, db, said, monkeypatch):
     meta.scopes = list(mt.IG_SCOPES)
     found = mt.check(db, said.tell, NOW)
     assert "page" in found["missing"] and "ig" not in found["missing"] and said.out == []
-    assert "Keep the old app for now" in mt.line(db)
+    assert mt.KEEP in mt.line(db)
     monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", "")                  # without it the Page's calls stand still
     mt.check(db, said.tell, NOW + timedelta(days=1))
     assert len(said.out) == 1 and "Facebook Page" in said.out[0]

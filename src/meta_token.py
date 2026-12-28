@@ -20,8 +20,8 @@ So what the one token can do is not believed but shown, and META_PAGE_ACCESS_TOK
   with the old one, and which of the two worked is kept for that kind (`with_page_token`, PROOF);
 - `check` asks at every start, once a day and when the token or an id changed what the token may do: its scopes, the
   Pages and Instagram accounts it reaches, and the three tasks on them;
-- Status says that the old app can go (`line`) only when nothing is missing and all three kinds have worked on the
-  derived token.
+- Status says that META_PAGE_ACCESS_TOKEN can be emptied (`line`) only when nothing is missing and all three kinds have
+  worked on the derived token. What becomes of the old app is in the owner's steps alone.
 
 The derived token is kept in this process's memory alone: never written, logged or shown (`secrets` tells the maskers),
 and of a refusal only the numbers are kept (src/token_mask.py). Whether the token is still the same one is told by a
@@ -53,7 +53,8 @@ log = logging.getLogger(__name__)
 
 T = TypeVar("T")
 GRAPH = "https://graph.facebook.com"
-TIMEOUT = 20
+WITHIN = 20.0            # seconds one read may take in all, its tries and pauses included: a tap waits for it
+TIMEOUT = (3.0, 6.0)     # to connect and to answer, for each try
 PAUSES = (1.0, 3.0)      # before the second and the third try of a read that got no answer
 ASK_AGAIN = 600.0        # a Page token that was refused is asked for again after this many seconds
 SOON_AGAIN = 60.0        # ... and one that got no answer
@@ -76,6 +77,9 @@ ALL = ("MANAGE", "PROFILE_PLUS_FULL_CONTROL", "PROFILE_PLUS_MANAGE")
 PAGE_SCOPES = ("pages_show_list", "pages_read_engagement", "pages_read_user_content", "pages_manage_engagement",
                "read_insights")
 IG_SCOPES = ("instagram_basic", "instagram_manage_insights")
+# ... and only while META_DIRECT_FALLBACK is on. The token is made without Instagram's two: an older release then cannot
+# post there a second time.
+FALLBACK_SCOPES = ("pages_manage_posts", "instagram_content_publish", "instagram_manage_comments")
 
 _lock = threading.RLock()
 _db: Any = None                              # where what worked is kept (keep_in); None: in memory alone
@@ -84,7 +88,7 @@ _derived: dict[tuple[str, str], str] = {}    # {(the one token, Page id): the Pa
 _retired: list[str] = []     # derived before and replaced: still masked, for a late answer may name one
 _failed: dict[tuple[str, str], tuple[float, Exception]] = {}   # {the same: (until when, why)}
 _used: dict[str, str] = {}                   # {kind: whose token its last call worked with}
-_sleep = time.sleep
+_sleep, _clock = time.sleep, time.monotonic
 
 
 class Refused(RuntimeError):
@@ -100,10 +104,11 @@ class NoAnswer(RuntimeError):
     """No answer from Meta (the network, a timeout, a limit, its own fault): nothing is known."""
 
 
-def _once(path: str, token: str, params: dict[str, Any]) -> dict[str, Any]:
+def _once(path: str, token: str, params: dict[str, Any], left: float) -> dict[str, Any]:
+    wait = (min(TIMEOUT[0], left / 3), min(TIMEOUT[1], left * 2 / 3))
     try:
         r = requests.get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{path}", params=params,
-                         headers={"Authorization": f"Bearer {token}"}, timeout=TIMEOUT)
+                         headers={"Authorization": f"Bearer {token}"}, timeout=wait)
         body = r.json()
     except (requests.RequestException, ValueError) as e:
         raise NoAnswer(type(e).__name__) from None
@@ -117,14 +122,17 @@ def _once(path: str, token: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ask(path: str, token: str, params: dict[str, Any]) -> dict[str, Any]:
-    """One read, tried again shortly when no answer came. The token goes in a header, so it stands in no address a
-    library may log."""
-    for pause in PAUSES:
+    """One read, tried again shortly when no answer came, within WITHIN seconds in all. The token goes in a header, so
+    it stands in no address a library may log."""
+    end = _clock() + WITHIN
+    for pause in (*PAUSES, None):
         try:
-            return _once(path, token, params)
+            return _once(path, token, params, end - _clock())
         except NoAnswer:
+            if pause is None or end - _clock() < pause + 3:      # too little is left for another try
+                raise
             _sleep(pause)
-    return _once(path, token, params)
+    raise NoAnswer("no try was made")
 
 
 def _one() -> str:
@@ -204,7 +212,8 @@ def fingerprint(db: Any = None) -> str:
             salt = random_bytes.token_hex(32)
             db.set_setting(SALT, salt)
         key = salt.encode()
-    said = json.dumps([_one(), _page(), str(config.META_IG_ACCOUNT_ID or "")]).encode()
+    said = json.dumps([_one(), _page(), str(config.META_IG_ACCOUNT_ID or ""),
+                       bool(config.META_DIRECT_FALLBACK)]).encode()
     return hmac.new(key or b"this process alone", said, hashlib.sha256).hexdigest()[:32]
 
 
@@ -381,7 +390,9 @@ def missing(pages: list[dict[str, Any]], scopes: dict[str, list[str]] | None) ->
     elif ig and not (page and page["instagram"]) and not _instagram_answers(ig):
         out.append("ig")
     if scopes is not None:
-        needed = [*(PAGE_SCOPES if wanted else ()), *(IG_SCOPES if ig else ())]
+        needed = [*(PAGE_SCOPES if wanted else ()), *(IG_SCOPES if ig else ()),
+                  *(s for s in (FALLBACK_SCOPES if config.META_DIRECT_FALLBACK else ())
+                    if (wanted if s.startswith("pages_") else ig))]
         out += [f"scope:{s}" for s in needed if s not in scopes or scopes[s] and not {wanted, ig} & set(scopes[s])]
     return out
 
@@ -465,6 +476,9 @@ def check(db: Any, tell: Callable[..., Any], now: datetime | None = None, start:
     return None
 
 
+KEEP = " Leave META_PAGE_ACCESS_TOKEN as it is for now."
+
+
 def _state(db: Any) -> tuple[str, str]:
     """(⚠️, ⏳, ▫️ or ✅; what it says) of the token as it stands."""
     found, old = _stored(db), bool(_old())
@@ -475,30 +489,33 @@ def _state(db: Any) -> tuple[str, str]:
     except ValueError:
         use = {}
     use = use if use.get("print") == found["print"] else {}
-    lacks, keep = found.get("missing") or [], " Keep the old app for now." if old else ""
+    lacks, keep = found.get("missing") or [], KEEP if old else ""
     if "refused" in lacks or use.get("revoked"):
         return "⚠️", f"Meta token: Meta does not accept it any more.{keep}"
     if lacks:
         return "⚠️", f"Meta token: {'; '.join(words(lacks))}.{keep}"
     if theirs := [KIND_WORDS[k] for k in KINDS if (use.get(k) or {}).get("source") == OLD]:
-        return "⚠️", f"Meta token: only the old app's token {', '.join(theirs)}. Keep the old app for now."
+        return "⚠️", f"Meta token: only META_PAGE_ACCESS_TOKEN {', '.join(theirs)}.{KEEP}"
     if found.get("scopes") is None:
         return "▫️", f"Meta token: in use; Meta does not say what it may do.{keep}"
     if waits := [KIND_WORDS[k] for k in KINDS if (use.get(k) or {}).get("source") != ONE]:
         return "▫️", f"Meta token: in use. It has not {', '.join(waits)} yet.{keep}"
-    spare = " The old app is not used any more and can be deleted." if old else ""
+    spare = " META_PAGE_ACCESS_TOKEN can be emptied." if old else ""      # what follows is the owner's: the steps
     return "✅", f"Meta: one token for everything.{spare}"
 
 
 def line(db: Any) -> str:
-    """Status's line (HTML): what the one token does, and whether the old app can go. "" while no Meta token is set."""
+    """Status's line (HTML): what the one token does, and whether the old one is still needed. It always stands there,
+    and always says "Meta token:" or "Meta: one token": by it the owner knows that this release may be given the token
+    (docs/deployment.md, "One Meta token")."""
     if not _one():
-        return "▫️ Facebook covers, captions and figures: the old app's token (META_PAGE_ACCESS_TOKEN)" if _old() else ""
+        return "▫️ Meta token: none set yet" + (
+            "; META_PAGE_ACCESS_TOKEN does Facebook's covers, captions and figures" if _old() else "")
     icon, said = _state(db)
     return f"{icon} {html.escape(said, quote=False)}"
 
 
 def old_idle(db: Any = None) -> bool:
-    """Whether nothing needs the old app's token any more: what `line` says before the old app may be deleted."""
+    """Whether nothing needs the old app's token any more: `line` says then that its setting can be emptied."""
     db = db or _db
     return bool(db is not None and _one() and _old() and _state(db)[0] == "✅")

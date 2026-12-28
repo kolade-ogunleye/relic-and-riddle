@@ -14,15 +14,15 @@ Every published episode's fact sheet gives facts, not only the one whose Reel we
   what you skipped is not offered again for SKIPPED_DAYS
   dates           data/history_dates.json (src/history_dates.py), each on its own day in the audience's zone
 
-`choose` gives one slot its facts, `week_dates` a week its dates; a week's slots are asked in the order of SCARCE, the
-formats that find facts least often first (fb_text_post.plan_drafts). A slot nothing fits stays empty: it is never
+`choose` gives one slot its facts, `week_dates` a week its dates, `plan` all open days theirs together, the formats that
+find facts least often first (SCARCE). A slot nothing fits stays empty: it is never
 filled with a weak post.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import fb_text_post as ft, history_dates, post_schedule
@@ -31,9 +31,11 @@ log = logging.getLogger(__name__)
 
 TOPIC_DAYS = 7
 SKIPPED_DAYS = 60
+FAILED_DAYS = 30            # a fact whose draft failed the checks is not tried again before
+DETAILS_A_WEEK = 3          # more details than this in a week: a second good date takes the place of one
 DATES_A_WEEK = 1            # the week's best date, on whatever day it falls (coordinator, 2026-12-27)
 SCARCE = ("F5", "F2", "F4", "F3", "F1")   # the order a week's slots are given facts in
-FALLBACK = "F1"             # what a day carries when its own format finds nothing: it fits every topic
+FALLBACK = ft.FALLBACK
 
 
 @dataclass
@@ -44,7 +46,7 @@ class Episode:
     posted: str = ""
 
 
-@dataclass
+@dataclass(eq=False)
 class Told:
     """One text post or photo card made so far, whatever became of it."""
     topic_id: str
@@ -85,10 +87,15 @@ def _live(t: Told) -> bool:
     return t.status in (*ft.LIVE, ft.DRAFT, "simulated")
 
 
+def _failed(t: Told) -> bool:
+    """A draft that did not pass the checks: nobody saw it."""
+    return t.status == ft.SKIPPED and not t.detail.get("skipped_by")
+
+
 def rotation(db: Any, day: date, made: list[Told] | None = None) -> list[Episode]:
     """The episodes that may give `day` its facts, in the order they are asked."""
     made = told(db) if made is None else made
-    near = {t.topic_id for t in made if t.day and abs((t.day - day).days) < TOPIC_DAYS}
+    near = {t.topic_id for t in made if t.day and abs((t.day - day).days) < (1 if _failed(t) else TOPIC_DAYS)}
     counts: dict[str, int] = {}
     last: dict[str, date] = {}
     for t in made:
@@ -105,8 +112,10 @@ def used_ids(episode: Episode, sheet: dict[str, Any], made: list[Told], day: dat
     from .content_ledger import fact_hash
     used = {i for run in episode.runs for i in ft.run_used(run, sheet)}
     mine = [t for t in made if t.topic_id == episode.topic_id]
-    skipped = {fact_hash(str(f.get("statement") or "")) for t in mine if t.detail.get("skipped_by") == "operator"
-               and t.day and abs((day - t.day).days) < SKIPPED_DAYS for f in (t.detail.get("facts") or [])[:1]}
+    waits = {t: SKIPPED_DAYS if t.detail.get("skipped_by") == "operator" else FAILED_DAYS if _failed(t) else 0
+             for t in mine}
+    skipped = {fact_hash(str(f.get("statement") or "")) for t, days in waits.items() if t.day and abs(
+        (day - t.day).days) < days for f in (t.detail.get("facts") or [])[:1]}
     said = [str(t.detail.get("text") or "") + " " + str(t.detail.get("overlay") or "") for t in mine if _live(t)]
     held = {fact_hash(str(f.get("statement") or "")) for t in mine if _live(t) for f in t.detail.get("facts") or []}
     for f in sheet.get("facts") or []:
@@ -222,25 +231,43 @@ def date_selection(entry: dict[str, Any]) -> tuple[ft.Selection, dict[str, Any],
 
 
 # ------------------------------------------------------------------ a slot, a week
-def week_dates(db: Any, days: list[date], made: list[Told]) -> dict[date, dict[str, Any]]:
-    """{day: the date told on it} for one week's `days`: a date takes any day's place, DATES_A_WEEK at most with those
-    the week already has: the round anniversaries first, then the earliest. A date that only fits the page
-    loosely ("other") is told only in a week without any other date, and then one."""
-    left = DATES_A_WEEK - sum(t.detail.get("format") == "F5" and t.day in days for t in made if _live(t))
+def _week(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _in_week(made: list[Told], code: str, day: date) -> int:
+    return sum(t.detail.get("format") == code and bool(t.day) and _week(t.day or day) == _week(day)
+               for t in made if _live(t))
+
+
+def _is_good(entry: dict[str, Any], day: date) -> bool:
+    """A date good enough to be the week's second: it fits the page, needs no care, and is a round anniversary or has
+    more confirmed facts than a post needs."""
+    solid = sum(history_dates.solid(entry, f) for f in entry["facts"])
+    return entry["fit"] == "core" and not entry["sensitivity"] and (
+        history_dates.is_round(entry, day) or solid > history_dates.MIN_FACTS)
+
+
+def week_dates(db: Any, days: list[date], made: list[Told], most: int = DATES_A_WEEK) -> dict[date, dict[str, Any]]:
+    """{day: the date told on it} for `days`, week by week: a date takes any day's place, `most` a week with those the
+    week already has: the round anniversaries first, then the earliest. One that only fits the page loosely ("other") is
+    told only in a week without any other date; one beyond DATES_A_WEEK must be a good one (_is_good)."""
     out: dict[date, dict[str, Any]] = {}
-    for fit in history_dates.FITS:
-        if fit != "core" and (out or left < DATES_A_WEEK):
-            break
+    for monday in sorted({_week(d) for d in days}):
+        has = _in_week(made, "F5", monday)
         found = []
-        for day in days:
+        for day in (d for d in days if _week(d) == monday):
             slot = ft.slot_at(day)
-            entry = date_for(db, day, slot, made, fit) if slot else None
-            if entry:
-                found.append((not history_dates.is_round(entry, day), day, entry))
-        for _, day, entry in sorted(found, key=lambda f: f[:2]):
-            if len(out) < (left if fit == "core" else 1) and not any(
+            for fit in history_dates.FITS:
+                entry = date_for(db, day, slot, made, fit) if slot else None
+                if entry:
+                    found.append((fit != "core", not history_dates.is_round(entry, day), day, entry))
+                    break
+        for loose, _, day, entry in sorted(found, key=lambda f: f[:3]):
+            if has >= most or (loose and has) or (has >= DATES_A_WEEK and not _is_good(entry, day)) or any(
                     history_dates.same_subject(entry, e["subject"]) for e in out.values()):
-                out[day] = entry
+                continue
+            out[day], has = entry, has + 1
     return out
 
 
@@ -249,14 +276,64 @@ Offer = tuple["ft.Selection", dict[str, Any], dict[str, Any], str]
 
 def offer(db: Any, slot: datetime, code: str, made: list[Told], entry: dict[str, Any] | None = None) -> Offer | None:
     """What a slot carries: (facts, run, sheet, a note when it is not the day's own format). `entry`: the date told on
-    it (week_dates)."""
+    it (week_dates). A format that finds nothing gives its day to the others that need particular facts, and only then
+    to a detail."""
     if entry:
         return (*date_selection(entry), "")
-    found = choose(db, slot, ft.FORMATS[code], made) if code != "F5" else None
-    if found:
-        return (*found, "")
-    if code == FALLBACK:
-        return None
-    found = choose(db, slot, ft.FORMATS[FALLBACK], made)
-    return (*found, f"{ft.skip_reason(ft.FORMATS[code])}, so this day carries {ft.FORMATS[FALLBACK].name}") \
-        if found else None
+    others = [c for c in SCARCE if c not in (code, "F5", FALLBACK)]
+    for c in ([] if code == "F5" else [code]) + others + ([] if code == FALLBACK else [FALLBACK]):
+        if found := choose(db, slot, ft.FORMATS[c], made):
+            note = "" if c == code else (f"{ft.skip_reason(ft.FORMATS[code])}, so this day carries "
+                                         f"{ft.FORMATS[c].name}")
+            return (*found, note)
+    return None
+
+
+def virtual(offered: tuple[Any, ...], slot: datetime) -> Told:
+    """What a slot is planned to carry, as if it were written: what the other days are planned against."""
+    sel = getattr(offered[0], "sel", offered[0])   # a photo card's choice holds its facts and its photograph
+    return Told(sel.topic_id, slot.astimezone(post_schedule.tz()).date(), ft.DRAFT, {
+        "format": sel.format.code, "facts": sel.facts, "run_id": sel.run_id, "topic_id": sel.topic_id,
+        "sensitive": sel.sensitive, "subject": (sel.entry or {}).get("subject")})
+
+
+def plan(db: Any, days: list[date], made: list[Told]) -> list[tuple[datetime, Offer | None]]:
+    """[(slot, what it carries or None)] for the open `days`, planned together before anything is written: the dates
+    first, then the formats that find facts least often. When a week would hold more than DETAILS_A_WEEK details, a
+    second good date takes one of their days. A date takes any day while the plan is one post every weekday, else a
+    planned day."""
+    codes = ft.slot_days(db)
+    names = {d: codes.get(post_schedule.WEEKDAYS[d.weekday()], "") for d in days}
+    free = [d for d in days if names[d] or len(codes) >= EVERY_DAY]
+    dates = week_dates(db, free, made)
+    planned = _assign(db, names, dates, made)
+    details = [d for d, o in planned.items() if o and o[0].format.code == FALLBACK]
+    then = [*made, *(virtual(o, _slot(d)) for d, o in planned.items() if o)]
+    crowded = [d for d in details if _in_week(then, FALLBACK, d) > DETAILS_A_WEEK]
+    if crowded:
+        told_now = [*made, *(virtual((*date_selection(e), ""), _slot(d)) for d, e in dates.items())]
+        if second := week_dates(db, crowded, told_now, DATES_A_WEEK + 1):
+            dates = {**dates, **second}
+            planned = _assign(db, names, dates, made)
+    return [(_slot(d), planned[d]) for d in sorted(planned)]
+
+
+EVERY_DAY = 5   # weekdays with a text post
+
+
+def _slot(day: date) -> datetime:
+    at = ft.slot_at(day)
+    assert at is not None   # `days` are days with a slot (fb_text_post.open_days)
+    return at
+
+
+def _assign(db: Any, names: dict[date, str], dates: dict[date, dict[str, Any]], made: list[Told]
+            ) -> dict[date, Offer | None]:
+    codes = {d: "F5" if d in dates else code for d, code in names.items() if code or d in dates}
+    out: dict[date, Offer | None] = {}
+    so_far = list(made)
+    for day in sorted(codes, key=lambda d: (d not in dates, SCARCE.index(codes[d]), d)):
+        out[day] = found = offer(db, _slot(day), codes[day], so_far, dates.get(day))
+        if found:
+            so_far.append(virtual(found, _slot(day)))
+    return out

@@ -76,7 +76,7 @@ def slot_days(db: Any = None) -> list[str]:
     (post_schedule.carousel_platforms) or a text post day (one non-Reel Facebook feed post a day, by construction)
     and without an unknown day (logged). `db`: where the text posts' switch is kept (feed_switch.on)."""
     taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d, True)}
-    taken |= set(ft.slot_days()) if feed_switch.on(db, feed_switch.TEXT) else set()
+    taken |= set(ft.slot_days(db)) if feed_switch.on(db, feed_switch.TEXT) else set()
     out = []
     for item in config.FB_PHOTO_CARD_DAYS:
         day = item.strip()[:3]
@@ -636,11 +636,11 @@ def file_sha(path: str | Path) -> str:
 Offer = tuple[Choice, dict[str, Any], dict[str, Any], str]
 
 
-def find(db: Any, slot: datetime) -> tuple[Offer | None, str]:
+def find(db: Any, slot: datetime, later: list[Any] | None = None) -> tuple[Offer | None, str]:
     """((the facts and photo, their run, their sheet, ""), "") from the first episode in turn that gives a card for
-    `slot`, or (None, why none does: the first episode's reason)."""
+    `slot`, or (None, why none does: the first episode's reason). `later`: what other days are planned to carry."""
     from . import fb_text_supply as supply
-    day, made, reason = slot.astimezone(post_schedule.tz()).date(), supply.told(db), ""
+    day, made, reason = slot.astimezone(post_schedule.tz()).date(), [*supply.told(db), *(later or [])], ""
     for e in supply.rotation(db, day, made):
         sheet = supply.sheet_of(e.topic_id)
         if not sheet.get("facts") or supply.kept_off(db, e, slot, made):
@@ -653,13 +653,20 @@ def find(db: Any, slot: datetime) -> tuple[Offer | None, str]:
     return None, reason or "no episode has a spare fact with a photo of its subject"
 
 
-def offers(db: Any, now: datetime, end: datetime) -> Any:
-    """(slot, what its card is made from or None) for each card slot from now to `end` whose day has no post yet."""
+def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Offer | None]]:
+    """[(slot, what its card is made from or None)] for each card slot from now to `end` whose day has no post yet."""
+    from . import fb_text_supply as supply
+    out: list[tuple[datetime, Offer | None]] = []
     for slot in slots_between(now + post_schedule.LEAD, end, db):
         day = slot.astimezone(post_schedule.tz()).date()
-        if ft._for_slot(db, slot, KIND) or ft.day_drafted(db, day) or ft.feed_day_taken(db, day, at=slot):
-            continue
-        yield slot, find(db, slot)[0]
+        if ft.slot_open(db, slot, KIND) and not ft.day_drafted(db, day) and not ft.feed_day_taken(db, day, at=slot):
+            out.append((slot, find(db, slot, [supply.virtual(o, s) for s, o in out if o])[0]))
+    return out
+
+
+def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Offer | None:
+    """Another card for a slot whose draft did not pass its checks."""
+    return find(db, slot, later)[0]
 
 
 def make_other(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
@@ -672,8 +679,9 @@ def make_other(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
 def make_draft(db: Any, slot: datetime, offer: Offer, replaces: int | None = None) -> dict[str, Any] | None:
     """Drafts the photo card of `slot` from what `find` gave it: the scheduled_posts row (status "draft" when drawn and
     checked, "skipped" with its reason when the photo was not confirmed, the copy failed or the card could not be drawn
-    to its record), or None when the slot already has one. `replaces`: the card it is offered instead of (Swap)."""
-    if replaces is None and ft._for_slot(db, slot, KIND):
+    to its record), or None when the slot is closed (fb_text_post.slot_open). `replaces`: the card it is offered instead
+    of (Swap)."""
+    if replaces is None and not ft.slot_open(db, slot, KIND):
         return None
     choice, run, sheet, _ = offer
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": FORMAT.code, "run_id": run["run_id"],

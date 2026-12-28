@@ -51,7 +51,8 @@ SYSTEM = """You are the second reader of a history page's Facebook post. Read it
 judge it strictly. You are given the verified facts it may use, the post, and its lines that cite no fact.
 
 Score 1 to 5 (5 = as good as it gets, 4 = good enough to publish, 3 = ordinary):
-- true: every statement stays inside the facts, with their hedges; nothing is made bigger, more certain or more precise
+- true: every statement stays inside the facts, with their hedges; nothing is made bigger, more certain or more precise;
+  a legend, a belief or a theory is told as one every time, from line 1 on
 - clear: plain words, one idea a sentence, a reader never has to go back
 - pulls: line 1 gives something concrete and surprising and leaves one honest question open; every line adds something
   new; the last fact is the best one

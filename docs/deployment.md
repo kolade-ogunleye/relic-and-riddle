@@ -869,8 +869,10 @@ carousels on all seven days, where the text posts and photo cards have no day le
 `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` in production's `.env`, and restart with the block above, before switching on
 text posts or photo cards in the bot (Posting, The week).** From Tuesday to Thursday a text post and the carousel's
 photo grid may go to Facebook the same day, at least four hours apart; on every other day Facebook gets one of them.
-The bot refuses to switch on a kind that has no free day and says why. `FB_TEXT_POSTS` and `FB_PHOTO_CARDS` in `.env` are only the starting values: what was chosen in the bot
-is stored in the database and wins (`src/feed_switch.py`). Since rc87 the template carries that line: development (carousels on
+The bot refuses to switch on a kind that has no free day and says why. `FB_TEXT_POSTS`,
+`FB_PHOTO_CARDS` and `FB_TEXT_POST_DAYS` in `.env` are only the starting values: what was chosen in the bot (on or
+off; "Two a week" or "Every day") is stored in the database and wins (`src/feed_switch.py`). So a `.env` that holds
+`FB_TEXT_POST_DAYS=mon:F1,fri:F2` stays as it is: tap "Every day" on Facebook posts instead. Since rc87 the template carries that line: development (carousels on
 `tue,wed,thu`) has it written in at its next start, changing nothing; production is offered it under "Yours to
 decide" (template `tue,wed,thu`, now every day), and `python scripts/env_reconcile.py --apply --include-changes
 FACEBOOK_CAROUSEL_DAYS`, run as the account that may write production's `.env`, writes it in after

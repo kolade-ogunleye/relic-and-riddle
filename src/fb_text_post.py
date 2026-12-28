@@ -62,6 +62,7 @@ GALLERY = "fb_gallery"                       # an Instagram carousel's own Faceb
 LIVE = ("pending", "posting", "published", "unknown")
 GRID_DAYS = ("tue", "wed", "thu")            # a carousel's photo grid may share the Page's day with a text post
 GRID_APART = timedelta(hours=4)
+TRIES = 3                                    # a day's drafts, of different topics, before it stays empty
 EDIT_OPEN_KEY = "fb_text_edit_open"          # {"post", "rev", "at"}: the post whose new text the next message is
 EDIT_OPEN_SECONDS = 600
 CONSENT_NS = "fbtext-consent"                # telegram_state namespace: one Approve & post confirmation, used once
@@ -119,17 +120,17 @@ def _hooks(lane: Lane):
 
 
 # ------------------------------------------------------------------ slots
-def slot_days() -> dict[str, str]:
-    """{weekday ("mon"): format code} from FB_TEXT_POST_DAYS, without the days outside GRID_DAYS a carousel goes to
-    Facebook (post_schedule.carousel_platforms; a day whose carousel posts to Instagram only is free) and without an
-    unknown day or format (logged). No day at all while
-    FB_TEXT_POST_TIME cannot be read (logged): a bad time never raises in every planning pass."""
+def slot_days(db: Any = None) -> dict[str, str]:
+    """{weekday ("mon"): format code} of your plan (feed_switch.text_days), without the days outside GRID_DAYS a
+    carousel goes to Facebook (post_schedule.carousel_platforms; a day whose carousel posts to Instagram only is free)
+    and without an unknown day or format (logged). No day at all while FB_TEXT_POST_TIME cannot be read (logged): a bad
+    time never raises in every planning pass."""
     out: dict[str, str] = {}
     if _time() is None:
         log.warning("FB_TEXT_POST_TIME %r is not a time (HH:MM); no Facebook text post is planned.",
                     config.FB_TEXT_POST_TIME)
         return out
-    for item in config.FB_TEXT_POST_DAYS:
+    for item in feed_switch.text_days(db):
         day, _, code = item.partition(":")
         day, code = day.strip()[:3], (code.strip().upper() or "F1")
         if day not in post_schedule.WEEKDAYS or code not in FORMATS:
@@ -153,7 +154,7 @@ def _time() -> tuple[int, int] | None:
 
 
 def slot_on(day: date, db: Any = None) -> datetime | None:
-    if post_schedule.WEEKDAYS[day.weekday()] not in slot_days():
+    if post_schedule.WEEKDAYS[day.weekday()] not in slot_days(db):
         return None
     return slot_at(day)
 
@@ -164,14 +165,14 @@ def slot_at(day: date) -> datetime | None:
     return datetime(day.year, day.month, day.day, *at, tzinfo=post_schedule.tz()) if at else None
 
 
-def format_for(slot: datetime) -> Format:
-    return FORMATS[slot_days()[post_schedule.WEEKDAYS[slot.astimezone(post_schedule.tz()).weekday()]]]
+def format_for(slot: datetime, db: Any = None) -> Format:
+    return FORMATS[slot_days(db)[post_schedule.WEEKDAYS[slot.astimezone(post_schedule.tz()).weekday()]]]
 
 
 def slots_between(start: datetime, end: datetime, db: Any = None,
                   on: Callable[[date], datetime | None] | None = None) -> list[datetime]:
     """The slots from `start` to `end`: the text post's, or those `on` gives a day (the photo card's)."""
-    on = on or slot_on
+    on = on or (lambda day: slot_on(day, db))
     out, day = [], start.astimezone(post_schedule.tz()).date()
     while True:
         slot = on(day)
@@ -429,13 +430,16 @@ _STRIKING = re.compile(
 _TURN = re.compile(
     r"\b(?:by\s+accident|accidental(?:ly)?|unexpected(?:ly)?|abandon\w*|destroy\w*|shatter\w*|collaps\w*|ceased"
     r"|disappear\w*|vanish\w*|rediscover\w*|without\s+success|failed|disprov\w*|overturn\w*|mislabel\w*|no\s+longer"
-    r"|incinerated|ends\s+in|broke\s+through|threaten\w*|conceal\w*|loot\w*)\b", re.IGNORECASE)
+    r"|incinerated|ends\s+in|broke\s+through|threaten\w*|conceal\w*|loot\w*|uncovered|recovered|reconstruct\w*"
+    r"|restor(?:ed|ation)|repaired|rebuilt|unfinished|defeated|attempted|flooding|stolen|robbed|forgotten)\b",
+    re.IGNORECASE)
 # A question the record itself leaves open, on what something was for, what it means or how it was done: people can
 # weigh that. A measurement or a date the sources give differently is not one.
 _OPEN = re.compile(
     r"\b(?:debate[sd]?|whether(?!\s+or\s+not)|speculat\w*|theor(?:y|ies)|hypothes\w*|interpreted\s+as|unidentified"
     r"|undeciphered|(?:not|never)\s+(?:been\s+)?(?:established|explained|identified|deciphered)|without\s+success"
-    r"|may\s+(?:have|derive)|might\s+have|possibly)\b", re.IGNORECASE)
+    r"|may\s+(?:have|derive|date)|might\s+have|possibly|likely|probably|perhaps|suggest(?:s|ed)?|attributed\s+to"
+    r"|proposed\s+(?:origin|explanation|reason))\b", re.IGNORECASE)
 _ANSWERED = re.compile(r"\bestablished\s+for\s+certain\b|\bproved\b|\bproven\b", re.IGNORECASE)
 _YEAR = re.compile(r"\b(?:1[0-9]{3}|20\d\d|\d{1,4}\s*(?:BCE?|AD|CE)|AD\s*\d{1,4})\b|\bcentury\b", re.IGNORECASE)
 
@@ -605,10 +609,11 @@ Two posts in the right tone. They show STYLE only: never copy their words, their
 FORMAT_BRIEFS = {
     "F1": ("\"The Detail\", {lo}-{hi} words: one small true thing and why it stays with you. Line 1 comes from the "
            "LEAD fact; the CONTEXT fact places it. Say why it matters only if a fact does."),
-    "F2": ("\"Myth vs evidence\", {lo}-{hi} words: line 1 says the belief, theory or earlier view the LEAD fact "
-           "records, as a belief (\"was once thought\"), never as fact, and claims no popular story the LEAD does not "
-           "record; then what the sources show, from the EVIDENCE facts only, without saying they contradict what the "
-           "facts do not say they contradict. Never call an open question settled, proven or solved yourself."),
+    "F2": ("\"Myth vs evidence\", {lo}-{hi} words: line 1 itself says that it is a legend, a belief or an earlier "
+           "view (\"Legend says ...\", \"... was once thought ...\"); it says the belief, theory or earlier view the "
+           "LEAD fact records, as a belief, never as fact, and claims no popular story the LEAD does not record; then "
+           "what the sources show, from the EVIDENCE facts only, without saying they contradict what the facts do not "
+           "say they contradict. Never call an open question settled, proven or solved yourself."),
     "F3": ("\"A story with a turn\", {lo}-{hi} words: a scene, then the moment it changes (the TURN fact), then what "
            "came of it. Tell the three facts in the order they happened, one small step a sentence, so that the turn "
            "is felt. Say nothing that links them if the facts do not. Invent no feelings, weather, words or thoughts "
@@ -961,6 +966,8 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
                 problems.append(f"\"{sentence}\" states disputed {f['id']} without its hedge")
         if (fmt.code in ("F2", "F4") or said) and calls_settled(sentence):
             problems.append(f"\"{sentence}\" calls a contested question settled")
+    if fmt.code == "F2" and not _TOLD_AS_BELIEF.search(first_sentence):
+        problems.append("line 1 must say that this is a legend, a belief or an earlier view, never state it as fact")
     if fmt.code == "F4" and not (DISPUTE_MARKERS.search(body) or _NOT_SETTLED.search(body)):
         problems.append("it does not say that the question is still open")
     if sel.entry:
@@ -999,6 +1006,12 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     return list(dict.fromkeys(problems))
 
 
+# What tells the reader that a statement is a story or a view, not a fact
+_TOLD_AS_BELIEF = re.compile(
+    r"\b(?:legends?|legendary|myths?|mythical|folklore|tales?|traditions?|traditionally|stor(?:y|ies)|rumou?rs?"
+    r"|theor(?:y|ies)|beliefs?|believed|believe|thought|assumed|assumptions?|supposed(?:ly)?|claimed|claims?|idea"
+    r"|(?:is|are|was|were)\s+said\s+to|(?:people|some|many|they|it\s+is)\s+(?:say|said)|once\s+taken\s+for)\b",
+    re.IGNORECASE)
 _NOT_SETTLED = re.compile(
     r"\b(?:no\s*(?:one|body)\s+(?:\w+\s+)?knows?|not\s+settled|unsettled|still\s+open|open\s+question"
     r"|never\s+(?:been\s+)?(?:settled|explained|identified|deciphered|answered)|no\s+agreement|disagree"
@@ -1137,6 +1150,16 @@ def _for_slot(db: Any, slot: datetime, kind: str = KIND) -> dict[str, Any] | Non
     return get(db, max(rows, key=lambda r: (r["status"] in LIVE, r["status"] == DRAFT, r["id"]))["id"], kind)
 
 
+def slot_open(db: Any, slot: datetime, kind: str = KIND) -> bool:
+    """Whether the slot may still be drafted: nothing was written for it, or only drafts that failed the checks, fewer
+    than TRIES of them. One you skipped or that stands closes it."""
+    iso = slot.astimezone(UTC).isoformat()
+    with db._conn() as conn:
+        rows = conn.execute("SELECT status, json_extract(detail_json, '$.skipped_by') AS by FROM scheduled_posts WHERE "
+                            "kind = ? AND json_extract(detail_json, '$.slot') = ?", (kind, iso)).fetchall()
+    return len(rows) < TRIES and all(r["status"] == SKIPPED and not r["by"] for r in rows)
+
+
 def _selection(detail: dict[str, Any]) -> Selection:
     return Selection(ALL_FORMATS[detail["format"]], detail["run_id"], detail["topic_id"], detail["facts"][0],
                      detail["facts"][1:], care=list(detail.get("care") or []),
@@ -1155,8 +1178,8 @@ KEPT_OF_A_DATE = ("year", "month_day", "calendar", "subject", "check", "source_n
 def make_draft(db: Any, slot: datetime, offer: Any, replaces: int | None = None) -> dict[str, Any] | None:
     """Drafts the text post of `slot` from what fb_text_supply.offer gave it (its facts, run and sheet, and a note): the
     scheduled_posts row (status "draft" when written, "skipped" with its reason when the copy failed), or None when the
-    slot already has one. `replaces`: the post it is offered instead of (Swap)."""
-    if replaces is None and _for_slot(db, slot):
+    slot is closed (slot_open). `replaces`: the post it is offered instead of (Swap)."""
+    if replaces is None and not slot_open(db, slot):
         return None
     sel, run, sheet, note = offer
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": sel.format.code,
@@ -1218,68 +1241,82 @@ def day_drafted(db: Any, day: date) -> bool:
                for p in db.list_scheduled_posts((DRAFT,)))
 
 
-def offers(db: Any, now: datetime, end: datetime) -> Iterable[tuple[datetime, Any]]:
-    """(slot, what it carries or None) for each day from now to `end` that has no post yet, the formats that find facts
-    least often first. Each is asked once the one before it was written, so that no topic is given twice."""
-    from . import fb_text_supply as supply
+def open_days(db: Any, now: datetime, end: datetime) -> list[date]:
+    """The days from now to `end` that have no post yet and may still get one."""
     first, last = (t.astimezone(post_schedule.tz()).date() for t in (now, end))
-    days = [d for n in range((last - first).days + 1) if (at := slot_at(d := first + timedelta(days=n)))
-            and now + post_schedule.LEAD <= at <= end]
+    return [d for n in range((last - first).days + 1) if (at := slot_at(d := first + timedelta(days=n)))
+            and now + post_schedule.LEAD <= at <= end and slot_open(db, at) and not day_drafted(db, d)
+            and not feed_day_taken(db, d, at=at)]
 
-    def is_open_day(day: date) -> bool:
-        at = slot_at(day)
-        return bool(at and not _for_slot(db, at) and not day_drafted(db, day) and not feed_day_taken(db, day, at=at))
-    dates = supply.week_dates(db, [d for d in days if is_open_day(d)], supply.told(db))
-    planned = slot_days()
-    codes = {d: "F5" if d in dates else planned.get(post_schedule.WEEKDAYS[d.weekday()], "") for d in days}
-    for day in sorted((d for d in days if codes[d]), key=lambda d: (supply.SCARCE.index(codes[d]), d)):
-        at = slot_at(day)
-        if at and is_open_day(day):
-            yield at, supply.offer(db, at, codes[day], supply.told(db), dates.get(day))
+
+def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Any]]:
+    """[(slot, what it carries or None)] for each such day, planned together (fb_text_supply.plan)."""
+    from . import fb_text_supply as supply
+    return supply.plan(db, open_days(db, now, end), supply.told(db))
+
+
+def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Any:
+    """What the day carries after the draft of `failed` did not pass the checks: another topic, of the same format where
+    one fits. `later`: what the days still to be written carry (fb_text_supply.Told), so that none of it is taken."""
+    from . import fb_text_supply as supply
+    code = failed[0].format.code
+    return supply.offer(db, slot, FALLBACK if code == "F5" else code, [*supply.told(db), *later])
+
+
+FALLBACK = "F1"   # what a day carries when its own format finds nothing: it fits every topic
 
 
 def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | None = None,
                 lane: Lane = TEXT_LANE) -> list[int]:
     """Drafts each coming slot's post of `lane` up to the end of the days on offer (fb_text_week.week_end: on Sunday the
-    whole next week) and puts them before you (fb_text_week.offer). Returns the drafts made. A slot is drafted once; one
-    nothing fits stays empty, and that is said once."""
+    whole next week) and puts them before you (fb_text_week.offer). Returns the drafts made. A slot is drafted once;
+    when a draft fails the checks, up to TRIES - 1 other topics are tried; one nothing fits stays empty, and that is
+    said once."""
     h = _hooks(lane)
     if not h.enabled(db):
         return []
-    from . import fb_text_week as week
+    from . import fb_text_supply as supply, fb_text_week as week
     now = now or datetime.now(UTC)
     made: list[int] = []
     with _planning:
-        for slot, offer in h.offers(db, now, week.week_end(now)):
-            if not h.enabled(db):   # switched off while this pass was writing: no further draft
-                break
-            if offer is None:
-                week.note_empty(db, slot, "nothing left that fits")
-                continue
-            try:
-                post = h.make_draft(db, slot, offer)
-            except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon; tried again next pass
-                log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
-                if say:
-                    from .control import clip_words
-                    _say(say, f"⚠️ <b>Facebook {lane.noun} not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
-                              f"{html.escape(clip_words(str(e), 200))}. It is tried again at the next pass; The week "
-                              "shows the week.", section="needs", key=f"{lane.item}-slot:{slot.date().isoformat()}",
-                         replace=True, buttons=[[{"text": "🗓 The week", "callback_data": "cslots:"}]],
-                         slot=slot.timestamp())   # L1: it holds up this slot, and Needs you orders it by the slot
-                continue
-            if post is None:
-                continue
-            made.append(post["id"])
-            from . import notifications   # P-03: this slot's earlier "not drafted" item is answered by its draft
-            notifications.resolve(db, f"{lane.item}-slot:{slot.date().isoformat()}")
-            if post["status"] == DRAFT:
-                week.clear_empty(db, slot)
-            else:
+        planned = list(h.offers(db, now, week.week_end(now)))
+        for n, (slot, offer) in enumerate(planned):
+            for _ in range(TRIES):
+                if not h.enabled(db):   # switched off while this pass was writing: no further draft
+                    break
+                if offer is None:
+                    week.note_empty(db, slot, "nothing left that fits", keep=True)
+                    break
+                try:
+                    post = h.make_draft(db, slot, offer)
+                except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon
+                    log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
+                    if say:
+                        _say_not_drafted(say, lane, slot, e)
+                    break
+                if post is None:
+                    break
+                made.append(post["id"])
+                from . import notifications   # P-03: this slot's earlier "not drafted" item is answered by its draft
+                notifications.resolve(db, f"{lane.item}-slot:{slot.date().isoformat()}")
+                if post["status"] == DRAFT:
+                    week.clear_empty(db, slot)
+                    break
                 week.note_empty(db, slot, str(post["detail"].get("reason") or "it could not be written"))
+                offer = h.another(db, slot, offer, [supply.virtual(o, s) for s, o in planned[n + 1:] if o])
         if say:
             week.offer(db, say, now, made)
     return made
+
+
+def _say_not_drafted(say: Callable[..., Any], lane: Lane, slot: datetime, error: Exception) -> None:
+    from .control import clip_words
+    _say(say, f"⚠️ <b>Facebook {lane.noun} not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
+              f"{html.escape(clip_words(str(error), 200))}. It is tried again at the next pass; The week "
+              "shows the week.",
+         section="needs", key=f"{lane.item}-slot:{slot.date().isoformat()}", replace=True,
+         buttons=[[{"text": "🗓 The week", "callback_data": "cslots:"}]],
+         slot=slot.timestamp())   # L1: it holds up this slot, and Needs you orders it by the slot
 
 
 def _say(say: Callable[..., Any], text: str, **item: Any) -> None:
@@ -1327,7 +1364,8 @@ def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> date
     own = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
     code = post["detail"].get("format")
     later = [] if code == "F5" else [
-        s for s in slots_between(now + post_schedule.LEAD, now + timedelta(days=28)) if format_for(s).code == code]
+        s for s in slots_between(now + post_schedule.LEAD, now + timedelta(days=28), db)
+        if format_for(s, db).code == code]
     for slot in ([own] if own else []) + later:
         if slot >= now + post_schedule.LEAD and not feed_day_taken(
                 db, slot.astimezone(post_schedule.tz()).date(), exclude_id=itself(post), at=slot):

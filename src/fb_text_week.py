@@ -163,10 +163,11 @@ def _empty(db: Any) -> dict[str, str]:
     return value if isinstance(value, dict) else {}
 
 
-def note_empty(db: Any, slot: datetime, why: str) -> None:
+def note_empty(db: Any, slot: datetime, why: str, keep: bool = False) -> None:
+    """Notes why a day has no post. `keep`: a reason noted before stands (what its drafts failed on)."""
     day = slot.astimezone(post_schedule.tz()).date().isoformat()
     kept = {d: w for d, w in _empty(db).items() if d >= (slot - timedelta(days=30)).date().isoformat()}
-    if kept.get(day) != why:
+    if kept.get(day) != why and not (keep and kept.get(day)):
         db.set_setting(EMPTY, json.dumps({**kept, day: why}))
 
 
@@ -309,7 +310,10 @@ def do_swaps(db: Any, say: Any, now: datetime | None = None) -> list[int]:
         post = next((p for p in posts(db, now) if p["id"] == pid), None)
         if post is not None and post["status"] in (ft.DRAFT, "pending"):
             try:
-                new = ft._hooks(ft.lane_of(post["kind"])).make_other(db, post)
+                for _ in range(ft.TRIES):   # one that fails the checks gives way to the next
+                    new = ft._hooks(ft.lane_of(post["kind"])).make_other(db, post)
+                    if new is None or new["status"] == ft.DRAFT:
+                        break
             except Exception:   # noqa: BLE001 - an outage: this one stays, the next pass tries again
                 log.exception("Another post for %s could not be written.", post["id"])
                 continue

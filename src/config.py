@@ -647,9 +647,9 @@ CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # history", at FB_TEXT_POST_TIME (POST_TIMEZONE); fewer days (mon:F1,fri:F2) keep working. From Tuesday to Thursday the
 # carousel's photo grid may go to Facebook the same day, 4 hours apart; on any other day on which the carousel goes to
 # Facebook (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) no text post is written.
-# FB_TEXT_POSTS and FB_PHOTO_CARDS (below) are only the starting values: they are switched in the bot, on The week,
-# and that choice wins (src/feed_switch.py, the one place that reads them). A post you already approved still
-# posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
+# FB_TEXT_POSTS, FB_TEXT_POST_DAYS and FB_PHOTO_CARDS (below) are only starting values: they are chosen in the bot
+# (on or off; Two a week or Every day), and that choice wins (src/feed_switch.py, their one reader). A post you
+# already approved still posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 _TEXT_DAYS = "mon:F1,tue:F5,wed:F3,thu:F4,fri:F2"
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", _TEXT_DAYS).split(",") if d.strip()]

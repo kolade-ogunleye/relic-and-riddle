@@ -44,6 +44,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.feed": ("📘", "Facebook posts", "cslots:"), "v2.feedask": ("📘", "Turn on?", "v2.feed:"),   # rc100
     "v2.feedon": ("📘", "Turn Facebook posts on", "cslots:"),
     "v2.feedoff": ("📘", "Turn Facebook posts off", "cslots:"),
+    "v2.feedplan": ("📘", "Facebook posts a week", "cslots:"),
     "v2.self": ("🤖", "Work by itself", "cstat:"), "v2.selfset": ("🤖", "Work by itself", "cstat:"),   # rc98
     "v2.selfgo": ("🤖", "Work by itself", "cstat:"), "v2.selfleave": ("🤖", "Work by itself", "cstat:"),
     "v2.selfstock": ("🤖", "Work by itself", "cstat:"),
@@ -176,7 +177,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
-                  "v2.feedask", "v2.feedon", "v2.feedoff", "v2.weekask", "v2.weekgo", "v2.weekskip", "v2.weekswap",
+                  "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
+                  "v2.weekswap",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",

@@ -75,7 +75,7 @@ def test_the_week_shows_both_switches_and_turning_on_asks_once_more(desk):
 def test_your_own_time_comes_first(desk, monkeypatch):
     monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
     slot = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)
-    monkeypatch.setattr(feed_switch, "_next_slot", lambda: slot)
+    monkeypatch.setattr(feed_switch, "_next_slot", lambda db: slot)
     text = desk.handle("v2.feed", "text")[0]
     assert "The next one: Fri 11 Dec 0" in text
     assert text.index("Fri 11 Dec 0") < text.index("09:00 EST audience")
@@ -163,18 +163,43 @@ def test_every_screen_has_a_way_back_and_labels_that_show_whole(desk):
 
 def test_only_the_switch_reads_the_two_settings():
     """A new direct read would ignore what was chosen in the bot."""
-    direct = re.compile(r"FB_TEXT_POSTS\b|FB_PHOTO_CARDS\b")
+    direct = re.compile(r"FB_TEXT_POSTS\b|FB_PHOTO_CARDS\b|FB_TEXT_POST_DAYS\b")
     found = {}
     for path in [ROOT / "main.py", *(ROOT / "src").rglob("*.py"), *(ROOT / "scripts").rglob("*.py")]:
         lines = [line for line in path.read_text(encoding="utf-8").splitlines()
                  if direct.search(line.partition("#")[0]) and re.search("config|getenv|environ", line)]
         if lines:
             found[path.name] = len(lines)
-    assert found == {"config.py": 2, "feed_switch.py": 1}
+    assert found == {"config.py": 3, "feed_switch.py": 2,
+                     "fb_text_supply.py": 1}   # the simulation sets its own plan
     loose = [f"{p.name}: {m.group(0)}" for p in (ROOT / "src").glob("*.py")   # the slots of a kind know the switch
              for m in re.finditer(r"(?:fb_photo_card|pc|photo_card)\.slot_(?:days\(\)|on\(\w+\))",
                                   p.read_text(encoding="utf-8"))]
     assert loose == []
+
+
+def test_two_a_week_or_every_day_is_chosen_in_the_bot_and_wins_over_the_setting(db, monkeypatch):
+    """Production's .env holds the two days of rc98 (env_sync wrote them) and nobody edits that file."""
+    from datetime import date
+    from src import control, fb_text_post as ft, feed_switch as fs, telegram_ui
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1", "fri:f2"])
+    monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["tue", "wed", "thu"])
+    handle = control.make_command_handler(db, lambda: None, lambda *a: "")
+    wednesday = date(2027, 1, 6)
+    assert fs.plan(db) == "two" and ft.slot_on(wednesday, db) is None
+    text, rows = handle("v2.feed", "text")
+    labels = [b["text"] for row in rows for b in row]
+    assert "two a week" in text and {"✅ Two a week", "Every day"} <= set(labels)
+    assert telegram_ui.long_labels(rows) == []
+    text, _ = handle("v2.feedplan", "every")
+    assert fs.plan(db) == "every" and config.FB_TEXT_POST_DAYS == ["mon:f1", "fri:f2"]
+    assert ft.slot_days(db) == {"mon": "F1", "tue": "F5", "wed": "F3", "thu": "F4", "fri": "F2"}
+    assert ft.format_for(ft.slot_on(wednesday, db), db).code == "F3" and "Wed “A story with a turn”" in text
+    assert "Nothing changed" in handle("v2.feedplan", "every")[0]
+    assert sum("every day" in str(e) for e in db.list_audit_logs()) == 1
+    handle("v2.feedplan", "two")
+    assert list(ft.slot_days(db)) == ["mon", "fri"] and fs.plan(db) == "two"
+    assert "Nothing" not in handle("v2.feedplan", "nonsense")[0] and fs.plan(db) == "two"
 
 
 # the bot with its real poll loop, on a chat that stands still

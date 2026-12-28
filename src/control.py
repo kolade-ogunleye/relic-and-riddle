@@ -4782,7 +4782,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
-        if command in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff"):   # rc100: Facebook text posts, photo cards
+        if command in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan"):   # rc100: Facebook posts
             from .feed_switch import answer as feed_answer
             text, buttons = feed_answer(db, command, args)
             return text, buttons + [[HOME]]

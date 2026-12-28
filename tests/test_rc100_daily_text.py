@@ -319,7 +319,7 @@ def test_every_published_episode_gives_facts_in_turn_and_no_topic_twice_in_a_wee
     posts = _by_day(desk)
     assert len(made) == 5 and sorted(d.isoweekday() for d in posts) == [1, 2, 3, 4, 5]
     got = {d.isoweekday(): p["detail"]["format"] for d, p in posts.items()}
-    assert got == {1: "F1", 2: "F1", 3: "F3", 4: "F4", 5: "F2"}     # no date for Tuesday: a detail, and it says why
+    assert got == {1: "F1", 2: "F2", 3: "F3", 4: "F4", 5: "F2"}     # no date for Tuesday: another format, said so
     assert "no checked date" in posts[MONDAY + timedelta(days=1)]["detail"]["format_note"]
     assert len({p["detail"]["topic_id"] for p in posts.values()}) == 5
     assert ft.plan_drafts(desk, SUNDAY) == []                        # each day once
@@ -454,13 +454,72 @@ def test_under_the_bar_the_writer_gets_one_rewrite_and_then_the_draft_is_not_off
     assert len(ft.plan_drafts(desk, SUNDAY)) == 5
     assert any("warm 2/5" in p and "The last line is flat." in p for p in models.prompts)
     assert "Second reader: true to its facts 5/5" in ft.card(desk, _by_day(desk)[MONDAY])[0]
-    models.scores = [{"pulls": 3}, {"pulls": 3}]
+    models.scores = [{"pulls": 3}] * 6
     post = _by_day(desk)[MONDAY]
     before = len(models.prompts)
     desk.set_setting(week.SWAPS, json.dumps([post["id"]]))
     said, say = _said()
-    assert week.do_swaps(desk, say, SUNDAY) == [] and len(models.prompts) == before + 2
+    assert week.do_swaps(desk, say, SUNDAY) == [] and len(models.prompts) == before + 6   # two other topics are tried
     assert ft.get(desk, post["id"])["status"] == ft.DRAFT and "The one there now stays" in said[0][0]
+
+
+def test_a_draft_that_fails_makes_room_for_two_other_topics(desk, models, clock, monkeypatch):
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1", "fri:f2"])
+    low = {"warm": 2}
+    models.scores = [low, low, low, low]                               # two topics fail, the third is written
+    made = ft.plan_drafts(desk, SUNDAY)
+    monday = [ft.get(desk, i) for i in made if ft._day(ft.get(desk, i)["detail"]["slot"]) == MONDAY]
+    assert len({p["detail"]["topic_id"] for p in monday}) >= 1
+    slots = [ft.get(desk, i) for i in made]
+    failed = [p for p in slots if p["status"] == ft.SKIPPED]
+    assert len(failed) == 2 and len({p["detail"]["topic_id"] for p in slots}) == 4
+    assert len(_by_day(desk)) == 2 and week._empty(desk) == {}
+    assert ft.plan_drafts(desk, SUNDAY) == []
+
+
+def test_a_day_none_of_three_topics_fills_stays_empty_and_says_why(desk, models, clock, monkeypatch):
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1"])
+    models.scores = [{"warm": 2}] * 20
+    assert len(ft.plan_drafts(desk, SUNDAY)) == ft.TRIES and ft.plan_drafts(desk, SUNDAY) == []
+    assert _by_day(desk) == {} and "Mon: no post, the writer" in week.screen(desk, SUNDAY)[0]
+
+
+def test_a_legend_is_told_as_one_from_the_first_line():
+    lead = _fact("one", "Legend says that a bell under the lake rings before a storm.")
+    proof = _fact("two", "Divers found a pump house under the lake in 1911, and no bell.")
+    sel = ft.Selection(ft.FORMATS["F2"], "r", "t", lead, [proof])
+
+    def found(first):
+        body = f"{first}\n\nDivers went down in 1911. They found a pump house, and no bell.\n\nWould you have listened?"
+        return [p for p in ft.copy_problems(body, None, sel, {"facts": [lead, proof]}, {}) if "legend" in p]
+    assert found("A bell under the lake rings before a storm. Legend says so.")
+    assert found("A queen was in a hurry, and a bell rang under the lake.")
+    for first in ("Legend says a bell under the lake rings before a storm.", "People say a bell rings under the lake.",
+                  "The bell was once thought to ring before a storm.", "A bell is said to ring under the lake."):
+        assert found(first) == [], first
+    assert "line 1 itself says that it is a legend" in ft.FORMAT_BRIEFS["F2"]
+
+
+def test_a_week_of_details_gives_way_to_facts_that_fit_other_formats_and_to_a_second_good_date(desk):
+    """More than three details in a week: another format's facts come first, then a second good date."""
+    from collections import Counter
+    days = [MONDAY + timedelta(days=n) for n in range(5)]
+
+    def codes():
+        return Counter(o[0].format.code for _, o in supply.plan(desk, days, []) if o)
+    assert codes()["F1"] == 1                                          # every episode has facts for a story and more
+    for sheet in desk.sheets.values():
+        sheet["facts"] = [f for f in sheet["facts"] if f["id"] in ("place", "one", "two")]
+    assert codes() == {"F1": 5}
+    first = {**ENTRY, "month_day": "01-05"}
+    second = {**ENTRY, "month_day": "01-07", "year": 1977, "subject": "Corvel",
+              "event": "On January 7, 1977, the Corvel gate was opened."}
+    _dates(first, second)
+    assert codes() == {"F1": 3, "F5": 2}
+    _dates(first, {**second, "year": 1978, "event": second["event"].replace("1977", "1978")})
+    assert codes() == {"F1": 4, "F5": 1}                               # an ordinary second date does not
+    _dates(first, {**second, "sensitivity": ["deaths"]})
+    assert codes() == {"F1": 4, "F5": 1}
 
 
 def test_the_reader_holds_what_the_rules_cannot():

@@ -2062,7 +2062,7 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
             continue
         name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"
         if kind == ft.KIND:
-            fmt = ft.format_for(at)
+            fmt = ft.format_for(at, db)
         made = ft._for_slot(db, at, kind)
         if kind == ft.KIND:   # what was written for the day, else what the day is for
             fmt = ft.FORMATS.get((made or {}).get("detail", {}).get("format") or "", fmt)

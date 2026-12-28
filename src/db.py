@@ -1156,12 +1156,13 @@ class PipelineDatabase:
                            (run_id, self.UPLOAD_ANSWER_CHANNEL)).fetchone()
         return row["status"] if row else None
 
-    def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False) -> str:
+    def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False,
+                      daily: bool = False) -> str:
         """Why the topic cannot be made or published at `at` (now by default): its editorial hold, or a sensitive
-        topic's spacing (src/topic_policy.topic_problem); "" when it can."""
+        topic's spacing (src/topic_policy.topic_problem; `daily`: spacing_problem's); "" when it can."""
         from .topic_policy import topic_problem
         with self._conn() as conn:
-            return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only)
+            return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only, daily=daily)
 
     def selection_problem(self, topic: dict[str, Any], now: datetime | None = None) -> str:
         """Why a run of `topic` started now could not post: its hold, or a sensitive topic's spacing judged on the day
@@ -1218,7 +1219,8 @@ class PipelineDatabase:
         """Human-readable name for a run: "Title" (topic) · date."""
         run = self.get_run(run_id)
         if not run:
-            return run_id
+            from .history_dates import label as date_label   # rc100: a text post of a date in history has no run
+            return date_label(run_id) or run_id
         topic = self.get_topic_by_id(run["topic_id"]) or {}
         title = run["script_payload"].get("title") or topic.get("title") or run["topic_id"]
         place = (topic.get("location") or {}).get("name") or topic.get("title", "")
@@ -1252,7 +1254,8 @@ class PipelineDatabase:
     def run_name_within(self, run_id: str, room: int) -> str:
         """A run's short name where it must fit (a button, the lock screen): name_within."""
         names = self.run_names(run_id)
-        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else run_id[:room]
+        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else (
+            self.run_label(run_id)[:room])
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

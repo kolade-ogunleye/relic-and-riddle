@@ -643,11 +643,14 @@ def test_an_old_button_of_a_held_reel_says_why_and_what_can_be_done(coord):
 
 
 def test_an_instagram_only_carousel_leaves_the_days_facebook_post_to_the_text(carousel_week):
+    """A booked text post gives way to the carousel at your own time; one that went out has the day's Facebook post."""
     db, monday = carousel_week.db, carousel_week.monday
     r0, text_at = qf73._carousel(db, "r0"), _at(monday, 4, 14)
     text = db.add_scheduled_post("r2", "fb_text", text_at.astimezone(UTC).isoformat(), [])
     own_time.move(db, own_time._target(db, f"b{r0['id']}"), _at(monday, 4, 9))
-    taken = fb_text_post.feed_day_taken
+    taken, now = fb_text_post.feed_day_taken, monday + timedelta(hours=1)
+    assert "carousel" in taken(db, text_at.date(), exclude_id=text, at=text_at, now=now)
+    db.update_scheduled_post(text, "published")
     outlook = posting_view.carousel_outlook(db, monday + timedelta(hours=1))
     assert post_schedule.carousel_platforms(outlook["plan"][r0["id"]]) == ("instagram",)
     db.update_scheduled_post(r0["id"], "published", detail={posting_view.SENT_TO: ["instagram"]})

@@ -289,8 +289,10 @@ def test_a_topic_with_too_few_fitting_photos_gets_no_card_and_no_writer_call(set
     _run(db)
     writer = Writer()
     made, _ = _plan(db, monkeypatch, writer)
-    post = ft.get(db, made[0], "fb_photo")
-    assert post["status"] == ft.SKIPPED and writer.prompts == [] and "at least 2" in post["detail"]["reason"]
+    assert made == [] and writer.prompts == []                    # the day stays empty, and it says so
+    assert "at least 2" in pc.find(db, SATURDAY.replace(hour=12))[1]
+    from src import fb_text_week
+    assert "Saturday: no draft" in fb_text_week.screen(db, NOW)[0]
 
 
 # ------------------------------------------------------------------ the review card's decisions, through the bot
@@ -561,13 +563,13 @@ def test_a_vision_outage_leaves_the_slot_to_the_next_pass_never_a_textless_draft
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     _run(db)
     _checkers(monkeypatch)
-    for outage in (LLMError("busy"), RuntimeError("unexpected")):
+    for n, outage in enumerate((LLMError("busy"), RuntimeError("unexpected"))):
         writer = Writer()
-        made, said = _plan(db, monkeypatch, writer, shows=outage)
+        made, _ = _plan(db, monkeypatch, writer, now=NOW + timedelta(minutes=61 * n), shows=outage)
         assert made == [] and writer.prompts == [], outage
         assert not [p for p in db.list_scheduled_posts(("draft", "skipped", "pending")) if p["kind"] == "fb_photo"]
-        assert any("not drafted" in text for text, _, _ in said)
-    made, _ = _plan(db, monkeypatch, Writer(), shows="yes")          # the next pass drafts it
+        assert ("did not answer" if n == 0 else "an error in the bot") in (db.get_setting("fb_week_empty") or "")
+    made, _ = _plan(db, monkeypatch, Writer(), now=NOW + timedelta(hours=5), shows="yes")   # a later pass drafts it
     assert ft.get(db, made[0], "fb_photo")["status"] == ft.DRAFT
 
 

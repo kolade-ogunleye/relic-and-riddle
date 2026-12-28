@@ -480,7 +480,7 @@ def test_the_text_post_and_the_cards_say_who_wrote_them(world, monkeypatch):
     monkeypatch.setattr(trace_check, "check", lambda payload, sheet: (True, 100.0, [{}], "ok"))
     monkeypatch.setattr(trace_check, "evidence_check",
                         lambda payload, sheet: seen.append(llm.writer_models(payload)) or ("pass", 100.0, [{}], "ok"))
-    assert fb_text_post.fact_check("Body.", None, SHEET, [OPUS, OPUS]) == []
+    assert fb_text_post.fact_check("Body.", None, SHEET, writers=[OPUS, OPUS]) == []
     monkeypatch.setattr(card_fields, "findings", lambda *a: [])
     monkeypatch.setattr(card_fields, "texts", lambda *a: {"value": "85 m"})
     monkeypatch.setattr(card_fields, "derive", lambda *a: ("supported", {}))

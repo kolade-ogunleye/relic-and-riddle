@@ -16,19 +16,19 @@ import pytest
 
 import main
 from src import config, content_ledger, control, fb_text_post as ft, free_llm, notifications, post_schedule
-from src import script_engine, trace_check
+from src import fb_text_supply, feed_reader, script_engine, trace_check
 from src.publisher import MetaPublisher, UploadPostPublisher
 from tests.test_c14_fix import SEND_ONCE, Wire  # cand14 review S3: the counted vendor
 
 slot_for_real = ft.slot_for
 
-NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)               # a Saturday
+NOW = datetime(2026, 12, 6, 14, 0, tzinfo=UTC)               # Sunday 09:00 in the audience's zone: the week is offered
 MONDAY = datetime(2026, 12, 7, 9, 0, tzinfo=post_schedule.tz())   # the F1 slot
 FRIDAY = datetime(2026, 12, 11, 9, 0, tzinfo=post_schedule.tz())  # the F2 slot
 
 
 def _wiki(page):
-    return [{"url": f"https://en.wikipedia.org/wiki/{page}", "tier": 2, "quote": f"Quote about {page}."}]
+    return [{"url": f"https://en.wikipedia.org/wiki/{page}", "tier": 1, "quote": f"Quote about {page}."}]
 
 
 SHEET = {
@@ -95,6 +95,11 @@ def _checkers(monkeypatch, verdict="traced"):
     calls = []
 
     def call(system, prompt, schema, **kw):
+        if schema is feed_reader.ReaderReport:   # the second reader passes it (its own tests: test_rc100_daily_text)
+            free = [ln[2:] for ln in prompt.split("Lines that cite no fact:\n")[1].splitlines() if ln != "- (none)"]
+            return feed_reader.ReaderReport(
+                true=5, clear=5, pulls=5, warm=5, invites=5, humour=False, holds_back=False, pretends_an_answer=False,
+                free_lines=[feed_reader.FreeLine(line=x, states_something=False) for x in free])
         calls.append(schema.__name__)
         if schema is trace_check.TraceReport:
             return trace_check.TraceReport(claims=[trace_check.TracedClaim(
@@ -110,7 +115,7 @@ def _checkers(monkeypatch, verdict="traced"):
 @pytest.fixture
 def setup(db, monkeypatch):
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
-    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1"])   # one topic gives one post a week (rc100)
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
     # The slots below are read in the audience's zone: an operator elsewhere (DEFAULT_TIMEZONE in the real
     # environment, America/Edmonton in r3's Windows CI) sees their own time first (post_schedule.fmt)
@@ -203,7 +208,7 @@ def test_both_formats_pass_the_rules_as_written():
     ("F1", "Which surprises you more, the fired clay tiles or the walls that kept dry?",
      "Why did the Romans abandon it after the plague?", "cannot be the question"),
     ("F1", "Which surprises you more, the fired clay tiles or the walls that kept dry?",
-     "Did the builders abandon the walls after a plague?", "are not in the chosen facts"),
+     "Did Napoleon want the walls after all?", "a name the facts do not have"),
     ("F1", "fired clay tiles.", "fired clay tiles. #History", "hashtag"),
     ("F1", "fired clay tiles.", "fired clay tiles, see en.wikipedia.org.", "link"),
     ("F1", "In 1412,", "In 1312,", "1312 is not in the chosen facts"),
@@ -215,8 +220,8 @@ def test_both_formats_pass_the_rules_as_written():
     ("F2", "is still unknown", "has been cracked", "settled"),
     ("F2", "is still unknown", "is clear: we now know", "settled"),
     ("F2", "is still unknown", "is established", "settled"),
-    ("F2", "Here is what the record shows.", "The builders never finished the work.", "not one of the allowed framing"),
-    ("F2", "Here is what the record shows.", "It was a hoax.", "not one of the allowed framing"),
+    ("F2", "Here is what the record shows.", "The builders left because of a plague.", "it gives a cause"),
+    ("F2", "Here is what the record shows.", "Even Napoleon loved it.", "cites no fact"),
 ])
 def test_a_rule_breaking_draft_is_refused_with_the_reason(code, old, new, found):
     body, trace = _body(F1_COPY if code == "F1" else F2_COPY)
@@ -317,17 +322,19 @@ def test_a_caption_another_post_carried_is_refused_by_the_ledger(setup, monkeypa
 # ------------------------------------------------------------------ slots
 def test_slots_skip_carousel_days_and_hold_one_facebook_feed_post_a_day(setup, monkeypatch):
     db = setup
-    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "tue:F2", "fri:F2", "xyz:F1", "sat:F9"])
-    assert ft.slot_days() == {"mon": "F1", "fri": "F2"}        # Tuesday is a carousel day; bad entries dropped
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", ["wed", "sun"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "wed:F2", "sun:F2", "fri:F2", "xyz:F1", "sat:F9"])
+    # Wednesday may hold both (rc100), Sunday is a carousel day; bad entries dropped
+    assert ft.slot_days() == {"mon": "F1", "wed": "F2", "fri": "F2"}
     assert ft.format_for(FRIDAY).code == "F2" and ft.slot_on(MONDAY.date()) == MONDAY
     assert ft.slot_on((MONDAY + timedelta(days=1)).date()) is None
     run_id, _ = _run(db)
-    assert ft.source_run(db, MONDAY) == run_id and ft.source_run(db, FRIDAY) is None
     other = db.add_scheduled_post(run_id, "fb_text", MONDAY.astimezone(UTC).isoformat(), [])
     assert ft.feed_day_taken(db, MONDAY.date())                # another text post that day: taken
     assert ft.feed_day_taken(db, MONDAY.date(), exclude_id=other) is None
     monkeypatch.setattr(script_engine, "_structured", Writer(F1_COPY))
-    assert ft.plan_drafts(db, NOW) == []                        # Monday has its one feed post: no second draft
+    assert ft._for_slot(db, MONDAY) is None and MONDAY.astimezone(UTC).isoformat() not in [
+        ft.get(db, p)["detail"]["slot"] for p in ft.plan_drafts(db, NOW)]   # Monday has its one feed post
 
 
 # ------------------------------------------------------------------ the card through the bot
@@ -548,12 +555,15 @@ def test_a_writer_that_cannot_run_leaves_the_slot_to_the_next_pass(setup, monkey
     _run(db)
     _checkers(monkeypatch)
 
+    from src.llm import LLMError
+
     def down(*a, **k):
-        raise RuntimeError("quota reached")
+        raise LLMError("quota reached")
     made, said = _plan(db, monkeypatch, down)
-    assert made == [] and "not drafted" in said[0][0] and "quota reached" in said[0][0]
+    assert made == [] and len(said) == 1 and "the AI service did not answer" in said[0][0]   # the week's message
     assert not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
-    made, _ = _plan(db, monkeypatch, Writer(F1_COPY))        # the next pass drafts it
+    assert _plan(db, monkeypatch, Writer(F1_COPY))[0] == []  # not at once: a model that is down gets an hour
+    made, _ = _plan(db, monkeypatch, Writer(F1_COPY), now=NOW + timedelta(minutes=61))
     assert ft.get(db, made[0])["status"] == ft.DRAFT
 
 
@@ -582,29 +592,24 @@ def test_only_a_reply_to_the_edit_prompt_is_taken_as_the_new_text(setup, monkeyp
     assert ft.get(db, pid)["detail"]["revision"] == 2
 
 
-def test_the_one_framing_line_comes_from_the_approved_list_and_the_question_from_the_facts():
-    """Lander ruling 2026-12-06 (review T3): no free framing text; the question asks, it never claims."""
+def test_one_line_of_feeling_and_the_question_are_all_that_may_cite_no_fact():
+    """Operator, 27 December 2026 (it replaces the list of framing lines of 6 December, review T3)."""
     body, trace = _body(F2_COPY)
-    extra = [("Here is what the sources show.", [])]
-    body2, trace2 = _body(F2_COPY[:1] + [F2_COPY[1] + extra] + F2_COPY[2:])
+    body2, trace2 = _body(F2_COPY[:1] + [F2_COPY[1] + [("Picture the dark down there.", [])]] + F2_COPY[2:])
     assert ft.copy_problems(body, trace, _sel("F2"), SHEET, {}) == []
-    assert any("at most 1 framing line" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
-    assert ft.framing_problem("Here is what the record shows.", _sel("F1")) == ""
-    assert ft.framing_problem("The record says otherwise.", _sel("F1"))      # never on F1
-    assert ft.framing_problem("the builders never finished the work.", _sel("F2"))
+    assert any("at most one line of feeling" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
     sel = _sel("F1")
     assert ft.question_problem("Which surprises you more, the fired clay tiles or the walls that kept dry?", sel) == ""
     assert "name" in ft.question_problem("Did Napoleon really order the tiles sealed?", sel)
     assert "number" in ft.question_problem("Were three hundred tiles laid?", sel)
-    assert "not in the chosen facts" in ft.question_problem("Why did the workers abandon the walls after the plague?",
-                                                            sel)
-    assert "over 20 words" in ft.question_problem("Which " + "tiles " * 25 + "?", sel)
-    assert ft.FRAMING_LINES["F2"][0] in ft._prompt(_sel("F2"), "t")      # the writer is given the list
+    assert "as given" in ft.question_problem("Why did the workers abandon the walls after the plague?", sel)
+    assert "over 24 words" in ft.question_problem("Which " + "tiles " * 25 + "?", sel)
 
 
 def test_a_draft_approved_after_its_slot_waits_for_the_next_day_of_its_own_format(setup, monkeypatch):
     db = setup
     pid = _draft_post(db, monkeypatch)                          # F1, written for Monday 7 Dec
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
     post = ft.get(db, pid)
     tuesday = MONDAY.astimezone(UTC) + timedelta(days=1)
     slot = ft.slot_for(db, post, now=tuesday)
@@ -642,8 +647,9 @@ def _fact(sheet, fid):
     return next(f for f in sheet["facts"] if f["id"] == fid)
 
 
-def test_f2_on_the_real_sheets_leads_only_with_a_belief_and_related_evidence(setup):
+def test_f2_on_the_real_sheets_leads_only_with_a_belief_and_related_evidence(setup, monkeypatch):
     db = setup
+    monkeypatch.setattr(ft, "well_sourced", lambda fact: True)   # its own rule; most of these rest on one site
     topic = db.list_all_topics()[0]["id"]
     db.create_run("r_real", topic)
     db.update_run("r_real", "published", script_payload={"topic_id": topic, "title": "t"})
@@ -829,19 +835,21 @@ def test_a_text_post_whose_day_was_taken_since_is_not_posted(setup, monkeypatch,
     c = _coordinator(db, MetaPublisher(db, publishers=[UploadPostPublisher(api_key="k", user="u",
                                                                            facebook_page_id="1")]), False)
     c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
-    assert ft.get(db, post["id"])["status"] == "expired" and any("one non-Reel feed post" in n for n in c.notices)
+    assert ft.get(db, post["id"])["status"] == "expired"
+    assert any("has a carousel booked or posted that day" in n for n in c.notices)
 
 
 # ------------------------------------------------------------------ round 3 (lander rulings R2-1..R2-6, bait)
 def test_a_friday_slot_with_no_f2_carries_an_f1_recorded_as_f1(setup, monkeypatch):
     db = setup
-    run_id, _ = _run(db, reel_day=FRIDAY - timedelta(days=1))
+    _run(db, reel_day=FRIDAY - timedelta(days=1))
     _checkers(monkeypatch)
     monkeypatch.setattr(script_engine, "_structured", Writer(F1_COPY))
     no_belief = dict(SHEET, facts=[f for f in SHEET["facts"] if f["id"] != "fact-4"])
-    post = ft.make_draft(db, FRIDAY, run_id, sheet=no_belief)
+    monkeypatch.setattr("src.fact_sheet.load", lambda topic_id, max_age_days=0: json.loads(json.dumps(no_belief)))
+    post = ft.make_draft(db, FRIDAY, fb_text_supply.offer(db, FRIDAY, "F2", []))
     assert post["status"] == ft.DRAFT and post["detail"]["format"] == "F1"
-    assert "carries an F1" in post["detail"]["format_note"]
+    assert "so this day carries The Detail" in post["detail"]["format_note"]
     text, _ = ft.card(db, post)
     assert "F1 The Detail" in text and "F2" not in text.split("\n")[0]
     # real-sheet shape: Hal Saflieni has no belief fact, so its Friday slot is an F1 too
@@ -872,27 +880,6 @@ def test_one_stray_word_of_the_hedge_is_not_its_hedge_on_any_real_sheet():
                 if ft.hedged(f"The {word} matters here, and {f['statement'][0].lower()}{f['statement'][1:]}", f):
                     passed.append((topic_id, f["id"], word))
     assert passed == []
-
-
-def test_short_words_of_a_question_are_held_to_the_facts_too():
-    sel = _sel("F1")
-    assert "not in the chosen facts" in ft.question_problem("Did a god die in the clay tiles?", sel)
-    assert "not in the chosen facts" in ft.question_problem("Was the gallery a spy den?", sel)
-    assert ft.question_problem("Which surprises you more, the fired clay tiles or the walls that kept dry?", sel) == ""
-
-
-def test_contrast_framing_only_after_a_refuted_or_revised_lead():
-    facts = {f["id"]: f for f in SHEET["facts"]}
-    legend = _sel("F2")                                                   # "Local legend says ..."
-    assert ft.framing_problem("The record says otherwise.", legend)
-    refuted = ft.Selection(ft.FORMATS["F2"], "r", "t", dict(facts["fact-4"], statement=(
-        "The idea that 300 people sheltered here was disproved by the 1998 survey.")), [facts["fact-6"]])
-    assert ft.framing_problem("The record says otherwise.", refuted) == ""
-    theory = ft.Selection(ft.FORMATS["F2"], "r", "t", dict(facts["fact-4"], statement=(
-        "One theory holds that 300 people sheltered here.")), [facts["fact-6"]])
-    assert ft.framing_problem("The sources tell a different story.", theory)
-    assert "The record says otherwise." not in ft._prompt(legend, "t")
-    assert "The record says otherwise." in ft._prompt(refuted, "t")
 
 
 def test_a_small_count_in_words_before_a_noun_must_be_in_the_facts():
@@ -948,9 +935,10 @@ def test_a_real_question_is_not_bait(text):
 REAL_ALL = sorted(p.stem for p in SHEETS.glob("*.json"))
 
 
-def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words_still_fail(setup):
+def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words_still_fail(setup, monkeypatch):
     db = setup
-    question = "Which of these would you most want to see for yourself?"
+    monkeypatch.setattr(ft, "well_sourced", lambda fact: True)
+    question = "Which of these would you most want to see for yourself?"   # and a joke or a feeling is no claim
     picks = 0
     for topic_id in REAL_ALL:
         sheet = _real(topic_id)
@@ -959,8 +947,8 @@ def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words
             continue
         picks += 1
         assert ft.question_problem(question, sel) == "", topic_id
-        assert "not in the chosen facts" in ft.question_problem("Did a god die there?", sel), topic_id
-        assert "not in the chosen facts" in ft.question_problem("Was it a spy den?", sel), topic_id
+        assert "a name" in ft.question_problem("Did old Zebulon die there?", sel), topic_id
+        assert "number" in ft.question_problem("Were there 77 spies?", sel), topic_id
     assert picks >= 14
 
 

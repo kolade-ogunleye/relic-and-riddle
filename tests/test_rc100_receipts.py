@@ -72,6 +72,25 @@ def test_an_answer_today_about_an_old_upload_leaves_tomorrow_free(sensitive_db, 
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == ""
 
 
+def test_a_person_may_have_posted_a_failed_upload_by_hand_since(sensitive_db):
+    """Review of rc100: the attempt failed days ago and "It's on YouTube" is said today: both days hold."""
+    db, today, old = sensitive_db, datetime.now(UTC), datetime.now(UTC) - timedelta(days=6)
+    db.update_run("r0", "published")
+    _receipt(db, "r0", "youtube-shorts", "failed", {"request_id": "a"}, 6)
+    _receipt(db, "r0", "youtube-shorts", "published", {"request_id": "a", "confirmed_by": "operator"}, 0)
+    for day in (today, old):
+        assert db.topic_problem("1", day, run_id="r1", spacing_only=True) == TOO_CLOSE
+    assert db.topic_problem("1", today - timedelta(days=3), run_id="r1", spacing_only=True) == ""
+
+
+def test_a_request_nobody_recorded_is_not_dated_by_another_upload(sensitive_db):
+    db = sensitive_db
+    db.update_run("r0", "published")
+    _receipt(db, "r0", "youtube-shorts", "unknown", {"request_id": "a"}, 6)
+    _receipt(db, "r0", "youtube-shorts", "published", {"request_id": "b", "confirmed_by": "status-recheck"}, 0)
+    assert db.topic_problem("1", run_id="r1", spacing_only=True) == TOO_CLOSE
+
+
 @pytest.mark.parametrize("which", list(ANSWERS))
 def test_an_answer_about_yesterdays_upload_or_one_nobody_recorded_still_counts(sensitive_db, which):
     db, (attempt, answer) = sensitive_db, ANSWERS[which]

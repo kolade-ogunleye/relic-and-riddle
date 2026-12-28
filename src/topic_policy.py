@@ -262,9 +262,10 @@ def _answers(row: Any, said: dict[str, Any]) -> bool:
 
 def _posted_on(conn: Any, run_id: str) -> list[str]:
     """When the audience was shown the run: each published or uncertain receipt's date, upkeep left out. An answer about
-    an earlier upload has that upload's date, from the attempt's own receipt (the same request when it names one, else
-    the uncertain attempts of the same surface); with no such receipt, its own (rc100: confirming an old sensitive
-    upload today refused tomorrow's sensitive Reel)."""
+    an earlier upload has that upload's date, from the attempt's own receipt: the same request when it names one, else
+    the uncertain attempts of the same surface (rc100: confirming an old sensitive upload today refused tomorrow's
+    sensitive Reel). Its own day counts where no such receipt is found, a named request with none included, and beside
+    the attempt's where that attempt had failed and a person says it is up: they may have posted it by hand since."""
     rows = [(row, _said(row)) for row in conn.execute(
         "SELECT id, channel, status, response_payload_json, created_at FROM publications WHERE run_id = ? ORDER BY id",
         (run_id,)).fetchall() if row["channel"] not in UPKEEP_CHANNELS]
@@ -279,10 +280,11 @@ def _posted_on(conn: Any, run_id: str) -> list[str]:
         tried = [(r, s) for r, s in rows[:n] if r["status"] in ("unknown", "failed") and not _answers(r, s)
                  and (r["channel"] == "youtube-shorts" if short else
                       ":" not in r["channel"] and r["channel"] != "youtube-shorts")]
-        same = [r for r, s in tried if said.get("request_id") and s.get("request_id") == said["request_id"]]
-        known = same or [r for r, _ in tried if r["status"] == "unknown"]
+        named = said.get("request_id")
+        known = [r for r, s in tried if (s.get("request_id") == named if named else r["status"] == "unknown")]
+        by_hand = said.get("confirmed_by") in ("operator", "human") and any(r["status"] == "failed" for r in known)
         dates += ([str(said["attempted_at"])] if said.get("attempted_at") else
-                  [r["created_at"] for r in known] or [row["created_at"]])
+                  [r["created_at"] for r in known] + ([row["created_at"]] if by_hand or not known else []))
     return dates
 
 

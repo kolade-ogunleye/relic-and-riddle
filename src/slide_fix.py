@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import carousel_lazy, slide_words
+from . import carousel_lazy, slide_evidence, slide_words
 
 log = logging.getLogger(__name__)
 
@@ -131,8 +131,10 @@ def _change(db: Any, run_id: str, which: str, n: int, **fields: Any) -> bool:
 
 
 def words(payload: dict[str, Any], fix: dict[str, Any] | None) -> dict[str, Any]:
-    """The run's text with the corrected slides and caption in it; the text as it is without a correction."""
-    return {**payload, slide_words.CARDS: fix["cards"], CAPTION: fix["caption"]} if fix else payload
+    """The run's text with the corrected slides and caption in it, and what signs the corrected slides' own figures
+    (src/slide_evidence.py); the text as it is without a correction."""
+    return {**payload, slide_words.CARDS: fix["cards"], CAPTION: fix["caption"],
+            slide_evidence.KEY: fix.get("evidence") or {}} if fix else payload
 
 
 def _posts(db: Any, run: dict[str, Any]) -> dict[str, Any]:
@@ -244,7 +246,11 @@ def follow(db: Any, post: dict[str, Any]) -> bool:
     """A carousel booked again (it or its Reel's booking was cancelled) while its correction is not decided is held for
     it from the start: the words you wanted changed never go out in between."""
     run, kept = db.get_run(post["run_id"]) or {}, state(db, post["run_id"])
-    return bool(new(db, run) and _hold(db, post, post["run_id"], kept, _open_n(kept)))
+    if new(db, run) is None:
+        return False
+    if kept["new"]["status"] in ("ready", "held"):   # its message was closed with the booking: it is said again
+        kept["new"]["told"] = False
+    return _hold(db, post, post["run_id"], kept, _open_n(kept))
 
 
 # ------------------------------------------------------------------ new words
@@ -347,9 +353,10 @@ def _correct(coordinator: Any, run: dict[str, Any], n: int, text: str) -> str:
     for f in changes:
         if why := edit_refusal.unreadable(typed[f]):
             return f"❌ Not changed: the new {slide_words.named([f])} cannot be used: {html.escape(why)}."
-    if why := slide_words.does_not_fit(now, changes):
-        return why
     after = slide_words.put(now, changes)
+    own = slide_evidence.corrected(approved, after)   # drawn word for word: measured so too
+    if why := slide_words.does_not_fit({**now, slide_evidence.KEY: {str(k): {} for k in own}}, changes):
+        return why
     fix: dict[str, Any] = {"was": _was(db, run), "cards": after[slide_words.CARDS], "caption": after.get(CAPTION),
                            "at": datetime.now(UTC).isoformat(), "status": "drawing", "why": "", "told": False}
     if fix["caption"] != approved.get(CAPTION):
@@ -363,6 +370,9 @@ def _correct(coordinator: Any, run: dict[str, Any], n: int, text: str) -> str:
     if refused := coordinator._edit_refused(run_id, checked, approved, changes, only=carousel_sentences(checked)):
         return str(refused)
     fix["fact_review"] = checked.get("fact_review")   # the signed record of this check
+    fix["evidence"] = slide_evidence.evidence(checked, own, fix["at"])
+    if why := slide_evidence.not_said({**checked, slide_evidence.KEY: fix["evidence"]}):
+        return why   # the picture would leave a figure off: said now, and the old slide stays
     checkpoint()   # Cancel job, asked before anything is put in place, saves nothing
     kept = state(db, run_id)
     fix["n"] = kept["n"] = int(kept.get("n") or 0) + 1
@@ -467,6 +477,7 @@ def draw_new(coordinator: Any, run_id: str) -> None:
 
 
 def _draw(coordinator: Any, run: dict[str, Any], fix: dict[str, Any]) -> None:
+    from . import second_check
     from .run_cost import run_context, stage_context
     from .video_qa import QualityAuditor
     db, run_id, home = coordinator.db, run["run_id"], _home(run, fix)
@@ -483,7 +494,10 @@ def _draw(coordinator: Any, run: dict[str, Any], fix: dict[str, Any]) -> None:
         with run_context(run_id), stage_context("media"):
             status, why = _second(db, run, fix)
     found = {"status": status, "why": why, "seal": _seal(fix, record) if status == "ready" else "",
-             "words_only": status == "held" and not record.get("held")}   # drawing them again would change nothing
+             # drawing them again would change nothing
+             "words_only": status == "held" and (not record.get("held") or bool(record.get("words_differ")))}
+    if status == "ready" and (by := second_check.made_by(home)):
+        found["evidence"] = slide_evidence.checked_by(fix.get("evidence") or {}, by)
     if status == "second" and not fix.get("missing_since"):
         found["missing_since"] = datetime.now(UTC).isoformat()
     if not _change(db, run_id, "new", fix["n"], **found):   # other words since, or the old slides were kept

@@ -3145,7 +3145,11 @@ class PipelineCoordinator:
         after the claim is refused. QF-69: the cancel read the bookings and then wrote "cancelled" over them, so an Undo
         or a cancel tapped while the Reel was being posted called it cancelled and "a post candidate again"; and a pass
         that had read the booking posted it anyway."""
-        return self.db.cancel_reel_bookings(run_id, reason, follower_reason=follower_reason)
+        cancelled = self.db.cancel_reel_bookings(run_id, reason, follower_reason=follower_reason)
+        if cancelled:   # rc102: the carousel held for a correction went too, so its message asks for nothing any more
+            from src import notifications
+            notifications.resolve(self.db, f"slide-fix:{run_id}")
+        return cancelled
 
     def cancel_post(self, post_id: int) -> str:
         """Cancels a booking (operator, 2026-10-24). A Reel's carousel and TikTok go with it, and the run is a post

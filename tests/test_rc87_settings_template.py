@@ -708,6 +708,8 @@ def test_a_temporary_file_already_beside_env_is_emptied_and_deleted_never_writte
     example.write_bytes(b"A=1\nB=2\n")
     stale = tmp_path / ".env.reconcile-tmp"
     stale.write_bytes(b"PLANTED=made-up\n")
+    held = tmp_path.parent / f"{tmp_path.name}-held"
+    os.link(stale, held)   # its number stays taken: Linux gave it to the new file otherwise (CI, 28 December 2026)
     planted = os.stat(stale).st_ino
     seen = []
     real = env_sync._discard
@@ -715,6 +717,8 @@ def test_a_temporary_file_already_beside_env_is_emptied_and_deleted_never_writte
     backup = env_sync.apply(env, [("B", "2")], (), example)
     assert env.read_bytes() == b"A=1\r\nB=2\r\n" and backup.read_bytes() == b"A=1\r\n"
     assert os.stat(env).st_ino != planted          # the data went into a file of its own making
+    assert b"B=2" not in held.read_bytes()
+    held.unlink()
     assert seen == [".env.reconcile-tmp"]
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([".env", ".env.example", backup.name])
 

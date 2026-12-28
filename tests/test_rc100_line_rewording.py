@@ -102,7 +102,8 @@ def test_the_sentence_of_a_beat_is_the_one_that_says_most_of_it():
     assert lw.sentence_of(text, "words nobody said") == lw.sentence_of(text, "") == ""
 
 
-SHEET = ["Suryavarman II built the temple, and the king ruled from Angkor.", "Below the city runs a canal."]
+SHEET = ["Suryavarman II built the temple, and the king ruled from Angkor.", "Below the city runs a canal.",
+         "Ships from Sicily and from Beijing are recorded."]
 
 
 @pytest.mark.parametrize("after, why", [
@@ -132,6 +133,18 @@ def test_only_the_same_script_with_that_sentence_saying_the_same_is_taken(after,
     ("Suryavarman built it with sandstone.", "The king built it with sandstone.", "lost suryavarman"),
     ("The king built it with sandstone.", "Suryavarman built it with sandstone.", "added suryavarman"),
     ("Xibalba stood under the temple.", "The hall stood under the temple.", "lost xibalba"),     # in no text: a name
+    ("Beijing had five walls.", "The capital had five walls.", "lost beijing"),   # in the facts, whatever its ending
+    ("Sicily sent its grain.", "The island sent its grain.", "lost sicily"),
+    ("Finally sand covered it.", "Then sand covered it.", ""),                       # an adverb in no fact as a name
+    ("They cannot have moved it.", "They can have moved it.", "qualifiers are not the same"),
+    ("They can't have moved it.", "They cannot have moved it.", ""),
+    ("It didn't sink.", "It did sink.", "qualifiers are not the same"),
+    ("At least 9 kings ruled it.", "At most 9 kings ruled it.", "qualifiers are not the same"),
+    ("More than 9 kings ruled it.", "Less than 9 kings ruled it.", "qualifiers are not the same"),
+    ("Over 9 kings ruled it.", "Under 9 kings ruled it.", "qualifiers are not the same"),
+    ("Up to 9 kings ruled it.", "Some 9 kings ruled it.", "qualifiers are not the same"),
+    ("It may have sunk.", "It could have sunk.", "qualifiers are not the same"),
+    ("Legend says it sank.", "The record says it sank.", "qualifiers are not the same"),
     ("About 380 miles of canals fed it.", "Canals of 380 miles fed it.", "qualifiers are not the same"),
     ("Canals of 380 miles fed it.", "Perhaps 380 miles of canals fed it.", "qualifiers are not the same")])
 def test_a_name_that_opens_the_sentence_and_a_hedge_are_kept(old, new, why):

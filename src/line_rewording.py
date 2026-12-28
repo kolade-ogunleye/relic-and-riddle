@@ -100,13 +100,16 @@ _OPENERS = {"above", "across", "after", "along", "although", "among", "around", 
             "beneath", "beside", "between", "beyond", "both", "despite", "down", "during", "even", "inside", "instead",
             "into", "just", "like", "near", "now", "once", "only", "out", "outside", "over", "since", "soon", "still",
             "such", "though", "through", "toward", "under", "until", "up", "upon", "while", "within", "without"}
-_NEGATIONS = {"not", "no", "never", "none", "neither", "nor", "without", "hardly", "only"}
+# Words that turn or limit what a sentence states, beside its hedges
+_LIMITS = re.compile(r"\b(?:not|no|never|none|neither|nor|without|hardly|only|at least|at most|more than|less than|"
+                     r"fewer than|over|under|up to|may|might|could|legends?|legendary)\b")
 
 
-def _names(sentence: str, texts: Sequence[str]) -> set[str]:
+def _names(sentence: str, texts: Sequence[str], facts: Sequence[str] = ()) -> set[str]:
     """The names in a sentence, its first word included unless that is plainly no name: written small somewhere in
-    `texts` (the run's copy, its facts, the photos' descriptions), an opener, or a verb or adverb by its ending. In
-    doubt it is a name, so that a rewording that drops or brings one is refused."""
+    `texts` (the run's copy, its facts, the photos' descriptions), an opener, or a verb or adverb by its ending that
+    `facts` never write large ("Beijing", "Sicily"). In doubt it is a name, so that a rewording that drops or brings one
+    is refused."""
     from .prevoice_lines import _ENTITY_STOP, _bare, entities
     found = {w.lower() for w in entities(sentence)}
     first = next(iter(re.findall(r"[A-Za-z][A-Za-z'’-]*", sentence)), "")
@@ -115,7 +118,8 @@ def _names(sentence: str, texts: Sequence[str]) -> set[str]:
         return found
     small = {w.removesuffix("s") for t in texts for w in re.findall(r"(?<![\w'’-])[a-z][a-z'’-]*", t)}
     if word not in {w.lower() for t in texts for w in entities(t)} and (
-            word.removesuffix("s") in small or word.endswith(("ed", "ing", "ly"))):
+            word.removesuffix("s") in small or (word.endswith(("ed", "ing", "ly")) and word not in {
+                _bare(w).lower() for t in facts for w in re.findall(r"\b[A-Z][A-Za-z'’-]*", t)})):
         return found
     return found | {word}
 
@@ -126,9 +130,13 @@ def _numbers(sentence: str) -> tuple[Any, ...]:
 
 
 def _qualifiers(sentence: str) -> Counter[str]:
-    """The words that weaken or turn what a sentence states: its hedges (narrative_hedges) and its negations."""
+    """The words that weaken, limit or turn what a sentence states: its hedges (narrative_hedges), _LIMITS, and "cannot"
+    or "didn't" as "not"."""
     from .narrative_hedges import markers
-    return Counter([m.lower() for m, _ in markers(sentence)] + [w for w in _tokens(sentence) if w in _NEGATIONS])
+    said = re.sub(r"\bcan['’]t\b|\bcannot\b", "can not", " ".join(sentence.lower().split()))
+    said = re.sub(r"\bwon['’]t\b", "will not", said)
+    said = re.sub(r"n['’]t\b", " not", said)
+    return Counter([m.lower() for m, _ in markers(sentence)] + _LIMITS.findall(said))
 
 
 def _trace(payload: Mapping[str, Any], line: str) -> list[dict[str, Any]]:
@@ -159,7 +167,7 @@ def problem(before: Mapping[str, Any], after: Mapping[str, Any], sentence: str,
         return "", "its qualifiers are not the same"
     known = [was, str(before.get("caption") or ""), *(str(c.get("body") or "") for c in
              before.get("carousel_slides") or [] if isinstance(c, dict)), *texts]
-    names = _names(sentence, known), _names(new[0], known)
+    names = _names(sentence, known, texts), _names(new[0], known, texts)
     if names[0] != names[1]:
         lost, came = sorted(names[0] - names[1]), sorted(names[1] - names[0])
         return "", " and ".join(w for w in (f"it lost {', '.join(lost)}" if lost else "",

@@ -131,7 +131,7 @@ def drawn_subject_area(path: Path) -> float | None:
     """The trusted subject's area as the Reel cover draws it (px on the 1080x1920 canvas): through the full-width
     crop when the photo fills (cover_design._filled's composition), else as cover_design.upright_place sets it.
     None without a trusted subject box (review F1: never a central stand-in)."""
-    from .cover_design import COVER_TYPE_TOP, UPRIGHT_FOOT, UPRIGHT_GAP, _filled, upright, upright_place
+    from .cover_design import COVER_TYPE_TOP, UPRIGHT_GAP, _filled, upright, upright_place
 
     class _Lay:
         meta: dict = {}
@@ -151,7 +151,7 @@ def drawn_subject_area(path: Path) -> float | None:
         ix = max(0.0, min(fx1 * sw, bx1) - max(fx0 * sw, bx0))
         iy = max(0.0, min(fy1 * sh, by1) - max(fy0 * sh, by0))
         return ix * iy * k * k
-    k = upright_place(src.size, focus["focus_box"], UPRIGHT_FOOT - (1434 - COVER_TYPE_TOP) - UPRIGHT_GAP)[0]
+    k = upright_place(src.size, focus["focus_box"], COVER_TYPE_TOP - UPRIGHT_GAP)[0]
     return (fx1 - fx0) * sw * (fy1 - fy0) * sh * k * k
 
 

@@ -1,0 +1,52 @@
+# One place for the type of every cover (2026-12-28)
+
+Operator, 28 December: side by side in the profile grid the covers' text stood at two heights (Richat and the Colossi at
+y 1146, the Amber Room 66 px lower). It has to stand at one place, however the photograph is placed.
+
+`before-after.jpg`: 33 covers as a three-column grid, before and after. `options.jpg`: the ways to hang a long headline. `measurements.json`: every baseline, the
+photograph's edges and the lowest contrast.
+
+## Why it differed
+
+The stack was set up from its foot, and there were several feet. y of the 1080 x 1920 cover, two-row headline:
+
+| Layout | When | Eyebrow | Row 1 | Row 2 | Tagline | Fixed by |
+|---|---|---|---|---|---|---|
+| Wide, full width (`photo_over_ink`, `full_bleed`) | every wide photograph | 1149 to 1156 | 1272 | 1377 | 1433 | foot 1434 |
+| Upright or whole photograph | shape 1.2 or under; a wide one with no fit crop | 1215 to 1222 | 1338 | 1443 | 1499 | foot 1500 (rc92, for a larger photograph) |
+| Paper card | fallback only | 1164 | 1283 | 1390 | 1446 | foot 1447, left margin 96 and not 84 |
+| lower_third, minimal, monument | redraws of old covers; monument also as a fallback | own | own | own | own | own stacks |
+
+Two more causes in every layout: a row's height was its ink, so a comma or an accent moved the lines over it by 7 to 20 px,
+and a third headline row moved the eyebrow up by 105 px.
+
+## The rule (`src/cover_design.py`, `_hang`)
+
+- The block hangs from the eyebrow's baseline, y **1156**, and grows down: caps at 1128, rows 105 px apart. Left edge 84.
+  Lines are set by baseline and cap height, so letters, sizes and commas move nothing. An accent on a headline row moves
+  that row down just enough to clear the line above it.
+- 1156 is where the wide covers' text already stood, so new covers line up with most of the ones posted.
+- A headline that would take three rows is set at the lockup's fallback size (92 px, not 108): most then hold two rows,
+  and three still end over y 1500 (the centre square; Instagram's view count starts there). A block still too tall is
+  lifted by what is over, and recorded (`type_lifted`); none of 151 real headlines needs it.
+- The photograph ends over y 1128 on every cover: 40 px over it when it stands whole, 10 px when it fades out.
+- The paper card and lower_third hang from the same line. `monument` (its figure is the hero) and `minimal` (type over the
+  photograph) are other constructions and keep theirs; neither is chosen for a new cover, and the monument is only the
+  grid proof's fallback, which none of the recorded runs used.
+
+## Top or foot
+
+Hung from the eyebrow, a row in the grid lines up in the eyebrow and the first headline row, whatever follows. Standing
+on the tagline, a three-row headline lifts the eyebrow and cuts 105 px off the photograph beside its neighbours. With the
+smaller size nearly every headline has two rows, so the foot lines up too.
+
+## Cost
+
+An upright photograph's zone is 66 px lower (848 px, was about 914): 7 % smaller. One between 1.05 and 1.13 in shape
+that ran edge to edge may now stand framed. The hero pick judges the same window as the drawing (`COVER_TYPE_TOP`, was
+1180), so a photograph's fit is not judged in a window 52 px taller than the drawn one.
+
+## Covers already made
+
+A review is bound to the cover file's bytes, not to this code. An approved or booked episode's cover changes only by
+Re-render, which asks for a new approval.

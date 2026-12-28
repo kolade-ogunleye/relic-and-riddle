@@ -152,7 +152,8 @@ def _nobox_cases():
         d.rectangle((w // 5, h // 4, w // 2, h // 2), fill=(230, 120, 40))
         d.rectangle((0, 0, w, 10), fill=(0, 0, 0))
         out.append((f"p{k}", img))
-    windows = [(m, w) for m, w in cd.cover_windows()] + [
+    # the fixture was recorded with the type at y 1180; what it holds is photo_fitness, not where the type stands
+    windows = [(m, w) for m, w in cd.cover_windows(1180)] + [
         ("story", pf.Window((1080, 1920), name="story")),
         ("slide", pf.Window((1440, 1800), view=(0, 0, 1440, 1000), protected=((100, 60, 700, 160),), name="slide")),
         ("ground", pf.Window((1920, 1080), checks=("matte",), name="wide ground"))]

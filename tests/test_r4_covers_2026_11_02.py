@@ -272,7 +272,7 @@ def test_paper_card_fills_its_window_with_a_reviewed_photo() -> None:
     _, lay = _cover(GUMBAZ, "depth_sandwich", photo=_photo((200, 60, 60), (1500, 1000)), focus=focus)
     comp = lay.meta["composition"]
     ap = lay.meta["sandwich"]["aperture"]
-    assert comp["mode"] == "reviewed_window" and comp["image_box"][0] == 96 and comp["image_box"][2] == 984
+    assert comp["mode"] == "reviewed_window" and comp["image_box"][0] == 84 and comp["image_box"][2] == 996
     x0, y0, x1, y1 = comp["protected_box"]
     ib = comp["image_box"]
     assert ib[0] <= x0 < x1 <= ib[2] and ib[1] <= y0 < y1 <= ib[3] and ib[3] == ap[3]

@@ -953,6 +953,8 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     now = now or datetime.now(UTC)
     made = []
     for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD, db):
+        if not h.enabled(db):   # switched off while this pass was writing: no further draft
+            break
         if _for_slot(db, slot, lane.kind) or feed_day_taken(db, slot.astimezone(post_schedule.tz()).date()):
             continue
         run_id = source_run(db, slot)

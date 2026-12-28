@@ -818,7 +818,8 @@ def test_l1_a_not_drafted_facebook_slot_notice_is_ordered_by_its_slot(db, monkey
 
     def broken(*a):
         raise RuntimeError("the writer is down")
-    hooks = SimpleNamespace(enabled=lambda: True, slots_between=lambda a, b: [slot], make_draft=broken)
+    hooks = SimpleNamespace(enabled=lambda db: True, slots_between=lambda a, b, db: [slot],
+                            make_draft=broken)
     monkeypatch.setattr(fb_text_post, "_hooks", lambda lane: hooks)
     monkeypatch.setattr(fb_text_post, "_for_slot", lambda *a: None)
     monkeypatch.setattr(fb_text_post, "feed_day_taken", lambda *a, **k: None)

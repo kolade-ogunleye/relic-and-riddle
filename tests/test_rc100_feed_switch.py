@@ -1,13 +1,14 @@
 """rc100: Facebook text posts and photo cards are switched on and off in the bot (src/feed_switch.py), on The week. The
 stored choice wins over FB_TEXT_POSTS / FB_PHOTO_CARDS, which stay the starting values; it is read at each use."""
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from src import config, control, fb_photo_card, fb_text_post as ft, feed_switch, posting_view, telegram_ui
 from src.telegram_commands import normalise_command
+from tests import test_rc93_look as look93
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)   # a Wednesday
@@ -15,6 +16,9 @@ NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)   # a Wednesday
 
 @pytest.fixture
 def desk(db, monkeypatch):
+    # one zone for both, whatever this machine or CI is set to; two zones: test_your_own_time_comes_first
+    monkeypatch.setattr(config, "TIMEZONE", "America/New_York")
+    monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
     monkeypatch.setattr(config, "FB_TEXT_POSTS", False)
     monkeypatch.setattr(config, "FB_PHOTO_CARDS", False)
     monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
@@ -43,7 +47,7 @@ def test_nothing_changes_at_install_and_then_the_stored_choice_wins(desk, monkey
     monkeypatch.setattr(config, "FB_TEXT_POSTS", False)
     desk.handle("v2.feedon", "text")
     assert feed_switch.on(desk, "text") and not feed_switch.on(desk, "photo")
-    desk.set_setting(feed_switch.STATE, "not json")
+    desk.set_setting(feed_switch.STATE + "text", "?")
     assert not feed_switch.on(desk, "text")                    # unreadable: the starting value
 
 
@@ -52,7 +56,7 @@ def test_the_week_shows_both_switches_and_turning_on_asks_once_more(desk):
     labels = [b["text"] for row in rows for b in row]
     assert "📝 Text posts: off" in labels and "🏞 Photo cards: off" in labels
     text, rows = desk.handle("v2.feed", "text")
-    assert "Text posts: off" in text and "Mon “The Detail”, Fri “Myth vs evidence”" in text and "09:00" in text
+    assert "Text posts: off" in text and "Mon “The Detail”, Fri “Myth vs evidence”" in text and "The next one: " in text
     assert "v2.feedask:text" in _codes(rows) and "v2.feed:photo" in _codes(rows)
     text, rows = desk.handle("v2.feedask", "text")
     assert "Turn text posts on?" in text and "Nothing posts by itself" in text
@@ -66,6 +70,17 @@ def test_the_week_shows_both_switches_and_turning_on_asks_once_more(desk):
     desk.handle("v2.feedoff", "text")
     assert "Already off" in desk.handle("v2.feedoff", "text")[0]
     assert _audit(desk) == ["Facebook text posts: off", "Facebook text posts: on"]   # each change once
+
+
+def test_your_own_time_comes_first(desk, monkeypatch):
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    slot = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)
+    monkeypatch.setattr(feed_switch, "_next_slot", lambda: slot)
+    text = desk.handle("v2.feed", "text")[0]
+    assert "The next one: Fri 11 Dec 0" in text
+    assert text.index("Fri 11 Dec 0") < text.index("09:00 EST audience")
+    desk.handle("v2.feedon", "text")
+    assert " (09:00 EST)" in posting_view.slots_screen(desk, now=NOW)[0].split("📝 Text post ")[1].split("·")[0]
 
 
 def test_turning_off_says_what_becomes_of_the_approved_posts_and_drafts(desk):
@@ -100,6 +115,25 @@ def test_a_kind_without_a_free_day_is_not_switched_on_and_says_why(desk, monkeyp
     assert "cannot be read" in desk.handle("v2.feedon", "text")[0] and not feed_switch.on(desk, "text")
 
 
+def test_both_kinds_off_never_stands_in_the_way_of_turning_one_on(desk, monkeypatch):
+    """Carousels on all seven days, Facebook's narrowed to three: the other days are free the moment a kind is on, even
+    where the narrowing itself holds only while one is (the gallery's post_schedule.carousel_platforms(day, feed))."""
+    from src import post_schedule
+    assert not feed_switch.on(desk, "text") and not feed_switch.on(desk, "photo")
+    for kind in feed_switch.KINDS:
+        assert feed_switch.no_day(desk, kind) == ""
+        assert f"v2.feedon:{kind}" in _codes(desk.handle("v2.feedask", kind)[1])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "sun:F1"])
+    monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["sun"])
+    free = {k: feed_switch.free_days(desk, k) for k in feed_switch.KINDS}
+    monkeypatch.setattr(feed_switch, "free_days", lambda db, kind: free[kind])
+    monkeypatch.setattr(post_schedule, "carousel_platforms", lambda day, feed=None: ("instagram", "facebook"))
+    assert feed_switch.taken_words(desk, "text") == "Sun: not used, the carousel goes to Facebook then"
+    desk.handle("v2.feedon", "photo")
+    desk.handle("v2.feedon", "text")
+    assert feed_switch.on(desk, "photo") and feed_switch.on(desk, "text")
+
+
 def test_the_planner_reads_the_switch_at_each_pass(desk, monkeypatch):
     asked = []
     monkeypatch.setattr(ft, "source_run", lambda db, slot: asked.append(slot))
@@ -122,7 +156,7 @@ def test_every_screen_has_a_way_back_and_labels_that_show_whole(desk):
         for kind in ("", *feed_switch.KINDS):
             text, rows = desk.handle(code, kind)
             assert telegram_ui.long_labels(rows) == [] and "<code>" not in text and "None" not in text.split("\n")
-    assert "v2.feedon" in telegram_ui.STARTS
+    assert {"v2.feedon", "v2.feedoff"} <= telegram_ui.STARTS
     assert normalise_command("posts", "facebook") == ("v2.feed", "")
 
 
@@ -140,3 +174,59 @@ def test_only_the_switch_reads_the_two_settings():
              for m in re.finditer(r"(?:fb_photo_card|pc|photo_card)\.slot_(?:days\(\)|on\(\w+\))",
                                   p.read_text(encoding="utf-8"))]
     assert loose == []
+
+
+# the bot with its real poll loop, on a chat that stands still
+bench, db, still = look93.bench, look93.db, look93.still
+
+
+def test_a_double_tap_on_yes_does_not_turn_it_off_again(still):
+    """The second half of the tap lands on Turn off, which was drawn where Yes was."""
+    from src.telegram_ui import JUST_MOVED
+    still.tap("v2.feed:text", still.home())
+    assert still.tap("v2.feedoff:text", still.home()) == JUST_MOVED and "v2.feedoff" not in still.asked
+    still.rest(1.6)
+    still.tap("v2.feedoff:text", still.home())
+    assert "v2.feedoff" in still.asked
+
+
+def test_turning_off_says_what_is_being_sent_and_what_may_be_out(desk):
+    desk.create_run("r1", desk.list_all_topics()[0]["id"])
+    sending = desk.add_scheduled_post("r1", "fb_text", "2026-12-11T14:00:00+00:00", [], status="posting")
+    text = desk.handle("v2.feedoff", "text")[0]
+    assert "One is being sent now and cannot be stopped" in text and "none will post" not in text
+    desk.update_scheduled_post(sending, "unknown")
+    text = desk.handle("v2.feedoff", "text")[0]
+    assert "One may be on the Page already" in text and "None is approved" in text
+
+
+def test_a_switch_off_in_the_middle_of_a_pass_stops_the_next_draft(desk, monkeypatch):
+    desk.handle("v2.feedon", "text")
+    monkeypatch.setattr(ft, "PLAN_AHEAD", timedelta(days=14))
+    asked = []
+    monkeypatch.setattr(ft, "source_run", lambda db, slot: asked.append(slot) or desk.handle(
+        "v2.feedoff", "text") and None)
+    ft.plan_drafts(desk, NOW)
+    assert len(asked) == 1
+
+
+def test_while_the_bot_is_paused_it_says_that_drafts_come_after_you_resume(desk, monkeypatch):
+    monkeypatch.setattr(control, "is_paused", lambda db: True)
+    assert "bot is paused" in desk.handle("v2.feedask", "text")[0]
+    assert "after you resume" in desk.handle("v2.feedon", "text")[0]
+
+
+def test_the_two_switches_never_undo_each_other_and_the_log_names_who(desk):
+    real = desk.get_setting
+
+    def both(key, *a):   # a tap on the other kind lands between this one's reading and its writing
+        found = real(key, *a)
+        if key == feed_switch.STATE + "text" and not real(feed_switch.STATE + "photo"):
+            desk.set_setting(feed_switch.STATE + "photo", "on")
+        return found
+    desk.get_setting = both
+    feed_switch.choose(desk, "text", True)
+    assert feed_switch.on(desk, "text") and feed_switch.on(desk, "photo")
+    row = next(r for r in desk.list_audit_logs(5) if r["action"] == "setting")
+    assert row["username"] == "" and "<b>operator</b>" in desk.handle("caudit", "")[0]
+    assert "op:ator" not in desk.handle("caudit", "")[0]

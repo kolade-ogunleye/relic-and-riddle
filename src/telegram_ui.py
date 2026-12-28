@@ -157,7 +157,7 @@ STARTS = frozenset({
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
     "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
-    "v2.feedon",   # it stands where Turn on was
+    "v2.feedon", "v2.feedoff",   # each stands where the other, or its question, was
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was started. Tap again."

@@ -3,7 +3,7 @@ src/feed_switch.py
 ==================
 Facebook text posts and photo cards are switched on and off in the bot (operator, 2026-12-27), on 🗓 The week.
 
-What you chose is stored in the database (STATE: {"text": true, "photo": false}, each only once chosen) and wins.
+What you chose is stored in the database (a setting of its own for each kind, only once chosen) and wins.
 FB_TEXT_POSTS and FB_PHOTO_CARDS in .env are the starting value where nothing was chosen, so installing this changes
 nothing. `on` is the one reader of all of it, asked at each use: a change holds at the next pass, with no restart
 (tests/test_rc100_feed_switch.py fails on any other direct read).
@@ -16,15 +16,15 @@ taken. The weekdays and formats stay in the settings (FB_TEXT_POST_DAYS, FB_PHOT
 from __future__ import annotations
 
 import html
-import json
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import config, post_schedule
 
 log = logging.getLogger(__name__)
 
-STATE = "facebook_feed"
+STATE = "facebook_feed:"        # and the kind: "on" or "off"
 TEXT, PHOTO = "text", "photo"
 KINDS = (TEXT, PHOTO)
 NAMES = {TEXT: "Text posts", PHOTO: "Photo cards"}
@@ -32,19 +32,14 @@ ICONS = {TEXT: "📝", PHOTO: "🏞"}
 _DAYS = dict(zip(config.WEEKDAYS, ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), strict=True))
 
 
-def _stored(db: Any) -> dict[str, Any]:
-    try:
-        value = json.loads(db.get_setting(STATE) or "{}") if db is not None else {}
-    except ValueError:
-        log.warning("The Facebook posts' switches cannot be read; the settings' starting values hold.")
-        value = {}
-    return value if isinstance(value, dict) else {}
+def _chosen(db: Any, kind: str) -> bool | None:
+    return {"on": True, "off": False}.get(db.get_setting(STATE + kind) or "") if db is not None else None
 
 
 def on(db: Any, kind: str) -> bool:
     """Whether this kind is on: your choice, else the setting's starting value (`db` None: the starting value)."""
-    chosen = _stored(db).get(kind)
-    if isinstance(chosen, bool):
+    chosen = _chosen(db, kind)
+    if chosen is not None:
         return chosen
     return bool(config.FB_TEXT_POSTS if kind == TEXT else config.FB_PHOTO_CARDS)
 
@@ -74,7 +69,10 @@ def taken_words(db: Any, kind: str) -> str:
     """Why some of its days are not used, or ""."""
     free = free_days(db, kind)
     left = [d for d in wanted_days(kind) if d not in free]
-    carousel = [d for d in left if "facebook" in post_schedule.carousel_platforms(d)]
+    # read from the settings themselves, as if this kind were on: whether they narrow the carousels' days while both
+    # kinds are off is post_schedule's own matter, and must never stand in the way of turning one on
+    named = config.FACEBOOK_CAROUSEL_DAYS
+    carousel = [d for d in left if d in config.CAROUSEL_DAYS and (named is None or d in named)]
     text = [d for d in left if kind == PHOTO and d not in carousel and on(db, TEXT)]
     out = []
     if carousel:
@@ -97,13 +95,13 @@ def no_day(db: Any, kind: str) -> str:
     return why
 
 
-def choose(db: Any, kind: str, value: bool, by: str = "operator") -> bool:
+def choose(db: Any, kind: str, value: bool) -> bool:
     """Stores your choice and writes it to the activity log. False when it was already so."""
-    state = _stored(db)
-    if on(db, kind) == value and state.get(kind) is value:
+    if _chosen(db, kind) is value:
         return False
-    db.set_setting(STATE, json.dumps({**state, kind: value}))
-    db.record_audit_event(by, action="setting", payload=f"Facebook {NAMES[kind].lower()}: {'on' if value else 'off'}")
+    db.set_setting(STATE + kind, "on" if value else "off")
+    db.record_audit_event("", username="", action="setting",   # shown as "operator"
+                          payload=f"Facebook {NAMES[kind].lower()}: {'on' if value else 'off'}")
     log.info("Facebook %s switched %s.", NAMES[kind].lower(), "on" if value else "off")
     return True
 
@@ -121,37 +119,46 @@ def _when(db: Any, kind: str) -> str:
     if not free:
         return "no free day"
     if kind == TEXT:
-        days = fb_text_post.slot_days()
+        days, slot = fb_text_post.slot_days(), _next_slot()
         said = ", ".join(f"{_DAYS[d]} “{fb_text_post.FORMATS[days[d]].name}”" for d in config.WEEKDAYS if d in days)
-        return f"{said}\nAt {config.FB_TEXT_POST_TIME} (US Eastern)" if config.POST_TIMEZONE == "America/New_York" \
-            else f"{said}\nAt {config.FB_TEXT_POST_TIME} (the audience's time)"
+        return f"{said}\nThe next one: {post_schedule.fmt(slot)}" if slot else said
     return f"{_days(free)}, at that day's other Reel time"
+
+
+def _next_slot() -> datetime | None:
+    """The next text post slot, for its time: yours first, the audience's in brackets (post_schedule.fmt)."""
+    from .fb_text_post import slots_between
+    now = datetime.now(UTC)
+    return next(iter(slots_between(now, now + timedelta(days=8))), None)
 
 
 MEANS = {TEXT: "A short post in words from an episode's checked facts that no Reel or post has told yet.",
          PHOTO: "One real photo with one checked fact on it, and a caption."}
 
 
-def _approved(db: Any, kind: str) -> list[dict[str, Any]]:
-    return [p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == _lane(kind).kind]
-
-
-def _drafts(db: Any, kind: str) -> int:
-    return sum(p["kind"] == _lane(kind).kind for p in db.list_scheduled_posts(("draft",)))
+def _posts(db: Any, kind: str, status: str) -> list[dict[str, Any]]:
+    return [p for p in db.list_scheduled_posts((status,)) if p["kind"] == _lane(kind).kind]
 
 
 def off_words(db: Any, kind: str) -> str:
     """What becomes of the posts that exist when this kind is off."""
-    lane, booked, drafts = _lane(kind), _approved(db, kind), _drafts(db, kind)
+    lane, booked = _lane(kind), _posts(db, kind, "pending")
+    drafts = len(_posts(db, kind, "draft"))
+    sending, unsure = len(_posts(db, kind, "posting")), len(_posts(db, kind, "unknown"))
     out = ["No new one is written."]
+    if sending:
+        out.append(f"{'One is' if sending == 1 else f'{sending} are'} being sent now and cannot be stopped.")
     if booked:
         times = [t for t in (post_schedule._parse(p["due_at"]) for p in booked) if t]
         first = f" (next: {post_schedule.fmt(min(times))})" if times else ""
         n = len(booked)
         out.append(f"{n} approved {lane.noun}{'' if n == 1 else 's'} stay{'s' if n == 1 else ''} booked and will "
                    f"post{first}. To stop one, open it and tap ⏹ Cancel {lane.noun}.")
-    else:
+    elif not sending:
         out.append("None is approved, so none will post.")
+    if unsure:
+        out.append(f"{'One' if unsure == 1 else unsure} may be on the Page already: its upload never answered. Open it "
+                   "on Posting and say whether it is there.")
     if drafts:
         out.append(f"{drafts} draft{'' if drafts == 1 else 's'} wait{'s' if drafts == 1 else ''} for your review and "
                    "post only if you approve.")
@@ -178,6 +185,12 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
     return "\n".join(lines), rows
 
 
+def _starts(db: Any) -> str:
+    from .control import is_paused
+    return (("The bot is paused: drafts are written after you resume it, " if is_paused(db) else
+             "Drafts are written from the next half hour on, ") + "when a post's day is near.")
+
+
 def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     """The screen, its question and its two switches (control.make_command_handler)."""
     kind = args.strip().lower()
@@ -195,9 +208,8 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
         return screen(db, kind, f"⚠️ Not turned on: it has no free day, so it would do nothing.\n{html.escape(why)}")
     if command == "v2.feedask":
         return (f"{ICONS[kind]} <b>Turn {name} on?</b>\n\n{html.escape(_when(db, kind))}\n\n"
-                "The bot starts writing drafts within half an hour and sends them to you for review. "
-                "Nothing posts by itself.",
+                f"{_starts(db)} You review each one. Nothing posts by itself.",
                 [[{"text": f"✅ Yes, turn {name} on", "callback_data": f"v2.feedon:{kind}"}],
                  [{"text": "✖ Not now", "callback_data": f"v2.feed:{kind}"}]])
     choose(db, kind, True)
-    return screen(db, kind, "✅ Turned on. The first drafts come within half an hour, when a post's day is near.")
+    return screen(db, kind, f"✅ Turned on. {_starts(db)}")

@@ -79,9 +79,12 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/claude_compare.py` | `/claude compare` in the development bot: the same scripts by Claude and Gemini, scored blind by two models that wrote none of them. |
+| `src/claude_first.py` | Claude first: Claude writes, checks and plans under its own cap, Gemini takes over by itself; which task goes where, the money, the rests, its screen. |
 | `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
 | `src/meta_token.py` | One Meta token for everything (rc99): the Page's token derived from it and kept in memory, renewed when refused, and the daily check of what it reaches. |
+| `src/number_words.py` | The numbers a text says in words ("over one hundred", "half a million"), for the number check. |
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
@@ -117,6 +120,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
 | `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
 | `src/review_state.py` | Where each waiting review stands (rc99): ready, one step of yours first, or only a new version: one answer for the pinned card, Reviews, Home and the count. |
+| `src/second_check.py` | The second fact check of what Claude wrote, when only Claude could give it: asked again by itself, nothing posts before. |
 | `src/short_cover.py` | A YouTube Short's cover, set by itself a few minutes after the Short is out (rc99), with a few spaced tries and one notice if YouTube never takes it. |
 | `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |

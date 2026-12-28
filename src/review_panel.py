@@ -635,8 +635,11 @@ class ReviewPanel:
                 effect = approve_effect(self.db, run_id)
             except Exception as e:  # noqa: BLE001 - one line of the card, never the card
                 log.warning("What approving %s would move could not be worked out: %s", run_id, e)
+        from . import source_warn
+
         return review_card.Review(
             effect=effect,
+            sources=source_warn.shown(self.db),
             run_id=run_id,
             key=self.db.run_key(run_id),
             name=self.db.run_name(run_id),

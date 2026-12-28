@@ -34,8 +34,10 @@ R = TypeVar("R")
 T2 = TypeVar("T2")
 STAGE = "sources"           # the cost stage its calls are booked under (src/run_cost.py)
 VISIBLE_TOKENS = 5000       # what one question's answer may take without the thinking
-GEMINI_TOKENS = 65_536      # a Flash model's own output limit, thinking included: these calls set it none
 CALL_SECONDS = 180.0        # one model call; a slower one is given up and its facts stay as they were
+
+
+ONLY_THE_WRITER = "only the model that wrote them could be asked"
 
 
 class NotChecked(RuntimeError):
@@ -53,9 +55,9 @@ class _Requests:
     def __init__(self, purse: Purse, what: str):
         from .llm import before_request
         self._purse, self._what, self._outer = purse, what, before_request.get()
-        self._gemini, self._rows = purse.gemini, purse.paid_rows()
+        self._rows, self._lost = purse.paid_rows(), 0.0
         self.over = threading.Event()
-        self.told, self.asked = False, list[float]()
+        self.told, self._last = False, 0.0     # the last request's most, until the ledger has a row of it
 
     def __call__(self, usd: float) -> None:
         if self._outer is not None:
@@ -65,23 +67,22 @@ class _Requests:
         self.told = True
         if usd <= 0:
             return
-        short, whole = self._gemini
-        if abs(usd - short) < 1e-9:
-            usd = whole
         self._purse.make_room(usd, self._what)
-        self.asked.append(usd)
+        self._lost, self._rows, self._last = self.unbooked(), self._purse.paid_rows(), usd
         self._purse.tell()
 
     def refused(self) -> None:
         """The last request was turned away: it costs nothing."""
-        if self.asked:
-            self.asked.pop()
+        self._last = 0.0
 
     def unbooked(self) -> float:
         """The most that those requests may have cost which the ledger has no row of: still under way, given up, or
-        answered with what could not be read."""
-        missing = len(self.asked) - (self._purse.paid_rows() - self._rows) if self.asked else 0
-        return sum(sorted(self.asked)[-missing:]) if missing > 0 else 0.0
+        answered with what could not be read. A request may have more than one row (its answer, and what was cut off
+        before it), so each is looked for on its own."""
+        return self._lost + (self._last if self._last and self._purse.paid_rows() == self._rows else 0.0)
+
+    def all(self) -> float:
+        return self._lost + self._last
 
 
 class Purse:
@@ -96,9 +97,6 @@ class Purse:
         self._ends, self._started = time.monotonic() + seconds, time.monotonic()
         self._unseen = 0.0           # requests the ledger has no row of, at the most they may cost
         self._now: _Requests | None = None
-        # What free_llm asks for a billed Gemini request (16,000 tokens of answer), and what one may cost: its thinking
-        # has no limit. Once free_llm asks for all of it (src/cost_ledger.py) the first never comes and this can go.
-        self.gemini = (-1.0, 0.0)
         self._run, self._from = "", 0
         self.answered: list[str] = []
         self.last = ""               # the model that gave the last answer
@@ -184,7 +182,7 @@ class Purse:
         try:
             missing = now.unbooked()
         except NotChecked:
-            missing = sum(now.asked)
+            missing = now.all()
         self._now = None
         self._unseen += missing
         self.tell()
@@ -256,6 +254,19 @@ def _claude_may(asked_directly: bool) -> bool:
     return asked_directly or claude_first.on() or free_llm.claude_engine() or free_llm.claude_fallback_ready()
 
 
+def _gemini_may(wrote: Sequence[str]) -> bool:
+    """Whether Gemini's checking model is another one than wrote: Google answers some names with another model
+    (llm.ROUTED_TO), so two names are not two models."""
+    from . import free_llm
+    from .llm import same_model
+    return free_llm.enabled() and not same_model(list(wrote), [config.FREE_CHECKER_MODEL])
+
+
+def anybody(wrote: Sequence[str]) -> bool:
+    """Whether a model that did not write may be asked at all, as things are set now."""
+    return _gemini_may(wrote) or bool(claude_models(Purse(0, 0), wrote)) and _claude_may(False)
+
+
 def price(models: Sequence[str], asked_directly: bool) -> tuple[float, float]:
     """The dearest (input, output) price per million tokens among those that may answer."""
     from . import free_llm
@@ -315,32 +326,39 @@ def ask(system: str, prompt: str, schema: type[T], *, purse: Purse, wrote: Seque
     of which one request no longer fits is left out. OpenAI is not asked: it says no request's cost beforehand."""
     from contextlib import nullcontext
 
-    from . import claude_first, free_llm
+    from . import claude_first, cost_ledger, free_llm
     from .llm import _prices, base_model, structured_call, watch_served
     models = claude_models(purse, wrote)
     direct = bool(purse.models)
     if not models and (direct or not free_llm.enabled()):
         raise NotChecked(f"{what}: no model is set for it but the one that wrote the facts")
+    gemini = not direct and _gemini_may(wrote)
+    if not direct and not gemini and not (models and _claude_may(False)):
+        raise NotChecked(ONLY_THE_WRITER)       # before anything is asked or paid
     first = claude_first.on() and not direct
     answer = max_tokens
     if first:
         max_tokens = min(max_tokens, VISIBLE_TOKENS)
         answer = max_tokens + (claude_first.ROUTES["own_quotes"].thinking or claude_first.HEAVY_THINKING)
     tokens = claude_first.tokens_of(system, prompt)
-    rate = free_llm.paid_price(config.FREE_CHECKER_MODEL)
-    short, whole = ((tokens * rate[0] + n * rate[1]) / 1e6 for n in (16_000, GEMINI_TOKENS))
-    purse.gemini = (short, whole)
-    most = whole       # of the first request; each one after it is held at its own model's price (_Requests)
+    # of the first request; each one after it is held at its own model's price (_Requests)
+    most = cost_ledger.most(config.FREE_CHECKER_MODEL, tokens)
     if models and _claude_may(direct):
         cost = {m: (tokens * 1.25 * _prices(m, tokens)[0] + answer * _prices(m, tokens)[1]) / 1e6 for m in models}
         room = purse.room()     # the best one decides: a lesser model does not finish what it began
         models = [m for m in models if cost[m] <= room] if cost[models[0]] <= room else models[:1]
-        most = cost[models[0]] if direct or first or not free_llm.enabled() else min(whole, cost[models[0]])
+        most = cost[models[0]] if direct or first or not gemini else min(most, cost[models[0]])
 
     def call() -> tuple[T, list[str]]:
         with watch_served() as by:
-            if direct:
+            if direct or not gemini and not first:
                 out = structured_call(system, prompt, schema, effort="medium", max_tokens=max_tokens, models=models)
+            elif not gemini:       # Claude alone: were it out, the writer would check itself
+                with claude_first.one_call():
+                    out = claude_first.ask(system, prompt, schema, effort="medium", max_tokens=max_tokens,
+                                           models=models)
+                if out is None:
+                    raise NotChecked(ONLY_THE_WRITER)
             else:
                 # every Claude model may have written it: then Gemini is asked, and never one of them by default
                 with claude_first.gemini() if first and not models else nullcontext():

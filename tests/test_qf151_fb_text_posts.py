@@ -555,8 +555,10 @@ def test_a_writer_that_cannot_run_leaves_the_slot_to_the_next_pass(setup, monkey
     _run(db)
     _checkers(monkeypatch)
 
+    from src.llm import LLMError
+
     def down(*a, **k):
-        raise RuntimeError("quota reached")
+        raise LLMError("quota reached")
     made, said = _plan(db, monkeypatch, down)
     assert made == [] and len(said) == 1 and "the AI service did not answer" in said[0][0]   # the week's message
     assert not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))

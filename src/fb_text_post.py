@@ -904,13 +904,33 @@ def _capitals(sentence: str) -> list[str]:
     return [t for t in tokens[1:] if t[0].isupper() and t != "I"]
 
 
+class BotFault(RuntimeError):
+    """A check of the bot's own could not run: no model's silence, and no fault of the text."""
+
+
+def why_not_written(error: BaseException) -> str:
+    """Why a draft was not finished, for the week's screen: a model that did not answer, or the bot itself."""
+    from .fb_photo_card import VisionUnavailable
+    from .feed_reader import ReaderUnavailable
+    from .gemini import GeminiError
+    from .groq import GroqError
+    from .llm import LLMError
+    cause = error.__cause__ if isinstance(error, Unfinished) and error.__cause__ else error
+    away = (LLMError, GeminiError, GroqError, ReaderUnavailable, VisionUnavailable, CheckUnavailable, OSError)
+    return NOT_YET if isinstance(cause, away) else BROKEN
+
+
 def _strangers(sentence: str, known: str) -> list[str]:
     """The names in a line that the facts (`known`) do not have. Its first word has a capital anyway, so the tagger says
     whether it names someone ("Pliny would have loved it", "Vikings knew the feeling")."""
     from .narrative_payoff import names_first
+    try:
+        opens = names_first(sentence)
+    except Exception as e:
+        raise BotFault(f"the check for names could not run ({type(e).__name__}: {e})") from e
     have = {t.lower() for t in re.findall(r"[^\W\d_]+", known)}
     first = next(iter(re.findall(r"[^\W\d_]+", re.sub(r"['’]\w+", "", sentence))), "")
-    return [t for t in [*([first] if first and names_first(sentence) else []), *_capitals(sentence)]
+    return [t for t in [*([first] if first and opens else []), *_capitals(sentence)]
             if t.lower() not in have]
 
 
@@ -1489,10 +1509,10 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
                 try:
                     with feed_budget.metered(db, now):
                         post = h.make_draft(db, slot, offer)
-                except Exception:   # noqa: BLE001 - one slot's failure never stops the daemon: a later pass tries again
+                except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon: a later pass
                     log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
                     feed_budget.failed(db, name, now)
-                    week.note_empty(db, slot, NOT_YET)
+                    week.note_empty(db, slot, why_not_written(e))
                     break
                 if post is None:
                     break

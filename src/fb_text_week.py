@@ -413,11 +413,12 @@ def _write_swaps(db: Any, say: Any, now: datetime) -> list[int]:
                         new = ft._hooks(lane).make_other(db, post)
                     if new is None or new["status"] == ft.DRAFT:
                         break
-            except Exception:   # noqa: BLE001 - an outage: this one stays, a later pass tries again
+            except Exception as e:   # noqa: BLE001 - an outage or an error: this one stays, a later pass tries again
                 log.exception("Another post for %s could not be written.", post["id"])
                 if feed_budget.failed(db, name, now) < feed_budget.TRIES_A_DAY:
                     continue
-                new, why = None, "The AI service did not answer three times. Tap Swap again later"
+                new, why = None, (f"Not written, because {ft.why_not_written(e)}, three times today. "
+                                  "Tap Swap again later")
             if new is not None and new["status"] == ft.DRAFT:
                 made.append(new["id"])
                 if post["status"] == ft.DRAFT:

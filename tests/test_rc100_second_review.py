@@ -7,7 +7,7 @@ import pytest
 import test_rc100_daily_text as day
 
 from src import config, fb_text_post as ft, fb_text_supply as supply, fb_text_week as week
-from src import script_engine
+from src import narrative_payoff, script_engine
 
 desk, models, clock, planned = day.desk, day.models, day.clock, day.planned
 SUNDAY, MONDAY, _at, _said, _by_day = day.SUNDAY, day.MONDAY, day._at, day._said, day._by_day
@@ -231,3 +231,23 @@ def test_a_legend_in_a_detail_or_a_story_is_marked_as_one_too(code):
     bare, marked = "A giant carried the cedar beams up the path.", "Legend says a giant carried the cedar beams."
     for traced in (True, False):
         assert found(bare, traced) and found(marked, traced) == [], traced
+
+# ------------------------------------------------------------------ 7: whose fault it is
+def test_a_broken_name_tagger_is_not_the_ai_service_s_silence(desk, models, clock, monkeypatch):
+    _two(monkeypatch)
+
+    def gone():
+        raise OSError("the English model cannot be read")
+    monkeypatch.setattr(narrative_payoff, "_load", gone)
+    said, say = _said()
+    assert ft.plan_drafts(desk, SUNDAY, say=say) == []
+    text = " ".join(t for t, _, _ in said)
+    assert "an error in the bot" in text and "did not answer" not in text
+
+
+def test_a_model_that_is_away_is_still_said_so(desk, models, clock, monkeypatch):
+    _two(monkeypatch)
+    day._Outage(monkeypatch, models, day.feed_reader.ReaderReport)
+    said, say = _said()
+    ft.plan_drafts(desk, SUNDAY, say=say)
+    assert "Monday: no draft, because the AI service did not answer" in said[0][0]

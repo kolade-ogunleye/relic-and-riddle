@@ -568,7 +568,7 @@ def test_a_vision_outage_leaves_the_slot_to_the_next_pass_never_a_textless_draft
         made, _ = _plan(db, monkeypatch, writer, now=NOW + timedelta(minutes=61 * n), shows=outage)
         assert made == [] and writer.prompts == [], outage
         assert not [p for p in db.list_scheduled_posts(("draft", "skipped", "pending")) if p["kind"] == "fb_photo"]
-        assert "did not answer" in (db.get_setting("fb_week_empty") or "")
+        assert ("did not answer" if n == 0 else "an error in the bot") in (db.get_setting("fb_week_empty") or "")
     made, _ = _plan(db, monkeypatch, Writer(), now=NOW + timedelta(hours=5), shows="yes")   # a later pass drafts it
     assert ft.get(db, made[0], "fb_photo")["status"] == ft.DRAFT
 

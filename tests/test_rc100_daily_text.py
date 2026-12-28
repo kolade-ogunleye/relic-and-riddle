@@ -12,6 +12,7 @@ import pytest
 
 import main
 from src import config, content_ledger, control, fb_post_report, fb_text_post as ft, fb_text_supply as supply
+from src import feed_budget
 from src import fb_text_week as week, feed_reader, feed_switch, free_llm, history_dates, notifications, post_schedule
 from src import script_engine, telegram_ui, topic_policy, trace_check
 from src.publisher import MetaPublisher, UploadPostPublisher
@@ -27,7 +28,7 @@ def _at(day, hour=9):
 
 def _fact(fid, text, disputed=False, hedge=""):
     return {"id": fid, "statement": text, "kind": "other", "disputed": disputed, "hedge": hedge,
-            "evidence": [{"url": f"https://en.wikipedia.org/wiki/{fid}", "tier": 2, "quote": text}]}
+            "evidence": [{"url": f"https://en.wikipedia.org/wiki/{fid}", "tier": 1, "quote": text}]}
 
 
 def _sheet(topic, place):
@@ -63,6 +64,7 @@ def desk(db, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "19:00"])
     monkeypatch.setattr(history_dates, "FILE", tmp_path / "dates.json")
+    feed_budget._kept.clear()
     monkeypatch.setattr(config, "CAPTION_NEAR_DUPLICATE", 0.99, raising=False)   # one story, eight times
     template = db.list_all_topics()[0]
     with db._conn() as conn:
@@ -109,7 +111,7 @@ def _good(prompt):
         n += len(text.split()) + 3
     if "call" in fmt:
         paragraphs.append([("Nobody knows which.", [facts[0][0]])])
-    paragraphs += [[(FEELING, [])], [(QUESTION, [])]]
+    paragraphs += ([] if "NEEDS CARE" in prompt else [[(FEELING, [])]]) + [[(QUESTION, [])]]
     if "by the calendar of the time" in prompt:
         paragraphs[0][0] = (paragraphs[0][0][0].rstrip(".") + ", by the calendar of the time.", paragraphs[0][0][1])
     return ft.TextPostDraft(paragraphs=[ft._Paragraph(sentences=[ft._Sentence(text=t, fact_ids=i) for t, i in p])
@@ -132,7 +134,8 @@ class Models:
         if schema is feed_reader.ReaderReport:
             self.reads.append(prompt)
             free = [line[2:] for line in prompt.split("Lines that cite no fact:\n")[1].splitlines()]
-            base = {"true": 5, "clear": 5, "pulls": 5, "warm": 4, "invites": 4}
+            base = {"true": 5, "clear": 5, "pulls": 5, "warm": 4, "invites": 4, "humour": False, "holds_back": False,
+                    "pretends_an_answer": False}
             return feed_reader.ReaderReport(**{**base, "free_lines": [
                 {"line": x, "states_something": False} for x in free], **(self.scores.pop(0) if self.scores else {})})
         if schema is trace_check.TraceReport:
@@ -180,9 +183,12 @@ ENTRY = {"month_day": "01-05", "year": 1927, "calendar": "gregorian",
              (1, "The lamp still had its wick."), (2, "A cook had scratched his mark on the handle."),
              (3, "It had burned for a crew of 12."))],
          "sensitivity": [], "sources": ["https://a.org/1", "https://b.org/2"], "conflict": "", "subject": "Marrow lamp",
-         "fit": "core", "wording": ["say: by the usual account"],
+         "fit": "core", "wording": ["say: by the usual account"], "source_names": ["Marrow Museum", "The Bay Survey"],
          "check": {"verdict": "OK", "date": "2026-12-27", "day": "confirmed",
                    "facts": {f"f{n}": "confirmed_by_two" for n in (1, 2, 3)}}}
+
+
+SHIPPED = history_dates.load()        # the calendar as it ships, read before any test puts another in its place
 
 
 def _dates(*entries):
@@ -482,12 +488,21 @@ def _sel(code="F1", care=()):
     ("Imagine standing there in the dark, listening to water.", ""),
     ("Imagine crossing an empire for a singing statue, and it has the morning off.", ""),
     ("It kept forty families alive.", "number"), ("Two brothers dug it.", "number"),
-    ("Pliny would have loved it.", ""), ("Somewhere, Napoleon is jealous.", "a name"),
+    ("Pliny would have loved it.", "a name"), ("Somewhere, Napoleon is jealous.", "a name"),
     ("It was built because the river failed.", "a cause"), ("The case is closed: that settles it, settled.", "settled"),
 ])
 def test_the_line_without_a_fact_states_none(line, why):
     found = ft.free_line_problem(line)
     assert (why in found) if why else found == ""
+
+
+def test_the_first_word_is_read_as_a_name_too_unless_the_facts_have_it():
+    sel = _sel()                                                         # its facts name the masons, not Caesar
+    for line in ("Caesar would have smiled at that.", "Would Caesar have smiled?", "Vikings knew the feeling."):
+        assert "a name the facts do not have" in ft.free_line_problem(line, sel), line
+    for line in ("Masons know the feeling.", "Picture the quiet.", "Lost, and found.", "Standing there must be odd."):
+        assert ft.free_line_problem(line, sel) == "", line
+    assert "Napoleon" in ft.question_problem("Napoleon or patience?", sel)
 
 
 @pytest.mark.parametrize("question, why", [
@@ -594,7 +609,8 @@ def test_a_week_of_details_gives_way_to_facts_that_fit_other_formats_and_to_a_se
 
 
 def test_the_reader_holds_what_the_rules_cannot():
-    good = {"true": 5, "clear": 5, "pulls": 5, "warm": 5, "invites": 5}
+    good = {"true": 5, "clear": 5, "pulls": 5, "warm": 5, "invites": 5, "humour": False, "holds_back": False,
+            "pretends_an_answer": False}
     free = [FEELING, QUESTION]
     judged = [{"line": x, "states_something": False} for x in free]
 
@@ -607,22 +623,215 @@ def test_the_reader_holds_what_the_rules_cannot():
     assert "states something" in found(free_lines=[judged[0], {**judged[1], "states_something": True}])[0]
     assert "did not judge" in found(free_lines=judged[:1])[0]
     assert "at least 4" in found(invites=3)[0]
+    for left_out in ("humour", "holds_back", "pretends_an_answer", "free_lines"):       # no answer is no verdict
+        with pytest.raises(ValueError):
+            feed_reader.ReaderReport(**{k: v for k, v in {**good, "free_lines": judged}.items() if k != left_out})
 
 
-def test_an_outage_of_the_reader_leaves_the_day_for_the_next_pass(desk, models, clock, monkeypatch):
-    from src.llm import LLMError
-    real = models.call
+@pytest.mark.parametrize("said, why", [
+    ("Two sailors died on the rocks.", "deaths"), ("The bodies lay in peat.", "remains"),
+    ("Her skeleton shows a healed arm.", "remains"), ("It was the grave of a weaver.", "remains"),
+    ("The mummy wore gold.", "remains"), ("His remains were moved in 1811.", "remains"),
+    ("The town fell in the war.", "war"), ("Plague emptied it.", "illness"), ("The ship sank in 1628.", "illness"),
+    ("Enslaved masons cut the stone.", "slavery"), ("People still pray there.", "faith"),
+    ("The temple is open.", "faith"), ("The Hopi tell it otherwise.", "people"),
+    ("An Indigenous guide led them.", "people"),
+    ("The purpose of the room remains unknown.", ""), ("The lamp still had its wick.", ""),
+])
+def test_a_word_of_death_war_faith_or_a_people_needs_care(said, why):
+    found = supply.care_reasons(said)
+    assert any(why in r for r in found) if why else found == []
 
-    def down(system, prompt, schema, **kw):
-        if schema is feed_reader.ReaderReport:
-            raise LLMError("overloaded")
-        return real(system, prompt, schema, **kw)
-    monkeypatch.setattr(free_llm, "call", down)
+
+def test_a_topic_nobody_assessed_needs_care_and_keeps_its_distance(desk):
+    topic = desk.topics[0]
+    e = next(e for e in supply.episodes(desk) if e.topic_id == topic)
+
+    def marked():
+        sel = ft.Selection(ft.FORMATS["F1"], e.run["run_id"], topic, _fact("a", "The lamp still had its wick."))
+        supply.mark_care(desk, sel)
+        return sel
+    with desk._conn() as conn:
+        conn.execute("UPDATE topics SET title = 'A lamp'")
+    assert marked().care == [] and not marked().sensitive
+    for editorial in ({}, {"sensitivity": [topic_policy.UNASSESSED]}):
+        with desk._conn() as conn:
+            conn.execute("UPDATE topics SET editorial_json = ? WHERE id = ?", (json.dumps(editorial), topic))
+        assert marked().care == [supply.UNASSESSED] and marked().sensitive
+
+
+def test_in_a_post_that_needs_care_only_the_question_cites_no_fact():
+    sel = _sel(care=["deaths"])
+    draft = _good(f"Format: \"The Detail\", 50-110 words\n{ft._fact_lines(sel)}")
+    body, trace = ft.assemble(draft)
+    assert any("only the question may cite no fact" in p for p in ft.copy_problems(body, trace, sel, {"facts": []}, {}))
+    trace = [t for t in trace if t["sentence"] != FEELING]
+    body = body.replace(FEELING + "\n\n", "")
+    assert not any("care" in p for p in ft.copy_problems(body, trace, sel, {"facts": []}, {}))
+    assert "no line without a fact but the question" in ft._prompt(sel, "A fort")
+
+
+def test_only_a_well_sourced_fact_leads_a_post(desk):
+    """One tier-1 source or two independent sites; one page of an ordinary site gives context at most."""
+    page = {"url": "https://a.org/x", "tier": 2, "quote": "q"}
+    for evidence, good in (([page], False), ([page, {**page, "url": "https://a.org/y"}], False),
+                           ([page, {**page, "url": "https://b.org/x"}], True), ([{**page, "tier": 1}], True),
+                           ([{**page, "tier": 3}, {**page, "url": "https://b.org/x", "tier": 3}], False)):
+        assert ft.well_sourced({**_fact("a", "x"), "evidence": evidence}) is good, evidence
+    topic = desk.topics[0]
+    e = next(e for e in supply.episodes(desk) if e.topic_id == topic)
+    for code in ("F1", "F2", "F3", "F4"):
+        sheet = json.loads(json.dumps(desk.sheets[topic]))
+        assert ft.select(desk, e.run, sheet, ft.FORMATS[code], used=set())
+        for f in sheet["facts"]:
+            f["evidence"] = [{**x, "tier": 2} for x in f["evidence"]]
+        assert ft.select(desk, e.run, sheet, ft.FORMATS[code], used=set()) is None, code
+
+
+def test_a_fact_found_wrong_is_never_told_until_it_is_corrected(monkeypatch):
+    [held] = supply.held_facts()["gobekli_tepe_enclosure_d"]
+    other = _fact("b", "The pillars stand in rings.")
+    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [_fact("a", held["statement"]), other]})
+    assert supply.sheet_of("gobekli_tepe_enclosure_d")["facts"] == [other] and len(supply.sheet_of("x")["facts"]) == 2
+    better = _fact("a", "Digging at Göbekli Tepe began in 1995.")
+    monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {"facts": [better, other]})
+    assert supply.sheet_of("gobekli_tepe_enclosure_d")["facts"] == [better, other]
+
+
+def test_a_date_s_post_names_its_publishers_and_says_what_it_must(desk):
+    assert history_dates.unused_reason({**ENTRY, "source_names": []}).startswith("source_names")
+    sel, _, sheet = supply.date_selection({**ENTRY, "must": ["f2"], "must_say": ["by the usual account"]})
+    assert ft.full_text("Words.", sel.sources(sheet)).endswith("Source: Marrow Museum; The Bay Survey")
+
+    def found(text, trace):
+        return [p for p in ft.copy_problems(text, trace, sel, sheet, {}) if "must" in p]
+    line = "On January 5, 1927, by the usual account, divers lifted a bronze lamp from the bay of Marrow."
+    trace = [{"sentence": line, "fact_ids": ["event"]}]
+    assert any("leaves out f2" in p for p in found(line, trace))
+    assert found(line, [*trace, {"sentence": "A cook had scratched his mark.", "fact_ids": ["f2"]}]) == []
+    assert any("by the usual account" in p for p in found(line.replace(" by the usual account,", ""), trace))
+    assert any("leaves out f2" in p for p in found(line, None))          # your own text too
+    assert found(line + " A cook had scratched his mark on the handle.", None) == []
+    laocoon, venus = (next(e for e in SHIPPED if e["subject"] == s) for s in ("Laocoon", "Venus Milo"))
+    for e in (laocoon, venus):
+        assert e["must_say"] == ["by the usual account"] and "by the usual account" in e["event"]
+    assert all(1 <= len(e["source_names"]) <= 2 for e in SHIPPED) and len(SHIPPED) == 58
+
+
+def test_an_episode_on_a_date_s_subject_keeps_off_that_week(desk):
+    topic = desk.topics[0]
+    with desk._conn() as conn:
+        conn.execute("UPDATE topics SET title = 'The lamp of Marrow bay' WHERE id = ?", (topic,))
+    told = [supply.Told(history_dates.TOPIC, MONDAY + timedelta(days=1), ft.DRAFT, {"subject": "Marrow lamp"})]
+    assert topic not in {e.topic_id for e in supply.rotation(desk, MONDAY + timedelta(days=4), told)}
+    assert topic in {e.topic_id for e in supply.rotation(desk, MONDAY + timedelta(days=9), told)}
+
+
+def test_your_own_words_are_said_to_be_unread(planned):
+    post = _by_day(planned)[MONDAY]
+    planned.update_scheduled_post(post["id"], ft.DRAFT, detail=dict(post["detail"], edited=True))
+    text = ft.card(planned, ft.get(planned, post["id"]))[0]
+    assert "Your own words: not read again" in text and "Second reader" not in text
+
+
+def test_the_four_dates_the_review_named_need_care():
+    held = {(e["month_day"], e["year"]): e["sensitivity"] for e in SHIPPED}
+    assert all(held[k] for k in (("10-11", 1982), ("08-18", 1590), ("02-21", 1978), ("12-17", 1790)))
+
+
+class _Outage:
+    """One of the models does not answer; `kind` is what is asked of it."""
+
+    def __init__(self, monkeypatch, models, schema):
+        self.up, self.asked = False, []
+
+        def call(system, prompt, asked, **kw):
+            self.asked.append(asked)
+            if asked is schema and not self.up:
+                from src.llm import LLMError
+                raise LLMError("overloaded")
+            return models.call(system, prompt, asked, **kw)
+        monkeypatch.setattr(free_llm, "call", call)
+        monkeypatch.setattr(free_llm, "structured", lambda system, prompt, asked, **kw: call(system, prompt, asked))
+
+
+@pytest.mark.parametrize("schema", [feed_reader.ReaderReport, trace_check.TraceReport])
+def test_an_outage_keeps_the_written_draft_and_asks_only_the_missing_check(desk, models, clock, monkeypatch, schema):
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1"])
+    out = _Outage(monkeypatch, models, schema)
     said, say = _said()
-    assert ft.plan_drafts(desk, SUNDAY, say=say) == [] and "not drafted" in said[0][0]
-    assert not desk.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
-    monkeypatch.setattr(free_llm, "call", real)
-    assert len(ft.plan_drafts(desk, SUNDAY)) == 5
+    assert ft.plan_drafts(desk, SUNDAY, say=say) == [] and len(models.prompts) == 1
+    assert not desk.list_scheduled_posts((ft.DRAFT, ft.SKIPPED)) and "did not answer" in week.screen(desk, SUNDAY)[0]
+    out.up, before = True, len(out.asked)
+    assert ft.plan_drafts(desk, SUNDAY + timedelta(minutes=30)) == [] and len(out.asked) == before    # not yet
+    assert len(ft.plan_drafts(desk, SUNDAY + timedelta(minutes=61))) == 1
+    assert len(models.prompts) == 1                                     # the draft was not written a second time
+    again = out.asked[before:]
+    assert again.count(schema) == 1 and (schema is trace_check.TraceReport or trace_check.TraceReport not in again)
+    assert week._empty(desk) == {} and _by_day(desk)[MONDAY]["status"] == ft.DRAFT
+
+
+def test_an_outage_is_asked_three_times_a_day_at_most_and_never_said_alone(desk, models, clock, monkeypatch):
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["wed:f1"])
+    out = _Outage(monkeypatch, models, feed_reader.ReaderReport)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    said, say = _said()
+    for half_hours in range(24):                                        # Sunday 10:00 to 22:00
+        ft.plan_drafts(desk, SUNDAY + timedelta(minutes=30 * half_hours), say=say)
+    assert out.asked.count(feed_reader.ReaderReport) == feed_budget.TRIES_A_DAY and len(models.prompts) == 1
+    assert len(said) == 1 and said[0][2]["key"] == "fbweek-empty"       # the week's own message, once
+    ft.plan_drafts(desk, SUNDAY + timedelta(days=1), say=say)           # the next day it is asked again
+    assert out.asked.count(feed_reader.ReaderReport) == feed_budget.TRIES_A_DAY + 1 and len(said) == 1
+
+
+def test_the_week_s_limit_stops_new_drafts_until_monday(desk, models, clock, monkeypatch):
+    from src import ops
+    real = models.write
+
+    def dear(system, prompt, schema, **kw):
+        ops.record_llm_call("fb_text_post", "claude-opus-5-5", 1.0, tokens_in=200_000, tokens_out=160_000)   # $4
+        return real(system, prompt, schema, **kw)
+    monkeypatch.setattr(script_engine, "_structured", dear)
+    assert len(ft.plan_drafts(desk, SUNDAY)) == 2 and feed_budget.spent(desk, SUNDAY) == 8.0
+    assert ft.plan_drafts(desk, SUNDAY + timedelta(hours=2)) == [] and len(models.prompts) == 2
+    assert "limit for writing them is reached ($8)" in week.screen(desk, SUNDAY)[0]
+    monday = SUNDAY + timedelta(days=1)
+    assert feed_budget.spent(desk, monday) == 0 and len(ft.plan_drafts(desk, monday)) == 2
+    assert feed_budget.equivalent("gemini-3.8-flash", 1_000_000, 0) > 0     # free quota counts at the paid price
+
+
+def test_nothing_is_asked_while_paused_or_off(planned):
+    before = len(planned.models.prompts)
+    post = _by_day(planned)[MONDAY]
+    planned.set_setting(week.SWAPS, json.dumps([post["id"]]))
+    planned.set_setting(control.PAUSED_KEY, "true")
+    assert week.do_swaps(planned, planned.say, SUNDAY) == [] and ft.plan_drafts(planned, SUNDAY) == []
+    assert "paused" in planned.tap("v2.weekswap", str(post["id"]))[0]
+    planned.set_setting(control.PAUSED_KEY, "false")
+    feed_switch.choose(planned, "text", False)
+    assert week.do_swaps(planned, planned.say, SUNDAY) == [] and len(planned.models.prompts) == before
+    assert week._swapping(planned) == [post["id"]]                       # it stays asked for
+    feed_switch.choose(planned, "text", True)
+    assert len(week.do_swaps(planned, planned.say, SUNDAY)) == 1
+
+
+def test_a_draft_nobody_approved_ends_at_its_slot_and_the_next_week_says_so(planned):
+    monday, tuesday = (_by_day(planned)[MONDAY + timedelta(days=n)] for n in (0, 1))
+    key = ft.item_key(monday["id"])
+    notifications.post(planned, notifications.NEEDS, key, "x")
+    said = len(planned.said)
+    wednesday = _at(MONDAY + timedelta(days=2), 0)
+    week.do_swaps(planned, planned.say, wednesday)
+    for p in (monday, tuesday):
+        assert ft.get(planned, p["id"])["status"] == ft.EXPIRED
+    assert not notifications.has_open(planned, key) and len(planned.said) == said      # never said on its own
+    told, day = supply.told(planned), MONDAY + timedelta(days=3)
+    assert monday["detail"]["topic_id"] in {e.topic_id for e in supply.rotation(planned, day, told)}
+    assert not supply._date_told(planned, ENTRY, date(2027, 1, 5), told)               # its facts and its date are free
+    ft.plan_drafts(planned, SUNDAY + timedelta(days=7), say=planned.say)
+    text, _, item = planned.said[-1]
+    assert "Not posted last week:" in text and "Mon: The Detail" in text and "not approved in time" in text
+    assert text.count("not approved in time") == 5 and item["matter"] != planned.said[0][2]["matter"]
 
 
 # ------------------------------------------------------------------ the week on one screen
@@ -635,6 +844,12 @@ def planned(desk, models, clock, monkeypatch):
     desk.said, desk.say, desk.models = said, say, models
     desk.tap = lambda code, arg="": week.answer(desk, code, arg, SUNDAY)
     return desk
+
+
+def _ask(desk):
+    """Approve all, tapped on the page as it is shown now."""
+    return desk.tap("v2.weekask", next(c for c in _codes(desk.tap("v2.week")[1]) if c.startswith("v2.weekask:")
+                                       ).partition(":")[2])
 
 
 def test_the_week_comes_in_one_message_and_shows_every_post_word_for_word(planned):
@@ -662,8 +877,8 @@ def test_the_week_comes_in_one_message_and_shows_every_post_word_for_word(planne
 
 
 def test_approve_all_asks_once_more_and_books_exactly_what_was_shown(planned):
-    text, rows = planned.tap("v2.weekask")
-    assert "Approve these 5 posts?" in text and planned.list_scheduled_posts(("pending",)) == []
+    text, rows = _ask(planned)
+    assert "Approve 5 posts for 5 days?" in text and planned.list_scheduled_posts(("pending",)) == []
     go = next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2]
     text, _ = planned.tap("v2.weekgo", go)
     booked = planned.list_scheduled_posts(("pending",))
@@ -675,6 +890,67 @@ def test_approve_all_asks_once_more_and_books_exactly_what_was_shown(planned):
     assert rows[0] >= 10
     text, _ = planned.tap("v2.weekgo", go)                    # the same button again
     assert "already used" in text and len(planned.list_scheduled_posts(("pending",))) == 5
+
+
+def test_approve_all_is_for_the_page_that_was_read(planned):
+    _, rows = planned.tap("v2.week")
+    code = next(c for c in _codes(rows) if c.startswith("v2.weekask:")).partition(":")[2]
+    assert "Approve 5 posts for 5 days?" in planned.tap("v2.weekask", code)[0]
+    post = _by_day(planned)[MONDAY]
+    planned.update_scheduled_post(post["id"], ft.DRAFT, detail=dict(post["detail"], text="Other words.", revision=2))
+    for stale in (code, ""):
+        text, rows = planned.tap("v2.weekask", stale)
+        assert "changed since you read it" in text and not any(c.startswith("v2.weekgo") for c in _codes(rows))
+    assert not planned.list_scheduled_posts(("pending",))
+
+
+def test_a_post_another_one_is_written_for_stays_out_of_approve_all(planned):
+    posts = _by_day(planned)
+    monday, tuesday = posts[MONDAY], posts[MONDAY + timedelta(days=1)]
+    planned.tap("v2.weekswap", str(monday["id"]))
+    text, rows = _ask(planned)
+    assert "Approve 4 posts for 4 days?" in text and "Mon: another one is being written" in text
+    token = next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2]
+    planned.tap("v2.weekswap", str(tuesday["id"]))            # tapped after the question: nothing is booked
+    assert "Nothing was approved" in planned.tap("v2.weekgo", token)[0]
+    assert not planned.list_scheduled_posts(("pending",))
+
+
+def test_approve_all_books_no_day_but_the_one_shown(planned):
+    """A detail whose day was taken meanwhile could go on another Monday: never by Approve all."""
+    monday = _by_day(planned)[MONDAY]
+    planned.add_scheduled_post("today-1900-01-04", "fb_text", _at(MONDAY).isoformat(), [])
+    assert ft.slot_for(planned, monday).date() == MONDAY + timedelta(days=7)
+    text, _ = _ask(planned)
+    assert "Approve 4 posts for 4 days?" in text and "Mon: its day is taken" in text
+
+
+def test_approve_all_stands_on_the_last_page_only(planned):
+    from src import telegram_pages, telegram_state
+    telegram_state.initialize(planned)
+    text, rows = planned.tap("v2.week")
+    text += "\n" + "One more line to read. " * 400
+    first = telegram_pages.panel(planned, text, rows)
+    assert "Page 1 of" in first[0] and not any(c.startswith("v2.weekask") for c in _codes(first[1]))
+    assert any(c.startswith("v2.weekskip") for c in _codes(first[1]))
+    key = next(c for c in _codes(first[1]) if c.startswith("page:")).split(":")[1]
+    last = telegram_pages.render(planned, key, int(first[0].split(" of ")[1].split("<")[0]) - 1)
+    assert any(c.startswith("v2.weekask") for c in _codes(last[1]))
+
+
+def test_a_swap_of_a_swap_still_takes_the_booked_ones_place(planned):
+    _, rows = _ask(planned)
+    planned.tap("v2.weekgo", next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2])
+    booked = _by_day(planned)[MONDAY]
+    planned.tap("v2.weekswap", str(booked["id"]))
+    [first] = week.do_swaps(planned, planned.say, SUNDAY)
+    planned.tap("v2.weekswap", str(first))
+    [second] = week.do_swaps(planned, planned.say, SUNDAY)
+    assert ft.get(planned, second)["detail"]["replaces"] == booked["id"] and ft.get(planned, booked["id"])[
+        "status"] == "pending" and ft.get(planned, first)["status"] == ft.SKIPPED
+    _, rows = _ask(planned)
+    planned.tap("v2.weekgo", next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2])
+    assert ft.get(planned, booked["id"])["status"] == "cancelled" and ft.get(planned, second)["status"] == "pending"
 
 
 def test_an_edited_date_keeps_its_rules(planned):
@@ -690,7 +966,7 @@ def test_an_edited_date_keeps_its_rules(planned):
 
 
 def test_a_post_that_changed_after_the_question_keeps_everything_unbooked(planned):
-    _, rows = planned.tap("v2.weekask")
+    _, rows = _ask(planned)
     go = next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2]
     post = _by_day(planned)[MONDAY]
     planned.update_scheduled_post(post["id"], ft.DRAFT, detail=dict(post["detail"], text="Another text.", revision=2))
@@ -699,7 +975,7 @@ def test_a_post_that_changed_after_the_question_keeps_everything_unbooked(planne
 
 
 def test_an_approved_post_whose_text_or_slot_changed_is_held_at_its_slot(planned, monkeypatch):
-    _, rows = planned.tap("v2.weekask")
+    _, rows = _ask(planned)
     planned.tap("v2.weekgo", next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2])
     sent = []
     monkeypatch.setattr("src.publisher.requests.post", lambda url, data=None, **k: sent.append(
@@ -745,7 +1021,7 @@ def test_swap_keeps_the_post_until_another_one_is_written(planned):
 
 
 def test_a_booked_post_is_replaced_only_when_the_new_one_is_approved(planned):
-    _, rows = planned.tap("v2.weekask")
+    _, rows = _ask(planned)
     planned.tap("v2.weekgo", next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2])
     old = _by_day(planned)[MONDAY]
     planned.tap("v2.weekswap", str(old["id"]))
@@ -753,7 +1029,7 @@ def test_a_booked_post_is_replaced_only_when_the_new_one_is_approved(planned):
     assert ft.get(planned, old["id"])["status"] == "pending"
     text, rows = planned.tap("v2.week")
     assert "Takes the place of the approved post" in text and "1 to approve" in text
-    _, rows = planned.tap("v2.weekask")
+    _, rows = _ask(planned)
     planned.tap("v2.weekgo", next(c for c in _codes(rows) if c.startswith("v2.weekgo:")).partition(":")[2])
     assert ft.get(planned, old["id"])["status"] == "cancelled" and ft.get(planned, new_id)["status"] == "pending"
     assert sum(ft._day(p["due_at"]) == MONDAY for p in planned.list_scheduled_posts(("pending",))) == 1

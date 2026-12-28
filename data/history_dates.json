@@ -65,7 +65,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "University of St Andrews",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "01-07",
@@ -119,7 +123,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "NASA",
+   "Astronomy Magazine"
+  ]
  },
  {
   "month_day": "01-07",
@@ -180,7 +188,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "Harvard Magazine"
+  ]
  },
  {
   "month_day": "01-08",
@@ -233,7 +245,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Tate"
+  ]
  },
  {
   "month_day": "01-10",
@@ -288,14 +304,17 @@
     "f2": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "01-14",
   "year": 1506,
   "calendar": "julian",
   "gregorian_equivalent": "01-24",
-  "event": "On January 14, 1506, men digging in a Roman vineyard broke into a buried chamber and found the ancient marble group of Laocoon and his sons.",
+  "event": "On January 14, 1506, by the usual account, men digging in a Roman vineyard broke into a buried chamber and found the ancient marble group of Laocoon and his sons.",
   "facts": [
    {
     "id": "f1",
@@ -353,7 +372,14 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "must_say": [
+   "by the usual account"
+  ],
+  "source_names": [
+   "National Geographic",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "01-15",
@@ -408,7 +434,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Linda Hall Library",
+   "Laurence Sterne Trust"
+  ]
  },
  {
   "month_day": "01-15",
@@ -474,7 +504,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "History Channel"
+  ]
  },
  {
   "month_day": "01-18",
@@ -532,7 +566,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Captain Cook Society"
+  ]
  },
  {
   "month_day": "01-23",
@@ -589,7 +627,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "IEEE Spectrum",
+   "Scientific American"
+  ]
  },
  {
   "month_day": "01-24",
@@ -649,7 +691,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "California Department of Conservation",
+   "Legends of America"
+  ]
  },
  {
   "month_day": "01-24",
@@ -716,7 +762,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "Guampedia"
+  ]
  },
  {
   "month_day": "01-26",
@@ -776,7 +826,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Oregon Public Broadcasting",
+   "Linda Hall Library"
+  ]
  },
  {
   "month_day": "01-28",
@@ -842,7 +896,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Medievalists",
+   "New World Encyclopedia"
+  ]
  },
  {
   "month_day": "01-28",
@@ -893,7 +951,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "The Paris Review",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "02-04",
@@ -951,7 +1013,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "BBC",
+   "National Geographic"
+  ]
  },
  {
   "month_day": "02-08",
@@ -1018,7 +1084,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Australian Antarctic Program",
+   "Smithsonian Magazine"
+  ]
  },
  {
   "month_day": "02-12",
@@ -1074,7 +1144,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Griffith Institute, Oxford",
+   "Time"
+  ]
  },
  {
   "month_day": "02-14",
@@ -1135,7 +1209,11 @@
     "f3": "confirmed_by_two",
     "f9": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Punahou School"
+  ]
  },
  {
   "month_day": "02-17",
@@ -1194,7 +1272,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Duke University",
+   "History Channel"
+  ]
  },
  {
   "month_day": "02-18",
@@ -1249,7 +1331,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "BBC Sky at Night Magazine",
+   "The Saturday Evening Post"
+  ]
  },
  {
   "month_day": "02-21",
@@ -1306,7 +1392,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Grace's Guide",
+   "Guinness World Records"
+  ]
  },
  {
   "month_day": "02-21",
@@ -1351,7 +1441,9 @@
     ]
    }
   ],
-  "sensitivity": [],
+  "sensitivity": [
+   "a goddess killed in the story, and a place of sacrifice"
+  ],
   "sources": [
    "https://www.nmas.com.mx/cultura/a-48-anos-del-renacimiento-de-coyolxauhqui-el-monolito-que-confirmo-el-templo-mayor-en-cdmx/",
    "https://en.wikipedia.org/wiki/Coyolxauhqui_Stone",
@@ -1374,7 +1466,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "N+",
+   "Fowler Museum at UCLA"
+  ]
  },
  {
   "month_day": "02-22",
@@ -1425,7 +1521,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "University of Utah"
+  ]
  },
  {
   "month_day": "02-24",
@@ -1479,7 +1579,11 @@
     "f2": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "EBSCO",
+   "Linda Hall Library"
+  ]
  },
  {
   "month_day": "02-27",
@@ -1532,7 +1636,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Lawrence Livermore National Laboratory",
+   "Live Science"
+  ]
  },
  {
   "month_day": "03-07",
@@ -1587,7 +1695,11 @@
     "f2": "confirmed_by_two",
     "f9": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Scientific American"
+  ]
  },
  {
   "month_day": "03-09",
@@ -1659,7 +1771,11 @@
     "f3": "confirmed_by_two",
     "f9": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Hit",
+   "BBC"
+  ]
  },
  {
   "month_day": "03-12",
@@ -1727,7 +1843,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "History Channel"
+  ]
  },
  {
   "month_day": "03-13",
@@ -1781,7 +1901,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Royal Museums Greenwich",
+   "Linda Hall Library"
+  ]
  },
  {
   "month_day": "03-16",
@@ -1835,7 +1959,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "NASA",
+   "National Park Service"
+  ]
  },
  {
   "month_day": "03-18",
@@ -1893,7 +2021,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Isabella Stewart Gardner Museum",
+   "History Channel"
+  ]
  },
  {
   "month_day": "03-23",
@@ -1949,7 +2081,11 @@
     "f3": "confirmed_by_two",
     "f9": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "University of Cambridge"
+  ]
  },
  {
   "month_day": "03-26",
@@ -2006,7 +2142,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "PBS",
+   "BBC"
+  ]
  },
  {
   "month_day": "03-31",
@@ -2070,7 +2210,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Mental Floss"
+  ]
  },
  {
   "month_day": "04-01",
@@ -2123,7 +2267,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Museum of Hoaxes",
+   "BBC"
+  ]
  },
  {
   "month_day": "04-08",
@@ -2188,7 +2336,14 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "must_say": [
+   "by the usual account"
+  ],
+  "source_names": [
+   "Wikipedia",
+   "History Channel"
+  ]
  },
  {
   "month_day": "04-15",
@@ -2244,7 +2399,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "MoneyWeek",
+   "Johnson's Dictionary Online"
+  ]
  },
  {
   "month_day": "04-24",
@@ -2307,7 +2466,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Guinness World Records",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "04-25",
@@ -2366,7 +2529,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Smithsonian Magazine"
+  ]
  },
  {
   "month_day": "04-28",
@@ -2430,7 +2597,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "05-01",
@@ -2485,7 +2656,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "National Geographic",
+   "Outside"
+  ]
  },
  {
   "month_day": "05-19",
@@ -2540,7 +2715,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "GBH"
+  ]
  },
  {
   "month_day": "06-08",
@@ -2597,7 +2776,11 @@
     "f2": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "National Geographic",
+   "Smithsonian Magazine"
+  ]
  },
  {
   "month_day": "06-30",
@@ -2655,7 +2838,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "NASA"
+  ]
  },
  {
   "month_day": "07-01",
@@ -2708,7 +2895,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "University of Cambridge",
+   "The Past"
+  ]
  },
  {
   "month_day": "07-17",
@@ -2775,7 +2966,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "The Leakey Foundation",
+   "Time"
+  ]
  },
  {
   "month_day": "07-19",
@@ -2832,7 +3027,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Mental Floss",
+   "Mary Rose Trust"
+  ]
  },
  {
   "month_day": "07-20",
@@ -2886,7 +3085,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Mel Fisher Maritime Museum",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "07-24",
@@ -2942,7 +3145,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "Wikipedia"
+  ]
  },
  {
   "month_day": "08-12",
@@ -2998,7 +3205,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "History Channel",
+   "BBC Wildlife"
+  ]
  },
  {
   "month_day": "08-18",
@@ -3042,7 +3253,9 @@
     ]
    }
   ],
-  "sensitivity": [],
+  "sensitivity": [
+   "a colony that vanished, on the land of the Croatoan people"
+  ],
   "sources": [
    "https://www.nps.gov/people/johnwhite.htm",
    "https://www.dncr.nc.gov/blog/2016/08/18/origins-lost-colony-mystery",
@@ -3064,7 +3277,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "National Park Service",
+   "North Carolina Department of Natural and Cultural Resources"
+  ]
  },
  {
   "month_day": "08-21",
@@ -3120,7 +3337,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "NPR"
+  ]
  },
  {
   "month_day": "09-01",
@@ -3177,7 +3398,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Woods Hole Oceanographic Institution"
+  ]
  },
  {
   "month_day": "09-12",
@@ -3243,7 +3468,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Linda Hall Library",
+   "Euronews"
+  ]
  },
  {
   "month_day": "10-11",
@@ -3285,7 +3514,9 @@
     ]
    }
   ],
-  "sensitivity": [],
+  "sensitivity": [
+   "a ship on which hundreds died"
+  ],
   "sources": [
    "https://www.imca-int.com/news-events/commentary/40-years-since-the-salvage-of-the-mary-rose/",
    "https://maryrose.org/40/",
@@ -3308,7 +3539,11 @@
     "f3": "confirmed_by_two",
     "f4": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Mental Floss"
+  ]
  },
  {
   "month_day": "10-16",
@@ -3365,7 +3600,11 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Massachusetts Historical Society",
+   "History Channel"
+  ]
  },
  {
   "month_day": "12-17",
@@ -3398,7 +3637,9 @@
     ]
    }
   ],
-  "sensitivity": [],
+  "sensitivity": [
+   "a sacred stone of a conquered people"
+  ],
   "sources": [
    "https://blogs.loc.gov/maps/2021/02/excavating-early-archaeology-preserving-the-calendar-stone/",
    "https://en.wikipedia.org/wiki/Aztec_sun_stone"
@@ -3418,6 +3659,10 @@
     "f2": "confirmed_by_two",
     "f3": "confirmed_by_two"
    }
-  }
+  },
+  "source_names": [
+   "Library of Congress",
+   "Getty"
+  ]
  }
 ]

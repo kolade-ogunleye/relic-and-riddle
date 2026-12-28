@@ -8,12 +8,14 @@ Operations & maintenance suite for the Autonomous Meta Content Pipeline.
 3. Pre-Flight Health Checker: FFmpeg/ffprobe, disk space, fonts, connectivity, credentials.
 """
 
+import contextvars
 import json
 import logging
 import re
 import shutil
 import socket
 import subprocess
+from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone
 from pathlib import Path
@@ -491,10 +493,26 @@ class RunLog:
             set_glyph_ledger(None)
 
 
+_meters: contextvars.ContextVar[tuple] = contextvars.ContextVar("llm_meters", default=())
+
+
+@contextmanager
+def on_llm_call(count):
+    """Tells `count(model, tokens in, tokens out)` of every model call made inside the block, whoever pays for it and
+    whether a run is recorded or not (src/feed_budget.py)."""
+    token = _meters.set((*_meters.get(), count))
+    try:
+        yield
+    finally:
+        _meters.reset(token)
+
+
 def record_llm_call(task: str, model: str, seconds: float, tokens_in: int = 0, tokens_out: int = 0,
                     outcome: str = "ok", role: str = "", searches: int = 0, attempts: list | None = None) -> None:
     """One line per model call in the current run's llm_calls.jsonl. Never raises. `attempts`: each request of
     a free-model call in order ({"key", "status", "seconds"}, and "waited": the backoff slept before it)."""
+    for count in _meters.get():
+        count(model, int(tokens_in or 0), int(tokens_out or 0))
     run_dir = _run_dir_for_evidence
     if run_dir is None:
         return

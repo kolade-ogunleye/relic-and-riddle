@@ -22,6 +22,8 @@ The file is data/history_dates.json: a list of entries (or {"entries": [...]}), 
                     (topic_policy) and carries no humour
   sources           the pages that give the day
   conflict          a note on what the sources say differently; `wording` holds what follows from it
+  source_names      one or two publishers of `sources` and the facts told, as the post's "Source:" line names them
+  must, must_say    the ids of facts, and phrases, the post must have: held in code
   wording           how the post must word it ("by the usual account", "about 15,000"): the writer and the second reader
                     both get these
   subject           what it is about, in the words that name it: one subject is told once in SUBJECT_DAYS, and never
@@ -121,6 +123,11 @@ def problems(entry: Any) -> list[str]:
             ids.add(f["id"])
     if not isinstance(entry.get("must", []), list) or set(entry.get("must", [])) - ids:
         out.append("must names a fact the entry does not have")
+    if not isinstance(entry.get("must_say", []), list) or not all(
+            isinstance(x, str) and x.strip() for x in entry.get("must_say", [])):
+        out.append("must_say must be a list of phrases")
+    if not entry.get("source_names"):
+        out.append("source_names must name one or two publishers")
     for name in entry.get("source_names") or []:
         if not isinstance(name, str) or not name.strip() or _ADDRESS.search(name):
             out.append(f"source name {name!r} is not a publisher's name (never an address)")

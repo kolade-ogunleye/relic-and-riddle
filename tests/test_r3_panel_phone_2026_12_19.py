@@ -810,23 +810,6 @@ def test_m5_the_default_view_fits_one_phone_screen_at_1_2_7_and_20_items(db, cou
 
 
 # ------------------------------------------------------------------ L1, L6
-def test_l1_a_not_drafted_facebook_slot_notice_is_ordered_by_its_slot(db, monkeypatch):
-    from datetime import UTC, datetime
-    from types import SimpleNamespace
-    from src import fb_text_post
-    n = notes()
-    slot = datetime(2026, 12, 21, 1, 0, tzinfo=UTC)
-
-    def broken(*a):
-        raise RuntimeError("the writer is down")
-    hooks = SimpleNamespace(enabled=lambda db: True, offers=lambda db, now, end: [(slot, object())], make_draft=broken)
-    monkeypatch.setattr(fb_text_post, "_hooks", lambda lane: hooks)
-    bot, _ = make_bot(db, monkeypatch)
-    fb_text_post.plan_drafts(db, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC), say=bot.notify)
-    item = next(i for i in n.open_items(db) if i["dedupe_key"].endswith("-slot:2026-12-21"))
-    assert item["slot_at"] == slot.timestamp() and n.rank(item, {})[0] == 1
-
-
 def test_l6_a_decisions_toast_keeps_its_word_and_cuts_the_rule_first():
     n = notes()
     rule = "Never name a museum the sources do not support, " * 8

@@ -872,8 +872,8 @@ photo grid may go to Facebook the same day, at least four hours apart; on every 
 The bot refuses to switch on a kind that has no free day and says why. `FB_TEXT_POSTS`,
 `FB_PHOTO_CARDS` and `FB_TEXT_POST_DAYS` in `.env` are only the starting values: what was chosen in the bot (on or
 off; "Two a week" or "Every day") is stored in the database and wins (`src/feed_switch.py`). So a `.env` that holds
-`FB_TEXT_POST_DAYS=mon:F1,fri:F2` stays as it is: tap "Every day" on Facebook posts instead. Since rc87 the template carries that line: development (carousels on
-`tue,wed,thu`) has it written in at its next start, changing nothing; production is offered it under "Yours to
+`FB_TEXT_POST_DAYS=mon:F1,fri:F2` stays as it is: tap "Every day" on Facebook posts instead.
+Since rc87 the template carries the `FACEBOOK_CAROUSEL_DAYS` line: development (carousels on `tue,wed,thu`) has it written in at its next start, changing nothing; production is offered it under "Yours to
 decide" (template `tue,wed,thu`, now every day), and `python scripts/env_reconcile.py --apply --include-changes
 FACEBOOK_CAROUSEL_DAYS`, run as the account that may write production's `.env`, writes it in after
 `CAROUSEL_DAYS`; then restart. The platforms are read at each carousel's slot, and Posting, Slots, Status
@@ -888,9 +888,17 @@ in one line ("Carousels on Facebook: Tue, Wed, Thu"), so check Status after the 
 three-letter names separated by commas (`tue,wed,thu`): a value that could not be read is named on Status in one
 line as written, with what happens instead (`FACEBOOK_CAROUSEL_DAYS "tue;wed;thu" not used: carousels go to
 Facebook on every carousel day`). Setting or narrowing it moves no booking. Removing or widening
-`FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel: a day that becomes a Facebook carousel day again and
-already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
-for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
+`FACEBOOK_CAROUSEL_DAYS` later moves no carousel: on a day that becomes a Facebook carousel day again, a text post or
+photo card you had booked gives way and is not posted, with one notice.
+
+**The daily Facebook posts (rc100).** Each Sunday from 08:00 (the audience's time) the bot writes the next week's text
+posts and photo cards and offers them in one message, which rings once; nothing posts without an approval. Text posts
+go out at `FB_TEXT_POST_TIME` (09:00), and at 08:00 on a day whose photo grid goes to Facebook at 12:00: no carousel
+loses its slot. A daily post gives way to every Reel and carousel, waiting ones included. A draft you did not approve
+before its slot expires, its facts are free again, and the next week's message names it. At the models' list prices the
+feature may use $8 a week (`feed_budget.WEEKLY_USD`), free quota counted at its paid price; then nothing more is written
+until Monday. A model that does not answer is asked again after 1 and 3 hours, three times a day at most. A fact found
+wrong is set aside in `data/held_facts.json` until its sheet reads otherwise.
 
 **When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
 text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every

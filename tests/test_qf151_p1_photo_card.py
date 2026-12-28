@@ -563,13 +563,13 @@ def test_a_vision_outage_leaves_the_slot_to_the_next_pass_never_a_textless_draft
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     _run(db)
     _checkers(monkeypatch)
-    for outage in (LLMError("busy"), RuntimeError("unexpected")):
+    for n, outage in enumerate((LLMError("busy"), RuntimeError("unexpected"))):
         writer = Writer()
-        made, said = _plan(db, monkeypatch, writer, shows=outage)
+        made, _ = _plan(db, monkeypatch, writer, now=NOW + timedelta(minutes=61 * n), shows=outage)
         assert made == [] and writer.prompts == [], outage
         assert not [p for p in db.list_scheduled_posts(("draft", "skipped", "pending")) if p["kind"] == "fb_photo"]
-        assert any("not drafted" in text for text, _, _ in said)
-    made, _ = _plan(db, monkeypatch, Writer(), shows="yes")          # the next pass drafts it
+        assert "did not answer" in (db.get_setting("fb_week_empty") or "")
+    made, _ = _plan(db, monkeypatch, Writer(), now=NOW + timedelta(hours=5), shows="yes")   # a later pass drafts it
     assert ft.get(db, made[0], "fb_photo")["status"] == ft.DRAFT
 
 

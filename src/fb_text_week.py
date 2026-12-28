@@ -7,16 +7,22 @@ days the screen shows what is left of this week.
 
   each post     word for word, with its day, its format and what it rests on, and its own buttons: Edit (a text post's
                 text), Skip, Swap for another
-  Approve all   asks once more; its confirmation is used once and is bound to the exact texts, cards and slots shown. If
-                one of them changed since, nothing is booked and it says which
+  Approve all   on the last page. It carries what the page showed (`digest`: each post's id, revision, text or card and
+                slot) and is refused when the page changed since. It asks once more, naming how many posts and days; its
+                confirmation is used once and is bound to the same. A post another one is being written for, and one
+                whose shown day is taken, stay out and are named; no post is booked for a day other than the one shown
   Swap          writes another post for the same day, from another episode where one fits. The one there now stays (a
                 booked one stays booked) until the new one is written; a booked one is replaced only when you approve
                 the new one
+
+A draft you did not approve before its slot expires; its facts and its date are free again. Such a day, and one nothing
+could be written for, is said in the next week's message, never on its own. Each week's message rings once.
 
 Nothing is posted without an approval: a draft whose text or slot changes needs a new one.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
@@ -25,7 +31,7 @@ import time as _clock
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from . import fb_text_post as ft, feed_switch, notifications, post_schedule
+from . import fb_text_post as ft, feed_budget, feed_switch, notifications, post_schedule
 from .fb_text_post import item_key
 
 log = logging.getLogger(__name__)
@@ -102,6 +108,7 @@ def _swapping(db: Any) -> list[int]:
 def screen(db: Any, now: datetime | None = None, note: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     now = now or datetime.now(UTC)
     found, waiting = posts(db, now), _swapping(db)
+    live = {p["id"] for p in db.list_scheduled_posts(ft.LIVE)}
     todo = [p for p in found if p["status"] == ft.DRAFT]
     booked = sum(p["status"] == "pending" for p in found)
     lines = ["📝 <b>Facebook week</b>",
@@ -110,7 +117,7 @@ def screen(db: Any, now: datetime | None = None, note: str = "") -> tuple[str, l
         lines += ["", note]
     rows: list[list[dict[str, str]]] = []
     if todo:
-        rows.append([{"text": f"✅ Approve all ({len(todo)})", "callback_data": "v2.weekask:"}])
+        rows.append([{"text": f"✅ Approve all ({len(todo)})", "callback_data": f"v2.weekask:{digest(db, now)}"}])
     for p in found:
         at, day, pid = _slot(p), _day(p), p["id"]
         photo = p["kind"] == ft.PHOTO_LANE.kind
@@ -119,7 +126,7 @@ def screen(db: Any, now: datetime | None = None, note: str = "") -> tuple[str, l
                   f"{ft.lane_of(p['kind']).icon} {html.escape(_format(p))}: {html.escape(about(db, p))}{state}"]
         if sources := source_words(p):
             lines.append(html.escape(sources))
-        if p["detail"].get("replaces"):
+        if p["status"] == ft.DRAFT and p["detail"].get("replaces") in live:
             lines.append("Takes the place of the approved post of that day when you approve it.")
         if p["status"] == ft.SKIPPED:
             rows.append([{"text": f"↩️ Bring back {day}",
@@ -184,18 +191,59 @@ def _empty_words(db: Any, now: datetime) -> str:
     return "\n".join(said)
 
 
+def expire(db: Any, now: datetime) -> None:
+    """Ends each draft whose slot has come without your approval."""
+    gone = [p for p in db.list_scheduled_posts((ft.DRAFT,)) if p["kind"] in ft.FEED_KINDS and p["detail"].get("text")
+            and (at := _slot(p)) and at <= now]
+    for p in gone:
+        if db.update_scheduled_post(p["id"], ft.EXPIRED, expect=ft.DRAFT, detail=dict(
+                p["detail"], reason="not approved before its slot", expired_at=now.astimezone(UTC).isoformat())):
+            notifications.close_key(db, item_key(p["id"], ft.lane_of(p["kind"])))
+    if gone:
+        settle(db, now)
+
+
 # ------------------------------------------------------------------ the offer
+OFFERED = "fb_week_offered"      # {"week": its last day, "missed": what its message says of the week before}
+
+
+def _week(db: Any, now: datetime) -> tuple[bool, str, str]:
+    """(whether this week is offered for the first time, its name, what its message says of the days missed before)."""
+    try:
+        held = json.loads(db.get_setting(OFFERED) or "{}")
+    except ValueError:
+        held = {}
+    name = week_end(now).date().isoformat()
+    if held.get("week") == name:
+        return False, name, str(held.get("missed") or "")
+    today = now.astimezone(post_schedule.tz()).date()
+    since = datetime.fromisoformat(held["week"]).date() if held.get("week") else today
+    since = min(since, today) - timedelta(days=6)
+    late = {day: f"{_day(p)}: {_format(p)}, {about(db, p)}: not approved in time" for p in db.list_scheduled_posts(
+        (ft.EXPIRED,)) if p["kind"] in ft.FEED_KINDS and p["detail"].get("expired_at") and not p["detail"].get(
+        "approved_at") and (at := _slot(p)) and since <= (day := at.astimezone(post_schedule.tz()).date()) <= today}
+    for iso, why in _empty(db).items():
+        day = datetime.fromisoformat(iso).date()
+        if since <= day < today:
+            late.setdefault(day, f"{DAYS[day.weekday()]}: {why}")
+    missed = "\n".join(["Not posted last week:", *(late[d] for d in sorted(late))]) if late and held else ""
+    db.set_setting(OFFERED, json.dumps({"week": name, "missed": missed}))
+    return True, name, missed
+
+
 def offer(db: Any, say: Any, now: datetime, made: list[int]) -> None:
-    """Puts what waits for you in one Needs-you item: the week when several posts wait, a single one's own card when one
-    does. An empty day is said there, or on its own once."""
-    todo = drafts(db, now)
-    empty, said = _empty_words(db, now), "fb_week_empty_said"
-    if len(todo) > 1:
+    """Puts what waits for you in one Needs-you item, which rings once a week: the week when several posts wait, a
+    single one's own card when one does. An empty day is said there; a week nothing could be written for is said
+    once."""
+    todo, empty = drafts(db, now), _empty_words(db, now)
+    first, name, missed = _week(db, now)
+    empty = "\n\n".join(x for x in (empty, missed) if x)
+    if len(todo) > 1 or (todo and missed):
         lines = [f"📝 <b>Facebook posts to approve: {len(todo)}</b>", ""]
         lines += [f"{_day(p)}: {html.escape(_format(p))}, {html.escape(about(db, p))}" for p in todo]
-        lines += [html.escape(empty)] if empty else []
+        lines += ["", html.escape(empty)] if empty else []
         lines += ["", "Read them, change what you like, approve them in one go. Nothing is posted without you."]
-        ft._say(say, "\n".join(lines), section="needs", key=ITEM, replace=True, buttons=[[OPEN]],
+        ft._say(say, "\n".join(lines), section="needs", key=ITEM, replace=True, buttons=[[OPEN]], matter=name,
                 slot=min(s.timestamp() for p in todo if (s := _slot(p))))
         for p in todo:
             notifications.close_key(db, item_key(p["id"], ft.lane_of(p["kind"])))
@@ -205,11 +253,9 @@ def offer(db: Any, say: Any, now: datetime, made: list[int]) -> None:
         run = todo[0]["run_id"]
         ft._say(say, text, section="needs", key=item_key(todo[0]["id"], lane), replace=True, buttons=buttons,
                 **({"run": run} if db.get_run(run) else {}))
-    elif empty and db.get_setting(said) != empty:
-        ft._say(say, f"📝 <b>A day without a Facebook post</b>\n\n{html.escape(empty)}", section="info",
+    elif empty and first and not todo:
+        ft._say(say, f"📝 <b>No Facebook post waits for you this week</b>\n\n{html.escape(empty)}", section="info",
                 key="fbweek-empty", replace=True)
-    if empty:
-        db.set_setting(said, empty)
 
 
 def settle(db: Any, now: datetime | None = None) -> None:
@@ -219,16 +265,35 @@ def settle(db: Any, now: datetime | None = None) -> None:
 
 
 # ------------------------------------------------------------------ Approve all
+def digest(db: Any, now: datetime) -> str:
+    """What the page shows of the posts Approve all is for: any change of it makes the button say so."""
+    waiting = _swapping(db)
+    shown = [[p["id"], p["detail"].get("revision"), ft._hooks(ft.lane_of(p["kind"])).content_sha(p), str(_slot(p)),
+              p["id"] in waiting] for p in drafts(db, now)]
+    return hashlib.sha256(json.dumps(shown).encode()).hexdigest()[:16]
+
+
+def _left_out(db: Any, post: dict[str, Any], held: dict[str, Any] | None) -> str:
+    """Why a waiting post is not among those Approve all books, or ""."""
+    if post["id"] in _swapping(db):
+        return "another one is being written"
+    if why := ft.booking_problem(db, post):
+        return why
+    if held is None:
+        return "no free slot is ahead"
+    return "" if post_schedule._parse(held["slot"]) == _slot(post) else "its day is taken"
+
+
 def consent(db: Any, now: datetime) -> tuple[str | None, list[dict[str, Any]], list[str]]:
     """(a one-use confirmation of every waiting draft as it is now, those drafts, why some cannot be booked)."""
     from .telegram_state import initialize, put
     initialize(db)
     bindings, ready, left = [], [], []
     for p in drafts(db, now):
-        why = ft.booking_problem(db, p)
-        held = None if why else ft._binding(db, p, ft.lane_of(p["kind"]))
-        if held is None:
-            left.append(f"{_day(p)}: {why or 'no free slot is ahead'}")
+        held = ft._binding(db, p, ft.lane_of(p["kind"]))
+        why = _left_out(db, p, held)
+        if held is None or why:
+            left.append(f"{_day(p)}: {why}")
             continue
         bindings.append({**held, "kind": p["kind"]})
         ready.append(p)
@@ -239,12 +304,15 @@ def consent(db: Any, now: datetime) -> tuple[str | None, list[dict[str, Any]], l
     return token, ready, left
 
 
-def ask(db: Any, now: datetime, dry_run: bool) -> tuple[str, list[list[dict[str, str]]]]:
+def ask(db: Any, now: datetime, dry_run: bool, shown: str) -> tuple[str, list[list[dict[str, str]]]]:
+    if shown != digest(db, now):
+        return screen(db, now, "⚠️ The page changed since you read it, so nothing was approved. Please read it again.")
     token, ready, left = consent(db, now)
     if not token:
         return screen(db, now, "⚠️ Nothing can be approved now."
                       + "".join(f"\n• {html.escape(x)}" for x in left))
-    lines = [f"📝 <b>Approve these {len(ready)} posts?</b>" if len(ready) > 1 else "📝 <b>Approve this post?</b>", "",
+    n, days = len(ready), len({ft._day(p["detail"].get("slot")) for p in ready})
+    lines = [f"📝 <b>Approve {n} post{'' if n == 1 else 's'} for {days} day{'' if days == 1 else 's'}?</b>", "",
              "Each is booked for its day and posted to the Facebook Page then, word for word as on the page before."]
     if dry_run:
         lines.append("This bot is in dry-run mode: at each slot the request is recorded, not sent.")
@@ -274,7 +342,7 @@ def approve(db: Any, token: str, now: datetime, dry_run: bool) -> tuple[str, lis
         current = ft._binding(db, post, ft.lane_of(b["kind"])) if post and post["status"] == ft.DRAFT else None
         if post is None or current is None or any(b.get(k) != v for k, v in current.items()):
             changed.append(_day(post) if post else "one post")
-        elif why := ft.booking_problem(db, post):
+        elif why := _left_out(db, post, current):
             changed.append(f"{_day(post)} ({why})")
         else:
             ready.append((post, b))
@@ -293,6 +361,8 @@ def swap(db: Any, ref: str, now: datetime) -> tuple[str, list[list[dict[str, str
     post = next((p for p in posts(db, now) if str(p["id"]) == ref.strip()), None)
     if post is None or post["status"] == ft.SKIPPED:
         return screen(db, now, "Nothing changed: that post is not waiting any more.")
+    if held_up := ft.may_write(db, ft.lane_of(post["kind"]), now):
+        return screen(db, now, f"🔁 Not now: {html.escape(held_up)}. This one stays as it is.")
     waiting = _swapping(db)
     if post["id"] not in waiting:
         db.set_setting(SWAPS, json.dumps([*waiting, post["id"]]))
@@ -305,18 +375,26 @@ def do_swaps(db: Any, say: Any, now: datetime | None = None) -> list[int]:
     """Writes the posts you asked for (the daemon, each minute). One that cannot be written is said, and the post it was
     for stays as it was; an outage leaves it for the next minutes."""
     now = now or datetime.now(UTC)
+    expire(db, now)
     made = []
     for pid in _swapping(db):
         post = next((p for p in posts(db, now) if p["id"] == pid), None)
         if post is not None and post["status"] in (ft.DRAFT, "pending"):
+            lane, name = ft.lane_of(post["kind"]), f"swap:{pid}"
+            if feed_budget.waits(db, name, now) or (ft.may_write(db, lane, now) and not feed_budget.braked(db, now)):
+                continue   # a model did not answer lately; or paused or off: it stays asked for
+            new, why = None, feed_budget.braked(db, now)
             try:
-                for _ in range(ft.TRIES):   # one that fails the checks gives way to the next
-                    new = ft._hooks(ft.lane_of(post["kind"])).make_other(db, post)
+                for _ in range(0 if why else ft.TRIES):   # one that fails the checks gives way to the next
+                    with feed_budget.metered(db, now):
+                        new = ft._hooks(lane).make_other(db, post)
                     if new is None or new["status"] == ft.DRAFT:
                         break
-            except Exception:   # noqa: BLE001 - an outage: this one stays, the next pass tries again
+            except Exception:   # noqa: BLE001 - an outage: this one stays, a later pass tries again
                 log.exception("Another post for %s could not be written.", post["id"])
-                continue
+                if feed_budget.failed(db, name, now) < feed_budget.TRIES_A_DAY:
+                    continue
+                new, why = None, "The AI service did not answer three times. Tap Swap again later"
             if new is not None and new["status"] == ft.DRAFT:
                 made.append(new["id"])
                 if post["status"] == ft.DRAFT:
@@ -324,9 +402,11 @@ def do_swaps(db: Any, say: Any, now: datetime | None = None) -> list[int]:
                         post["detail"], skipped_by="swap", reason="you took another one for its day"))
                     notifications.close_key(db, item_key(pid, ft.lane_of(post["kind"])))
             elif say:
-                why = (new or {}).get("detail", {}).get("reason") or "no other episode or date has facts that fit it"
-                ft._say(say, f"🔁 <b>No other post for {_day(post)}</b>\n\n{html.escape(why)}. The one there now "
-                        "stays.", section="info", key=f"fbweek-swap:{pid}", replace=True, buttons=[[OPEN]])
+                why = why or (new or {}).get("detail", {}).get("reason") or (
+                    "no other episode or date has facts that fit it")
+                ft._say(say, f"🔁 <b>No other post for {_day(post)}</b>\n\n"
+                        f"{html.escape(why[:1].upper() + why[1:])}. The one there now stays.", section="info",
+                        key=f"fbweek-swap:{pid}", replace=True, buttons=[[OPEN]])
         db.set_setting(SWAPS, json.dumps([i for i in _swapping(db) if i != pid]))
     if made and say:
         offer(db, say, now, made)
@@ -339,7 +419,7 @@ def answer(db: Any, command: str, args: str, now: datetime | None = None) -> tup
     now = now or datetime.now(UTC)
     dry_run = db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true"
     if command == "v2.weekask":
-        return ask(db, now, dry_run)
+        return ask(db, now, dry_run, args.strip())
     if command == "v2.weekgo":
         return approve(db, args.strip(), now, dry_run)
     if command == "v2.weekswap":

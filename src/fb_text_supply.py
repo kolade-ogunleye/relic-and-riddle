@@ -10,8 +10,9 @@ Every published episode's fact sheet gives facts, not only the one whose Reel we
                   (fb_text_post.select, `used`)
   rotation        no topic twice within TOPIC_DAYS among text posts and photo cards, whatever became of the draft; the
                   topics told least come first, of those the one told longest ago, then the newest episode
-  care            a sensitive topic keeps the clear day of topic_policy; a topic on hold gives nothing
-  what you skipped is not offered again for SKIPPED_DAYS
+  care            a sensitive topic keeps the clear day of topic_policy; a topic on hold gives nothing. A topic nobody
+                  assessed, and facts that use a word of CARE_WORDS, need care: no humour then, held in code
+  what you skipped is not offered again for SKIPPED_DAYS; what you did not approve in time is free again
   dates           data/history_dates.json (src/history_dates.py), each on its own day in the audience's zone
 
 `choose` gives one slot its facts, `week_dates` a week its dates, `plan` all open days theirs together, the formats that
@@ -20,7 +21,9 @@ filled with a weak post.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -95,14 +98,18 @@ def _failed(t: Told) -> bool:
 def rotation(db: Any, day: date, made: list[Told] | None = None) -> list[Episode]:
     """The episodes that may give `day` its facts, in the order they are asked."""
     made = told(db) if made is None else made
-    near = {t.topic_id for t in made if t.day and abs((t.day - day).days) < (1 if _failed(t) else TOPIC_DAYS)}
+    near = {t.topic_id for t in made if t.day and t.status != ft.EXPIRED and abs((t.day - day).days) < (
+        1 if _failed(t) else TOPIC_DAYS)}
     counts: dict[str, int] = {}
     last: dict[str, date] = {}
     for t in made:
         if _live(t) and t.day:
             counts[t.topic_id] = counts.get(t.topic_id, 0) + 1
             last[t.topic_id] = max(last.get(t.topic_id, date.min), t.day)
-    order = [e for e in episodes(db) if e.topic_id not in near]
+    dates = [{"subject": t.detail["subject"]} for t in made if t.day and _live(t) and t.detail.get("subject")
+             and abs((t.day - day).days) < history_dates.EPISODE_DAYS]    # an episode on a date's subject keeps off it
+    order = [e for e in episodes(db) if e.topic_id not in near and not any(history_dates.same_subject(
+        d, e.topic_id, str((db.get_topic_by_id(e.topic_id) or {}).get("title") or "")) for d in dates)]
     return sorted(order, key=lambda e: (counts.get(e.topic_id, 0), last.get(e.topic_id, date.min)))
 
 
@@ -124,18 +131,69 @@ def used_ids(episode: Episode, sheet: dict[str, Any], made: list[Told], day: dat
     return used | ft.said_ids(sheet, said)
 
 
+def held_facts() -> dict[str, list[dict[str, str]]]:
+    """{topic: [{"statement", "why"}]}: facts of the sheets found wrong, never told here while they read so. A corrected
+    statement is another one and is told."""
+    from .config import DATA_DIR
+    try:
+        return json.loads((DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
 def sheet_of(topic_id: str) -> dict[str, Any]:
     from . import fact_sheet
-    return fact_sheet.used_sheet(topic_id) or {}
+    sheet = fact_sheet.used_sheet(topic_id) or {}
+    wrong = {ft._norm(f["statement"]) for f in held_facts().get(topic_id, [])}
+    if not wrong:
+        return sheet
+    return {**sheet, "facts": [f for f in sheet.get("facts") or [] if ft._norm(str(f.get("statement"))) not in wrong]}
+
+
+# Words of deaths, remains, war, illness, captivity and living faith: wider than topic_policy's (which hold a topic
+# back), as all they cost is a light line. Whole words, whatever they turn out to mean in the sentence.
+_PEOPLES = ("aboriginal maori māori inuit sami navajo hopi zuni apache cherokee lakota sioux dakota cheyenne comanche "
+            "iroquois mohawk seneca choctaw chickasaw creek seminole shawnee ojibwe cree blackfoot powhatan croatoan "
+            "algonquian pueblo puebloan maya mayan zapotec mixtec aztec mexica olmec inca quechua aymara mapuche taino "
+            "yoruba igbo zulu xhosa maasai tuareg berber bedouin ainu rapanui").split()
+CARE_WORDS = {
+    "deaths": r"deaths?|dead|deadly|died|dies|dying|dies|kill\w*|murder\w*|execut(?:ed|ion|ions)|drown\w*|perish\w*"
+              r"|casualt(?:y|ies)|victims?|suicide|sacrific\w*|behead\w*|hanged|slain|fatal\w*|lives\s+(?:were\s+)?lost",
+    "human remains or a grave": r"bod(?:y|ies)|corpses?|mumm(?:y|ies|ified)|skeletons?|skeletal|skulls?|bones?|graves?"
+                                r"|graveyards?|cemeter(?:y|ies)|tombs?|burials?|buried|bury|coffins?|sarcophag\w*"
+                                r"|crypts?|cremat\w*|funera\w*|ossuar\w*"
+                                r"|(?:human|skeletal|mortal|his|her|their|the)\s+remains(?!\s+(?:un|a|an|the|one)\b)",
+    "war or violence": r"wars?|warfare|wartime|warships?|battles?|massacre\w*|slaughter\w*|genocid\w*|bomb(?:s|ed|ing)?"
+                       r"|sieges?|conquest|conquer\w*|invasions?|invaded|invaders|torture\w*|terror\w*",
+    "illness, hunger or disaster": r"plagues?|famines?|starv\w*|diseases?|epidemics?|pandemics?|smallpox|leprosy"
+                                   r"|leper\w*|shipwrecks?|sank|sinking|disasters?|catastroph\w*",
+    "slavery or captivity": r"slave\w*|enslave\w*|prisoners?|prisons?|captives?|captivity|forced\s+labou?r|exile\w*"
+                            r"|deport\w*",
+    "a faith": r"sacred|holy|pray\w*|worship\w*|shrines?|temples?|mosques?|churches|church|cathedrals?|synagogues?"
+               r"|monaster(?:y|ies)|monks?|priests?|priestess\w*|pilgrim\w*|relics?|saints?|gods?|goddess\w*|deit(?:y|ies)",
+    "a people whose own story it is": r"indigenous|native\s+(?:people|peoples|american|americans)|first\s+nations?"
+                                      r"|tribes?|tribal|coloni\w+|" + "|".join(_PEOPLES),
+}
+_CARE = {reason: re.compile(rf"\b(?:{words})\b", re.IGNORECASE) for reason, words in CARE_WORDS.items()}
+UNASSESSED = "nobody has said yet whether it is a sensitive subject"
+
+
+def care_reasons(*texts: str) -> list[str]:
+    """Why a post of these words needs care, by the words."""
+    said = " ".join(str(t or "") for t in texts)
+    return [reason for reason, words in _CARE.items() if words.search(said)]
 
 
 def mark_care(db: Any, sel: ft.Selection) -> None:
-    """Notes why a post of these facts needs care (the topic's own reasons and what the facts' words say), and whether
-    its topic is a sensitive one."""
-    from .topic_policy import care_words
-    reasons = [str(r) for r in (db.get_topic_by_id(sel.topic_id) or {}).get("sensitivity") or []]
+    """Notes why a post of these facts needs care (the topic's own reasons, that nobody assessed it, and what its title
+    and the facts say), and whether its topic is a sensitive one: one not assessed counts as such."""
+    from .topic_policy import UNASSESSED as PENDING
+    topic = db.get_topic_by_id(sel.topic_id) or {}
+    given = topic.get("sensitivity")
+    reasons = [str(r) for r in given] if isinstance(given, list) else [PENDING]
     sel.sensitive = bool(reasons)
-    sel.care = list(dict.fromkeys(reasons + care_words(*(str(f.get("statement") or "") for f in sel.facts))))
+    sel.care = list(dict.fromkeys([UNASSESSED if r == PENDING else r for r in reasons] + care_reasons(
+        str(topic.get("title") or ""), *(f"{f.get('statement') or ''} {f.get('hedge') or ''}" for f in sel.facts))))
 
 
 def beside_sensitive(day: date, made: list[Told]) -> bool:
@@ -151,7 +209,7 @@ def kept_off(db: Any, episode: Episode, slot: datetime, made: list[Told]) -> boo
     topic = db.get_topic_by_id(episode.topic_id) or {}
     if topic.get("hold"):
         return True
-    return bool(topic.get("sensitivity")) and bool(
+    return topic.get("sensitivity") != [] and bool(
         beside_sensitive(slot.astimezone(post_schedule.tz()).date(), made)
         or spaced(db, slot, episode.topic_id, episode.run["run_id"]))
 
@@ -239,11 +297,11 @@ def spaced(db: Any, slot: datetime, topic_id: str = history_dates.TOPIC, run_id:
 
 
 def date_selection(entry: dict[str, Any]) -> tuple[ft.Selection, dict[str, Any], dict[str, Any]]:
-    from .topic_policy import care_words
     sheet = history_dates.sheet(entry)
     run_id = history_dates.key(entry)
     sel = ft.Selection(ft.FORMATS["F5"], run_id, history_dates.TOPIC, sheet["facts"][0], sheet["facts"][1:])
-    sel.care = list(dict.fromkeys([*entry["sensitivity"], *care_words(*(f["statement"] for f in sheet["facts"]))]))
+    sel.care = list(dict.fromkeys([*entry["sensitivity"], *care_reasons(
+        entry["subject"], *(f["statement"] for f in sheet["facts"]))]))
     sel.entry, sel.sensitive = entry, bool(entry["sensitivity"])
     run = {"run_id": run_id, "topic_id": history_dates.TOPIC, "script_payload": {
         "title": history_dates.label(run_id), "topic_id": history_dates.TOPIC}}

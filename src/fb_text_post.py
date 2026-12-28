@@ -8,10 +8,11 @@ The specs are decisions FB-TEXT-POSTS-SPEC-2026-12-05 and POSTING-STRATEGY-2026-
 a little feeling and humour.
 
   formats      F1 "The Detail", F2 "Myth vs evidence", F3 "A story with a turn", F4 "Your call", F5 "Today in history"
-  slots        each FB_TEXT_POST_DAYS weekday at FB_TEXT_POST_TIME (POST_TIMEZONE), its format named there. One text
-               post or photo card a day. From Tuesday to Thursday (GRID_DAYS) a carousel's photo grid may go to Facebook
-               the same day, GRID_APART from it; on other days a Facebook carousel day holds no text post. A date takes
-               any day's place
+  slots        the weekdays and formats of your plan (feed_switch.text_days) at FB_TEXT_POST_TIME (POST_TIMEZONE), or
+               earlier where the day's photo grid needs it (slot_at). One text post or photo card a day. From Tuesday to
+               Thursday (GRID_DAYS) a carousel's photo grid may go to Facebook the same day, GRID_APART from it; on
+               other days a Facebook carousel day holds no text post. A date takes any day's place. A daily post gives
+               way to every Reel and carousel and moves none
   selection    src/fb_text_supply.py: every published episode's sheet gives facts, the topics in turn; `select` takes
                what a format needs. Never a fact the content ledger has on Facebook
   copy         written by the script engine's writer from those facts only (_write), then held to the format's length
@@ -49,7 +50,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import config, feed_switch, post_schedule
+from . import config, feed_budget, feed_switch, post_schedule
+from .feed_budget import Unfinished
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,7 @@ KIND = "fb_text"
 PLATFORM = "facebook"
 CHANNEL = "upload-post:fb_text"
 DRAFT, SKIPPED = "draft", "skipped"          # scheduled_posts statuses of a text post before it is booked
+EXPIRED = "expired"                          # not approved before its slot
 FEED_KINDS = ("fb_text", "fb_photo")         # non-Reel Facebook feed posts held to one a day (carousels by their days)
 GALLERY = "fb_gallery"                       # an Instagram carousel's own Facebook post, later (src/fb_gallery.py)
 LIVE = ("pending", "posting", "published", "unknown")
@@ -256,9 +259,9 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = 
             return f"{db.run_label(r['run_id'])} had a carousel posted that day"
     if not grid:
         for run_id, slot in carousels_ahead(db, now):
-            if slot.astimezone(post_schedule.tz()).date() == day and "facebook" in post_schedule.carousel_platforms(
-                    slot, post_schedule.feed_posts_on(db)) and not shares_the_day(
-                    day, at, slot):
+            if slot.astimezone(post_schedule.tz()).date() != day or carousel_reach(db, slot=slot):
+                continue
+            if not shares_the_day(day, at, slot):
                 return f"{db.run_label(run_id)} has its carousel's slot that day"
     return None
 
@@ -431,6 +434,15 @@ class Selection:
         return out[:2]
 
 
+def well_sourced(fact: dict[str, Any]) -> bool:
+    """Whether a fact may lead a post: one tier-1 source or two independent sites carry it (fact_sheet), as each fact of
+    a date in history has. What only one page says may give its context."""
+    from .fact_sheet import FETCH_WIKIPEDIA_CITED, corroborating_sites, quote_tier
+    evidence = [e for e in fact.get("evidence") or [] if e.get("url")]
+    return len(corroborating_sites(evidence)) >= 2 or any(
+        quote_tier(e) == 1 and e.get("fetch") != FETCH_WIKIPEDIA_CITED for e in evidence)
+
+
 def is_contested(fact: dict[str, Any]) -> bool:
     """A fact usable as F2's lead: one that records a belief, legend, theory or earlier view the evidence revised. A
     fact that is only disputed (a measurement the sources give differently) is not a myth (review T1)."""
@@ -522,7 +534,7 @@ def _story(fresh: list[dict[str, Any]], sheet: dict[str, Any]) -> list[dict[str,
         if other is None:
             continue
         scene, outcome = sorted((near[0], other), key=_year)
-        if any(_YEAR.search(str(f["statement"])) for f in (scene, turn, outcome)):
+        if well_sourced(scene) and any(_YEAR.search(str(f["statement"])) for f in (scene, turn, outcome)):
             return [scene, turn, outcome]
     return None
 
@@ -542,7 +554,7 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], fmt: Format, use
     def made(lead: dict[str, Any], support: list[dict[str, Any]]) -> Selection:
         return Selection(fmt, run["run_id"], topic_id, lead, support)
     if fmt.code == "F1":
-        leads = [f for f in spare if not is_flat(f)]
+        leads = [f for f in spare if not is_flat(f) and well_sourced(f)]
         if not leads:
             return None
         lead = min(leads, key=lambda f: (
@@ -556,13 +568,13 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], fmt: Format, use
         story = _story(fresh, sheet)
         return made(story[0], story[1:]) if story else None
     if fmt.code == "F4":
-        for lead in sorted((f for f in fresh if is_open(f)), key=lambda f: not re.search(
+        for lead in sorted((f for f in fresh if is_open(f) and well_sourced(f)), key=lambda f: not re.search(
                 r"\bdebate|\bwhether\b", str(f["statement"]))):
             evidence = [f for f in spare if f is not lead and not is_flat(f) and related(lead, f, sheet, 1)]
             if evidence:
                 return made(lead, evidence[:2])
         return None
-    for lead in (f for f in fresh if is_contested(f)):
+    for lead in (f for f in fresh if is_contested(f) and well_sourced(f)):
         evidence = [f for f in spare if f is not lead and not is_contested(f) and related(lead, f, sheet)][:2]
         if evidence:
             return made(lead, evidence)
@@ -628,14 +640,17 @@ HOW IT READS
 WHAT IS TRUE
 - Every sentence states only what its cited facts state, and lists their ids. Copy every number whole, in its unit, with
   its hedge. A fact marked DISPUTED is said only with its hedge. Never add a cause, a name, a date, a number or a "so"
-  the facts do not give, and never make a fact bigger, surer or more precise than it is.
+  the facts do not give, and never make a fact bigger, surer or more precise than it is. Add no colour of your own: no
+  hurry, mood, gesture or thought, no place somebody stood, no likeness to a thing at home ("in a hurry", "where they
+  stood", "like the one on your table"). "Most of" stays "most of".
 - At most two lines cite no fact: the line of feeling, and the question.
 - Hold nothing back: whatever you tease, you tell. Never write "you won't believe", "wait for it", "read to the end".
 - Never ask readers to comment, like, react, share, tag, follow or vote, and never write "let us know" or "in the
   comments". No hashtags, no links, no words in capitals, at most one exclamation mark.
 - Never reuse a sentence of the video's script.
-- When the post NEEDS CARE there is no humour at all: the free line is a quiet human feeling. Never joke about deaths,
-  disasters, war crimes, illness, sacrifice, human remains or a living faith.
+- When the post NEEDS CARE there is no line of feeling or humour at all: every sentence but the question cites a fact,
+  and the question is plain and respectful. Never joke about deaths, disasters, war, illness, sacrifice, human remains,
+  a faith or a people.
 - Do not write a source line: it is added after your text.
 
 Two posts in the right tone. They show STYLE only: never copy their words, their jokes or their facts.
@@ -660,7 +675,8 @@ FORMAT_BRIEFS = {
            "answer. The last line puts the choice to the reader: a real question between the sides."),
     "F5": ("\"Today in history\", {lo}-{hi} words: line 1 is the EVENT with its year (\"On this day in <year>\", or "
            "the date and the year); then the SUPPORT facts; then the LAST fact, the best one."),
-    "P1": ("A photo card's caption, {lo}-{hi} words: line 1 comes from the LEAD fact in words of its own, never the "
+    "P1": ("A photo card's caption, {lo}-{hi} words: line 1 begins with the surprise of the LEAD fact itself, the "
+           "unexpected thing first and never the place, the date or the name; in words of its own, never the "
            "card's overlay line again; then the CONTEXT fact. Say why it matters only if a fact does."),
 }
 ROLES = {"F2": ("LEAD", "EVIDENCE"), "F3": ("STORY", "TURN", "STORY"), "F4": ("LEAD", "EVIDENCE")}
@@ -688,11 +704,13 @@ def _prompt(sel: Selection, title: str, problems: list[str] | None = None) -> st
     brief = FORMAT_BRIEFS[sel.format.code].format(lo=sel.format.min_words, hi=sel.format.max_words)
     out = f"Subject: {title}\nFormat: {brief}\n\n<verified_facts>\n{_fact_lines(sel)}\n</verified_facts>"
     if sel.care:
-        out += f"\n\nTHIS POST NEEDS CARE ({'; '.join(sel.care)}): no humour, plain and respectful."
+        out += (f"\n\nTHIS POST NEEDS CARE ({'; '.join(sel.care)}): plain and respectful, no humour, and no line "
+                "without a fact but the question.")
     old = CALENDAR_WORDS.get((sel.entry or {}).get("calendar") or "")
     if old:
         out += f"\n\nThe day is one of an old calendar: write \"{old}\" beside it."
-    rules = (sel.entry or {}).get("wording") or []
+    rules = [*((sel.entry or {}).get("wording") or []), *(
+        f"Write \"{x}\", word for word." for x in (sel.entry or {}).get("must_say") or [])]
     if rules:
         out += "\n\nHOW IT MUST BE WORDED:\n- " + "\n- ".join(rules)
     if problems:
@@ -882,6 +900,20 @@ def _capitals(sentence: str) -> list[str]:
     return [t for t in tokens[1:] if t[0].isupper() and t != "I"]
 
 
+def _strangers(sentence: str, known: str) -> list[str]:
+    """The names in a line that the facts (`known`) do not have. Its first word has a capital anyway, so the tagger says
+    whether it names someone ("Pliny would have loved it", "Vikings knew the feeling")."""
+    from .narrative_payoff import names_first
+    have = {t.lower() for t in re.findall(r"[^\W\d_]+", known)}
+    first = next(iter(re.findall(r"[^\W\d_]+", re.sub(r"['’]\w+", "", sentence))), "")
+    return [t for t in [*([first] if first and names_first(sentence) else []), *_capitals(sentence)]
+            if t.lower() not in have]
+
+
+def _known(sel: Selection | None) -> str:
+    return " ".join(f"{f['statement']} {f.get('hedge') or ''}" for f in sel.facts) if sel else ""
+
+
 def _claims(sentence: str) -> str:
     """The number or date in a line that cites no fact, said as a problem, or ""."""
     from . import figures
@@ -890,17 +922,17 @@ def _claims(sentence: str) -> str:
         sentence) or small else ""
 
 
-def free_line_problem(sentence: str) -> str:
+def free_line_problem(sentence: str, sel: Selection | None = None) -> str:
     """Why a statement that cites no fact cannot be the line of feeling, or "" (operator, 2026-12-27: it states no fact,
-    name, number, date or cause; the second reader confirms it: src/feed_reader.py)."""
+    name the facts of `sel` do not have, number, date or cause; the second reader confirms it: src/feed_reader.py)."""
     if words(sentence) > FREE_WORDS:
         return f"it is over {FREE_WORDS} words"
     if found := _CAUSE.search(sentence):
         return f"it gives a cause ({found[0]})"
     if calls_settled(sentence):
         return "it calls something settled"
-    names = _capitals(sentence)
-    return _claims(sentence) or (f"it has a name ({names[0]})" if names else "")
+    names = _strangers(sentence, _known(sel))
+    return _claims(sentence) or (f"it has a name the facts do not have ({names[0]})" if names else "")
 
 
 def question_problem(sentence: str, sel: Selection) -> str:
@@ -910,8 +942,7 @@ def question_problem(sentence: str, sel: Selection) -> str:
         return f"over {QUESTION_WORDS} words"
     if _WHY.search(sentence):
         return "it takes something as given (why did ...)"
-    known = set(re.findall(r"[^\W\d_]+", " ".join(f"{f['statement']} {f.get('hedge') or ''}" for f in sel.facts)))
-    names = [t for t in _capitals(sentence) if t not in known]
+    names = _strangers(sentence, _known(sel))
     return _claims(sentence) or (f"it has a name the facts do not have ({names[0]})" if names else "")
 
 
@@ -1009,11 +1040,17 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
         problems.append("it does not say that the question is still open")
     if sel.entry:
         problems += date_problems(body, sel.entry)
+        cited = {i for t in trace for i in t.get("fact_ids") or []} if trace is not None else said_ids(
+            {"facts": sel.facts}, [body])
+        problems += [f"it leaves out {i}, which this date's post must tell: {chosen[i]['statement']}"
+                     for i in sel.entry.get("must") or [] if i in chosen and i not in cited]
     from .content_ledger import caption_similarity, normalize_caption
     if any(caption_similarity(normalize_caption(body), normalize_caption(x)) > EXAMPLE_SHARE for x in EXAMPLES):
         problems.append("it copies the example posts: they show the tone only")
     if trace is not None:
         free = [t["sentence"] for t in trace if not t.get("fact_ids")]
+        if sel.care and any(not x.endswith("?") for x in free):
+            problems.append(f"it needs care ({'; '.join(sel.care)}): only the question may cite no fact")
         if len(free) > FREE_LINES or sum(not x.endswith("?") for x in free) > 1:
             problems.append(f"{len(free)} lines cite no fact; at most one line of feeling and the question may")
         if len(first) > FIRST_LINE_MAX:
@@ -1024,7 +1061,8 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
             problems.append("line 1 cites no fact")
         for t in trace:
             ids = set(t.get("fact_ids") or [])
-            if not ids and not t["sentence"].endswith("?") and (why := free_line_problem(t["sentence"])):
+            if not ids and not t["sentence"].endswith("?") and (why := free_line_problem(
+                    t["sentence"], sel)):
                 problems.append(f"\"{t['sentence']}\" cites no fact, and {why}")
             elif ids - set(chosen):
                 problems.append(f"\"{t['sentence']}\" cites {', '.join(sorted(ids - set(chosen)))}, not a chosen fact")
@@ -1061,6 +1099,7 @@ def date_problems(body: str, entry: dict[str, Any]) -> list[str]:
     said = CALENDAR_WORDS.get(entry["calendar"])
     if said and said not in body.lower().replace("’", "'"):
         out.append(f"the day is one of an old calendar: it must say \"{said}\"")
+    out += [f"it must say \"{x}\"" for x in entry.get("must_say") or [] if x.lower() not in body.lower()]
     return out
 
 
@@ -1070,23 +1109,36 @@ def posted_text_problems(text: str) -> list[str]:
     return [f"a link or web address in the posted text ({found.group(0)})"] if found else []
 
 
-def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any], quoted: bool = True) -> list[str]:
+def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any], quoted: bool = True,
+               done: set[str] | None = None) -> list[str]:
     """The checks other copy passes (main._verify_final_copy): the trace check against the fact sheet, then the
     evidence re-check against the quotes. A check that cannot give a pass is a problem: fail closed. `quoted` False: a
-    date of the calendar holds no quotes; its facts passed their own independent check (history_dates.check_problem)."""
+    date of the calendar holds no quotes; its facts passed their own independent check (history_dates.check_problem).
+    `done`: the checks this very text has passed; they are not asked again, and one that passes is added. A check no
+    model answered raises (an outage is not the text's fault)."""
+    done = set() if done is None else done
     from . import trace_check
     payload: dict[str, Any] = {"caption": body}
     if trace:
         payload["sentence_trace"] = trace
-    passed, _, _, notes = trace_check.check(payload, sheet)
-    if not passed:
-        return [f"fact check: {notes}"]
-    if not quoted:
+    if "trace" not in done:
+        passed, _, _, notes = trace_check.check(payload, sheet)
+        if not passed:
+            return [f"fact check: {notes}"]
+        done.add("trace")
+    if not quoted or "evidence" in done:
         return []
     status, _, _, notes = trace_check.evidence_check(payload, sheet)
+    if status == "unavailable":
+        raise CheckUnavailable(notes)
     if status != "pass":
         return [f"evidence check: {notes}"]
+    done.add("evidence")
     return []
+
+
+class CheckUnavailable(RuntimeError):
+    """No model gave the evidence check a verdict."""
 
 
 def ledger_plan(sel: Selection, text: str, post_key: str):
@@ -1115,43 +1167,54 @@ def second_read(body: str, trace: list[dict[str, Any]], sel: Selection) -> tuple
 Checked = tuple[list[str], str, list[dict[str, Any]]]   # (problems, body, trace)
 
 
-def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[Any], Checked]
+def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[Any, set[str]], Checked],
+            schema: type[BaseModel], held: dict[str, Any] | None = None
             ) -> tuple[Any, list[dict[str, Any]], list[str], dict[str, Any]]:
     """(the draft that passed or None, its trace, the last problems, the second reader's scores). `ask` has the writer
-    write (given the problems of its last try), `check` holds it to the rules and the fact checks. One rewrite for
-    those, one for the second reader."""
+    write (given the problems of its last try), `check` holds it to the rules and the fact checks (given those it has
+    passed). One rewrite for those, one for the second reader. When a model does not answer, Unfinished carries the
+    draft, which `held` brings back: only the missing check is asked then."""
+    held = held or {}
     problems: list[str] = []
     scores: dict[str, Any] = {}
-    left = {"rules": 1, "reader": 1}
+    left = dict(held.get("left") or {"rules": 1, "reader": 1})
+    draft = schema.model_validate(held["draft"]) if held.get("draft") else None
+    done: set[str] = set(held.get("done") or [])
     while True:
-        draft = ask(problems)
-        problems, body, trace = check(draft)
+        if draft is None:
+            draft, done = ask(problems), set()
         by = "rules"
-        if not problems:
-            by = "reader"
-            problems, scores = second_read(body, trace, sel)
+        try:
+            problems, body, trace = check(draft, done)
+            if not problems:
+                by = "reader"
+                problems, scores = second_read(body, trace, sel)
+        except Exception as e:
+            raise Unfinished(e, {"draft": draft.model_dump(), "done": sorted(done), "left": left}) from e
         if not problems:
             return draft, trace, [], scores
         if not left[by]:
             return None, trace, problems, scores
         left[by] -= 1
+        draft = None
 
 
-def write_copy(db: Any, sel: Selection, sheet: dict[str, Any], run: dict[str, Any], post_key: str
+def write_copy(db: Any, sel: Selection, sheet: dict[str, Any], run: dict[str, Any], post_key: str,
+               held: dict[str, Any] | None = None
                ) -> tuple[str | None, list[dict[str, Any]], list[str], dict[str, Any]]:
     """(the post's full text, its trace, [], the second reader's scores) once a draft passes every rule, both fact
     checks and the second reader; else (None, trace, the last draft's problems, scores)."""
     payload = run.get("script_payload") or {}
     title = str(payload.get("title") or run.get("topic_id") or "")
 
-    def check(draft: TextPostDraft) -> Checked:
+    def check(draft: TextPostDraft, done: set[str]) -> Checked:
         body, trace = assemble(draft)
         text = full_text(body, sel.sources(sheet))
         problems = (copy_problems(body, trace, sel, sheet, payload) or posted_text_problems(text)
                     or ledger_problems(db, sel, text, post_key))
-        return problems or fact_check(body, trace, sheet, quoted=not sel.entry), body, trace
+        return problems or fact_check(body, trace, sheet, quoted=not sel.entry, done=done), body, trace
     draft, trace, problems, scores = written(
-        sel, lambda found: _write(WRITER_SYSTEM, _prompt(sel, title, found)), check)
+        sel, lambda found: _write(WRITER_SYSTEM, _prompt(sel, title, found)), check, TextPostDraft, held)
     return full_text(assemble(draft)[0], sel.sources(sheet)) if draft else None, trace, problems, scores
 
 
@@ -1209,7 +1272,7 @@ def text_sha(text: str) -> str:
 
 KEPT_OF_A_FACT = ("id", "statement", "hedge", "disputed", "evidence")
 KEPT_OF_A_DATE = ("year", "month_day", "calendar", "subject", "check", "source_names", "sources", "wording", "must",
-                  "recheck")
+                  "must_say", "recheck")
 
 
 def make_draft(db: Any, slot: datetime, offer: Any, replaces: int | None = None) -> dict[str, Any] | None:
@@ -1219,6 +1282,7 @@ def make_draft(db: Any, slot: datetime, offer: Any, replaces: int | None = None)
     if replaces is None and not slot_open(db, slot):
         return None
     sel, run, sheet, note = offer
+    name = feed_budget.what(KIND, slot, replaces)
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": sel.format.code,
                               "run_id": sel.run_id, "topic_id": sel.topic_id, "revision": 1,
                               "made_at": datetime.now(UTC).isoformat(), "care": sel.care, "sensitive": sel.sensitive,
@@ -1233,10 +1297,12 @@ def make_draft(db: Any, slot: datetime, offer: Any, replaces: int | None = None)
         detail["replaces"] = replaces
     post_id = db.add_scheduled_post(sel.run_id, KIND, detail["slot"], [], status=DRAFT)
     try:
-        text, trace, problems, scores = write_copy(db, sel, sheet, run, f"fbtext:{post_id}")
-    except Exception:
-        # the writer or a checker could not run (a quota, the network): the slot is not drafted, so the next
-        # planning pass tries it again
+        text, trace, problems, scores = write_copy(db, sel, sheet, run, f"fbtext:{post_id}",
+                                                   feed_budget.take(db, name, offer))
+    except Exception as e:
+        # the writer or a checker could not run (a quota, the network): the slot is not drafted, so a later pass tries
+        # it again, with what was written so far
+        feed_budget.keep(db, name, offer, getattr(e, "state", None))
         with db._conn() as conn:
             conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, DRAFT))
         raise
@@ -1257,16 +1323,27 @@ def make_other(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
     slot = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
     if slot is None:
         return None
+    if begun := feed_budget.kept(db, feed_budget.what(KIND, slot, stands_for(post))):
+        return make_draft(db, slot, begun[0], replaces=stands_for(post))
     made, code = supply.told(db), post["detail"].get("format") or "F1"
     entry = supply.date_for(db, slot.astimezone(post_schedule.tz()).date(), slot, made)
     offer = supply.offer(db, slot, code if code in FORMATS else "F1", made, entry if code == "F5" else None)
     if offer is None and entry:
         offer = supply.offer(db, slot, "F5", made, entry)
-    return make_draft(db, slot, offer, replaces=post["id"]) if offer else None
+    return make_draft(db, slot, offer, replaces=stands_for(post)) if offer else None
 
 
 def enabled(db: Any) -> bool:
     return feed_switch.on(db, feed_switch.TEXT)
+
+
+def may_write(db: Any, lane: Lane, now: datetime) -> str:
+    """Why nothing may be written for this lane now, or "": it is off, the bot is paused, or the week's limit is
+    reached. Asked before each draft."""
+    from .control import is_paused
+    if not _hooks(lane).enabled(db):
+        return f"{lane.noun}s are off"
+    return "the bot is paused" if is_paused(db) else feed_budget.braked(db, now)
 
 
 _planning = threading.Lock()   # the two lanes' jobs, never at once: one post a day between them
@@ -1289,7 +1366,12 @@ def open_days(db: Any, now: datetime, end: datetime) -> list[date]:
 def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Any]]:
     """[(slot, what it carries or None)] for each such day, planned together (fb_text_supply.plan)."""
     from . import fb_text_supply as supply
-    return supply.plan(db, open_days(db, now, end), supply.told(db))
+    days = open_days(db, now, end)
+    begun = {d: held[0] for d in days if (at := slot_at(d, db)) and (held := feed_budget.kept(
+        db, feed_budget.what(KIND, at)))}     # what an outage left half checked keeps its day
+    made = [*supply.told(db), *(supply.virtual(o, at) for d, o in begun.items() if (at := slot_at(d, db)))]
+    return sorted([*supply.plan(db, [d for d in days if d not in begun], made),
+                   *((at, o) for d, o in begun.items() if (at := slot_at(d, db)))], key=lambda x: x[0])
 
 
 def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Any:
@@ -1310,32 +1392,38 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     when a draft fails the checks, up to TRIES - 1 other topics are tried; one nothing fits stays empty, and that is
     said once."""
     h = _hooks(lane)
-    if not h.enabled(db):
-        return []
     from . import fb_text_supply as supply, fb_text_week as week
     now = now or datetime.now(UTC)
+    week.expire(db, now)
+    if not h.enabled(db):
+        return []
     made: list[int] = []
     with _planning:
-        planned = list(h.offers(db, now, week.week_end(now)))
+        planned = [] if (held_up := may_write(db, lane, now)) else list(h.offers(db, now, week.week_end(now)))
         for n, (slot, offer) in enumerate(planned):
+            name = feed_budget.what(lane.kind, slot)
             for _ in range(TRIES):
-                if not h.enabled(db):   # switched off while this pass was writing: no further draft
+                held_up = may_write(db, lane, now)
+                if held_up:   # switched off, paused, or the week's limit reached while this pass was writing
+                    if feed_budget.braked(db, now):
+                        week.note_empty(db, slot, held_up, keep=True)
                     break
                 if offer is None:
                     week.note_empty(db, slot, "nothing left that fits", keep=True)
                     break
+                if feed_budget.waits(db, name, now):
+                    break
                 try:
-                    post = h.make_draft(db, slot, offer)
-                except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon
+                    with feed_budget.metered(db, now):
+                        post = h.make_draft(db, slot, offer)
+                except Exception:   # noqa: BLE001 - one slot's failure never stops the daemon: a later pass tries again
                     log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
-                    if say:
-                        _say_not_drafted(say, lane, slot, e)
+                    feed_budget.failed(db, name, now)
+                    week.note_empty(db, slot, NOT_YET)
                     break
                 if post is None:
                     break
                 made.append(post["id"])
-                from . import notifications   # P-03: this slot's earlier "not drafted" item is answered by its draft
-                notifications.resolve(db, f"{lane.item}-slot:{slot.date().isoformat()}")
                 if post["status"] == DRAFT:
                     week.clear_empty(db, slot)
                     break
@@ -1346,14 +1434,7 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     return made
 
 
-def _say_not_drafted(say: Callable[..., Any], lane: Lane, slot: datetime, error: Exception) -> None:
-    from .control import clip_words
-    _say(say, f"⚠️ <b>Facebook {lane.noun} not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
-              f"{html.escape(clip_words(str(error), 200))}. It is tried again at the next pass; The week "
-              "shows the week.",
-         section="needs", key=f"{lane.item}-slot:{slot.date().isoformat()}", replace=True,
-         buttons=[[{"text": "🗓 The week", "callback_data": "cslots:"}]],
-         slot=slot.timestamp())   # L1: it holds up this slot, and Needs you orders it by the slot
+NOT_YET = "not written: the AI service did not answer"
 
 
 def _say(say: Callable[..., Any], text: str, **item: Any) -> None:
@@ -1386,7 +1467,8 @@ def stays(db: Any, run_id: str) -> tuple[str, list[dict[str, str]]]:
 # ------------------------------------------------------------------ the card
 STATUS_WORDS = {DRAFT: "waiting for your review", SKIPPED: "skipped", "pending": "booked", "posting": "posting now",
                 "published": "posted", "unknown": "outcome unknown: check the Page", "failed": "not posted",
-                "cancelled": "cancelled", "simulated": "dry run: recorded, not sent"}
+                "cancelled": "cancelled", "simulated": "dry run: recorded, not sent",
+                EXPIRED: "not posted: its time passed"}
 
 
 def _block(text: str, expandable: bool = False) -> str:
@@ -1408,6 +1490,12 @@ def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> date
                 db, slot.astimezone(post_schedule.tz()).date(), exclude_id=itself(post), at=slot):
             return slot
     return None
+
+
+def stands_for(post: dict[str, Any]) -> int:
+    """The post another one written for this one's day takes the place of: the one this one was offered instead of (a
+    booked one stays booked until one of them is approved), else this one."""
+    return post["detail"].get("replaces") or post["id"] if post["status"] == DRAFT else post["id"]
 
 
 def itself(post: dict[str, Any]) -> list[int]:
@@ -1439,7 +1527,8 @@ def fact_lines(detail: dict[str, Any]) -> list[str]:
 def read_lines(d: dict[str, Any]) -> list[str]:
     """What the second reader found, why the day carries another format, and what needs care."""
     from .feed_reader import words as reader_words
-    out = [html.escape(reader_words(d["reader"]))] if d.get("reader") and not d.get("edited") else []
+    out = ["✏️ Your own words: not read again."] if d.get("edited") else [
+        html.escape(reader_words(d["reader"]))] if d.get("reader") else []
     out += [html.escape(d["format_note"][:1].upper() + d["format_note"][1:]) + "."] if d.get("format_note") else []
     return out + (["⚠️ Needs care: " + html.escape("; ".join(d["care"]))] if d.get("care") else [])
 
@@ -1802,9 +1891,15 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
     text = full_text(body, d.get("sources") or sel.sources(sheet))
     problems = copy_problems(body, None, sel, sheet, run.get("script_payload") or {}) or \
         posted_text_problems(text) or ledger_problems(db, sel, text, f"fbtext:{post['id']}")
+    if not problems and not sheet.get("facts"):
+        problems = ["its fact sheet cannot be read"]
     if not problems:
-        problems = fact_check(body, None, sheet, quoted=not sel.entry) if sheet.get("facts") else [
-            "its fact sheet cannot be read"]
+        try:
+            with feed_budget.metered(db, datetime.now(UTC)):
+                problems = fact_check(body, None, sheet, quoted=not sel.entry)
+        except Exception:   # noqa: BLE001 - an outage: the text is not taken unchecked, and the post stays as it was
+            log.exception("Facebook text post %s: your text could not be checked.", post["id"])
+            problems = ["the fact check did not answer; try again in a while"]
     if problems:
         old, rows = card(db, post, note="⚠️ <b>Your text was not taken</b>, the post is unchanged:\n"
                                         + "\n".join(f"• {html.escape(p)}" for p in problems[:6])

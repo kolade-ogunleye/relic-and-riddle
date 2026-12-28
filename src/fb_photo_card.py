@@ -50,7 +50,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from . import config, fb_text_post as ft, feed_switch, post_schedule
+from . import config, fb_text_post as ft, feed_budget, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -327,15 +327,16 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], used: set[str] |
     used = ft.run_used(run, sheet) if used is None else used
     spare = [f for f in unused_facts(db, topic_id, PLATFORM, sheet=sheet)
              if f.get("id") not in used and ft.source_names(f, sheet) and not is_tentative(f)]
-    spare.sort(key=ft.is_flat)   # what a thing is comes after what is surprising about it
+    leads = [f for f in spare if ft.well_sourced(f)]
+    leads.sort(key=ft.is_flat)   # what a thing is comes after what is surprising about it
     common = common_words(sheet, topic_id)
-    for lead in spare:
+    for lead in leads:
         found = ranked_photos(lead, photos, common)
         if found:
             context = [f for f in spare if f is not lead][:1]
             return Choice(ft.Selection(FORMAT, run["run_id"], topic_id, lead, context), found[0], found[1:]), ""
-    if not spare:
-        return None, "its run's fact sheet has no spare verified fact not yet stated on Facebook"
+    if not leads:
+        return None, "its run's fact sheet has no spare, well sourced fact not yet stated on Facebook"
     return None, "no spare verified fact has a fitting photo of its subject"
 
 
@@ -413,7 +414,8 @@ def ledger_plan(sel: ft.Selection, text: str, post_key: str, photo: str):
                     facts=[f["statement"] for f in sel.facts], caption=text, photos=[photo], post_key=post_key)
 
 
-def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, Any], post_key: str
+def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, Any], post_key: str,
+               held: dict[str, Any] | None = None
                ) -> tuple[str | None, str | None, list[dict[str, Any]], list[str], dict[str, Any]]:
     """(the overlay, the caption's full text, its trace, [], the second reader's scores) once a draft passes every rule,
     the ledger's gate (fact, caption and photo), both fact checks and the second reader; else (None, None, trace, the
@@ -426,7 +428,7 @@ def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, An
     def caption(draft: PhotoCardDraft) -> tuple[str, list[dict[str, Any]]]:
         return ft.assemble(ft.TextPostDraft(paragraphs=draft.paragraphs))
 
-    def check(draft: PhotoCardDraft) -> ft.Checked:
+    def check(draft: PhotoCardDraft, done: set[str]) -> ft.Checked:
         body, trace = caption(draft)
         overlay, ids = " ".join(draft.overlay.text.split()), list(draft.overlay.fact_ids)
         text = ft.full_text(body, sel.sources(sheet))
@@ -435,10 +437,10 @@ def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, An
         problems = problems or list(ledger_check(db, ledger_plan(sel, text, post_key, choice.photo["path"]),
                                                  label=getattr(db, "run_label", None)).reasons)
         both = [{"sentence": overlay, "fact_ids": ids, "trace_type": "domain_fact"}, *trace]
-        return problems or ft.fact_check(f"{overlay}\n\n{body}", both, sheet), body, trace
+        return problems or ft.fact_check(f"{overlay}\n\n{body}", both, sheet, done=done), body, trace
     draft, trace, problems, scores = ft.written(
         sel, lambda found: ft._write(WRITER_SYSTEM, ft._prompt(sel, title, found), PhotoCardDraft, "fb_photo_card"),
-        check)
+        check, PhotoCardDraft, held)
     if draft is None:
         return None, None, trace, problems, scores
     return " ".join(draft.overlay.text.split()), ft.full_text(caption(draft)[0], sel.sources(sheet)), trace, [], scores
@@ -659,8 +661,10 @@ def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Offer 
     out: list[tuple[datetime, Offer | None]] = []
     for slot in slots_between(now + post_schedule.LEAD, end, db):
         day = slot.astimezone(post_schedule.tz()).date()
-        if ft.slot_open(db, slot, KIND) and not ft.day_drafted(db, day) and not ft.feed_day_taken(db, day, at=slot):
-            out.append((slot, find(db, slot, [supply.virtual(o, s) for s, o in out if o])[0]))
+        if ft.slot_open(db, slot, KIND) and not ft.day_drafted(db, day) and not ft.feed_day_taken(
+                db, day, at=slot, now=now):
+            begun = feed_budget.kept(db, feed_budget.what(KIND, slot))   # what an outage left half checked goes on
+            out.append((slot, begun[0] if begun else find(db, slot, [supply.virtual(o, s) for s, o in out if o])[0]))
     return out
 
 
@@ -672,8 +676,11 @@ def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Offer | N
 def make_other(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
     """Another card for the day of `post` (Swap), or None when no other episode gives one."""
     slot = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
-    offer = find(db, slot)[0] if slot else None
-    return make_draft(db, slot, offer, replaces=post["id"]) if slot and offer else None
+    if slot is None:
+        return None
+    begun = feed_budget.kept(db, feed_budget.what(KIND, slot, ft.stands_for(post)))
+    offer = begun[0] if begun else find(db, slot)[0]
+    return make_draft(db, slot, offer, replaces=ft.stands_for(post)) if offer else None
 
 
 def make_draft(db: Any, slot: datetime, offer: Offer, replaces: int | None = None) -> dict[str, Any] | None:
@@ -684,14 +691,17 @@ def make_draft(db: Any, slot: datetime, offer: Offer, replaces: int | None = Non
     if replaces is None and not ft.slot_open(db, slot, KIND):
         return None
     choice, run, sheet, _ = offer
+    name = feed_budget.what(KIND, slot, replaces)
+    held = feed_budget.take(db, name, offer) or {}
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": FORMAT.code, "run_id": run["run_id"],
                               "topic_id": choice.sel.topic_id, "revision": 1, "made_at": datetime.now(UTC).isoformat(),
                               "care": choice.sel.care, "sensitive": choice.sel.sensitive,
                               **({"replaces": replaces} if replaces is not None else {})}
     post_id = db.add_scheduled_post(run["run_id"], KIND, detail["slot"], [], status=ft.DRAFT)
     try:
-        checks = []
-        for photo in [choice.photo, *choice.others][:SUBJECT_LOOKS]:   # on a "no", the next photo, once
+        checks = list(held.get("looks") or [])
+        shown, seen = (checks[-1]["shows"], checks[-1]["why"]) if checks else (False, "")
+        for photo in [] if checks else [choice.photo, *choice.others][:SUBJECT_LOOKS]:   # on a "no", the next one, once
             shown, seen = confirm_subject(photo, choice.sel.lead)
             checks.append({"photo": Path(photo["path"]).name, "shows": shown, "why": seen})
             if shown or "says no" not in seen:
@@ -715,8 +725,9 @@ def make_draft(db: Any, slot: datetime, offer: Offer, replaces: int | None = Non
     detail["sources"] = sel.sources(sheet)
     detail["photo"] = choice.photo["path"]
     try:
-        overlay, text, trace, problems, scores = write_copy(db, choice, sheet, run, f"fbphoto:{post_id}")
-    except Exception:
+        overlay, text, trace, problems, scores = write_copy(db, choice, sheet, run, f"fbphoto:{post_id}", held)
+    except Exception as e:
+        feed_budget.keep(db, name, offer, {**(getattr(e, "state", None) or {}), "looks": checks})
         # the writer or a checker could not run: the slot is not drafted, so the next planning pass tries it again
         with db._conn() as conn:
             conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, ft.DRAFT))

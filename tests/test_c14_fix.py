@@ -291,12 +291,13 @@ def test_n1_a_recovered_claim_names_its_own_platform_and_carries_its_answer(revi
 sensitive_db, carousel_week, frozen = qf73.sensitive_db, qf73.carousel_week, qf73.frozen   # QF-73's fixtures
 
 
-def _feed_post_thursday(db, run_id="r2", kind="fb_text"):
-    """A text post (or photo card) booked for Thursday 9 May 2030, two hours before the slot r0's carousel takes: too
-    close to share the day (rc100: from Tuesday to Thursday they may, four hours apart)."""
+def _feed_post_thursday(db, run_id="r2", kind="fb_text", status="published"):
+    """A text post (or photo card) that went out (`status` pending: is booked) on Thursday 9 May 2030, two hours before
+    the slot r0's carousel takes: too close to share the day (rc100: from Tuesday to Thursday they may, four hours
+    apart)."""
     from src import post_schedule
     at = post_schedule.carousel_time(qf73.datetime(2030, 5, 9).date()) - timedelta(hours=2)
-    return db.add_scheduled_post(run_id, kind, at.astimezone(UTC).isoformat(), [])
+    return db.add_scheduled_post(run_id, kind, at.astimezone(UTC).isoformat(), [], status=status)
 
 
 def _alerts(coord):
@@ -316,6 +317,15 @@ def test_s5_a_day_holding_a_text_post_or_photo_card_takes_no_carousel_and_says_s
     assert "one non-Reel feed post a day" in said[0] and "won't post" in said[0]
     from src import posting_view
     assert not posting_view.carousel_outlook(db, carousel_week.monday)["plan"]   # Posting never promises Thursday
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+def test_s5_a_text_post_or_photo_card_only_booked_gives_way_to_the_carousel(carousel_week, kind):
+    """rc100: a daily post never moves a carousel."""
+    _feed_post_thursday(carousel_week.db, kind=kind, status="pending")
+    _alerts(carousel_week)
+    carousel_week.week(9)
+    assert carousel_week.posted == [("r0", "Thu")] and not any("Carousel waits" in a for a in carousel_week.alerts)
 
 
 def test_s5_post_anyway_sets_the_feed_day_aside_for_that_carousel(carousel_week):
@@ -339,7 +349,7 @@ def test_s5_a_carousels_facebook_retry_waits_for_a_day_without_a_feed_post(revie
     today = datetime.now(UTC).astimezone(post_schedule.tz()).replace(hour=9, minute=0, second=0, microsecond=0)
     car = db.add_scheduled_post(RUN, "carousel", None, [], status="waiting")
     db.update_scheduled_post(car, "failed", detail={"failed": {"facebook": "timeout"}, "ok": {"instagram": "u"}})
-    db.add_scheduled_post(RUN, "fb_text", today.astimezone(UTC).isoformat(), [])
+    db.add_scheduled_post(RUN, "fb_text", today.astimezone(UTC).isoformat(), [], status="published")
     asked = _said(desk.tap(f"retrypostask:{car}"))
     assert "not offered" in asked and "one non-Reel feed post a day" in asked
     sent = []
@@ -463,15 +473,14 @@ def test_s_1_post_anyway_names_the_days_feed_post_and_a_feed_post_booked_since_r
     asked = desk.tap(f"carspaceask:{car}")
     assert "Post anyway?" in _said(asked) and "Thu 09 May" in _said(asked)
     assert "That day also has" not in _said(asked)
-    _feed_post_thursday(db, kind="fb_photo")                          # booked between the question and Yes
+    _feed_post_thursday(db, kind="fb_photo", status="pending")        # booked between the question and Yes
     again = desk.tap(_data(asked, f"carspace:{car}:"))
     said = _said(again)
     assert "Nothing was done" in said and not (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
-    assert "That day also has the photo card of" in said   # its time says its zone (review round 1, zone label)
+    assert "Its Facebook post takes the place of the photo card of" in said
     # the slot is two hours before the carousel's (10:00 or 17:00) in the audience's zone; in another operator zone
     # (production's America/Edmonton) the operator's time comes first and the slot follows in brackets
-    assert re.search(r"at (?:1[07]:00 [A-Z]{2,5}|\d\d:\d\d [A-Z]{2,5} \(1[07]:00 [A-Z]{2,5}\)): "
-                     r"2 Facebook feed posts that day", said)
+    assert re.search(r"at (?:1[07]:00 [A-Z]{2,5}|\d\d:\d\d [A-Z]{2,5} \(1[07]:00 [A-Z]{2,5}\))\.", said)
     final = desk.tap(_data(again, f"carspace:{car}:"))                # Yes on the question as it is now
     assert "Thu 09 May" in _said(final) and (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
     qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 3 * 24, every=60)

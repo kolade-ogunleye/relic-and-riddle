@@ -486,28 +486,6 @@ def test_p03_control_watchers_keep_their_items_while_the_cause_holds(db, monkeyp
     assert open_item(db, "gemini-models")                            # no answer is no news: it stays
 
 
-def test_p03_a_drafted_slot_closes_its_not_drafted_item(fb_setup, monkeypatch):
-    """A Facebook text post's slot whose draft failed ("not drafted … tried again at the next pass") is answered once
-    the next pass drafts it; the failed pass's item no longer stays beside the draft's own card."""
-    import test_qf151_fb_text_posts as fbt
-
-    from src import fb_text_post
-    db = fb_setup
-    bot, _ = make_bot(db, monkeypatch)
-    fbt._run(db)
-    fbt._checkers(monkeypatch)
-
-    def down(*a, **k):
-        raise RuntimeError("quota reached")
-    monkeypatch.setattr(fbt.script_engine, "_structured", down)
-    assert fb_text_post.plan_drafts(db, fbt.NOW, say=bot.notify) == []
-    [key] = [k for k in _open_keys(db) if k.endswith(f"-slot:{fbt.MONDAY.date().isoformat()}")]
-    assert "not drafted" in open_item(db, key)["title"]
-    monkeypatch.setattr(fbt.script_engine, "_structured", fbt.Writer(fbt.F1_COPY))
-    assert len(fb_text_post.plan_drafts(db, fbt.NOW, say=bot.notify)) == 1
-    assert open_item(db, key) is None
-
-
 def _open_keys(db):
     with db._conn() as conn:
         return [r[0] for r in conn.execute("SELECT dedupe_key FROM notifications WHERE state = 'open'")]

@@ -28,7 +28,7 @@ FRIDAY = datetime(2026, 12, 11, 9, 0, tzinfo=post_schedule.tz())  # the F2 slot
 
 
 def _wiki(page):
-    return [{"url": f"https://en.wikipedia.org/wiki/{page}", "tier": 2, "quote": f"Quote about {page}."}]
+    return [{"url": f"https://en.wikipedia.org/wiki/{page}", "tier": 1, "quote": f"Quote about {page}."}]
 
 
 SHEET = {
@@ -97,8 +97,9 @@ def _checkers(monkeypatch, verdict="traced"):
     def call(system, prompt, schema, **kw):
         if schema is feed_reader.ReaderReport:   # the second reader passes it (its own tests: test_rc100_daily_text)
             free = [ln[2:] for ln in prompt.split("Lines that cite no fact:\n")[1].splitlines() if ln != "- (none)"]
-            return feed_reader.ReaderReport(true=5, clear=5, pulls=5, warm=5, invites=5, free_lines=[
-                feed_reader.FreeLine(line=x, states_something=False) for x in free])
+            return feed_reader.ReaderReport(
+                true=5, clear=5, pulls=5, warm=5, invites=5, humour=False, holds_back=False, pretends_an_answer=False,
+                free_lines=[feed_reader.FreeLine(line=x, states_something=False) for x in free])
         calls.append(schema.__name__)
         if schema is trace_check.TraceReport:
             return trace_check.TraceReport(claims=[trace_check.TracedClaim(
@@ -557,9 +558,10 @@ def test_a_writer_that_cannot_run_leaves_the_slot_to_the_next_pass(setup, monkey
     def down(*a, **k):
         raise RuntimeError("quota reached")
     made, said = _plan(db, monkeypatch, down)
-    assert made == [] and "not drafted" in said[0][0] and "quota reached" in said[0][0]
+    assert made == [] and len(said) == 1 and "the AI service did not answer" in said[0][0]   # the week's message
     assert not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
-    made, _ = _plan(db, monkeypatch, Writer(F1_COPY))        # the next pass drafts it
+    assert _plan(db, monkeypatch, Writer(F1_COPY))[0] == []  # not at once: a model that is down gets an hour
+    made, _ = _plan(db, monkeypatch, Writer(F1_COPY), now=NOW + timedelta(minutes=61))
     assert ft.get(db, made[0])["status"] == ft.DRAFT
 
 
@@ -643,8 +645,9 @@ def _fact(sheet, fid):
     return next(f for f in sheet["facts"] if f["id"] == fid)
 
 
-def test_f2_on_the_real_sheets_leads_only_with_a_belief_and_related_evidence(setup):
+def test_f2_on_the_real_sheets_leads_only_with_a_belief_and_related_evidence(setup, monkeypatch):
     db = setup
+    monkeypatch.setattr(ft, "well_sourced", lambda fact: True)   # its own rule; most of these rest on one site
     topic = db.list_all_topics()[0]["id"]
     db.create_run("r_real", topic)
     db.update_run("r_real", "published", script_payload={"topic_id": topic, "title": "t"})
@@ -930,8 +933,9 @@ def test_a_real_question_is_not_bait(text):
 REAL_ALL = sorted(p.stem for p in SHEETS.glob("*.json"))
 
 
-def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words_still_fail(setup):
+def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words_still_fail(setup, monkeypatch):
     db = setup
+    monkeypatch.setattr(ft, "well_sourced", lambda fact: True)
     question = "Which of these would you most want to see for yourself?"   # and a joke or a feeling is no claim
     picks = 0
     for topic_id in REAL_ALL:

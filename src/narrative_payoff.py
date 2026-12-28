@@ -50,6 +50,13 @@ def _lemmas(sentence: str) -> tuple[frozenset[str], frozenset[str]]:
         return _cache[sentence]
 
 
+def names_first(sentence: str) -> bool:
+    """Whether the sentence opens with a name or a group of people or things ("Pliny would ...", "Vikings knew ...")."""
+    with _lock:
+        first = next((t for t in _load()(sentence) if t.is_alpha), None)
+    return first is not None and (first.pos_ == "PROPN" or first.tag_ == "NNS")
+
+
 def nouns(sentence: str) -> frozenset[str]:
     """Noun lemmas only: shared verbs, adjectives and numbers do not qualify."""
     return _lemmas(sentence)[0]

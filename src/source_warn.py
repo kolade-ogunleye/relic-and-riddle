@@ -88,10 +88,11 @@ class Unit:
 
 
 def units(payload: dict[str, Any]) -> list[Unit]:
-    """What the audience hears and reads, each text once, the weightiest first: narration, titles, cover, captions and
-    the first comment, slides, drawn figures. Credit lines, hashtags and what claims nothing are left out."""
+    """What the audience hears and reads, each text once, the weightiest first: narration, titles, cover, the YouTube
+    description, captions and the first comment, slides, drawn figures. Credit lines, hashtags and what claims nothing
+    are left out."""
     from .script_edits import sentences as spoken
-    from .trace_check import _claim_free, _is_credit_or_tag, sentences, surfaces
+    from .trace_check import _claim_free, _is_credit_or_tag, _public_prose, sentences, surfaces
     out: dict[str, Unit] = {}
 
     def add(text: Any, where: str, shown: str = "") -> None:
@@ -106,10 +107,11 @@ def units(payload: dict[str, Any]) -> list[Unit]:
     for where, text in drawn:
         if where == "on-screen cover":
             add(text, "cover")
-    for name, where in (("caption", "caption"), ("carousel_caption", "carousel caption"),
-                        ("first_comment", "first comment"), ("description", "description")):
+    # the description first: a documentary's caption is a copy of it, and YouTube is where it is read
+    for name, where in (("description", "YouTube description"), ("caption", "caption"),
+                        ("carousel_caption", "carousel caption"), ("first_comment", "first comment")):
         lines = [ln for ln in str(payload.get(name) or "").splitlines() if not _is_credit_or_tag(ln)]
-        for s in sentences("\n".join(lines)):
+        for s in sentences(_public_prose("\n".join(lines))):   # a chapter line without its time
             add(s, where)
     for n, slide in enumerate(payload.get("carousel_slides") or [], 1):
         heading, body = str(slide.get("heading") or ""), str(slide.get("body") or "")

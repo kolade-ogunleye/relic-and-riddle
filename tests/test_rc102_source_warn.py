@@ -336,3 +336,16 @@ def test_it_looks_before_a_review_opens_and_only_when_it_is_on(monkeypatch, tmp_
     db.set_setting(source_warn.SWITCH, "on")
     bot.send_approval_request(tmp_path, tmp_path, {"title": "x"}, "run_x")
     assert [a[1:] for a in looked] == [({"title": "x"}, "run_x", tmp_path)]
+
+
+def test_the_youtube_description_is_read_a_documentary_s_caption_being_its_copy(desk):
+    said = "Its builders cut the ridge flat with bronze saws."
+    text = f"{said}\nA city above three valleys.\n\n0:00 Carving The Ridge\n2:15 The Shaken City\n#history"
+    payload = {**desk.payload, "description": text, "caption": f"{desk.payload['title']}\n\n{text}"}
+    read = [(u.where, u.text) for u in source_warn.units(payload)]
+    assert [t for w, t in read if w == "YouTube description"] == [
+        said, "A city above three valleys.", "Carving The Ridge", "The Shaken City"]
+    assert not [t for w, t in read if w == "caption"]
+    desk.use({**FAULTS, said: dict(verdict="drop", fault="not_in_quotes", why="The source names no bronze saws.")})
+    desk.look(payload)
+    assert any(f"\u201c{said}\u201d (YouTube description) may say more" in x for x in desk.card(payload))

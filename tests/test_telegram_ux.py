@@ -51,9 +51,9 @@ def test_the_menu_is_short_and_retired_names_are_gone_everywhere():
     assert len(names) == len(set(names)) and len(names) <= 30
     assert not any(" · " in m["description"] for m in menu())            # the menu shows the plain purpose
     assert ALIASES["start"] == "dashboard" and not set(ALIASES) & set(names) and "swap" not in names
-    assert {"Everyday", "Topics", "Pictures and media", "Diagnostics"} == set(GROUPS)
+    assert {"Everyday", "Topics", "Results and money", "Trouble", "Typed only"} == set(GROUPS)
     retired = re.compile(r"""[">( ]/(run|next|bump|drop_topic|requeue|undo|history|propose|proposals|discover|images|"""
-                         r"""image|fetchimages|review|drop|keep|unkeep|audit|critique|bug|commands|swap)\b""")
+                         r"""image|fetchimages|review|drop|keep|unkeep|audit|critique|bug|commands|swap|ask|improve|covers)\b""")
     for path in [*pathlib.Path("src").glob("*.py"), pathlib.Path("main.py")]:
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#", 1)[0]
@@ -82,9 +82,9 @@ def test_the_status_hub_opens_its_records_and_the_pictures_hub_its_sets(db, tmp_
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     _, rows = h("cstat", "")
     callbacks = {b["callback_data"] for row in rows for b in row}
-    assert {"canalytics:", "caccounts:", "calerts:", "cimprove:", "jobs:", "chistory:", "cmusic:",
+    assert {"canalytics:", "caccounts:", "calerts:", "cdigest:", "jobs:", "chistory:", "cmusic:",
             "v2.storage:"} <= callbacks
-    assert {"caudit:", "cdigest:"} <= {b["callback_data"] for row in h("v2.figures", "")[1] for b in row}
+    assert "caudit:" in {b["callback_data"] for row in h("v2.figures", "")[1] for b in row}
     text, rows = h("cimages", "")
     assert text.startswith("🖼 <b>Pictures</b>") and {"cimages:all", "ccov:", "cfootage:"} <= {b["callback_data"] for row in rows for b in row}
     text, _ = h("calerts", "")

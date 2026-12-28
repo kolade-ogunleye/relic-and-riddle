@@ -248,6 +248,54 @@ def _sensitive(editorial_json: str | None) -> bool:
 DAILY_CHANNELS = ("upload-post:fb_text", "upload-post:fb_photo")   # the Facebook text post, the photo card
 
 
+_OPEN_RETRY = "p.channel = 'reel-retry' AND p.status = 'unknown'"
+
+
+def _said(row: Any) -> dict[str, Any]:
+    try:
+        said = json.loads(row["response_payload_json"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _answers(row: Any, said: dict[str, Any]) -> bool:
+    """Whether a receipt was written when an upload's outcome became known (your answer, a later look at its status, an
+    answer taken back), so its own date is that day's and not the post's. A retry is a post of its own."""
+    return (row["channel"] == "manual-confirmation" or bool(said.get("answered") or said.get("undid"))
+            or bool(said.get("confirmed_by")) and said["confirmed_by"] != "retry")
+
+
+def _posted_on(conn: Any, run_id: str, daily: bool = False) -> list[str]:
+    """When the audience was shown the run: each published or uncertain receipt's date, upkeep left out, and the
+    Facebook text posts and photo cards too unless `daily` (spacing_problem's). An answer about an earlier upload has
+    that upload's date, from the attempt's own receipt: the same request when it names one, else the uncertain
+    attempts of the same surface (rc100: confirming an old sensitive upload today refused tomorrow's sensitive Reel).
+    Its own day counts where no such receipt is found, a named request with none included, and beside
+    the attempt's where you say a Short is on YouTube: you may have posted it by hand since."""
+    rows = [(row, _said(row)) for row in conn.execute(
+        "SELECT id, channel, status, response_payload_json, created_at FROM publications WHERE run_id = ? ORDER BY id",
+        (run_id,)).fetchall() if row["channel"] not in UPKEEP_CHANNELS
+        and (daily or row["channel"] not in DAILY_CHANNELS)]
+    dates: list[str] = []
+    for n, (row, said) in enumerate(rows):
+        if row["status"] not in ("published", "unknown"):
+            continue
+        if not _answers(row, said):
+            dates.append(row["created_at"])
+            continue
+        short = row["channel"] == "youtube-shorts"
+        tried = [(r, s) for r, s in rows[:n] if r["status"] in ("unknown", "failed") and not _answers(r, s)
+                 and (r["channel"] == "youtube-shorts" if short else
+                      ":" not in r["channel"] and r["channel"] != "youtube-shorts")]
+        named = said.get("request_id")
+        known = [r for r, s in tried if (s.get("request_id") == named if named else r["status"] == "unknown")]
+        by_hand = short and said.get("confirmed_by") == "operator"
+        dates += ([str(said["attempted_at"])] if said.get("attempted_at") else
+                  [r["created_at"] for r in known] + ([row["created_at"]] if by_hand or not known else []))
+    return dates
+
+
 def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "", sensitive: bool | None = None,
                     daily: bool = False) -> str:
     """Why the topic cannot be published on `at`'s audience day (now by default): "" unless it is sensitive and
@@ -264,20 +312,21 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
     for other in conn.execute(
             "SELECT r.run_id, r.status, r.updated_at, t.editorial_json FROM runs r JOIN topics t ON t.id = r.topic_id "
             "WHERE r.run_id <> ? AND r.topic_id <> ? AND (r.status IN ('published', 'publishing', 'publish_unknown') "
+            f"OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id = r.run_id AND {_OPEN_RETRY}) "
             "OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id = r.run_id AND p.status = 'published'))",
             (run_id, topic_id)).fetchall():
         if not _sensitive(other[3]):
             continue
         if other[1] in ("publishing", "publish_unknown"):
             return UNCONFIRMED
+        # rc100: a retry of a Reel that had failed was sent and nobody knows whether it is out
+        if other[1] != "published" and conn.execute(
+                f"SELECT 1 FROM publications p WHERE p.run_id = ? AND {_OPEN_RETRY}", (other[0],)).fetchone():
+            return UNCONFIRMED
         # Every surface the audience saw it on: the Reel and its carousel each record a publication
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.
         # Work on a post already out (its cover, its captions) shows the audience nothing new: never a day.
-        shown = [r[0] for r in conn.execute("SELECT created_at FROM publications WHERE run_id = ? "
-                                            "AND status IN ('published', 'unknown') AND channel NOT IN (?, ?, ?, ?, ?)",
-                                            (other[0], *UPKEEP_CHANNELS, *(("", "") if daily else DAILY_CHANNELS))
-                                            ).fetchall()]
-        if any(abs((day - _day(when)).days) <= gap for when in shown or [other[2]]):
+        if any(abs((day - _day(when)).days) <= gap for when in _posted_on(conn, other[0], daily) or [other[2]]):
             return TOO_CLOSE
     # rc100: a sensitive date in history that went out as a text post belongs to no run
     for date_post in conn.execute(

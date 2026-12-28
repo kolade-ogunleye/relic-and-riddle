@@ -83,11 +83,15 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/claude_first.py` | Claude first: Claude writes, checks and plans under its own cap, Gemini takes over by itself; which task goes where, the money, the rests, its screen. |
 | `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
+| `src/line_rewording.py` | One sentence said again, once in a run, toward a photo the topic has, before the run is given up for that line; the same facts, or not taken (rc100). |
+| `src/opening_shot.py` | Whether a photo may open a Reel: it fills the 9:16 frame at its own resolution with its subject large (rc100). |
 | `src/meta_token.py` | One Meta token for everything (rc99): the Page's token derived from it and kept in memory, renewed when refused, and the daily check of what it reaches. |
 | `src/number_words.py` | The numbers a text says in words ("over one hundred", "half a million"), for the number check. |
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
+| `src/slide_words.py` | The words of a carousel's slides as fields of Edit text (rc102): their labels, reading what was typed, what does not fit its slide. |
+| `src/slide_fix.py` | Correct the slides (rc102): an approved carousel that waits gets new words. Checked, drawn again and used only after the operator's own tap; the carousel is held until then, its Reel untouched. |
 | `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
 | `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
 | `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |
@@ -166,7 +170,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/calm_place.py` | rc92: the calmest of up to three places for a graphic's words. |
 | `src/map_card.py` | rc92: the Reel's map: the place's name, one line, the lit country and the pin, on `graphics.relief_base`. The documentary and the carousel slide keep `graphics.render_locator`. |
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
-| `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
+| `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
 | `src/heading.py` | The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). |
 | `src/hero_photo.py` | Which photograph a run's cover and graphics are built on (2026-11-01). |
 | `src/hero_window.py` | The hero-window rule (design-freeze cycle 0 round 7, panel F9): no delivered crop of a photograph contains a panel seam or a printed banner row. |
@@ -235,7 +239,6 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/posting_page.py` | 🗓 Posting: what needs you, what goes out next, what follows, what went out; display only |
 | `src/posting_view.py` | The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on its own line |
 | `src/prevoice_lines.py` | Each narration sentence against the photos the video can show, before the paid voice (audit 2026-10-28). |
-| `src/probe.py` | /ask: answers "why did the system do X?" from the records of the run you mean. |
 | `src/process_state.py` | Read-only worker identity checks |
 | `src/progress_page.py` | ⏳ The progress card and /progress: step, time left, five lines, your words |
 | `src/prompt_fence.py` | Quoted material (web evidence, research notes, archive captions) reaches a model as data, never as instructions. |

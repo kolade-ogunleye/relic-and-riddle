@@ -237,6 +237,11 @@ def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, be
         wanted = pf.holds(focus, line, title, box)
         if any(h["kind"] != "telling" for h in wanted):
             view = view_for(p, line, title, preset, variant, box, wanted, focus)
+            if view and view["ground"] and view["kind"] == "named" and preset == HOOK_PRESET:
+                # rc100: a wide thing the line names ("mountain", behind the site) never opens a Reel between bars
+                wanted = [h for h in wanted if h["kind"] != "named"]
+                view = view_for(p, line, title, preset, variant, box, wanted, focus) if any(
+                    h["kind"] == "head" for h in wanted) else None
             if view:
                 if beat:
                     log.info("Window for beat %d (%s): holds %s%s%s.", beat, p.name, view["name"],

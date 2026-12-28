@@ -50,7 +50,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import config, publishable, review_card, review_order
+from . import config, publishable, review_card, review_order, slide_words
 from .credits import sha256_file
 from .review_card import bold, para, quote
 from .review_evidence import ReviewEvidence
@@ -73,6 +73,7 @@ REASON_SECONDS = 300  # the reason page goes back to the review after this
 REJECT_NOTE_SECONDS = 120  # a note after a rejection's reason can be typed this long
 INPUT_SECONDS = 600  # Edit text and In my words wait this long
 INPUT = "rvin"  # the review's name in the bot's one armed input (awaiting_reply)
+SLIDES_HEAD = "🖼 <b>The slides' words</b>\nCopy what you want to change with its label, edit it, then send it."
 FULL_CAPTION_KEY = "review-full-caption"  # the message Edit text's 📄 Full caption sent
 EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
 EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
@@ -899,6 +900,7 @@ class ReviewPanel:
         # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole; a
         # longer one is sent by itself, where one tap copies it.
         whole = bool(current) and review_card._units(current) <= COPY_LIMIT
+        slides = slide_words.fields(r.payload)
         blocks = [
             para(bold("✏️ Edit the post text")),
             para(
@@ -908,6 +910,13 @@ class ReviewPanel:
         ]
         if _text_to_edit(r.posted, r.payload):
             blocks.append(para(SHORT_EDIT_NOTE.strip()))
+        if slides:   # rc102
+            blocks.append(
+                para(
+                    "The words on the carousel's slides can be changed too: start with the label, such as "
+                    "“slide 4:”. The slides are then drawn again."
+                )
+            )
         if current:
             blocks += [
                 para(bold(f"Now · {review_card._units(current)} characters")),
@@ -920,6 +929,8 @@ class ReviewPanel:
             if current
             else []
         )
+        if slides:
+            offer = [*offer, [{"text": "🖼 Send the slides' words", "callback_data": f"rvf:{key}:slides"}]]
         return blocks + [para(until)] + notice, offer + [cancel]
 
     @staticmethod
@@ -1949,7 +1960,7 @@ class ReviewPanel:
         from .bot_identity import without_first_line
         from .notifications import plain
 
-        for heading in plain(CAPTION_HEAD).split("\n"):
+        for heading in plain(f"{CAPTION_HEAD}\n{SLIDES_HEAD}").split("\n"):
             text = without_first_line(text).lstrip()
             if text.startswith(heading):
                 text = text[len(heading) :].lstrip()
@@ -2113,16 +2124,24 @@ class ReviewPanel:
                     )
                 )
 
-    def _send_full_caption(self, view: dict[str, Any], run_id: str) -> str:
-        """The current caption sent whole, once a prompt, as a message of its own (a code block: one tap copies it all)
-        that leaves when the prompt does; a second tap says where it is."""
+    def _send_full_caption(self, view: dict[str, Any], run_id: str, slides: bool = False) -> str:
+        """The current caption, or the words of the slides with their labels (rc102), sent whole, once a prompt, as a
+        message of its own (a code block: one tap copies it all) that leaves when the prompt does; a second tap says
+        where it is."""
         if view.get("face") != "edit" or not self.waiting_input():
             return "The text prompt has closed. Tap Edit text again."
-        if view.get("full_sent") == view.get("prompt"):
+        this = f"{view.get('prompt')}{':slides' * slides}"
+        if view.get("full_sent") == this:
             return "It is already below this card."
-        current = self._caption(self.review(run_id))
+        review = self.review(run_id)
+        current = (
+            "\n".join(f"{label}: {text}" for label, text in slide_words.fields(review.payload))
+            if slides
+            else self._caption(review)
+        )
         if not current:
             return "There is no caption to copy."
+        self._drop_edit_text()
         until = float(view.get("input_until") or self.clock() + INPUT_SECONDS)
         bot = self.bot
 
@@ -2132,7 +2151,7 @@ class ReviewPanel:
                     "sendMessage",
                     data={
                         "chat_id": bot.chat_id,
-                        "text": f"{CAPTION_HEAD}\n<pre>{_e(current)}</pre>",
+                        "text": f"{SLIDES_HEAD if slides else CAPTION_HEAD}\n<pre>{_e(current)}</pre>",
                         "parse_mode": "HTML",
                         "disable_web_page_preview": "true",
                         "disable_notification": "true",
@@ -2146,10 +2165,10 @@ class ReviewPanel:
                 bot.layout.keep_until(int(mid), until)
                 self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))  # Cancel or the saved text takes it away
 
-        view["full_sent"] = view.get("prompt")
+        view["full_sent"] = this
         self._save(view)
         self._later(send)
-        return "The full caption is below this card. Copy it, edit it and send it."
+        return f"The {'words of the slides are' if slides else 'full caption is'} below this card. Copy, edit and send."
 
     def _drop_edit_text(self) -> None:
         """The message Full caption sent leaves with the prompt it served."""
@@ -2865,7 +2884,7 @@ class ReviewPanel:
             self._arm(view, user, INPUT_SECONDS)
             return ("Send the new caption as a message" if self.draw(view) else "Could not open the text page."), None
         if action == "rvf":
-            return self._send_full_caption(view, run_id), None
+            return self._send_full_caption(view, run_id, slides=arg == "slides"), None
         if action == "rvc":
             self.draw({**view, "face": None, "input": None, "notice": None})
             self._drop_edit_text()

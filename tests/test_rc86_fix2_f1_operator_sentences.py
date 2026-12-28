@@ -16,7 +16,7 @@ import pytest
 import requests
 
 import main
-from src import config, free_llm, gemini, groq, improve, llm, topic_proposer, trace_check
+from src import config, free_llm, gemini, groq, llm, topic_proposer, trace_check
 from src import fact_evidence as fe
 from src.operator_jobs import NOT_SAID, Refusal, failure_words, refusal_of
 from tests.test_rc86_a20_typed_wait_ends import _rig
@@ -396,22 +396,3 @@ def test_post_for_real_says_that_its_own_topic_is_being_made_again(promoting, db
 
 
 # ------------------------------------------------------------------ 4. approving an improvement (impok)
-def test_approving_an_improvement_says_there_is_no_writable_queue(db, tmp_path, monkeypatch):
-    """src/improve.py: the sentence was an OSError, so the approval said the general line."""
-    blocker = tmp_path / "a-file"
-    blocker.write_bytes(b"not a folder")
-    monkeypatch.setattr(improve, "PATCHES_FILE", tmp_path / "prompt_patches.json")
-    monkeypatch.setattr(improve, "QUEUE_FILE", blocker / "queue.md")
-    monkeypatch.setattr(config, "DATA_DIR", blocker / "data")
-    monkeypatch.setattr("src.free_llm.ready", lambda: False)
-    topic = db.list_all_topics()[0]["id"]
-    for i in range(3):
-        db.create_run(f"run_{i}", topic)
-        improve.record(db, "release.asset_rights", f"clip {i}", "release", run_id=f"run_{i}")
-    proposal = next(p for p in improve.make_proposals(db) if p["status"] == "ready")
-    from src.control import make_command_handler
-    handler = make_command_handler(db, lambda: None, lambda *a, **k: "")
-    error = _raised(lambda: handler("impok", proposal["id"]))
-    assert str(error) == "No writable improvement queue (docs/improvements or data/improvements)."
-    assert _shown(error) and type(error) is Refusal             # the tip: an OSError, failure_words == NOT_SAID
-    assert improve.get_proposal(db, proposal["id"])["status"] == "ready"     # nothing was recorded as queued

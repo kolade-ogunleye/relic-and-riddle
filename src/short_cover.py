@@ -181,8 +181,8 @@ def outcome(res: dict[str, Any]) -> str:
 
 
 def _record(db: Any, run_id: str, video: str, res: dict[str, Any], **more: Any) -> None:
-    db.record_publication((db.get_run(run_id) or {}).get("topic_id"), run_id, COVER_CHANNEL, outcome(res),
-                          {**{k: v for k, v in res.items() if k != "thumbnails"}, "video_id": video, **more})
+    db.record_upkeep((db.get_run(run_id) or {}).get("topic_id"), run_id, COVER_CHANNEL, outcome(res),
+                     {**{k: v for k, v in res.items() if k != "thumbnails"}, "video_id": video, **more})
 
 
 def work(coordinator: Any, now: datetime | None = None) -> dict[str, bool]:

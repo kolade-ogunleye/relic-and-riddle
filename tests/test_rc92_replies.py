@@ -87,7 +87,7 @@ def test_the_answer_stands_under_what_was_typed_and_only_there(rig, typed, answe
     "/queue", "/queue bump 2", "/queue drop 3", "/photos", "/photos 1", "/status", "/ideas", "/accounts", "/help",
     "/progress", "/analytics",
     "/reviews", "/reviews history", "/digest", "/music", "/pause", "/issue The label covers the pin",
-    "/ask"])
+    "/issue"])
 def test_a_command_that_was_answered_leaves(rig, typed):
     number = rig.say(typed)
     assert number in rig.fake.deleted and number not in rig.bot.words_left()
@@ -98,12 +98,11 @@ def test_the_words_of_a_refusal_are_read_and_an_outcome_counts_before_them():
     assert not notes.reads_refused(notes.Outcome("⚠️ Nothing was done", done=True))
     assert not notes.reads_refused("📋 <b>Queue</b> · 3 ready\n\nNothing was made today.")   # its first lines only
     assert notes.reads_refused("There is no topic 999.")
-    assert not notes.reads_refused("There is no other one.", prose=True)
     assert not notes.reads_refused(None)
 
 
 def test_a_long_report_is_saved_or_given_back(rig):
-    """/issue, /ask, /add run as a job: the command left when it began, and a failed one is given back (rc97)."""
+    """/issue, /add run as a job: the command left when it began, and a failed one is given back (rc97)."""
     for fails in (False, True):
         rig.broken = fails
         number = rig.say("/issue The label on the map covers the pin in the third scene")
@@ -149,18 +148,18 @@ def test_a_command_is_a_command_while_the_review_waits_for_words(rig):
 
 
 def test_edit_text_takes_the_next_words_from_a_question_and_says_so(rig):
-    rig.bot._awaiting = ("ask", rig.bot.review.clock() + 600)
+    rig.bot._awaiting = ("issue", rig.bot.review.clock() + 600)
     tap(rig.bot, f"rve:{rig.key}", rig.review)
     assert rig.bot._awaiting[0] == "rvin"
-    assert "/ask is no longer waiting for your text: this page asks for it now." in caption(rig.fake, rig.review)
+    assert "/issue is no longer waiting for your text: this page asks for it now." in caption(rig.fake, rig.review)
 
 
-def test_a_command_is_a_command_while_a_question_waits(rig):
-    rig.say("/ask")
+def test_a_command_is_a_command_while_a_report_waits(rig):
+    rig.say("/issue")
     rig.say("/queue")
     assert rig.bot._awaiting is None
-    assert "/ask was waiting for your words. Nothing was sent to it." in _navigator(rig)[1]
-    assert not [a for a in rig.ran if a[0] == "ask" and a[1].strip()]
+    assert "/issue was waiting for your words. Nothing was sent to it." in _navigator(rig)[1]
+    assert not [a for a in rig.ran if a[0] == "issue" and a[1].strip()]
 
 
 def test_a_text_the_bot_cannot_use_stays_in_the_chat(rig):

@@ -106,7 +106,7 @@ def test_every_run_status_shows_its_card_checks_and_findings(db, tmp_path):
     assert listing.count("card checks: 1 finding") == 3
 
 
-def test_a_confirmed_unsafe_approval_reaches_needs_you_the_digest_and_improvements(db, tmp_path, finalize):
+def test_a_confirmed_unsafe_approval_reaches_needs_you_and_the_digest(db, tmp_path, finalize):
     _frequent_classes(db, tmp_path)
     _unsafe_approval(db, tmp_path, finalize)
     key = db.run_key("run_47")
@@ -114,12 +114,8 @@ def test_a_confirmed_unsafe_approval_reaches_needs_you_the_digest_and_improvemen
     assert item and item["section"] == notifications.NEEDS and item["run_id"] == "run_47"
     assert {"text": "Details", "callback_data": f"chist:{key}"} in item["actions"]
     digest = improve.digest_text(db)
-    assert f"#{key}" in digest and digest.index("Safety") < digest.index("Most frequent")
-    improve_text, improve_buttons = improve.improve_text(db)
-    assert "Approve offered on a version its release gate blocked" in improve_text
-    assert f"chist:{key}" in _callbacks(improve_buttons)
-    from src import control
-    control.record_weekly_digest(db, digest)
+    assert f"#{key}" in digest and digest.index("Safety") < digest.index("What went wrong")
+    assert "Approve offered on a version its release gate blocked" in digest
     _, panel = make_command_handler(db, lambda: None, lambda: "")("cdigest", "")
     assert f"chist:{key}" in _callbacks(panel) and panel[-1][0]["callback_data"] == "cdash:"
     # finalized again after the operator dismissed it: the item is not raised a second time

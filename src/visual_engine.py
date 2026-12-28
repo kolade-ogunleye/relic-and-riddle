@@ -41,7 +41,7 @@ RENDERABLE_STYLES = COVER_STYLES + ("lower_third",)
 COVER_FIELDS = ("eyebrow", "line1", "line2", "tagline", "badge")
 
 class MissingAssetsError(FileNotFoundError):
-    pass
+    line: dict[str, Any] | None = None   # rc100: the one line a plan has no photo for (line_rewording.asked_line)
 
 
 def cover_text_zone() -> Tuple[int, int, int, int]:

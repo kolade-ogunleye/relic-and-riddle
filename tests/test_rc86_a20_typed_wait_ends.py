@@ -1,4 +1,4 @@
-"""rc86 bot fixes 1, A20: a bare /issue (or /ask) stops waiting for text once anything else is done.
+"""rc86 bot fixes 1, A20: a bare /issue stops waiting for text once anything else is done.
 
 /issue with no text takes the operator's next message as the report, for 10 minutes. It kept waiting through any
 other command or button: /issue, /status, then a line typed for something else was saved as a problem report. Now
@@ -60,14 +60,6 @@ def test_issue_then_another_command_then_text_saves_no_report(db, monkeypatch, t
     assert _shown(bot, fake, dash).endswith(bot.UNANSWERED)       # the text is answered as text nothing asked for
 
 
-def test_ask_stops_waiting_after_another_command(db, monkeypatch, tmp_path):
-    bot, fake, dash, say, handler, asked = _rig(db, monkeypatch, tmp_path)
-    say("/ask")
-    say("/queue")
-    say("how long is the next film")
-    assert [a for a in asked if a[0] == "ask" and a[1].strip()] == []   # base: asked as the question
-
-
 @pytest.mark.parametrize("data", ["cposts:", "cdash:"])
 def test_a_navigator_button_ends_the_wait(db, monkeypatch, tmp_path, data):
     bot, fake, dash, say, handler, asked = _rig(db, monkeypatch, tmp_path)
@@ -97,8 +89,7 @@ def test_a_button_on_another_panel_ends_the_wait_and_the_dashboard_says_so(db, m
 def test_the_wait_itself_and_a_new_bare_command_are_as_before(db, monkeypatch, tmp_path):
     bot, fake, dash, say, handler, asked = _rig(db, monkeypatch, tmp_path)
     say("/issue")
-    say("/ask")                                                       # a bare /ask takes the wait over
-    assert bot._awaiting[0] == "ask" and bot._awaiting[1] > time.time()
-    say("/issue")
+    say("/issue")                                                     # a second bare one waits as the first did
+    assert bot._awaiting[0] == "issue" and bot._awaiting[1] > time.time()
     say("/pause")                                                     # base: the wait went on
     assert bot._awaiting is None

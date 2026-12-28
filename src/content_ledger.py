@@ -655,6 +655,9 @@ def run_plan(db: Any, run_id: str, kind: str, platforms: list[str], caption: str
     run = db.get_run(run_id)
     if not run:
         return None
+    if kind == "carousel":   # rc102: with the words of a correction in use, a later Facebook gallery's too
+        from . import slide_fix
+        run = {**run, "script_payload": slide_fix.source(db, run)[1]}
     plan = run_plans(run, platforms, kinds=(kind,))[kind]
     if caption is not None:
         plan.caption = caption

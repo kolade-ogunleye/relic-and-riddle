@@ -28,6 +28,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -314,6 +315,78 @@ def shown(run_dir: Path | str, paths: Iterable[Path]) -> list[Path]:
             memo[clip] = digest(clip)
         return memo[clip] in digests
     return [p for p in paths if not (is_own_graphic(p) and gone(p))]
+
+
+@lru_cache(maxsize=64)
+def _bytes_of(path: str, _size: int, _mtime: int) -> str:
+    return digest(path)
+
+
+def _in_graphics(path: Path | str) -> str:
+    """Where a file lies under a run's graphics folder ("retimed/graphic_map.beat2.mp4"), a clip's poster and records as
+    the clip; "" outside it. Read from the name alone: a composition record may name another machine's folder."""
+    parts = [p for p in re.split(r"[\\/]", str(path)) if p]
+    at = next((i for i in range(len(parts) - 2, -1, -1) if parts[i] == "graphics"), None)
+    if at is None:
+        return ""
+    name = parts[-1]
+    clip = name[:name.index(".mp4") + 4] if ".mp4" in name else str(Path(name).with_suffix(".mp4"))
+    return "/".join([*parts[at + 1:-1], clip])
+
+
+def used_clips(run_dir: Path | str) -> set[str] | None:
+    """The drawings of this run that go out (rc100), as _in_graphics names them: every clip its video shows (the
+    composition record beside the master, bound to the master's bytes) and the one its carousel may show. None when no
+    such record says it: every drawing then counts as used."""
+    run_dir = Path(run_dir)
+    out: set[str] = set()
+    records = sorted(run_dir.glob("*.composition.json"))
+    for record in records:
+        try:
+            made = json.loads(record.read_text(encoding="utf-8"))
+            master = record.with_name(record.name.removesuffix(".composition.json") + ".mp4")
+            st = master.stat()
+            if not made["scenes"] or made["master_sha256"] != _bytes_of(str(master), st.st_size, st.st_mtime_ns):
+                return None
+            opening = (made.get("opening_card") or {}).get("asset")
+            files = [*made["scenes"], *(made.get("design_cards") or {}), *([opening] if opening else [])]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        out |= {_in_graphics(f) for f in files}
+    if not records:
+        return None
+    from .carousel_lazy import PLAN, STAGE
+    from .multi_format import CAROUSEL_DIAGRAM, diagram_poster
+    if any((run_dir / name).exists() for name in (PLAN, STAGE, "carousel", "carousel_fb")):
+        found = diagram_poster(run_dir)          # the one drawing a deck may show, whether it is drawn yet or not
+        if found:
+            out.add(_in_graphics(found[1]))
+        for folder in (run_dir, run_dir / STAGE):
+            try:
+                kept = json.loads((folder / CAROUSEL_DIAGRAM).read_text(encoding="utf-8")).get("poster")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if kept:
+                out.add(_in_graphics(kept))
+    return out - {""}
+
+
+def going_out(run_dir: Path | str, paths: Iterable[Path]) -> list[Path]:
+    """`shown`, and of the run's graphics only those that go out (used_clips): a check judges what a viewer can see. A
+    drawing the plan did not use, or one drawn again for its beat, is in no post and blocks none."""
+    kept = shown(run_dir, paths)
+    used = used_clips(run_dir) if any(_in_graphics(p) for p in kept) else None
+    return kept if used is None else [p for p in kept if not _in_graphics(p) or _in_graphics(p) in used]
+
+
+def judged(run_dir: Path | str, pattern: str) -> list[Path]:
+    """The files of the run's own graphics a check judges, by `pattern`: those that go out, the drawings made again for
+    their beat (retimed/) among them; every drawing of the graphics folder where nothing says what goes out."""
+    folder = Path(run_dir) / "graphics"
+    drawn = sorted(folder.glob(pattern))
+    if used_clips(run_dir) is None:
+        return shown(run_dir, drawn)
+    return going_out(run_dir, [*drawn, *sorted((folder / "retimed").glob(pattern))])
 
 
 def _quoted(finding: str) -> str:

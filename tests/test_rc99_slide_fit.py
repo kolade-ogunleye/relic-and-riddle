@@ -44,7 +44,7 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
         monkeypatch.setattr(coord, "_verify_final_copy", verify)
         coord._fit_slides({"id": "t"}, tmp_path, payload)
         return payload
-    return SimpleNamespace(run=run, checked=checked, folder=tmp_path, plan=lambda: json.loads(
+    return SimpleNamespace(run=run, payload=payload, checked=checked, folder=tmp_path, plan=lambda: json.loads(
         (tmp_path / carousel_lazy.PLAN).read_text(encoding="utf-8"))["fields_sha256"])
 
 
@@ -55,6 +55,17 @@ def test_it_is_said_shorter_checked_and_the_plan_draws_the_new_words(stage):
     assert SHORT in payload["slide_fit_note"]
     from src.review_card import NOTE_KEYS
     assert "slide_fit_note" in NOTE_KEYS
+
+
+def test_who_shortened_the_slide_is_a_writer_of_the_episode_too(stage):
+    """rc102: else Claude's own words could be checked by Claude alone, and nothing said so."""
+    from src import llm
+    stage.payload["llm_models"] = {"writer": ["gemini-3-pro"], "order": "claude-first"}
+
+    def by_claude(payload):
+        llm.note_served("claude-opus-5-6")
+        return cards(payload, 3, SHORT)
+    assert stage.run(by_claude)["llm_models"]["writer"] == ["gemini-3-pro", "claude-opus-5-6"]
 
 
 def refused(*a, **k):

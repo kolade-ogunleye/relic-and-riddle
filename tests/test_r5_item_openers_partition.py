@@ -36,7 +36,7 @@ ACTS = {
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
     "upd", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekgo", "v2.weekskip", "v2.weekswap",
     "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
-    "v2.claudeon", "v2.claudeset", "v2.claudecmp",
+    "v2.claudeon", "v2.done", "v2.undone", "v2.claudeset", "v2.claudecmp",
     # the queue and the run slot
     "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",
     # rc93: Make, Next to be made, Take it out and Put it back on a topic's page
@@ -52,14 +52,15 @@ ACTS = {
     "cpropose", "ptadd", "ptskip", "impok", "impno", "imprev",
     "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "v2.idealeave", "v2.ideaadd", "v2.ideano", "v2.ideaback",
     "v2.ideaseek", "v2.ideago", "v2.idealimit",
+    "v2.slideset", "v2.slidedraw", "v2.slideuse", "v2.slidekeep",   # rc102: a correction of a carousel's slides
     # Facebook text and photo cards, TikTok, the YouTube Short: the answers of their questions
     "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
     "shlive", "shnot", "shundo",
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.timeat",
-           "v2.timetype", "v2.weekask"]
+           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.slidedeck", "v2.slidetype",
+           "v2.timeat", "v2.timetype", "v2.weekask"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"

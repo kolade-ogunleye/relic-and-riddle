@@ -1108,6 +1108,8 @@ def test_every_action_that_can_post_is_named_a_start_or_not():
     actions = {k for block in blocks for k in re.findall(r'"([a-z0-9.]+)":', block)}
     records = {"pubok", "pubno", "resend", "cancelpost", "npqueue", "rpok", "rpno", "carexpire"}
     records |= {"edit", "shfind", "shlive", "shundo", "carpreview"}  # a form, a look, your answer, its Undo, a preview
+    records |= {"slidefix"}  # the pages of a correction; its one start is a button of its own: v2.slideuse
+    assert "v2.slideuse" in telegram_ui.STARTS
     assert len(actions) > 15 and actions - telegram_ui.STARTS <= records, actions - telegram_ui.STARTS - records
     assert telegram_ui.STARTS <= telegram_ui.BUTTONS
 

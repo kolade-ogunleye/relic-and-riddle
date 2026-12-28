@@ -207,7 +207,7 @@ def test_the_booking_and_the_slot_look_again(db, monkeypatch, status, booked, st
     db.create_run("rv", topic)
     made_again(db, "rv", "rv2", status)
     coordinator = SimpleNamespace(db=db, _require_binding=lambda r: None, _recheck_facts=lambda *a, **k: None,
-                                  _ledger_gate=lambda r: None)
+                                  _ledger_gate=lambda r: None, _need_second_check=lambda *a: None)
     monkeypatch.setattr("src.release.require_release", lambda run, dry_run=False: {})
     token = main._POSTING_BOOKING.set(1 if booked else None)
     try:
@@ -225,7 +225,7 @@ def test_a_carousel_still_follows_its_own_reel_when_a_newer_version_is_booked(db
     db.update_run("rv", "published")
     made_again(db, "rv", "rv2", "scheduled")
     coordinator = SimpleNamespace(db=db, _require_binding=lambda r: None, _recheck_facts=lambda *a, **k: None,
-                                  _ledger_gate=lambda r: None)
+                                  _ledger_gate=lambda r: None, _need_second_check=lambda *a: None)
     monkeypatch.setattr("src.release.require_release", lambda run, dry_run=False: {"ok": True})
     assert main.PipelineCoordinator._require_release(coordinator, db.get_run("rv")) == {"ok": True}
 

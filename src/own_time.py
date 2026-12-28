@@ -68,7 +68,8 @@ _IN = re.compile(r"in (an?|\d{1,3}) (minute|min|hour|hr|h|day)s?")
 
 def waits_for(kind: str) -> str:
     """The typed input that waits, as the operator knows it: this page, or the command they sent."""
-    return "Own time" if kind == WAIT else f"/{kind}"
+    from .slide_fix import WAIT as SLIDES
+    return {WAIT: "Own time", SLIDES: "Correct the slides"}.get(kind, f"/{kind}")
 
 
 def _named(word: str, names: tuple[str, ...]) -> int | None:

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import main
 from src.control import make_command_handler
-from src.telegram_commands import menu
+from src.telegram_commands import GROUPS, menu
 
 
 def _stand_in_handler():
@@ -33,16 +33,16 @@ def test_typed_panels_are_public_commands(db):
 
 def test_every_public_command_is_handled_or_a_bot_builtin(db):
     # A menu entry the handler does not know would read "Unknown command" after Telegram offered it.
-    builtins = {"start", "dashboard", "clear", "jobs", "progress", "help", "ask", "issue", "images", "music", "covers"}
+    builtins = {"start", "dashboard", "clear", "jobs", "progress", "help", "issue", "music"}
     h = make_command_handler(db, lambda: None, lambda: "")
     unknown = []
-    for entry in menu():
-        if entry["command"] in builtins:
+    for command in [name for group in GROUPS.values() for name, _ in group]:
+        if command in builtins:
             continue
-        reply = h(entry["command"], "")
+        reply = h(command, "")
         text = reply[0] if isinstance(reply, tuple) else (reply or "")
         if "Unknown command" in text:
-            unknown.append(entry["command"])
+            unknown.append(command)
     assert unknown == []
 
 

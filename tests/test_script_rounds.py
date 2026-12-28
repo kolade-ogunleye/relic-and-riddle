@@ -121,16 +121,9 @@ def test_a_second_check_that_stays_unavailable_still_fails_closed(monkeypatch, c
     assert calls.count(1) == script_engine.SECOND_CHECK_ATTEMPTS
 
 
-def test_improvement_queue_and_evals_write_where_the_pipeline_account_may(monkeypatch, tmp_path):
-    from src import config, improve
+def test_evals_write_where_the_pipeline_account_may():
     from scripts import eval_prompts
-    blocker = tmp_path / "docs"
-    blocker.write_text("a file where the folder should be", encoding="utf-8")  # the tree is not writable
-    monkeypatch.setattr(improve, "QUEUE_FILE", blocker / "improvements" / "queue.md")
-    monkeypatch.setattr(config, "BASE_DIR", tmp_path)
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    assert improve._append_queue("\n## imp_1\n") == "data/improvements/queue.md"
-    assert (tmp_path / "data" / "improvements" / "queue.md").read_text(encoding="utf-8").strip() == "## imp_1"
+    from src import config
     assert eval_prompts.OUT == config.DATA_DIR / "evals" / "prompts" or "data" in str(eval_prompts.OUT)
 
 

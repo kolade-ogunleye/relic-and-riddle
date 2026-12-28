@@ -479,15 +479,14 @@ def test_p9_the_pin_strip_leads_with_the_open_items_title(db, monkeypatch):
 def proposal(db, tmp_path, monkeypatch):
     from src import improve
     monkeypatch.setattr(improve, "PATCHES_FILE", tmp_path / "prompt_patches.json")
-    monkeypatch.setattr(improve, "QUEUE_FILE", tmp_path / "queue.md")
-    monkeypatch.setattr(improve, "_append_queue", lambda entry: "docs/improvements/queue.md")
-    monkeypatch.setattr("src.free_llm.ready", lambda: False)
+    monkeypatch.setattr(improve, "_draft_rule", lambda klass, examples: "Never open on a label.")
     topic = db.list_all_topics()[0]["id"]
     for i in range(3):
         db.create_run(f"run_{i}", topic)
-        improve.record(db, "release.asset_rights", f"clip {i}", "release", run_id=f"run_{i}")
-    made = improve.make_proposals(db)
-    return next(p for p in made if p["status"] == "ready")
+        improve.record(db, "script.hook", f"weak {i}", "structure", run_id=f"run_{i}")
+    (made,) = improve.make_proposals(db)
+    improve._set_status(db, made["id"], "ready")   # it won its test
+    return made
 
 
 def _handler(db, bot):
@@ -512,15 +511,15 @@ def test_p10_a_proposal_opens_in_place_and_its_decision_toasts_back_to_the_list(
     handler = _handler(db, bot)
     dash = bot.show_dashboard()
     before = set(fake.messages)
-    _callback(bot, "cimprove:", dash, handler)
+    _callback(bot, "cdigest:", dash, handler)
     _callback(bot, f"impinfo:{proposal['id']}", dash, handler)
     assert set(fake.messages) == before                              # the card is drawn in the dashboard
-    assert "Improvement proposal" in fake.messages[dash]["text"]
+    assert "A new writing rule won its test" in fake.messages[dash]["text"]
     _callback(bot, f"{decision}:{proposal['id']}", dash, handler)
     assert set(fake.messages) == before                              # no receipt message
-    assert fake.messages[dash]["text"].startswith("🧭 <b>Improvements</b>")   # back on the list
+    assert fake.messages[dash]["text"].startswith("📰 <b>Digest</b>")   # back on the list
     toasts = [d.get("text", "") for m, d in fake.calls if m == "answerCallbackQuery"]
-    assert re.match(r"(Queued|Declined)", toasts[-1])
+    assert re.match(r"(Adopted|Declined)", toasts[-1])
 
 
 def test_p10_a_decision_on_an_old_card_message_leaves_no_receipt(db, monkeypatch, proposal):
@@ -532,24 +531,24 @@ def test_p10_a_decision_on_an_old_card_message_leaves_no_receipt(db, monkeypatch
     fake.messages[555] = {"text": "🧭 Improvement proposal"}
     _callback(bot, f"impno:{proposal['id']}", 555, handler)
     assert 555 in fake.deleted
-    assert fake.messages[dash]["text"].startswith("🧭 <b>Improvements</b>")
+    assert fake.messages[dash]["text"].startswith("📰 <b>Digest</b>")
 
 
-def test_p10_typed_improve_draws_in_the_dashboard(db, monkeypatch, proposal):
+def test_p10_typed_digest_draws_in_the_dashboard(db, monkeypatch, proposal):
     bot, fake = make_bot(db, monkeypatch)
     handler = _handler(db, bot)
     dash = bot.show_dashboard()
     before = set(fake.messages)
-    fake.messages[900] = {"text": "/improve"}
+    fake.messages[900] = {"text": "/digest"}
     bot._process_update({"update_id": 901, "message": {"message_id": 900, "chat": {"id": 100}, "from": {"id": 7},
-                                                       "date": int(time.time()), "text": "/improve"}}, handler)
+                                                       "date": int(time.time()), "text": "/digest"}}, handler)
     assert set(fake.messages) - before - {900} == set()
-    assert fake.messages[dash]["text"].startswith("🧭 <b>Improvements</b>")
+    assert fake.messages[dash]["text"].startswith("📰 <b>Digest</b>")
 
 
 def test_p10_the_proposal_screen_is_registered(db):
     from src.telegram_ui import SCREENS
-    assert SCREENS["impinfo"][2] == "cimprove:"
+    assert SCREENS["impinfo"][2] == "cdigest:"
 
 
 # ====================================================================== fix round 1 (review 2026-12-19)

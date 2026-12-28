@@ -130,6 +130,9 @@ def expiry_words(p: dict[str, Any]) -> str:
 def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     """A booking's state as the operator reads it; a cancelled one says why and what can be done."""
     words = STATUS.get(p["status"], p["status"])
+    from .slide_fix import is_held, standing
+    if is_held(p):   # rc102
+        return f"held: {standing(db, p)}"
     if expiry_words(p):   # UI-01g round 3: its true reason, not "it waited over 7 days"
         return "expired: " + expiry_words(p)
     if p["status"] == "expired" and (p.get("detail") or {}).get("reason") in PLAN_REASONS:   # QF-73: its true reason
@@ -149,6 +152,8 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     # Booking again is for an episode whose carousel is off (main.rebook_followers refuses otherwise)
     live = [x for x in db.list_scheduled_posts(FOLLOWER_LIVE, run_id=p["run_id"]) if x["kind"] == "carousel"]
     if p["kind"] == "carousel" and not live and (db.get_run(p["run_id"]) or {}).get("status") == "published":
+        if rebook_too_late(db, p["run_id"]):
+            return words + "; no carousel time is left before its deadline"
         words += "; its Reel has posted since: " + (f"tap {REBOOK_LABEL} below" if on_episode
                                                      else "open the episode to book it again")
     return words
@@ -712,11 +717,15 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
         return
     key, row = db.run_key(run_id), []
     missing, retries = reel_failed_platforms(db, run_id)
-    if missing:
-        names = ", ".join(PLATFORM_WORDS.get(p, p) for p in missing)
-        lines += ["", f"🎬 <b>Reel</b> · posted; not on {html.escape(names)}"]
-        if retries < 2:
-            row.append({"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"})
+    unsure = reel_unsure(db, run_id)
+    if missing or unsure:
+        lines += ["", "🎬 <b>Reel</b> · posted" + "".join(
+            f"; {words} {html.escape(', '.join(PLATFORM_WORDS.get(p, p) for p in names))}"
+            for words, names in (("not on", missing), ("not known on", unsure)) if names)]
+        if said := open_retry_line(db, run_id):
+            lines.append(html.escape(said))
+        if said or (missing and retries < 2):
+            row += retry_row(db, run_id)
     states = {x.get("status") for x in shorts}
     if "unknown" in states and not states & {"published", "simulated"}:
         lines.append(html.escape(_short_open_line(db, run_id, shorts)))
@@ -744,6 +753,41 @@ def _made(db, run_id: str) -> str:
     return f"Made {at}" if at and plain == name.casefold().removeprefix("the ") else _first_upper(label)
 
 
+def cancel_carousel(p: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"text": "⏹ Cancel carousel", "callback_data": f"cancelask:{p['id']}"}]
+
+
+def _again_by(db, run_id: str) -> tuple[bool, datetime | None]:
+    """(whether a carousel time is left for this episode's carousel, its last one)."""
+    from . import cadence
+    reel_at, slots = post_schedule.carousel_reel(db, {"run_id": run_id})[1], cadence.carousel_slots(db)
+    return (post_schedule.first_carousel_slot(reel_at, slots=slots) is not None,
+            post_schedule.last_carousel_slot(reel_at, slots))
+
+
+def rebook_too_late(db, run_id: str) -> bool:
+    """Whether booking again could only bring back a carousel you cancelled, and no time is left for it."""
+    carousels = [p for p in db.list_scheduled_posts(("cancelled", "failed", "expired"), run_id=run_id)
+                 if p["kind"] == "carousel"]
+    yours = all((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in carousels)
+    return bool(carousels) and yours and not tiktok_follows(db, run_id) and not _again_by(db, run_id)[0]
+
+
+def carousel_again(db, run_id: str) -> str:
+    """Whether and how a carousel that is cancelled alone can be booked again, and with which slides."""
+    from .slide_fix import new
+    held = " It then comes back held, with the correction of its slides as it is now." if new(
+        db, db.get_run(run_id) or {}) else ""
+    if (db.get_run(run_id) or {}).get("status") != "published":
+        return "Once its Reel has posted, its page offers to book the carousel again." + held
+    left, last = _again_by(db, run_id)
+    if not left:
+        return "It can't be booked again: no carousel time is left for it" + (
+            f". The last one was {post_schedule.fmt(last)}." if last else ".")
+    return (f"It can be booked again: {REBOOK_LABEL} on its page takes the next free carousel time. The last one for it "
+            f"is {post_schedule.fmt(last) if last else 'today'}." + held)
+
+
 def _at(value: Any) -> str:
     """A time on an episode's page, in one line of a phone: "Sun 27 Dec 11:00 ABT (12:00 EST)"."""
     return _when(value, ahead=False).replace(" audience)", ")")
@@ -753,6 +797,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
     from .control import _promotion_problem
+    from .notice_conditions import replaced
+    from .slide_fix import is_held
     e = html.escape
     posts = dict(_episode_bookings(db)).get(run_id, [])
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
@@ -776,6 +822,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         _unbooked_reel(db, run_id, shorts, lines, buttons)
     for p in posts:
         name, detail = POST_NAME.get(p["kind"], p["kind"]), p.get("detail") or {}
+        if replaced(db, p):   # rc102: nothing to do about it, and nothing of it to press
+            lines += ["", f"{KIND_ICON.get(p['kind'], '•')} {e(name)} · an earlier booking did not go out; "
+                          "a later one took its place"]
+            continue
         if p["kind"] == "reel" and any(x.get("status") in ("published", "simulated") for x in shorts):
             name = "Reel & Short"  # its YouTube Short goes with it, and its link is under it (operator, 2026-10-27)
         lines += ["", f"{KIND_ICON.get(p['kind'], '•')} <b>{e(name)}</b> · {e(status_words(db, p, on_episode=True))}"]
@@ -810,11 +860,19 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             due = "Goes out" if p["status"] in ("pending", "posting") else "Was due"
             lines.append(f"  {due}: {e(_at(p['due_at']))}" + _own(p, outlook))
         if p["kind"] == "carousel" and p["status"] == "waiting" and post_schedule.carousel_reel(db, p)[0] != "waiting":
-            buttons += own_time.buttons(db, p, run_id)
+            change, *undo = own_time.buttons(db, p, run_id)
+            buttons += [change, cancel_carousel(p), *undo]
             from .carousel_lazy import no_real_photo, planned
             folder = Path(run.get("master_video_path") or "").parent
             if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
                 buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
+        elif p["kind"] == "carousel" and (p["status"] == "waiting" or is_held(p)):
+            buttons.append(cancel_carousel(p))
+        if p["kind"] == "carousel":   # rc102: its slides' words can be put right while it waits
+            from . import slide_fix
+            correct = slide_fix.button(db, run, p)
+            if correct:
+                buttons.append([correct])
         if p["kind"] == "carousel" and carousel_reach(db, p, plan.get(p["id"])):
             lines.append("  " + e(reach_line(p, plan.get(p["id"]), any(x["kind"] == "fb_gallery" for x in posts),
                                              db=db)))
@@ -829,6 +887,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             links = _post_links(db, run_id, p["kind"])
             if links:
                 lines.append(f"  {links}")
+        elif is_held(p):
+            lines.append("  <i>It takes no slot until you use them. Another carousel can go first.</i>")
         elif p["status"] != "blocked" and detail.get("reason") not in PLAN_REASONS:   # a blocked one lists its
             # reasons below; a carousel the plan left without a slot says so in its status
             note = post_error(detail)
@@ -877,7 +937,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
-            buttons.append([{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"}])
+            if said := open_retry_line(db, run_id):
+                lines.append("  " + e(said))
+            buttons.append(retry_row(db, run_id))
         if p["kind"] == "reel" and p["status"] == "published":
             pubs = db.list_publications(run_id)
             ok = lambda channel: any(x.get("channel") == channel and x.get("status") == "published" for x in pubs)  # noqa: E731
@@ -921,14 +983,15 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") in PLAN_REASONS
                          for x in followers)   # QF-73: its own line gives the reason; nothing was cancelled
             # QF-195: an uploading part ("posting") is live: never "cancelled", never booked again beside it
-            if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
+            if not spaced and not any(x["status"] in FOLLOWER_LIVE or is_held(x) for x in followers):
                 # the Reel posted after all (a retry), its carousel cancelled with the failed slot; one
                 # whose expiry recorded why (UI-01g round 3), or cancelled for another reason, says so on its line
                 lines.append(f"  {_first_upper(_followers_words(db, run_id))}: " + (
                     "not booked" if not followers else "cancelled with the failed slot" if all(
                         x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
                         for x in followers) else "not posted (see below)"))
-                buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
+                if not rebook_too_late(db, run_id):
+                    buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
     from .short_upload import spare_lines
     spare = spare_lines(db, run_id)   # rc90: private copies nothing will make public; only you can delete them
     if spare:
@@ -1079,45 +1142,91 @@ def reel_targets() -> list[str]:
 
 
 def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
-    """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
-    names them; a merged result lists missing_platforms), and how many Reel retries were made. Only the platforms of
-    the accounts set up (reel_targets) are ever named or sent, whatever an older receipt says (review R2-1)."""
-    platforms: set = set()
-    posted: set = set()  # a platform any receipt shows posted is never sent the Reel again
-    retries = 0
+    """The platforms a Reel did not reach, so Retry may send it there, and how many Reel retries were made. One whose
+    answer never came is not among them (reel_unsure). Only the platforms of the accounts set up (reel_targets) are ever
+    named or sent, whatever an older receipt says (review R2-1)."""
+    missing, _, retries = _reel_standing(db, run_id)
+    return missing, retries
+
+
+def reel_unsure(db, run_id: str) -> list[str]:
+    """The platforms that may have the Reel: an upload to them was sent and nobody knows its end. Never sent again
+    before you say it did not post."""
+    return _reel_standing(db, run_id)[1]
+
+
+def where_unsure(db, run_id: str) -> str:
+    """Where to look before you answer, in words: the platforms in question, or both when no receipt names one."""
+    return " and ".join(PLATFORM_WORDS.get(p, p) for p in reel_unsure(db, run_id)) or "Facebook and Instagram"
+
+
+def _reel_standing(db, run_id: str) -> tuple[list[str], list[str], int]:
+    """(missing, unsure, retries) from the run's publication receipts (a partial Upload-Post outcome names its sides; a
+    merged result lists missing_platforms). A platform any receipt shows posted is neither, in whatever order the
+    receipts stand (rc100): a retry's own is written before its publishers', and where one publisher refuses, the next
+    may post. The direct ones name what they posted by its id alone, without an address. "It didn't post" settles what
+    was unsure, and what an upload named as posted without an address; an address is proof."""
+    missing: set = set()
+    posted: set = set()
+    unsure: set = set()
+    named: set = set()     # said to be posted, with no address
+    refused: set = set()   # named as refused by an upload that went out elsewhere
+    broke = False          # the upload raised (main's own receipt): no platform is named
+    retries = answered_to = 0
     for pub in db.list_publications(run_id):
         try:
             payload = json.loads(pub.get("response_payload_json") or "{}")
         except ValueError:
             continue
+        status, sent = pub.get("status"), set(payload.get("platforms") or [])
         if payload.get("retry"):
             retries += 1
-            if pub.get("status") == "published":
-                platforms -= set(payload.get("platforms") or [])
+            answered_to = int(payload.get("not_posted_to") or 0)
+            if status == "published":
+                posted |= sent - set(payload.get("missing_platforms") or [])
+            elif status == "unknown":
+                unsure |= sent
+            else:
+                unsure -= sent
             continue
         channel = str(pub.get("channel") or "")
         if ":" in channel or channel == "dry-run":  # carousel, captions, past Stories: not the Reel's own receipts
             continue
-        if channel == db.UPLOAD_ANSWER_CHANNEL and pub.get("status") == db.NOT_POSTED:
-            # you said it did not post: none of its Reel targets has it (QF-166 ruling), as the accounts set up
-            # attempt them; a documentary is not re-sent from here (review F2)
-            if not _is_documentary(db.get_run(run_id) or {}):
-                platforms |= set(reel_targets())
+        if channel == db.UPLOAD_ANSWER_CHANNEL:
+            if status == db.NOT_POSTED:
+                # you said it did not post: none of its Reel targets has it (QF-166 ruling), as the accounts set up
+                # attempt them; a documentary is not re-sent from here (review F2)
+                if not _is_documentary(db.get_run(run_id) or {}):
+                    missing |= set(reel_targets())
+                unsure, named, broke = set(), set(), False
             continue
-        if pub.get("status") in ("unknown", "failed"):
-            failed = set((payload.get("failed") or {}).keys())
-            if not failed and not payload.get("post_urls") and pub.get("status") == "failed":
+        if channel == "coordinator":
+            broke = broke or status == "unknown"
+            continue
+        ok = payload.get("ok") or {}
+        live = {p for p in ok if isinstance(ok, dict) and ok[p]}
+        posted |= live | set(payload.get("post_urls") or {}) | set(payload.get("post_ids") or {})
+        settled = pub["id"] <= answered_to   # part of a retry you said did not post
+        if not settled:
+            named |= set(ok) - live
+        if status in ("unknown", "failed"):
+            failed = set(payload.get("failed") or {})
+            refused |= failed
+            if status == "failed" and not (failed or payload.get("post_urls") or payload.get("post_ids")):
                 # Failed outright: no platform took it, so every platform it was sent to is missing (the retry
                 # said "Every platform has this Reel; nothing to retry": production, 2026-10-26)
-                sent = (payload.get("envelope") or {}).get("platforms") or payload.get("platforms")
-                failed = set(sent or (["youtube"] if pub.get("channel") == "youtube-shorts"
-                                      else ["facebook", "instagram"]))
-            platforms |= failed
-        platforms |= set(payload.get("missing_platforms") or [])
-        for p in (payload.get("post_urls") or {}):
-            posted.add(p)
+                failed = sent or set((payload.get("envelope") or {}).get("platforms") or (
+                    ["youtube"] if channel == "youtube-shorts" else ["facebook", "instagram"]))
+            elif status == "unknown" and channel != "youtube-shorts" and not settled:
+                unsure |= (sent or set(reel_targets())) - failed - set(ok)
+            missing |= failed
+        missing |= set(payload.get("missing_platforms") or [])
+    if broke:
+        unsure |= set(reel_targets()) - refused
     posted |= set(on_record(db, run_id))     # Upload-Post's own record, where its answer had said "failed"
-    return sorted((platforms - posted) & set(reel_targets())), retries
+    unsure -= posted | named
+    targets = set(reel_targets())
+    return sorted((missing - posted - named - unsure) & targets), sorted(unsure & targets), retries
 
 
 def booking_revision(due_at: Any) -> str:
@@ -1163,11 +1272,38 @@ def choice_words(db, run_id: str, choice: str | None) -> str:
 
 
 def retry_question(db, run_id: str) -> list[dict[str, str]]:
-    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry holds the choice. Each
+    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry waits for it. Each
     answer names its retry (`rpok:<key>:<n>`), so an older retry's button never settles a later one (review R2-2)."""
-    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or {}).get('n', 0)}"
+    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or db.open_retry(run_id) or {}).get('n', 0)}"
     return [{"text": "✅ It posted", "callback_data": f"rpok:{data}"},
             {"text": "🔁 It didn't post", "callback_data": f"rpno:{data}"}]
+
+
+def nothing_to_retry(db, run_id: str) -> str:
+    """Why Retry Reel has no platform to send to."""
+    if reel_unsure(db, run_id):
+        return (f"It is not known whether {where_unsure(db, run_id)} has this Reel, so it is not sent there again. "
+                "Look there, then answer It posted or It didn't post.")
+    return "Every platform has this Reel; nothing to retry."
+
+
+def retry_row(db, run_id: str) -> list[dict[str, str]]:
+    """The Retry Reel button of an episode, or, while its last retry's outcome is unknown and none is under way, the two
+    answers to that one (rc100: it was refused for good, with nothing to settle it)."""
+    if db.open_retry(run_id) and db.retry_unanswered(run_id):
+        return retry_question(db, run_id)
+    return [{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{db.run_key(run_id)}"}]
+
+
+def open_retry_line(db, run_id: str) -> str:
+    """What the two answers are about: "" when no retry waits for one."""
+    waiting = db.open_retry(run_id)
+    if not waiting or not db.retry_unanswered(run_id):
+        return ""
+    where = " and ".join(PLATFORM_WORDS.get(p, p) for p in reel_unsure(db, run_id) or waiting["platforms"]) or (
+        "the platforms")
+    return (f"⚠️ Retry {waiting['n']} of this Reel was sent and its answer is not known. Look at {where}, then say "
+            "whether it posted.")
 
 
 def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
@@ -1334,8 +1470,10 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
                 " Back to queue (on its Needs-you item) makes it again." if answered else "")
         if not reel_targets():
             return "Retry Reel", "", "No posting account is set up, so it cannot be re-sent."
+        if said := open_retry_line(db, run_id):
+            return "Retry Reel", "", said + " The two answers are on its page in Posting."
         if not platforms:
-            return "Retry Reel", "", "Every platform has this Reel; nothing to retry."
+            return "Retry Reel", "", nothing_to_retry(db, run_id)
         if retries >= 2:
             return "Retry Reel", "", "This Reel has been retried twice; check the platforms by hand."
         then = []
@@ -1369,6 +1507,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         if run.get("status") != "published":
             return "Book again", "", "The Reel must be posted first; its carousel follows it."
         now = datetime.now(UTC)
+        if rebook_too_late(db, run_id):
+            return "Book carousel again", "", carousel_again(db, run_id)
         if tiktok_follows(db, run_id):   # main.rebook_followers -> _book_followers books it too (cand14 review S2)
             return ("Book carousel and TikTok again", f"Its TikTok is booked for "
                     f"{post_schedule.fmt(post_schedule.tiktok_time(now))} and its carousel for its next carousel slot "
@@ -2141,8 +2281,9 @@ def _reel_cancel_words(db, run_id: str) -> str:
 
 
 def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
-    post = next((p for p in db.list_scheduled_posts(("pending", "waiting", "blocked", "posting")) if p["id"] == post_id),
-                None)
+    from .slide_fix import is_held
+    post = next((p for p in db.list_scheduled_posts(("pending", "waiting", "blocked", "posting", "failed"))
+                 if p["id"] == post_id and (p["status"] != "failed" or is_held(p))), None)
     if post is None:
         return "⏹ That booking is no longer pending.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] == "posting":   # QF-69b: its upload has begun, so it can no longer be cancelled
@@ -2151,6 +2292,9 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     label = html.escape(db.run_label(post["run_id"]))
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
             else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
+    if post["kind"] == "carousel":
+        what += (
+            f". Its Reel is not touched. {carousel_again(db, post['run_id']).rstrip('.')}")
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."

@@ -194,10 +194,12 @@ def voice_provider_change(db, run_id: str, provider: str) -> dict[str, str] | No
     production run after this landed would otherwise be held as "unknown -> provider")."""
     if not provider or provider == "unknown":
         return None
+    from .topic_policy import UPKEEP_CHANNELS   # rc100: a cover set on an old episode is no publication of it
+    marks = ", ".join("?" * len(UPKEEP_CHANNELS))
     with db._conn() as conn:
-        row = conn.execute("""SELECT r.script_payload_json FROM publications p JOIN runs r ON r.run_id = p.run_id
-                              WHERE p.status = 'published' AND p.run_id != ? ORDER BY p.id DESC LIMIT 1""",
-                           (run_id,)).fetchone()
+        row = conn.execute(f"""SELECT r.script_payload_json FROM publications p JOIN runs r ON r.run_id = p.run_id
+                               WHERE p.status = 'published' AND p.run_id != ? AND p.channel NOT IN ({marks})
+                               ORDER BY p.id DESC LIMIT 1""", (run_id, *UPKEEP_CHANNELS)).fetchone()
     if not row:
         return None
     try:

@@ -25,6 +25,7 @@ import time
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from typing import Dict, Any, List, Optional, Tuple
 
 import requests
@@ -125,7 +126,30 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# rc100: whether a request that can post anything went out of the publish_reel that is running: main tells by it an
+# upload that broke before anything was sent (a missing file) from one whose answer is not known.
+_WENT_OUT: ContextVar[dict[str, bool] | None] = ContextVar("publisher_went_out", default=None)
+
+
+@contextlib.contextmanager
+def watched_send() -> Iterator[dict[str, bool]]:
+    """{"known": MetaPublisher watched its publishers, "went": one of them sent what may post}, as it stands."""
+    seen = {"known": False, "went": False}
+    token = _WENT_OUT.set(seen)
+    try:
+        yield seen
+    finally:
+        _WENT_OUT.reset(token)
+
+
+def _goes_out() -> None:
+    """Called right before a request that can post."""
+    if (seen := _WENT_OUT.get()) is not None:
+        seen["went"] = True
+
+
 class UploadPostPublisher:
+    says_when_sent = True   # it calls _goes_out
     name = "upload-post"
     platforms = ("facebook", "instagram", "youtube")
 
@@ -178,27 +202,19 @@ class UploadPostPublisher:
         if self.facebook_page_id:
             data.append(("facebook_page_id", self.facebook_page_id))
 
-        response = None
-        for attempt in (1, 2):  # the Idempotency-Key makes a retry after a timeout safe
-            try:
-                with open(media["video_path"], "rb") as vf, open(media["thumbnail_path"], "rb") as tf:
-                    response = requests.post(
-                        f"{self.base_url}/upload",
-                        headers=self._headers(envelope.get("request_id") or envelope["run_id"]),
-                        data=data,
-                        files={"video": (Path(media["video_path"]).name, vf, "video/mp4"),
-                               "cover_image": (Path(media["thumbnail_path"]).name, tf, "image/jpeg")},
-                        timeout=UPLOAD_TIMEOUT,
-                    )
-                break
-            except requests.ConnectionError as e:
-                if attempt == 2:
-                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-            except requests.Timeout as e:
-                if attempt == 2:
-                    raise PublishUnknown(f"Upload-Post timed out after upload started: {e}") from e
-            log.warning("Upload-Post request failed (attempt %d); retrying with the same idempotency key.", attempt)
-
+        def send() -> requests.Response:
+            with open(media["video_path"], "rb") as vf, open(media["thumbnail_path"], "rb") as tf:
+                _goes_out()
+                return requests.post(
+                    f"{self.base_url}/upload",
+                    headers=self._headers(envelope.get("request_id") or envelope["run_id"]),
+                    data=data,
+                    files={"video": (Path(media["video_path"]).name, vf, "video/mp4"),
+                           "cover_image": (Path(media["thumbnail_path"]).name, tf, "image/jpeg")},
+                    timeout=UPLOAD_TIMEOUT,
+                )
+        # rc100: a connection that broke on the way counted as "failed", and the direct publishers posted it again
+        response = self._send_once(send, "Reel")
         body = self._json(response)
         if response.status_code >= 500:
             raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
@@ -234,6 +250,7 @@ class UploadPostPublisher:
         try:
             video = open(media["video_path"], "rb")
             handles.append(video)
+            _goes_out()
             files["video"] = (Path(media["video_path"]).name, video, "video/mp4")
             thumb = Path(media["thumbnail_path"])
             if thumb.is_file() and thumb.stat().st_size <= 2 * 1024 * 1024:
@@ -244,10 +261,10 @@ class UploadPostPublisher:
                 log.warning("YouTube thumbnail missing or over 2 MB (%s); YouTube will pick a frame.", thumb.name)
             response = requests.post(f"{self.base_url}/upload", headers=self._headers(envelope["run_id"]),
                                      data=data, files=files, timeout=1800)
-        except requests.ConnectionError as e:
-            raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-        except requests.Timeout as e:
-            raise PublishUnknown(f"Upload-Post timed out after the YouTube upload started: {e}") from e
+        except requests.RequestException as e:
+            if _never_sent(e):
+                raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            raise PublishUnknown(f"Upload-Post gave no answer after the YouTube upload was sent: {e}") from e
         finally:
             for handle in handles:
                 handle.close()
@@ -909,6 +926,7 @@ def _graph_failed(method: str, url: str, status: int, body: Any) -> PublishFaile
 class InstagramGraphPublisher:
     """Instagram Reels via Content Publishing API resumable upload (Facebook Login for Business token)."""
 
+    says_when_sent = True
     name = "instagram-graph"
     platforms = ("instagram",)
 
@@ -962,6 +980,7 @@ class InstagramGraphPublisher:
             raise PublishFailed(f"Instagram container/upload failed: {e}") from e
 
         # Step 4 is the point of no return.
+        _goes_out()
         try:
             published = self._call("POST", f"{self.graph}/{self.ig_user_id}/media_publish",
                                    data={"creation_id": container_id, "access_token": self.token})
@@ -1004,6 +1023,7 @@ class FacebookPageReelsPublisher:
     """Facebook Page Reels via the Graph API (developers.facebook.com/docs/video-api/guides/reels-publishing).
     Needs a Page access token with pages_show_list, pages_read_engagement and pages_manage_posts."""
 
+    says_when_sent = True
     name = "facebook-page"
     platforms = ("facebook",)
 
@@ -1120,6 +1140,7 @@ class FacebookPageReelsPublisher:
             raise PublishFailed(f"Facebook Reel upload failed: {e}") from e
 
         # Finishing with PUBLISHED is the point of no return.
+        _goes_out()
         try:
             self._call("POST", reels, data={
                 "upload_phase": "finish", "video_id": video_id, "video_state": "PUBLISHED",
@@ -1646,6 +1667,8 @@ class MetaPublisher:
     def publish_reel(self, envelope: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
         if not dry_run:
             _assert_recovery_unlocked()
+        if (seen := _WENT_OUT.get()) is not None:
+            seen["known"] = all(getattr(p, "says_when_sent", False) for p in self.publishers)
         tid, run_id = envelope["topic_id"], envelope["run_id"]
 
         if dry_run:
@@ -1669,7 +1692,9 @@ class MetaPublisher:
             if not covers:
                 continue
             try:
-                log.info("Publishing %s via %s...", "+".join(sorted(covers)), pub.name)
+                from .rehearsal import under_way
+                log.info("%s %s via %s...", "Rehearsing" if under_way() else "Publishing", "+".join(sorted(covers)),
+                         pub.name)
                 res = pub.publish(dict(envelope, platforms=sorted(covers)))
                 res["channel"] = pub.name
                 self.db.record_publication(tid, run_id, pub.name, "published", res)
@@ -1680,9 +1705,12 @@ class MetaPublisher:
                 log.info("%s skipped: %s", pub.name, e)
             except PublishFailed as e:
                 log.warning("%s failed (nothing published): %s", pub.name, e)
+                if seen is not None:   # refused: nothing of this one is out, so only an earlier one's post counts
+                    seen["went"] = bool(done)
                 errors.append(f"{pub.name}: {e}")
                 failures.update({p: str(e) for p in covers})
-                self.db.record_publication(tid, run_id, pub.name, "failed", {"error": str(e)})
+                self.db.record_publication(tid, run_id, pub.name, "failed", {"error": str(e),
+                                                                             "platforms": sorted(covers)})
             except PublishUnknown as e:
                 log.error("%s outcome UNKNOWN; not failing over to avoid a duplicate post: %s", pub.name, e)
                 failed, ok = getattr(e, "failed", {}) or {}, getattr(e, "ok", {}) or {}  # a partial names its sides

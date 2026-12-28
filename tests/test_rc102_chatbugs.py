@@ -510,6 +510,55 @@ def test_a_carousel_out_in_part_with_all_known_asks_nothing(db):
     assert asked(db, pid) == [] and notice_conditions.unanswered_bookings(db) == []
 
 
+def test_a_booking_a_later_one_took_the_place_of_is_over(db):
+    """Production, 27 December: the carousel went out with its second booking, and the first still needed you."""
+    from src import posting_page
+    pid = a_carousel(db)
+    db.update_scheduled_post(pid, "failed", detail={"held": True, "error": "held at its slot"})
+    assert "Carousel" in posting_page.panel(db)[0].partition("Needs you")[2]
+    later = db.add_scheduled_post("run_0", "carousel", datetime.now(UTC).isoformat(), [])
+    db.update_scheduled_post(later, "published", detail={})
+    assert "Needs you" not in posting_page.panel(db)[0]
+    text, rows = posting_view.posting_episode(db, "run_0")
+    assert "a later one took its place" in text and "held at its slot" not in text
+    assert not any(b["callback_data"].endswith(f":{pid}") for row in rows for b in row)
+
+
+# ------------------------------------------------------------------ 5b. a batch and the pause
+def test_a_batch_is_not_started_in_a_pause_and_says_what_works(db):
+    begun = []
+    handle = control.make_command_handler(db, lambda: None, lambda *a: "", produce_batch=lambda n: begun.append(n) or "Started.")
+    db.set_setting(control.PAUSED_KEY, "true")
+    text, rows = handle("produce", "2")
+    assert not begun and "nothing was started" in text and "/render" in text and codes(rows)[0] == "cresume:"
+    db.set_setting(control.PAUSED_KEY, "false")
+    handle("produce", "2")
+    assert begun == [2]
+
+
+def test_a_batch_held_by_a_later_pause_is_said_with_resume(db, monkeypatch):
+    look93.sets(monkeypatch, db, ready=(0, 1))
+    db.set_setting("produce_remaining", "1")
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    control.queue_manual_run(db, {"content_format": "reel", "batch": True})
+    home, queue = (lambda: control.dashboard_text_and_buttons(db)), (
+        lambda: control.make_command_handler(db, lambda: None, lambda *a: "")("qrefresh", ""))
+    assert all("production is paused" not in page()[0] for page in (home, queue))
+    db.set_setting(control.PAUSED_KEY, "true")
+    for text, rows in (home(), queue()):
+        assert "2 more videos wait: production is paused" in text and "cresume:" in codes(rows)
+
+
+def test_paused_home_does_not_deny_the_video_being_made(db, monkeypatch):
+    db.set_setting(control.PAUSED_KEY, "true")
+    assert "Nothing new is made or posted" in control.dashboard_text_and_buttons(db)[0]
+    db.create_run("run_0", topic_of(db))
+    monkeypatch.setattr(db, "get_active_progress", lambda: {
+        "run_id": "run_0", "step": 1, "total_steps": 5, "worker_state": "running"})
+    text = control.dashboard_text_and_buttons(db)[0]
+    assert "The video being made is finished" in text and "Nothing new is made" not in text
+
+
 # ------------------------------------------------------------------ 6. a forgotten picture upload
 @pytest.fixture
 def upload(bench, tmp_path, monkeypatch):

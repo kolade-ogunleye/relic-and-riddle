@@ -77,6 +77,11 @@ def place(path: Path | str) -> Path:
     return Path(path) if side is None else side / Path(path).name
 
 
+def under_way() -> bool:
+    """Whether what runs here is a rehearsal: it ends before anything is sent."""
+    return _SIDE.get() is not None
+
+
 def _plain(text: str, limit: int = 500) -> str:
     from .control import clip_words
     said = html.unescape(re.sub(r"<[^>]+>", "", str(text)))
@@ -112,7 +117,7 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
     """The coordinator as it is, on a copy of its database, with muted uploaders and a silent bot. `drawn`: its slides
     were drawn a moment ago (the review, the preview) and are taken as they lie. `afresh`: slides that are held as they
     were drawn are drawn once more."""
-    from . import carousel_lazy
+    from . import carousel_lazy, slide_fix
     from .fact_evidence import RecheckUnavailable
     from .publication_lock import publication_lock
     from .release import ReleaseReportLocked
@@ -159,25 +164,28 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
 
         def _draw_for_slot(self, run: dict[str, Any]) -> list[str]:
             """As the slot draws it, in carousel_draw/: the slot then posts this very drawing."""
-            run_dir, payload = Path(run["master_video_path"]).parent, run["script_payload"]
+            run_dir = Path(run["master_video_path"]).parent
+            home, payload = slide_fix.source(self.db, run)       # rc102: the words you corrected, where there are any
+            at = home or run_dir
             if drawn:
-                record = carousel_lazy.load(run_dir) or {"held": "not drawn yet", "transient": True}
-            elif carousel_lazy.held_as_drawn(run_dir, payload) and not (afresh and may_draw):
-                record = carousel_lazy.load(run_dir) or {}
-            elif not may_draw and not carousel_lazy.ready(run_dir, payload):
+                record = carousel_lazy.load(at) or {"held": "not drawn yet", "transient": True}
+            elif carousel_lazy.held_as_drawn(run_dir, payload, home) and not (afresh and may_draw):
+                record = carousel_lazy.load(at) or {}
+            elif not may_draw and not carousel_lazy.ready(run_dir, payload, home):
                 record = {"held": "not drawn yet", "transient": True}
             else:
-                self.redrawn = carousel_lazy.held_as_drawn(run_dir, payload)
-                record = self._draw(run, run_dir, payload, reuse=not self.redrawn)
+                self.redrawn = carousel_lazy.held_as_drawn(run_dir, payload, home)
+                record = self._draw(run, run_dir, payload, reuse=not self.redrawn, home=home)
             if record.get("held"):
                 raise carousel_lazy.CarouselHeld(record["held"], record)
-            return sorted(str(p) for p in (run_dir / carousel_lazy.STAGE / "carousel").glob(carousel_lazy.SLIDES))
+            return sorted(str(p) for p in (at / carousel_lazy.STAGE / "carousel").glob(carousel_lazy.SLIDES))
 
-        def _draw(self, run: dict[str, Any], run_dir: Path, payload: dict[str, Any], reuse: bool) -> dict[str, Any]:
+        def _draw(self, run: dict[str, Any], run_dir: Path, payload: dict[str, Any], reuse: bool,
+                  home: Path | None = None) -> dict[str, Any]:
             try:
                 with publication_lock(real_db.db_path, "carousel:" + run["run_id"]):
                     return carousel_lazy.draw(run_dir, payload, self.multiformat_gen, _auditor(), reuse=reuse,
-                                              in_use=self._photo_in_use(run["run_id"]), approved=True)
+                                              in_use=self._photo_in_use(run["run_id"]), approved=True, home=home)
             except ValueError as e:   # its lock: a preview draws it now
                 return {"held": str(e), "transient": True}
 

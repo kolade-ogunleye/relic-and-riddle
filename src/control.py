@@ -26,7 +26,7 @@ from .credits import (CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, Poo
                       StalePhotoSelection, available_photo_drops, drop_images, keep_images, load_credits,
                       undo_photo_drop)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, home_page, review_order, today, topic_intake
+from . import anniversaries, config, home_page, review_order, slide_words, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -63,6 +63,8 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
         return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     fields = [(label, own(payload.get(key)) if "caption" in key else (payload.get(key) or "").strip())
               for label, key in EDIT_LABELS]
+    slides = slide_words.fields(payload)   # rc102
+    fields += slides
     template = "\n\n".join(f"{label}: {value}" for label, value in fields if value)  # a blank line between fields
     marker = f"[edit run {run_key}]\n" if "@" in run_key else ""
     paste = ("Paste it within 30 minutes with its [edit run] line." if marker
@@ -75,12 +77,17 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             "• Narration and the words in the video are part of it: use New version for those.")
+             "• Narration and the words in the video are part of it: use New version for those."
+             + ("\n• The words on the carousel's slides can be changed: <code>slide 4:</code> is a slide's text, "
+                "<code>slide 4 heading:</code> its heading. The slides are then drawn again." if slides else ""))
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > EDIT_ROOM:
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
+        if len(intro) + len(short) + len(str(dict(fields).get("caption") or "")) + len(trailer) > EDIT_ROOM:
+            short = "\n".join(f"{label}: {value}" for label, value in fields
+                              if value and "caption" not in label and (label, value) not in slides)
         block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
     buttons = [[{"text": f"📎 Copy {label}", "copy_text": {"text": value}}]
@@ -767,7 +774,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "qretry": "Try again",
                "qdoc": "Render with documentary", "qrefresh": "Refresh queue", "qbump": "Bump", "qdrop": "Drop",
                "resend": "Open the review again", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
-               "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
+               "chistory": "Review history", "chist": "Review details", "postnow": "Post now",
+               "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Next free slot / Book again",
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book missing posts again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
@@ -786,6 +794,10 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
                "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.slides": "Correct the slides", "v2.slidetype": "Type new slide words",
+               "v2.slideset": "New slide words", "v2.slidedraw": "Draw the slides again",
+               "v2.slidedeck": "See the corrected slides", "v2.slideuse": "Use the corrected slides",
+               "v2.slidekeep": "Keep the old slides",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
@@ -798,15 +810,33 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.older": "Older reviews", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
                # rc86 A4: what was typed to the review panel, by what it was for (never its words)
-               "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note"}
+               "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note",
+               # rc102: every button has a name (tests/test_rc102_commands.py)
+               "carexpire": "Let a carousel expire", "carredraw": "Redraw a carousel",
+               "carspace": "Post the carousel anyway",
+               "close": "Close a page", "done": "Done", "page": "Turn a page", "upd": "Install updates",
+               "fetchimages": "Find pictures", "v2.pic": "A picture on or off", "v2.ask": "A question about a picture",
+               "v2.say": "An answer about a picture", "v2.use": "Use these pictures", "phundo": "Undo a picture change",
+               "photoundo": "Undo a picture change", "uploadcancel": "Cancel an upload",
+               "uploadlic": "An upload's licence",
+               "uploadnew": "Start another upload", "uploadown": "My own picture",
+               "filmlist": "Archive film", "filmfind": "Find archive film", "filmundo": "Undo a film decision",
+               "footundo": "Undo a clip upload", "mfetch": "Find music", "mkeep": "Keep a track", "mdel": "Remove a track",
+               "mnext": "Next track", "mcancel": "Back to Music", "propose": "Research ideas",
+               "impok": "Adopt a writing rule", "impno": "Decline a writing rule", "imprev": "Take back a writing rule",
+               "pickbump": "Move to the front (older)", "pickdrop": "Drop (older)"}
+# What was typed to a page of the bot, as Activity names it (each was recorded under a name nobody can type)
+AUDIT_WORDS = {"edittext": "New post text", "fbtextset": "New Facebook text", "shlive": "The Short's link",
+               "whytext": "Your note on a decision"}
 NOTE_VERB_NAMES = {"": "Open notification", "x": "Dismiss notification", "l": "Later?", "b": "Bring back",
                    "u": "Undo", "o": "Open in the group"}
 
 
 def audit_action_name(payload: str) -> str:
     """A button's or command's plain name for the audit log ("" when unknown or already readable)."""
-    if payload.startswith("/"):
-        return ""
+    if payload.startswith("/"):   # words you sent to a page that asked for them: recorded by the page's own name
+        word, _, words = payload[1:].partition(" ")
+        return f"{AUDIT_WORDS[word]}: {words}" if word in AUDIT_WORDS else ""
     # A screen's name comes from telegram_ui.SCREENS, the one table of names (these said "Full status" and
     # "Images", and Alerts, Audience or Help had none: review, 2026-10-25); actions keep their own.
     from .telegram_ui import SCREENS
@@ -1022,6 +1052,19 @@ def batch_expired(db) -> bool:
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
     return datetime.now(UTC) - started > timedelta(hours=BATCH_MAX_HOURS)
+
+
+def batch_waits(db) -> str:
+    """rc102: "2 more videos wait: production is paused" while the pause holds a /produce batch's next episode
+    (queue_wait_reason), else "": it waited for ever and nothing said so."""
+    if not is_paused(db):
+        return ""
+    try:
+        held = sum(bool(entry.get("batch")) for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    n = held + batch_remaining(db) if held else 0
+    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: production is paused" if n else ""
 
 
 def batch_remaining(db) -> int:
@@ -1591,18 +1634,6 @@ def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
 
 
 DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
-_DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
-              "sat": "Saturday", "sun": "Sunday"}
-
-
-def digest_due_words(next_run: Optional[str]) -> str:
-    """When the next weekly digest is made, from the scheduler's own day, time and zone (QF-221: an empty Digest
-    promised Monday for a Sunday job); a process with no scheduler makes none."""
-    if next_run == ON_DEMAND:
-        return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
-    from .local_time import zone_label
-    return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
-            f"{html.escape(zone_label())}.")
 
 
 ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
@@ -1760,7 +1791,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         from . import improve
         improve.sync_issue_files(db)
         still_open, fixed = len(db.list_open_issues()), db.count_issues("fixed")
-        lines.append(f"• Issues: ⚠️ {still_open} open (see /improve)" + (f" · {fixed} fixed" if fixed else "") if still_open
+        lines.append(f"• Issues: ⚠️ {still_open} open (see /digest)" + (f" · {fixed} fixed" if fixed else "") if still_open
                      else "• Issues: ✅ none open" + (f" · {fixed} fixed" if fixed else ""))
     except Exception as exc:
         log.debug("Issue counts unavailable: %s", exc)
@@ -1888,6 +1919,65 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
         else:
             return [], "⚠️ " + usage
     return extra, ""
+
+
+def split_render_words(words: str) -> tuple[str, str]:
+    """The words of a typed /render as (the topic they name, its options): "fresh STEP" and "reuse N" are options
+    wherever they stand, and everything else names the topic."""
+    from .script_library import STEPS
+    topic, options, left = [], [], words.split()
+    while left:
+        word = left.pop(0)
+        value = left[0].lower() if left else ""
+        if word.lower() == "reuse" or (word.lower() == "fresh" and (value in STEPS or not topic)):
+            options += [word, *left[:1]]
+            left = left[1:]
+        else:
+            topic.append(word)
+    return " ".join(topic), " ".join(options)
+
+
+_COMMON_WORDS = {"now", "new", "next", "one", "it", "this", "please", "make", "video", "reel", "topic", "again",
+                 "today", "first", "last", "best", "any", "all", "me", "my", "do", "go", "start", "run", "render",
+                 "world", "city"}
+
+
+def topic_by_words(topics: list[dict[str, Any]], words: str) -> tuple[dict[str, Any] | None, str]:
+    """(the topic the words name, "") for a typed /render: its number in the queue, its ID as it is or with other
+    capitals, spaces or hyphens, its title, or two telling words or more that only one topic's title has. (None, why)
+    when they name none or more than one; one word of a title only asks back: a run is paid for."""
+    from .topic_proposer import _STOP, _slugify
+    words = words.strip()
+    if words.isdigit():
+        n = int(words)
+        return (topics[n - 1], "") if 1 <= n <= len(topics) else (None, "there is no such topic")
+    exact = next((t for t in topics if t["id"] == words.removeprefix("t:")), None)
+    if exact:
+        return exact, ""
+    slug = _slugify(words)
+    found = [t for t in topics if slug and slug in (_slugify(t["id"]), _slugify(str(t.get("title") or "")))]
+    if not found:
+        said = set(slug.split("_")) - {""}
+        found = [t for t in topics if said and said <= set(
+            f"{_slugify(t['id'])}_{_slugify(str(t.get('title') or ''))}".split("_"))]
+        if len(found) == 1 and len(said - _STOP - _COMMON_WORDS) < 2:
+            n = next(i for i, t in enumerate(topics, 1) if t["id"] == found[0]["id"])
+            return None, f"did you mean “{found[0]['title']}”? Then send /render {n}"
+    if len(found) == 1:
+        return found[0], ""
+    if not found:
+        return None, "there is no such topic"
+    return None, f"{len(found)} topics have these words: " + ", ".join(t["id"] for t in found[:4]) + (
+        " and others" if len(found) > 4 else "")
+
+
+def _with_words(res: str, before: str, after: str) -> str:
+    """A launch's answer with words about its topic; one that started nothing is given as it is."""
+    if not getattr(res, "done", "already" not in res.lower()):
+        return res
+    from .notifications import Outcome
+    said = f"{before}{res}{after}"
+    return Outcome(said, done=True) if hasattr(res, "done") else said
 
 
 def _next_topic_or_none(db, assets_dir: Path | None = None) -> dict[str, Any] | None:
@@ -3287,6 +3377,20 @@ def end_run_starting(db, started_before: float | None = None, record: str | None
                             (RUN_STARTING_KEY, current)).rowcount == 1
 
 
+def typed_number(db: PipelineDatabase, command: str, args: str) -> tuple[str, str]:
+    """/posts 5 and /queue 4 as the page of that episode or topic, by its own name, never its number: the way back to
+    it still opens it once the list is numbered anew. A number that names nothing stays as it was typed."""
+    if command == "episodenumber":
+        from .posting_view import episode_by_number
+        run_id = episode_by_number(db, args)
+        return ("cpost", db.run_key(run_id)) if run_id else (command, args)
+    if command == "topicnumber":
+        topics = db.list_all_topics()
+        found = 0 < int(args) <= len(topics)
+        return ("v2.topic", topic_ref(topics[int(args) - 1]["id"])) if found else (command, args)
+    return command, args
+
+
 def topic_refs(args: str) -> List[str]:
     """Topic references in a /queue argument: numbers or ids separated by spaces or commas, and number ranges
     ("7-9"; at most 50 a range). One reference for anything else."""
@@ -3864,7 +3968,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             accepted = db.request_run_cancel(db.resolve_run(args))
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."
             return text, [[{"text": "Jobs", "callback_data": "jobs:"}], [HOME]]
-        if command in ("qrender", "qdoc", "qretry"):
+        if command in ("qrender", "qoffered", "qdoc", "qretry"):   # qoffered: a bare /render's own (below)
             from . import config as app_config
             if command == "qdoc" and not app_config.documentary_enabled():  # a button left on an older message
                 q_text, q_buttons = render_queue_text_and_buttons()
@@ -3898,6 +4002,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # typed /render N (telegram_commands.normalise_command), or Try again (qretry, above)
             typed = ref.startswith("#") or command == "qretry"
             move_to_front = False
+            if ref.startswith("#"):   # rc100: a topic is named by its number, its ID or its words
+                ref, options = split_render_words(args.strip().lstrip("#"))
             ref = ref.lstrip("#")
             current = _next_topic_or_none(db, assets_dir)
             topics = db.list_all_topics()
@@ -3913,8 +4019,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # A number from a button made before Render named its topic (an empty queue's "Render #1")
                 return refused("That button was for an earlier queue; nothing was started. Check the queue below.")
             from .telegram_images import topic_id_of
-            requested = ({str(i): t["id"] for i, t in enumerate(topics, 1)}.get(ref) if typed and ref.isdigit()
-                         else topic_id_of(db, ref))
+            named, unnamed = (topic_by_words(topics, ref) if typed and not ref.startswith("~") else (None, ""))
+            requested = named["id"] if named else None if unnamed else topic_id_of(db, ref)
             extra, problem = render_options(db, options) if options.strip() else ([], "")
             if problem:
                 return refused(problem.removeprefix("⚠️ ") + " Nothing was started.")
@@ -3923,7 +4029,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # changed" when it had not: review, 2026-10-25). It moves to the front, then starts.
                 wanted = next((t for t in topics if t["id"] == requested), None)
                 if not wanted or wanted.get("status") != "queued":
-                    why = "there is no such topic" if not wanted else f"it is {STATUS_WORDS.get(wanted.get('status'), wanted.get('status'))}, not queued"
+                    status = (wanted or {}).get("status")
+                    why = (f"it is {STATUS_WORDS.get(status, status)}, not queued" if wanted else
+                           unnamed or "there is no such topic")
                     return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(why)}.")
                 blocked = render_blocker(db, wanted, assets_dir)
                 if blocked:
@@ -3945,7 +4053,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if (db.get_run(reused) or {}).get("topic_id") != current["id"]:
                     return refused(f"Run {html.escape(db.run_label(reused))} was made for another topic: only the same "
                                    "topic's work is reused. Nothing was started.")
-            extra = ["--topic-id", current["id"]] + extra
+            extra = ["--topic-id", current["id"], *(["--offered"] if command == "qoffered" else [])] + extra
             # The documentary is made after the Reel and reviewed separately; approving it uploads it to YouTube.
             with start_lock:   # two taps handled at once start one run: the second finds the first starting
                 if busy_topic():
@@ -3963,8 +4071,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     end_run_starting(db, record=record)
                 elif move_to_front:
                     db.bump_topic(current["id"])   # typed /render N: that topic is at the front once it has started
+            log.info("Render of %s (asked for as %r): %s.", current["id"], args,
+                     "started" if started else "not started")
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
-            said = f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}"
+            head = f"⚡ <b>Run: {html.escape(current['title'])}</b>\n" if started else ""   # only of a run that starts
+            said = f"{head}{html.escape(res)}\n\n{q_text}"
             if command == "qretry":   # Try again says whether it started the topic: its item closes only then
                 from .notifications import Outcome
                 return Outcome(said, done=bool(started)), q_buttons
@@ -4263,11 +4374,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     header += f" (<i>{html.escape({'callback_query': 'button'}.get(act, act))}</i>)"
 
                 if len(raw_pl) <= 35 and "\n" not in raw_pl:
-                    # What was done, then the raw record as evidence (it showed only "cdash:", "rsn:16:other").
-                    name = audit_action_name(raw_pl)
-                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + html.escape(raw_pl))
+                    # What was done, in words: never the button's own code
+                    old = "An old button" if re.match(r"[a-z0-9.]+:", raw_pl) else raw_pl
+                    lines.append(f"{header} → {html.escape(audit_action_name(raw_pl) or old)}")
                 else:
-                    lines.append(f"{header}:\n<blockquote expandable>{html.escape(raw_pl)}</blockquote>")
+                    said = audit_action_name(raw_pl) or raw_pl
+                    lines.append(f"{header}:\n<blockquote expandable>{html.escape(said)}</blockquote>")
             return "\n".join(lines)
         if command in ("start", "dashboard"):  # /start is Telegram's own first command
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
@@ -4348,16 +4460,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # sent back from an earlier release's card: never a caption's words
             if story_retired.EDIT_LINE.search(text):
                 return story_retired.EDIT_REFUSED
-            fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
-                      "caption": "caption"}
             # Several fields in one reply ("title: X; first comment: Y", or one per line): a reply that did
             # this set the title to the whole text (dev, 2026-10-23).
             # After a label's colon, only spaces on the same line: "title:" left blank above "first comment: …"
             # made the title the whole next line (blank fields are ignored instead).
-            parts = re.split(r"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption)[ \t]*:[ \t]*",
-                             text.strip(), flags=re.IGNORECASE)
-            changes = {fields[label.lower()]: value.strip().rstrip(";").strip()
-                       for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
+            changes = slide_words.typed(text)
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
             action = (run_actions or {}).get("edit")
@@ -4372,10 +4479,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return reply
             from .notifications import Outcome   # "Titles are at most 60 characters": nothing was done
             return Outcome(reply, done=reply.startswith("✅"))
-        if command == "cimprove":
-            from . import improve
-            text, buttons = improve.improve_text(db)
-            return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
             pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.older_reviews())
             older = [[{"text": f"🕘 Older reviews ({closed})", "callback_data": "v2.older:"}]] if closed else []
@@ -4426,12 +4529,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + older + [[HISTORY_BUTTON], [HOME]])
         if command == "v2.older":
             return older_reviews(db)
-        if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
-            record, reason = _digest_record(db)
+        if command in ("digest", "cdigest", "cimprove"):   # as it stands now; cimprove: Improvements, until rc102
             from . import improve
-            return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.") + " " + digest_due_words(next_run())
-                    ), improve.safety_buttons(db) + [[HOME]]
+            text, buttons = improve.digest_page(db)
+            return text, buttons + [[HOME]]
+        if command in ("v2.done", "v2.undone"):   # a report you call done, and its Undo
+            from . import improve
+            issue, undo = args.strip(), command == "v2.undone"
+            said = improve.report_done(db, issue, undo)
+            text, buttons = improve.digest_page(db, said, issue if said.startswith("✔") else "")
+            return text, buttons + [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)
@@ -4442,7 +4549,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return history_details(db, args.strip())
         if command in ("cstat", "status"):
             # The health of the whole, and the doors to its records (the 2026-10-25 overhaul): audience,
-            # accounts, alerts, activity, improvements, the digest and the jobs all live here.
+            # accounts, alerts, activity, the digest and the jobs all live here.
             offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
@@ -4855,6 +4962,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .own_time import answer
             text, buttons = answer(db, command, args, run_actions or {})
             return text, buttons + [[HOME]]
+        if command.startswith("v2.slide"):   # rc102: the words of a waiting carousel's slides (src/slide_fix.py)
+            from . import slide_fix
+            act = (run_actions or {}).get("slidefix")
+            shown = (act(command, args, send_photo) if act else
+                     slide_fix.answer(db, command, args, send_photo=send_photo))
+            return "" if isinstance(shown, str) else (shown[0], shown[1] + [[HOME]])
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
@@ -4888,14 +5001,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = posting_episode(db, run_id)
             if already == db.RETRY_SUPERSEDED:   # an older retry's answer: the current retry's own, on this screen
                 from .posting_view import PLATFORM_WORDS, not_posted_buttons
-                claim = db.retry_claim(run_id) or {}
+                held = db.retry_claim(run_id)
+                claim = held or db.open_retry(run_id) or {}
                 where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
                 which = (f"that answer was for retry {n}, which is already settled" if n
                          else "that button does not say which retry it answers")
                 return (f"Nothing was changed: {which}. Retry "
                         f"{claim.get('n')}'s outcome is not known: check {html.escape(where)}, then answer It posted "
                         f"or It didn't post below for retry {claim.get('n')}.\n\n{text}",
-                        [not_posted_buttons(db, run_id)] + buttons + [[HOME]])
+                        ([not_posted_buttons(db, run_id)] if held else []) + buttons + [[HOME]])
             if already:
                 return (f"Nothing was changed. {html.escape(choice_words(db, run_id, already))}\n\n{text}",
                         buttons + [[HOME]])
@@ -4904,6 +5018,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"✅ Recorded: the retry of {label} posted.\n\n{text}", buttons + [[HOME]]
             from .posting_view import not_posted_buttons
             choices = not_posted_buttons(db, run_id)   # the choice, open again, on this screen
+            if not choices:   # rc100: a retry no choice held; Retry Reel is on the episode while one is left
+                return f"🔁 Recorded: the retry of {label} did not post.\n\n{text}", buttons + [[HOME]]
             names = " or ".join(c["text"] for c in choices)
             return (f"🔁 Recorded: the retry of {label} did not post. Its choice is open again: {names} below."
                     f"\n\n{text}", [choices] + buttons + [[HOME]])
@@ -4974,23 +5090,42 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             except ValueError:
                 return "That booking id is not valid.", [[HOME]]
             return text, buttons + [[HOME]]
+        if command == "episodenumber":   # typed_number names the others: this one is not on Posting
+            text, buttons = posting_panel(db)
+            return f"🗓 There is no episode {html.escape(args or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
+        if command == "topicnumber":
+            text, buttons = render_queue_text_and_buttons()
+            return f"📋 There is no topic {html.escape(args)}.\n\n{text}", buttons
         if command == "postsdo":  # typed /posts now|move|cancel|retry N, N the episode's number on Posting
             from .posting_view import episode_by_number
             verb, _, number = args.strip().partition(" ")
             run_id = episode_by_number(db, number)
             if not run_id:
-                text, buttons = posting_panel(db)
-                return f"🗓 There is no episode {html.escape(number or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
+                return handle("episodenumber", number)
             posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"),
                                                         run_id=run_id) if p["kind"] != "story"]   # past ones: no retry
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
+            if verb == "slides":   # rc102
+                from .slide_fix import is_held, waiting
+                carousel = waiting(db, run_id)
+                if carousel:
+                    return handle("v2.slides" if is_held(carousel) else "v2.slidetype", db.run_key(run_id))
+                text, buttons = posting_episode(db, run_id)
+                return (f"✏️ No carousel is waiting for episode {html.escape(number)}.\n\n" + text,
+                        buttons + [[HOME]])
             held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
             if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
                 return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
+            if verb == "cancel" and not held:   # no Reel is booked: its carousel, waiting, held or being sent
+                from .slide_fix import is_held
+                carousel = next((p for p in posts if p["kind"] == "carousel"
+                                 and (p["status"] in ("waiting", "posting") or is_held(p))), None)
+                if carousel:
+                    return handle("cancelask", str(carousel["id"]))
             if verb == "retry":
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:
@@ -5043,6 +5178,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
                         "many queued topics back to back, each to review. Nothing was started.")
+            if is_paused(db):   # rc102: its first video was made, and the next ones waited without a word
+                from .notifications import Outcome
+                return (Outcome("⏸ <b>Production is paused, so nothing was started.</b>\n\nWhile paused, only a single "
+                                f"video can be made, with /render. Resume, then send /produce {n} again.", done=False),
+                        [[{"text": "▶️ Resume", "callback_data": "cresume:"}], [HOME]])
             try:
                 current = next_topic(db, assets_dir)
             except Exception:
@@ -5197,7 +5337,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             page = int(numbers[0]) if command == "filmlist" and numbers and re.fullmatch("[0-9]{1,6}", numbers[0]) else 0
             with archive_film.review(assets_dir, topic, ask, key, bool(send_photo), page) as (body, choices, still, cache_key):
                 text = note + body
-                buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
+                buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"},
+                                      {"text": "🖼 Its pictures", "callback_data": f"v2.pics:{key}"}], [HOME]]
                 if still and send_photo:
                     # Telegram's caption limit, on displayed text (safe_html_truncate counts it so: QF-216 review N2)
                     if send_photo(still, safe_html_truncate(text, 1024), buttons, cache_key=cache_key):
@@ -5301,9 +5442,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             "now.", [[HOME]])
                 if unanswered:   # QF-187: the question that settles it, never a second post of the topic
                     from .notifications import upload_question
+                    from .posting_view import where_unsure
                     return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} may already be live "
-                            "(its upload's outcome is unknown). Check Facebook and Instagram, then answer; if it did "
-                            "not post, you then choose Retry Reel or Back to queue.",
+                            f"(its upload's outcome is unknown). Check {where_unsure(db, unanswered)}, then answer; "
+                            "if it did not post, you then choose Retry Reel or Back to queue.",
                             [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
             waits = intake_note(db, match["id"], assets_dir)
@@ -5368,10 +5510,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"🎬 <b>Documentary Shot Archetypes:</b>{arch_summary}\n\n"
                     f"Open <code>/photos {html.escape(topic_id)}</code> to upload or review photos.",
                     _added_buttons(topic_id))
-        if command == "ask":
-            from .probe import probe_system
-            return probe_system(args.strip(), db=db, assets_dir=assets_dir)
-
         if command == "issue":
             raw_input = args.strip()
             if not raw_input:
@@ -5379,16 +5517,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         "✍️ <b>Describe it now</b> in your next message (within 10 minutes), or send a screenshot with "
                         "the description as its caption. Name the run (its number on the card) if it's about one.\n\n"
                         "Example: <code>/issue run 12 the map label covers the pin</code>\n\n"
-                        "<i>Your reports are listed in /improve.</i>")
+                        "<i>Your reports are listed in /digest.</i>")
             evidence_path = None
             critique = raw_input
             if "--evidence" in raw_input:
                 crit_part, _, ev_part = raw_input.partition("--evidence")
                 critique, evidence_path = crit_part.strip(), ev_part.strip()
-            from .probe import resolve_run
             subject = critique.partition("\n\n[Replied card]:")[0]
             named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
-            run = resolve_run(db, subject) if named else None
+            run = db.get_run(db.resolve_run(named[1] or named[2])) if named else None
             run_id = run["run_id"] if run else None
             from . import config as _config
             _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
@@ -5424,22 +5561,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + (f" for {html.escape(db.run_label(run_id))}" if run_id else "")
                     + (" with your screenshot" if evidence_path else "") + ".\n\n"
                     + (f"{similar} similar report{'s' if similar != 1 else ''} in the last {improve.RECURRENCE_DAYS} days. " if similar else "")
-                    + f"{len(db.list_open_issues())} open in total; /improve lists them.")
+                    + f"{len(db.list_open_issues())} open in total; /digest lists them.")
 
-        if command == "improve":
-            from . import improve
-            text, buttons = improve.improve_text(db)
-            if send_message:
-                send_message(text, buttons + [[HOME]])
-                return ""
-            return text
         if command == "impinfo":
             from . import improve
-            p = improve.get_proposal(db, args.strip())
-            if not p:
-                return "That proposal no longer exists."
-            text, buttons = improve.card(p)
-            buttons = buttons + [[{"text": "← Improvements", "callback_data": "cimprove:"}, HOME]]
+            p = next((p for p in improve.rules_won(db) if p["id"] == args.strip()), None)
+            text, buttons = improve.card(p) if p else improve.digest_page(
+                db, "That suggestion has ended. Nothing waits for your word there.")
+            buttons = buttons + [[HOME]]
             if send_message:   # in the panel it was tapped in (telegram_bot.PANEL_ACTIONS), never a message of its own
                 send_message(text, buttons)
                 return ""
@@ -5476,13 +5605,29 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # the steps it has not reached yet can use them.
             return "📝 Thanks, noted" + (". Steps of the new version that haven't run yet use it."
                                          if prev.get("decision") == "regenerate" else ".")
-        if command == "run":
-            return trigger_run()
-        if command == "runopt":
-            extra, problem = render_options(db, args)
+        if command in ("run", "runopt"):
+            # rc100: the answer names the topic that starts. A bare /render makes the topic a Render button offers; with
+            # none ready, the run looks for pictures topic by topic, and which one it makes is known only then.
+            words, options = split_render_words(args) if command == "runopt" else ("", "")
+            extra, problem = render_options(db, options) if options else ([], "")
             if problem:
                 return problem
-            return trigger_run(extra=extra)
+            if words:
+                return handle("qrender", f"#{words} {options}")
+            if "--reuse-from" in extra:
+                made = (db.get_run(extra[extra.index("--reuse-from") + 1]) or {}).get("topic_id")
+                topic = db.get_topic_by_id(made) if made else None
+                said = f"⚡ <b>Run: {html.escape((topic or {}).get('title') or str(made or ''))}</b>\n"
+                return _with_words(trigger_run(extra=extra), said, "")
+            offered, _ = render_offer(db, assets_dir)
+            if offered and not busy_topic() and not render_blocker(db, offered, assets_dir):
+                return handle("qoffered", f"{topic_ref(offered['id'])} {options}".strip())
+            first = _next_topic_or_none(db, assets_dir)
+            res = trigger_run(extra=extra) if extra else trigger_run()
+            log.info("Render of the next topic: none is ready; the run looks from %s on.", (first or {}).get("id"))
+            begins = f", beginning with <b>{html.escape(first['title'])}</b>" if first else ""
+            return _with_words(res, "", "\n\nNo topic was named and none has its pictures ready, so it takes the first "
+                               f"whose pictures it can complete{begins}. Its progress card names the topic.")
         return f"Unknown command /{html.escape(command)}. Send /help."
     original_handle = handle
 
@@ -5504,7 +5649,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return None
     def guarded_handle(command, args):
         from .telegram_commands import normalise_command
-        command, args = normalise_command(command, args)
+        command, args = typed_number(db, *normalise_command(command, args))
         if command == "covlock" and ":" in args:
             from .publication_lock import publication_lock
             run_id = db.resolve_run(args.partition(":")[0])   # the run's own lock, whichever way the button names it

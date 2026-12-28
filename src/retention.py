@@ -111,10 +111,11 @@ def still_postable(db) -> set[str]:
                 "AND COALESCE(r.master_video_path, '') != '' AND NOT EXISTS (SELECT 1 FROM publications p WHERE "
                 "p.run_id = r.run_id AND p.channel = 'youtube-shorts' AND p.status IN ('published', 'unknown'))"
             ).fetchall()}
-    from .posting_view import reel_failed_platforms
+    from .posting_view import reel_failed_platforms, reel_unsure
     for run_id in sent:
         try:
             platforms, retries = reel_failed_platforms(db, run_id)
+            platforms = platforms + reel_unsure(db, run_id)   # "It didn't post" gives those back to Retry
         except Exception:  # noqa: BLE001 - unsure: its clips are kept
             platforms, retries = ["?"], 0
         if platforms and retries < REEL_RETRIES:

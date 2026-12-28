@@ -323,8 +323,8 @@ def test_every_kind_that_needs_you_was_looked_at():
               "graph-dates", "gemini-models", "monetised-platforms", "ideas-low", "short:",
               "layout-repost", "credits-token", "meta-token", "service-state", "fbtext:", "fbphoto:", "fbweek"}
     yours = {"unconfirmed:", "unsafe:", "taps-interrupted", "policy:action", "short-",   # only your answer settles it
-             "posted:", "approved:", "sent-not-done:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:", "credits-page:",
-             "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened
+             "posted:", "approved:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:", "credits-page:",
+             "sent-not-done:", "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened
     loud = {k.key for k in message_table.TABLE if k.where in (message_table.RINGS, message_table.AS_TODAY)}
     assert loud - overtaken - itself - yours == set()
     assert not overtaken & itself and not overtaken & yours

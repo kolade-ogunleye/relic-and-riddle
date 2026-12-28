@@ -193,6 +193,7 @@ CARDS = {
     "_edit": "the review's two messages, changed in place",
     "notify": "an answer, or the earlier chat's message", "send_photo": "a picture page", "send_audio": "a music page",
     "nudge": "the earlier chat's short answer",
+    "_not_taken": "the answer to typed words while the database is locked and no page can be drawn; silent",
 }
 # A message whose arrival ends another: "rc93 runs now" ends "rc93 is being installed"
 ENDS = {"release:": "release"}

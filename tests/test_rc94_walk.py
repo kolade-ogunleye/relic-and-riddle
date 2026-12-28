@@ -9,7 +9,7 @@ import time
 import pytest
 
 from src import config, control, ideas, notifications as notes, queue_page, status_page, telegram_ui, topic_intake
-from src.telegram_commands import ALIASES, menu
+from src.telegram_commands import ALIASES, public
 from src.telegram_images import topic_ref
 from tests import test_rc93_look as look93
 from tests.test_rc93_look import codes, daily, failed, flat, sets
@@ -128,7 +128,7 @@ def test_without_a_name_the_button_says_so_plainly():
 
 def test_every_page_answers_to_the_name_it_carries(bench):
     """/posting was unknown although the page is called Posting: each page's button, typed by its word."""
-    public = {entry["command"] for entry in menu()} | set(ALIASES)
+    known = public()
     pages = {"cdash:": "home"}
     for page in ("cdash:", "cstat:", "cposts:", "qrefresh:"):
         bench.tap(page, bench.home())
@@ -148,15 +148,15 @@ def test_every_page_answers_to_the_name_it_carries(bench):
         "figures",
         "week",
     } <= set(pages.values())
-    names = {"overview": "audience", "accounts": "accounts", "itself": "autopilot"}
-    unknown = [w for w in pages.values() if names.get(w, w) not in public]
+    names = {"overview": "audience", "accounts": "accounts", "itself": "autopilot", "first": "claude"}
+    unknown = [w for w in pages.values() if names.get(w, w) not in known]
     assert not unknown
     handler = control.make_command_handler(bench.db, lambda: None, lambda *a, **k: "")
     for name in ALIASES:
         if ALIASES[name] != "dashboard":  # the bot draws that one itself
             reply = handler(name, "")
             assert "Unknown command" not in (reply[0] if isinstance(reply, tuple) else reply), name
-    assert "progress" in public
+    assert "progress" in known
 
 
 def test_status_never_waits_long_for_the_voice_services(db, monkeypatch):

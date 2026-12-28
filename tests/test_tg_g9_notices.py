@@ -114,7 +114,7 @@ def test_qf188_a_whole_scan_that_raises_says_checks_incomplete(db, monkeypatch):
 def test_qf188_a_failed_proposal_read_keeps_its_item_and_the_other_conditions(db, tmp_path, monkeypatch):
     from src import improve
     a_pending_review(db, tmp_path, "rvA", expires=1_900_000_000.0)
-    ready = [{"id": "p1", "title": "Rule 1", "status": "ready"}]
+    ready = [{"id": "p1", "tier": "prompt", "change": {"rule": "Never one."}, "status": "ready"}]
     monkeypatch.setattr(improve, "proposals", lambda db_, status=None: ready)
     conditions().sync(db)
     [proposal] = open_by_key(db, "cond:proposals")

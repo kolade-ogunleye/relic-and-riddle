@@ -23,7 +23,6 @@ HOSTILE = [
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(improve, "PATCHES_FILE", tmp_path / "prompt_patches.json")
-    monkeypatch.setattr(improve, "QUEUE_FILE", tmp_path / "queue.md")
     monkeypatch.setattr(free_llm, "enabled", lambda: True)
     monkeypatch.setattr(free_llm, "ready", lambda: True)
 
@@ -81,8 +80,10 @@ def test_the_adopt_card_shows_provenance(db, monkeypatch):
     assert prov["klass"] == "script.poll" and prov["findings"] == 3 and prov["runs"] == 3
     assert prov["sources"] == ["structure"] and prov["drafted_by"].startswith("free model")
     text, buttons = improve.card(p)
-    assert "Provenance: drafted by the free model" in text and "3 findings of 'script.poll'" in text
+    assert "Provenance: drafted by the free model" in text
+    assert "3 findings of “Poll questions that needed rewording”" in text
     assert "(sources: structure)" in text and buttons[0][0]["text"] == "✅ Adopt rule"
+    improve._set_status(db, p["id"], "ready")   # it won its test
     improve.adopt(db, p["id"], "op")
     assert improve._patches()[0]["provenance"]["klass"] == "script.poll"
 

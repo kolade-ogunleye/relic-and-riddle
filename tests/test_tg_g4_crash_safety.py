@@ -298,10 +298,11 @@ def test_qf184_damaged_digest_identifies_the_field_and_retains_navigation(db, tm
     db.set_setting(control.DIGEST_KEY, raw)
     handle = _handler(db, tmp_path)
     text, buttons = handle("cdigest", "")
-    assert "Weekly digest unavailable" in text and f"Saved {reason} unreadable" in text
+    assert text.startswith("📰 <b>Digest</b>")   # drawn as it stands now: nothing of the saved one is needed
     assert HOME_CB in _callbacks(buttons)
     dashboard, rows = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
-    assert "Weekly digest unavailable" in dashboard and "digest is ready" not in dashboard
+    assert "Weekly digest unavailable" in dashboard and f"Saved {reason} unreadable" in dashboard
+    assert "digest is ready" not in dashboard
     assert "cdigest:" in _callbacks(rows, home=False) and control.weekly_digest(db) is None
 
 
@@ -316,7 +317,7 @@ def test_qf184_valid_digest_survives_a_missing_display_label_and_expires(db, tmp
     assert f"digest is ready ({show(at, '%a %d %b')})" in dashboard
     assert "cdigest:" in _callbacks(buttons, home=False)
     text, rows = handle("digest", "")
-    assert text == saved and HOME_CB in _callbacks(rows)
+    assert text.startswith("📰 <b>Digest</b>") and "3 findings" not in text and HOME_CB in _callbacks(rows)
     db.set_setting(control.DIGEST_KEY, json.dumps({"at": (at - timedelta(days=8)).isoformat(), "text": saved}))
-    text, rows = handle("cdigest", "")
-    assert "No digest recorded in the last 7 days" in text and HOME_CB in _callbacks(rows)
+    dashboard, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    assert "digest is ready" not in dashboard and "cdigest:" not in _callbacks(buttons, home=False)

@@ -2,7 +2,7 @@
 operator spec: "No operator commands or messages must be permanent").
 
 Plain text that answers nothing, a sticker, a photo nothing asked for and a message sent while the bot was off are
-deleted, and the dashboard says what to do; typed commands and the answer to an armed /ask leave too. A fake Bot
+deleted, and the dashboard says what to do; typed commands and the answer to a waiting /issue leave too. A fake Bot
 API keeps ids and deletions; nothing calls Telegram."""
 import time
 
@@ -10,6 +10,7 @@ import pytest
 
 from src import config
 from src import notice_conditions as _conditions
+from src.own_time import WAIT
 
 
 @pytest.fixture(autouse=True)
@@ -84,7 +85,7 @@ def test_a_message_the_bot_has_no_use_for_is_deleted(db, monkeypatch, content):
 
 def test_a_photo_while_text_is_asked_for_says_so(db, monkeypatch):
     bot, fake, dash = make_bot(db, monkeypatch)
-    bot._awaiting = ("ask", time.time() + 600)
+    bot._awaiting = (WAIT, time.time() + 600, "b1")   # Own time asks for words
     bot._process_update(message(503, photo=[{"file_id": "p", "file_size": 10}]), handler)
     assert 503 in fake.deleted and fake.messages[dash]["text"].startswith("That was a photo; type the text instead.")
 
@@ -99,13 +100,13 @@ def test_a_command_sent_while_the_bot_was_off_leaves_and_is_not_replayed(db, mon
     assert "<code>/queue</code>" in _conditions.notes.open_item(db, "commands-not-done")["body"]
 
 
-def test_a_typed_command_and_the_answer_to_an_armed_ask_leave(db, monkeypatch):
+def test_a_typed_command_and_the_answer_to_a_waiting_issue_leave(db, monkeypatch):
     bot, fake, _dash = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_run_command", lambda h, c, a, target=None: None)
     bot._process_update(message(505, text="/queue"), handler)
-    bot._awaiting = ("ask", time.time() + 600)
-    bot._process_update(message(506, text="why did the Moai run stop?"), handler)
-    until = time.time() + 20   # rc92: the question leaves once its job has answered it
+    bot._awaiting = ("issue", time.time() + 600)
+    bot._process_update(message(506, text="the Moai run stopped"), handler)
+    until = time.time() + 20   # rc92: the report leaves once its job has saved it
     while 506 not in fake.deleted and time.time() < until:
         time.sleep(0.05)
     assert {505, 506} <= fake.deleted
@@ -200,7 +201,7 @@ def test_a_staged_footage_clip_leaves_and_its_receipt_is_in_the_dashboard(db, mo
 def test_a_sticker_while_text_is_asked_for_says_it_was_not_text(db, monkeypatch):
     """Review non-blocking: "That was a photo" read oddly for a sticker."""
     bot, fake, dash = make_bot(db, monkeypatch)
-    bot._awaiting = ("ask", time.time() + 600)
+    bot._awaiting = (WAIT, time.time() + 600, "b1")   # Own time asks for words
     bot._process_update(message(604, voice={"file_id": "v"}), handler)
     assert 604 in fake.deleted and fake.messages[dash]["text"].startswith("That wasn't text; type it instead.")
     bot._process_update(message(605, photo=PHOTO), handler)

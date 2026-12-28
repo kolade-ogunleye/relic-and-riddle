@@ -94,17 +94,30 @@ def test_upload_post_request_matches_documented_api(monkeypatch, envelope):
     assert {"video", "cover_image"} <= set(captured["files"])
 
 
-def test_upload_post_timeout_retries_with_same_key_then_is_unknown(monkeypatch, envelope):
+NEVER_MADE = requests.ConnectionError("Max retries exceeded (Caused by NewConnectionError('Failed to establish a new "
+                                      "connection'))")
+
+
+@pytest.mark.parametrize("platforms", [["facebook", "instagram"], ["youtube"]])
+@pytest.mark.parametrize("error, times, outcome", [
+    (requests.ReadTimeout("read timed out"), 1, PublishUnknown),
+    (requests.ConnectionError("('Connection aborted.', ConnectionResetError(10054))"), 1, PublishUnknown),
+    (requests.ConnectionError("('Connection aborted.', BrokenPipeError(32, 'Broken pipe'))"), 1, PublishUnknown),
+    (requests.exceptions.ChunkedEncodingError("the answer broke off"), 1, PublishUnknown),
+    (requests.ConnectTimeout("no answer to the connect"), 2, PublishFailed),
+    (NEVER_MADE, 2, PublishFailed)])
+def test_only_a_connection_that_was_never_made_is_a_failure(monkeypatch, envelope, platforms, error, times, outcome):
+    """rc100: a connection that broke on the way counted as failed, and the next publisher posted the Reel again."""
     calls = []
 
     def fake_post(url, headers, **kw):
         calls.append(headers["Idempotency-Key"])
-        raise requests.Timeout("read timeout")
+        raise error
 
     monkeypatch.setattr(requests, "post", fake_post)
-    with pytest.raises(PublishUnknown):
-        UploadPostPublisher(api_key="k" * 20, user="u").publish(envelope)
-    assert calls == ["r1", "r1"]
+    with pytest.raises(outcome):
+        UploadPostPublisher(api_key="k" * 20, user="u").publish(dict(envelope, platforms=platforms))
+    assert calls == ["r1"] * (1 if platforms == ["youtube"] else times)      # the documentary's was never tried twice
 
 
 def test_upload_post_client_error_is_definite_failure(monkeypatch, envelope):

@@ -1816,8 +1816,10 @@ def graphic_contrast_problems(folder: Path, target: Optional[float] = None) -> L
     from .brand import TEXT_CONTRAST
     target = TEXT_CONTRAST if target is None else target
     out = []
-    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is judged nowhere (folder: its graphics)
-    for record in shown(Path(folder).parent, sorted(Path(folder).glob("*.contrast.json"))):
+    from .graphic_repair import judged, shown   # D-16b, rc100: a drawing in no post (withdrawn, not used) is not judged
+    folder = Path(folder)
+    for record in (judged(folder.parent, "*.contrast.json") if folder.name == "graphics" else
+                   shown(folder.parent, sorted(folder.glob("*.contrast.json")))):
         try:
             data = json.loads(record.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:

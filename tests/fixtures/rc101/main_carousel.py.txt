@@ -1,0 +1,522 @@
+def _carousel_request(self, run_id: str, payload: dict[str, Any], slides: list[str]) -> tuple[str, str]:
+    """(caption, first comment) the carousel posts: its caption as the run's review card showed it (the
+    hashtags from the topic's list; publishable.carousel_post_base raises ValueError when the card showed
+    another), then the photo credits (_carousel_post). QF-43.
+
+    QF-126: every credit a licence asks for is in the caption, or the carousel is not posted
+    (CarouselCreditHold). A shown photo is credited from its own record (credits.json beside it); one whose
+    record cannot be read (the file missing or damaged, a derived copy's lineage file gone) from the run's
+    ledger, where its record decides. When neither says what that photo asks, the carousel is held: the credits
+    of the run's other photos do not credit it (a carousel may show a photo its Reel did not use, which the
+    ledger then does not hold). When a slide has no record of what it shows, the caption credits every photo of
+    the run (_ledger_credited_carousel) or the carousel is held.
+
+    QF-126b: photo credits whose one-photo lines do not fit are written one line a licence (every photo with its
+    five parts: credits.with_compact_photo_lines), and a caption that holds them so carries them."""
+    from src.carousel_lazy import run_folder
+    from src import publishable
+    _, final = publishable.carousel_post_base(payload, self.db, run_id,
+                                              (self.db.get_run(run_id) or {}).get("topic_id", ""))
+    # A first comment is posted after the carousel and its failure does not fail the post
+    # (publisher.publish_photos), so a credit moved there could be lost with the carousel already public; lines
+    # that fit neither the caption nor the comment were left out with a log line only.
+    from src.credits import (
+        _credit_subject,
+        asset_attribution,
+        credit_present,
+        incomplete_credit,
+        is_share_alike,
+        ledger_photo_credits,
+        with_compact_photo_lines,
+        with_page_ids,
+        withdrawn_credit,
+    )
+    from src.multi_format import (
+        CAROUSEL_ADAPTED,
+        CAROUSEL_SHARE_ALIKE,
+        carousel_credits,
+        photo_credit,
+        slide_photos,
+    )
+    shown = self._carousel_slides(slides)
+    slide_lines, readable = carousel_credits(shown)
+    entries: list[dict[str, Any]] = []
+    from_ledger: list[dict[str, Any]] = []
+    unread, ledger, withdrawn = 0, None, []
+    for photo in dict.fromkeys(photo for slide in shown for photo in slide_photos(slide)):
+        # QF-65e: a credit withdrawn since render is not credited from the ledger's older record: held
+        why = withdrawn_credit(photo)
+        if why:
+            withdrawn.append(why)
+            continue
+        entry = photo_credit(photo)
+        if entry:
+            entries.append(entry)
+            continue
+        # Review of QF-126, round 2: a photo without a readable entry was skipped, and the carousel went out
+        # without its credit. The run's ledger recorded the photo when the Reel was made: its record decides.
+        if ledger is None:
+            ledger = self._run_ledger(run_folder(shown[0])) or {}
+        try:
+            found = ledger_photo_credits(ledger, photo) if ledger else None
+        except (TypeError, AttributeError, ValueError):
+            found = None
+        if found is None:
+            unread += 1
+        else:
+            from_ledger += found
+    restore = CarouselCreditHold.RESTORE
+    if withdrawn:
+        raise CarouselCreditHold(f"the credit of {len(withdrawn)} of its photos was withdrawn after the video was "
+                                 f"made, so it may not be shown ({'; '.join(withdrawn)})", redraw=restore)
+    if unread:
+        # The run's other credits are no credit for this photo, so the caption is not filled from them: held.
+        ledger_file = run_folder(shown[0]) / "provenance.json"
+        state = ("is missing" if not ledger_file.is_file()
+                 else "could not be read" if self._run_ledger(ledger_file.parent) is None
+                 else f"does not hold {'that photo' if unread == 1 else 'those photos'} with a licence")
+        raise CarouselCreditHold(
+            f"the credit record of {unread} of its photos (credits.json beside the photo) cannot be read, and "
+            f"the episode's provenance record {state}, so nothing says what credit "
+            f"{'its licence asks' if unread == 1 else 'their licences ask'}", redraw=restore)
+    for entry in entries + from_ledger:
+        item = {"kind": "image", "line": asset_attribution(entry), "record": entry}
+        lacking = incomplete_credit(item, regenerate=False) if item["line"] else ""
+        if lacking:
+            raise CarouselCreditHold(f"the credit of a photo it shows ({_credit_subject(item)}) lacks {lacking}, "
+                                     "which its licence asks for", redraw=restore)
+    if from_ledger:
+        notices = (CAROUSEL_SHARE_ALIKE, CAROUSEL_ADAPTED)
+        photo_lines = [ln for ln in slide_lines if ln not in notices]
+        photo_lines += [ln for ln in dict.fromkeys(asset_attribution(r) for r in from_ledger)
+                        if ln and ln not in photo_lines]
+        share_alike = CAROUSEL_SHARE_ALIKE in slide_lines or any(
+            is_share_alike(r.get("license") or "") for r in from_ledger)
+        slide_lines = (([CAROUSEL_SHARE_ALIKE] if share_alike else []) + photo_lines
+                       + ([CAROUSEL_ADAPTED] if photo_lines else []))
+    caption, comment = self._carousel_post(payload, slides, hashtags=final, credits=(slide_lines, readable))
+    # QF-126b: one-photo lines that do not fit are written in the compact form (one line a licence, each photo
+    # with its five parts), with the page ids the run's folder records; never a lookup at posting time.
+    records = with_page_ids(entries + from_ledger, run_folder(shown[0])) if shown else []
+    if comment and readable:
+        compacted = with_compact_photo_lines(slide_lines, records)
+        if compacted != slide_lines:
+            slide_lines = compacted
+            caption, comment = self._carousel_post(payload, slides, hashtags=final,
+                                                   credits=(slide_lines, readable))
+    if shown and not readable:
+        caption, comment = self._ledger_credited_carousel(caption, comment, shown)
+    have = {ln.strip() for ln in caption.splitlines()}
+    by_line = {asset_attribution(r): r for r in records}
+    # a photo's line is in the caption as written, or as a compact line with the same five parts (credit_present)
+    outside = [ln for ln in slide_lines if ln.strip() not in have
+               and not (ln in by_line and credit_present(by_line[ln], caption))]
+    outside += [ln for ln in comment.splitlines() if ln.strip() and ln not in outside and ln.strip() not in have]
+    if outside:
+        # Review of QF-126, round 2: this carousel's review is approved and its Reel posted, so its caption
+        # cannot be edited any more, and a redraw shows the same photos: nothing makes these credits fit.
+        raise CarouselCreditHold(
+            f"{len(outside)} credit line(s) of its photos ({len(chr(10).join(outside)):,} characters) do not fit "
+            f"its caption ({len(caption):,} of {self.CAROUSEL_CAPTION_MAX:,} characters used). A credit its "
+            "licence asks for is never shortened, left out or moved to a comment, and the caption was approved "
+            "with its review and cannot be changed now", final=True)
+    approved = publishable.approved_carousel(self.db, run_id)
+    if approved:
+        # Lander ruling r5: each platform posts the caption its approved card showed, with the same credit lines
+        # after it; never this release's rebuild of the text (publisher.ApprovedCaptions)
+        from src.publisher import ApprovedCaptions
+        # the credit lines are those of the caption made above that its base does not hold (as _carousel_post or
+        # _ledger_credited_carousel placed them), added to each approved text it lacks them in (review F2)
+        base_lines = {ln.strip() for ln in publishable.carousel_base(payload, final).splitlines()}
+        credit_lines = [ln for ln in caption.splitlines() if ln.strip() and ln.strip() not in base_lines]
+        by_platform = {}
+        for name, text in approved.items():
+            have = {ln.strip() for ln in text.splitlines()}
+            missing = list(dict.fromkeys(ln for ln in credit_lines if ln.strip() not in have))
+            sent = text.rstrip() + "\n\n" + "\n".join(missing) if missing else text
+            have = {ln.strip() for ln in sent.splitlines()}
+            # the text sent is checked as the caption above was: every credit line in it, within the limit
+            lacking = [ln for ln in slide_lines if ln.strip() not in have
+                       and not (ln in by_line and credit_present(by_line[ln], sent))]
+            if lacking or len(sent) > self.CAROUSEL_CAPTION_MAX:
+                why = (f"still lacks {len(lacking)} credit line(s) of its photos" if lacking else
+                       f"is {len(sent):,} characters, over the {self.CAROUSEL_CAPTION_MAX:,} a caption holds")
+                raise CarouselCreditHold(
+                    f"its {name.title()} caption as approved, with the credits of its photos added, {why}. A "
+                    "credit its licence asks for is never shortened, left out or moved to a comment, and the "
+                    "caption was approved with its review and cannot be changed now", final=True)
+            by_platform[name] = sent
+        caption = (self._short_carousel(run_id, shown, slide_lines, records) if readable else None) \
+            or ApprovedCaptions(by_platform.get("instagram", caption), by_platform)
+    return caption, comment
+
+
+def _short_carousel(self, run_id: str, shown: list[Path], slide_lines: list[str],
+                    records: list[dict[str, Any]]) -> Any:
+    """The carousel's approved short captions (rc91, publishable.short_copy) with the one credit line of the photos
+    its own slides show, or None: the full captions, already checked, are posted. The credits page is read now and
+    must hold each of those photos whole."""
+    from src.carousel_lazy import run_folder
+    from src import credits_page, publishable, short_caption
+    from src.credits import asset_attribution, credit_carried
+    from src.multi_format import CAROUSEL_SHARE_ALIKE
+    from src.publisher import ApprovedCaptions
+    record = publishable.load_record(self.db, run_id)
+    now = publishable.short_copy_now(record, run_id, run_folder(shown[0]))
+    base = (((record or {}).get(publishable.SHORT_COPY) or {}).get("copy") or {}) if now.copy else {}
+    if "carousel.instagram" not in base or "carousel.facebook" not in base:
+        if now.why:
+            log.info("The carousel of %s is posted with its full credits: %s.", run_id, now.why)
+        return None
+    items = [{"kind": "image", "line": asset_attribution(r), "record": r} for r in records if asset_attribution(r)]
+    items += [{"kind": "share_alike", "line": "", "record": None}] if CAROUSEL_SHARE_ALIKE in slide_lines else []
+    ours = short_caption.OUR_EDIT if record[publishable.SHORT_COPY].get(publishable.OUR_EDIT_SAID) else ""
+    credit, address = short_caption.credit_of(items, ours), now.on_page.address
+    try:
+        page = credits_page.live(address, run_id) if items else now.on_page.page
+    except credits_page.PageProblem as e:
+        log.info("The carousel of %s is posted with its full credits: %s.", run_id, e)
+        return None
+    said = credits_page.printed(address)
+    for extra in range(credit.optional, -1, -1):   # as many of the names as fit; those that must stand always do
+        texts = {p: "\n\n".join(t for t in (base[f"carousel.{p}"], credit.line(extra, said)) if t)
+                 for p in ("instagram", "facebook")}
+        if all(short_caption.count(t) <= short_caption.limit_of(p) for p, t in texts.items()):
+            break
+    if texts["instagram"] == texts["facebook"]:   # no credit line to tell them apart: never one text twice
+        return None
+    on_page = short_caption.OnPage(page, credit, address)
+    if not all(credit_carried(item, text, on_page) for item in items for text in texts.values()):
+        log.info("The carousel of %s is posted with its full credits: its credits page does not hold every photo "
+                 "of its slides.", run_id)
+        return None
+    return ApprovedCaptions(texts["instagram"], texts)
+
+
+def _expire_held_carousels(self, now: datetime) -> None:
+    """UI-01g: a carousel held at its slot (QF-81) with no carousel slot left in its window can no longer be
+    redrawn into a slot: its booking expires (the rule redraw_carousel applies on a tap), at the first pass of
+    the posting loop after its last slot, and its item, while it is still open, is written again in place with
+    what happened and without the Redraw: it said "Redraw it ...; it then posts in the next carousel slot",
+    which had stopped being true. The last slot can come before the window's end (and the hold itself can be at
+    that last slot), so the item says that no slot is left and until when the window runs, never that the
+    window "ended". While a slot is left nothing changes. A hold that already says "This carousel will not
+    post" (binding, final) is left as it is. Clean chat only: with the switch off the earlier chat's message
+    and its booking stay exactly as before."""
+    if not config.TELEGRAM_CLEAN_CHAT:
+        return
+    for post in self.db.list_scheduled_posts(("failed",)):
+        detail = post.get("detail") or {}
+        if post["kind"] != "carousel" or not detail.get("held") or detail.get("binding") or detail.get("final"):
+            continue
+        reel_at = post_schedule.carousel_reel(self.db, post)[1]
+        if post_schedule.first_carousel_slot(reel_at, now=now, slots=cadence.carousel_slots(self.db)):
+            continue
+        ended = post_schedule.carousel_deadline(reel_at)
+        open_ = self._booking_item_open(post)
+        # LAND-32 port 2: a credit hold (QF-126) stored its reason with what a Redraw does about it. This carousel
+        # will not post and nothing offers a Redraw any more, so its reason is kept without that advice (the
+        # item and Details' note both say it so).
+        why = self._held_reason(detail)
+        _write_booking(self.db, post["id"], "expired", detail={
+            **detail, "reason": "held at its slot, and no carousel slot was left in its window",
+            **({"error": f"held at its slot: {why}"} if why else {}),
+            "window_end": ended.isoformat(), "expired_at": now.isoformat()}, expect=post.get("status"))   # Posting says why (round 3)
+        log.info("Carousel %s of %s expired: held at its slot, no carousel slot left in its window.",
+                 post["id"], post["run_id"])
+        if not open_:   # dismissed: it is not brought back
+            continue
+        label = html.escape(self.db.run_label(post["run_id"]))
+        until = html.escape(post_schedule.fmt(ended))
+
+        def item(said: str, label: str = label, until: str = until) -> str:
+            return (f"❌ <b>Carousel not posted</b> for {label}: it was held at its slot"
+                    + (f" ({html.escape(said)})" if said else "")
+                    + f", and no carousel slot is left in its window (until {until})." + chr(10) * 2
+                    + "This carousel will not post. Nothing was posted, and its Reel and other posts are not "
+                      "affected.")
+
+        # The reason is quoted whole when the item's folded text (notifications.QUOTE_LIMIT) holds it beside the
+        # rest of the item, else it ends at a word with an ellipsis and says where the whole of it is: Details
+        # (posting_view.post_error keeps a held carousel's reason whole up to that same limit). Never mid-word.
+        room = notifications.QUOTE_LIMIT - len(" ".join(notifications.plain(item("x")).split())) + 1
+        if len(why) > room:
+            from src.posting_view import HELD_NOTE
+            where = ("; the whole reason is on Details" if len(why) <= HELD_NOTE
+                     else "; more of the reason is on Details")
+            why = clip_words(why, room - len(where)) + where
+        _notice(self, item(why),
+                buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]],
+                section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
+
+
+def _post_carousel_if_due(self, now: datetime) -> None:
+    self._say_owed_expiries()           # rc86: an expiry whose Info notice was not sent is said now
+    self._watch_carousel_spacing(now)   # QF-73: a carousel spacing leaves no slot for is said, never silent
+    self._expire_held_carousels(now)    # UI-01g: a held carousel past its window stops offering a Redraw
+    from src import own_time
+    from src.posting_view import carousel_outlook
+    for post, said in own_time.moved_by_itself(self.db, now, self._may_post):   # rc93: never learned by chance
+        _notice(self, f"🖼 {html.escape(said)}.", section="info", key=f"carousel-moved:{post['id']}",
+                run=post["run_id"], replace=True, actions=self._episode_action(post["run_id"]))
+    waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
+    # rc93: one at your own time posts then, takes no slot and leaves no mark for the day (src/own_time.py)
+    outlook = (carousel_outlook(self.db, now, may_post=self._may_post)
+               if any(post_schedule.own_at(p) for p in waiting) else {"own": set()})
+    chosen = outlook["own"]
+    slot = own = next((outlook["plan"][pid] for pid in sorted(chosen) if outlook["plan"][pid] <= now), None)
+    local = now.astimezone(post_schedule.tz())
+    mark = self.db.get_setting("carousel_posted_on")
+    slot = slot or next((s for s in cadence.carousel_slots(self.db)(local.date())
+                         if s <= now < s + MISSED_SLOT_GRACE and not post_schedule.carousel_taken(mark, s)), None)
+    if not slot:
+        return
+
+    def mark_day(value: str) -> None:
+        if not own:
+            self.db.set_setting("carousel_posted_on", value)
+    # One rule with Posting and the booking's confirmation (post_schedule.carousel_may_take), measured at the
+    # slot: from 48 h after its Reel posted (or its slot, while it hasn't) to its deadline, 7 days after it or its
+    # first carousel slot when later
+    for post in waiting:
+        reel_at = post_schedule.carousel_reel(self.db, post)[1]
+        if post["id"] not in chosen and post_schedule.carousel_expired(slot, reel_at):   # stale next to newer Reels
+            self._expire_carousel(post, self._spacing_expiry(post, now))
+            self._close_booking_item(post)   # QF-73b: its spacing or slot notice is answered by the expiry
+    # QF-73b: the slot posts the carousel plan's pick (posting_view.carousel_outlook, the one answer every screen,
+    # notice and reply gives): priority (QF-81's redraw, QF-73's Post anyway, the earlier choice first), then the
+    # one whose deadline is earliest (rc86), its Reel posted, in its window; a sensitive topic's carousel too
+    # close to another sensitive topic's post waits for a later slot (its reason recorded; another ready episode
+    # may take this one), unless you chose Post anyway for it. One that no longer matches the review you approved
+    # (QF-81b) can never post: it is set aside before the slot is taken, and the plan, asked again, gives the slot
+    # to the next ready episode. So can one with nothing left to post (QF-81c): its slides gone (any of them:
+    # QF-81d), or (booked undrawn) its plan missing, unreadable, corrupt or without a photo to draw; it is held
+    # with one alert.
+    self._say_feed_day(slot, now)   # cand14 review S5: a text post or photo card holds today's Facebook feed
+    tried: set = set()
+    while True:
+        outlook = carousel_outlook(self.db, now, may_post=self._may_post)
+        for post in waiting:
+            for at, problem in outlook["refused"].get(post["id"], ()):
+                if at == slot:
+                    self._record_spacing(post, slot, problem)
+        post = next((p for p in waiting if outlook["plan"].get(p["id"]) == slot and p["id"] not in tried), None)
+        if post is None:
+            return
+        tried.add(post["id"])
+        post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == post["id"]), post)
+        run = self.db.get_run(post["run_id"])
+        refused = self._carousel_refused(post, run)
+        if not refused:
+            break
+        self._hold_carousel(post, refused[0], **refused[1])
+    taken_on = self.db.get_setting("carousel_posted_on")
+    mark_day(post_schedule.carousel_mark(slot))  # before posting: never twice (an own time: by its claim alone)
+    from src.publication_lock import publication_lock
+    db_path = getattr(self.db, "db_path", None)
+    with contextlib.ExitStack() as stack:
+        try:
+            if db_path is not None:
+                stack.enter_context(publication_lock(db_path, "carousel:" + post["run_id"], wait=900))
+        except ValueError as e:
+            if not post["files"]:
+                self._hold_carousel(post, e)   # as before: an undrawn carousel whose lock was not freed is held
+                return
+            # a drawn one is tried again at the next pass of its posting window
+            log.warning("Carousel %s of %s not posted at %s: %s", post["id"], post["run_id"], slot, e)
+            mark_day(taken_on or "")
+            return
+        # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
+        # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
+        # only, also one booked while the day still was one; nothing is booked again or moved. On every other
+        # day the call is as it was, without the argument: a Facebook carousel day, and a day outside
+        # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
+        reach = post_schedule.carousel_platforms(outlook["plan"][post["id"]])   # a day's second: Instagram only
+        only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
+        if self._send_carousel(post, run, slot, only):   # nothing posted, and the slot is left to another
+            mark_day(taken_on or "")
+
+
+def _carousel_refused(self, post: dict[str, Any], run: dict[str, Any]) -> tuple[Exception, dict[str, bool]] | None:
+    """Why a waiting carousel can never post as it stands: (the hold, how _hold_carousel says it), or None."""
+    from src import carousel_lazy
+    if post["files"]:
+        # a drawn booking posts exactly the deck it booked, or nothing (QF-81d): never what is left of it
+        gone = [f for f in post["files"] if not Path(f).is_file()]
+        if gone:
+            where = Path(post["files"][0]).parent.name
+            return carousel_lazy.CarouselHeld(
+                f"its {len(post['files'])} slides in {where}/ are no longer on disk"
+                if len(gone) == len(post["files"]) else
+                f"{len(gone)} of its {len(post['files'])} slides in {where}/ are no longer on disk "
+                f"({', '.join(Path(f).name for f in gone[:3])}{', …' if len(gone) > 3 else ''}), so the rest "
+                f"is not the carousel you approved"), {"final": True}
+    elif missing := carousel_lazy.plan_problem(Path(run["master_video_path"]).parent):
+        return carousel_lazy.CarouselHeld(missing), {"final": True}
+    broken = self._approval_broken(post["run_id"])   # its slides' bytes, or its plan, bound by the review card
+    return (carousel_lazy.CarouselHeld(broken), {"binding": True}) if broken else None
+
+
+def _draw_for_slot(self, run: dict[str, Any]) -> list[str]:
+    """The slides the slot posts, drawn or reused, and installed where the publisher posts from; CarouselHeld."""
+    from src import carousel_lazy
+    return carousel_lazy.render(Path(run["master_video_path"]).parent, run["script_payload"], self.multiformat_gen,
+                                QualityAuditor(), in_use=self._photo_in_use(run["run_id"]))
+
+
+def _send_carousel(self, post: dict[str, Any], run: dict[str, Any], slot: datetime, only: dict[str, Any]) -> bool:
+    """The carousel its slot has chosen, drawn, checked and posted, under its lock. True when nothing was posted
+    and the slot is free for another. A rehearsal runs this same code days before (src/rehearsal.py)."""
+    from src import carousel_lazy
+    if not post["files"]:
+        # Only the episode that takes the slot is drawn (QF-81), or its preview's drawing reused when nothing
+        # changed; the slot is taken first, so a held carousel is never drawn again the same day, nor again
+        # by itself later: the operator's "Redraw" button books it for the next slot.
+        missing = broken = None
+        try:
+            # checked again under the lock (QF-81c): a plan changed or removed while the lock was awaited is
+            # never drawn
+            missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+            broken = None if missing else self._approval_broken(post["run_id"])
+            if not (missing or broken):
+                with run_context(post["run_id"]), stage_context("media"):
+                    files = self._draw_for_slot(run)
+        except (carousel_lazy.CarouselHeld, ValueError) as e:
+            self._hold_carousel(post, e)
+            return False
+        except OSError as e:   # a file that could not be read, written or installed: held, with the reason
+            self._hold_carousel(post, carousel_lazy.CarouselHeld(
+                f"its slides could not be drawn or installed ({e})"))
+            return False
+        if missing or broken:   # nothing was drawn or posted: the slot is left to the next ready episode
+            self._hold_carousel(post, carousel_lazy.CarouselHeld(missing or broken), binding=bool(broken),
+                                final=bool(missing))
+            return True
+        _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
+        post = {**post, "files": files}
+    # QF-151 P1 round 4 (review F1): the drawn deck's photos against the ledger, just before posting (the
+    # booking checked an undrawn deck: no photos); a repeat is held with the reason, never posted
+    repeat = self._carousel_repeat(post, run)
+    if repeat:
+        self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
+        return True
+    # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
+    # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
+    # waiting (its drawing kept, its reason recorded) and frees the slot for the next pass, unless you chose
+    # Post anyway for it
+    if self._spacing_holds(post, run, slot):
+        log.info("Carousel %s of %s waits: sensitive-topic spacing changed while it was prepared.",
+                 post["id"], post["run_id"])
+        return True
+    return self._post_photos(post, run, "carousel", **only) == "cancelled"   # QF-69b: cancelled meanwhile
+
+
+def _carousel_repeat(self, post: dict[str, Any], run: dict[str, Any]) -> str | None:
+    """Why the carousel's drawn photos repeat another post's (content_ledger.check on its photos alone), or None;
+    with none, its booking's ledger rows are recorded again with the drawn photos (the booking recorded an
+    undrawn deck). The backstop behind the deck's own guard (_photo_in_use)."""
+    import dataclasses
+
+    from src import content_ledger
+    try:
+        run = self.db.get_run(post["run_id"]) or run
+        plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("carousel",))["carousel"]
+    except Exception as e:   # noqa: BLE001 - fail open, said once
+        self._ledger_error(post["run_id"], "carousel", e)
+        return None
+    if not plan.photos:
+        return None
+    verdict = self._ledger_check(run, "carousel", dataclasses.replace(plan, facts=[], caption="", captions={}))
+    if verdict is not None and not verdict.ok:
+        return str(verdict)
+    content_ledger.record_booked(self.db, plan, post["id"])
+    return None
+
+
+def redraw_carousel(self, post_id: Any) -> str:
+    """The hold alert's 🔁: the held carousel's drawing is discarded and it waits again, first in line for the
+    next carousel slot inside its window, where it is drawn afresh and audited before it posts (QF-81).
+
+    The reply is a notifications.Outcome (UI-01): done only when it waits again for a slot, so the hold's item
+    closes then and stays open, saying why, on every refusal."""
+    from src import carousel_lazy
+    from src.notifications import Outcome
+    post = next((p for p in self.db.list_scheduled_posts(("failed",)) if str(p["id"]) == str(post_id)), None)
+    if post is None or post["kind"] != "carousel" or not (post.get("detail") or {}).get("held"):
+        return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)
+    from src.posting_view import carousel_elsewhere
+    if other := carousel_elsewhere(self.db, post):   # rc99: another booking of it is booked or out; never twice
+        self._close_booking_item(post)
+        return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                       f"{other}. Nothing was changed.", done=False)
+    from src.publication_lock import publication_lock
+    db_path = getattr(self.db, "db_path", None)
+    with run_context(post["run_id"]), stage_context("media"), contextlib.ExitStack() as stack:
+        run = self.db.get_run(post["run_id"]) or {}
+        if not run.get("master_video_path"):
+            return Outcome("🖼 That episode has no run folder to draw from.", done=False)
+        try:   # its slot, a preview and "Book again" hold it too: only one of them has this carousel at a time
+            if db_path is not None:
+                stack.enter_context(publication_lock(db_path, "carousel:" + post["run_id"], wait=30))
+        except ValueError:
+            return Outcome("🖼 That carousel is being drawn or posted now. Nothing was changed: look at Posting.",
+                           done=False)
+        if other := carousel_elsewhere(self.db, post):   # booked again since it was asked above
+            self._close_booking_item(post)
+            return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                           f"{other}. Nothing was changed.", done=False)
+        # QF-81d: a redraw makes a new deck, not the one booked
+        if post["files"] and post["detail"].get("final"):
+            return Outcome(
+                f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                "its booked slides are gone, and a new drawing would not be the carousel you approved. "
+                "It will not post, and nothing was changed.",
+                done=False,
+            )
+        broken = self._approval_broken(post["run_id"])
+        if broken:   # QF-81b: it would only be held again at its slot, and take that slot from another episode
+            return Outcome(
+                f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                f"{html.escape(broken)}. It will not post, and nothing was changed.",
+                done=False,
+            )
+        missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+        if missing:  # QF-81c: a redraw draws from this plan, so it would only be held again
+            return Outcome(
+                f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                f"{html.escape(missing)}. It will not post, and nothing was changed.",
+                done=False,
+            )
+        carousel_lazy.discard(Path(run["master_video_path"]).parent)
+        now = datetime.now().astimezone()
+        again = {"redraw": True, "priority": True, "priority_at": now.isoformat(),
+                 "held_before": post["detail"].get("error")}
+        if not _write_booking(self.db, post["id"], "waiting", files=[], detail=again, expect=post.get("status")):
+            return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)   # changed meanwhile
+        reel_at = post_schedule.carousel_reel(self.db, post)[1]
+        label = html.escape(self.db.run_label(post["run_id"]))
+        if not post_schedule.first_carousel_slot(reel_at, now=now, slots=cadence.carousel_slots(self.db)):
+            # UI-01g round 3: the expiry records why, so Posting says so ("expired: ..."), not "it waited over 7
+            # days" (a carousel held at its slot can be past its window well before 7 days after its Reel)
+            _write_booking(self.db, post["id"], "expired", detail={
+                **again, "reason": "held at its slot, and a Redraw found no carousel slot left in its window",
+                "window_end": post_schedule.carousel_deadline(reel_at).isoformat(), "expired_at": now.isoformat()}, expect="waiting")
+            # UI-01g: the booking has expired, so its hold item goes with it (as a carousel's notice does when it
+            # posts or expires: QF-73b). It is never left open offering a Redraw that can no longer work; this
+            # reply says why, and Posting shows the booking as expired.
+            self._close_booking_item(post)
+            return Outcome(f"🖼 The carousel of {label} has no carousel slot left in its window, so it won't post.",
+                           done=False)
+        # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own); rc86: when the
+        # plan gives it none, the reply says so and why (it named its window's first slot, which another holds)
+        from src.posting_view import AFTER_REEL, carousel_receipt, carousel_slot_words
+        car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
+        if not car:
+            return Outcome(f"🔁 The carousel of {label} is drawn again and "
+                           + html.escape(f"is {why}" if why else f"posts {AFTER_REEL}") + ".", done=True)
+        return Outcome(
+            f"🔁 The carousel of {label} is drawn again and posts "
+            f"{html.escape(carousel_slot_words(self.db, car))}, "
+            "if its checks pass.",
+            done=True,
+        )

@@ -185,13 +185,13 @@ def test_reply_to_a_decided_card_keeps_its_run(db, tmp_path, monkeypatch):
     ready_review(db, tmp_path)
     put(db, "message-run", "555:202", "review")
     seen = []
-    reply = {"update_id": 9, "message": {"message_id": 210, "text": "why was this held?", "date": int(time.time()),
+    reply = {"update_id": 9, "message": {"message_id": 210, "text": "/issue it was held", "date": int(time.time()),
                                          "from": {"id": 555}, "chat": {"id": 555},
                                          "reply_to_message": {"message_id": 202, "text": "Master review (decided)"}}}
     monkeypatch.setattr(bot, "_api", lambda method, **kw: [reply] if method == "getUpdates" else {"message_id": 300})
     bot.poll_once(lambda command, args: seen.append((command, args)) or "answer")
     bot.drain()
-    assert seen and seen[0][0] == "ask" and seen[0][1].startswith(f"run {db.run_key('review')} ")
+    assert seen and seen[0][0] == "issue" and seen[0][1].startswith(f"run {db.run_key('review')} ")
 
 
 def test_an_edit_resends_the_review_copy_not_the_master(db, tmp_path, monkeypatch):

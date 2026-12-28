@@ -1251,16 +1251,15 @@ _REFUSED_WORDS = re.compile(
     r"|usage:|at most \d|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
 
 
-def reads_refused(said: Any, prose: bool = False) -> bool:
+def reads_refused(said: Any) -> bool:
     """Whether the answer to a typed command says that it was not done (rc92: then the command stays in the chat). The
     handler's own word (Outcome) counts; an answer that carries none is read, its first paragraph only: when in doubt
-    it reads as refused, as a command that stays costs a line and one that goes costs the words. `prose`: an answer in
-    free words (Ask), of which only the sign is read."""
+    it reads as refused, as a command that stays costs a line and one that goes costs the words."""
     done = getattr(said, "done", None)
     if done is not None:
         return not done
     first = plain(str(said or "")).strip().split("\n\n")[0]
-    return first.startswith(_REFUSED_SIGNS) or not prose and bool(_REFUSED_WORDS.search(first))
+    return first.startswith(_REFUSED_SIGNS) or bool(_REFUSED_WORDS.search(first))
 
 
 # the clean chat's own fields, for say()

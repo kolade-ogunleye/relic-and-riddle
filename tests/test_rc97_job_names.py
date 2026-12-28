@@ -158,7 +158,9 @@ def test_a_page_that_takes_a_moment_and_one_that_failed_name_their_run(named, mo
     monkeypatch.setattr(named.bot, "_background", lambda: later)
     drawn = []
     monkeypatch.setattr(named.bot, "update_navigation_target", lambda to, text, *a, **k: drawn.append(text) or True)
-    named.say(f"/covers {named.key}")
+    dash = _page(named)[0]
+    named.bot._run_panel_command(lambda *a: "Shown.", "ccov", named.key, dash, False,
+                                 named.bot._panel_revisions.get(dash, 0), late=True)
     later.runs[0]()
     assert drawn[0] == f"⏳ <b>Working…</b>\n{named.db.run_name('r1')} · run #{named.key}"
     assert named.bot._whom("ccov", named.key, ": ") == f": {named.db.run_name('r1')} · run #{named.key}"

@@ -55,6 +55,11 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
     "v2.timeat": ("🕐", "Post it then?", "cposts:"),
     "v2.timeok": ("🗓", "Episode", "cposts:"), "v2.timeundo": ("🗓", "Episode", "cposts:"),
+    # rc102: the words of an approved carousel's slides, put right before it posts (src/slide_fix.py)
+    "v2.slides": ("✏️", "Correct the slides", "cposts:"), "v2.slidetype": ("✏️", "New slide words", "cposts:"),
+    "v2.slideset": ("✏️", "Correct the slides", "cposts:"), "v2.slidedraw": ("✏️", "Correct the slides", "cposts:"),
+    "v2.slidedeck": ("🖼", "The corrected slides", "cposts:"),
+    "v2.slideuse": ("🗓", "Episode", "cposts:"), "v2.slidekeep": ("🗓", "Episode", "cposts:"),
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
@@ -76,8 +81,9 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cachart": ("📊", "Audience chart", "canalytics:"),
     # rc93: the disk, and the long page of figures that Status was
     "v2.storage": ("💽", "Storage", "cstat:"), "v2.figures": ("📄", "All figures", "cstat:"),
-    "cimprove": ("🧭", "Improvements", "cstat:"), "cdigest": ("📰", "Weekly digest", "cstat:"),
-    "impinfo": ("🧭", "Proposal", "cimprove:"),   # one proposal's card, opened from Improvements (2026-12-19)
+    "cdigest": ("📰", "Digest", "cstat:"), "cimprove": ("📰", "Digest", "cstat:"),   # cimprove: older buttons
+    "v2.done": ("📰", "Digest", "cstat:"), "v2.undone": ("📰", "Digest", "cstat:"),   # rc102: a report, and its Undo
+    "impinfo": ("🧭", "Writing rule", "cdigest:"),   # a rule that won its test, with its yes and no
     "caccounts": ("🔗", "Accounts", "cstat:"), "calerts": ("🔔", "Alerts", "cstat:"), "jobs": ("🧰", "Jobs", "cstat:"),
     "chelp": ("❓", "Help", HOME_CB),
     "runstop": ("⏹", "Cancel run", "jobs:"), "runstopok": ("⏹", "Cancel run", "jobs:"),
@@ -130,8 +136,8 @@ NOTE_PAGES = {"np", "rvp", "rvshow", "rvx", "v2.off", "v2.wake", "page"}   # tap
 TYPED_SCREENS = {
     "queue": "qrefresh", "progress": "cprog", "status": "cstat", "reviews": "creviews", "history": "chistory",
     "posts": "cposts", "photos": "cimages", "images": "cimages", "image": "v2.pics", "music": "cmusic",
-    "covers": "ccov", "ideas": "cideas", "proposals": "cprop", "alerts": "calerts",
-    "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart", "improve": "cimprove",
+    "ideas": "cideas", "proposals": "cprop", "alerts": "calerts",
+    "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart",
     "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
 }
 # rc92: every button this release draws or still answers, by its code (the part before ":"). A tap with any other code
@@ -152,7 +158,7 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     "v2.pic", "v2.ask", "v2.say", "v2.use",
     "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
     "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
-    # ideas (an older card's Research, Add and Skip), improvement proposals
+    # ideas (an older card's Research, Add and Skip), writing rules
     "propose", "cpropose", "tadd", "tskip", "impok", "impno", "imprev"}
 # rc93: the buttons of the UNESCO browser, which the catalogue replaces: old, and their page is Ideas
 OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
@@ -163,11 +169,13 @@ OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
 STARTS = frozenset({
     "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
+    "v2.slideuse",   # the corrected slides post at their slot from then on
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
     "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
     "v2.claudeon", "v2.claudecmp",   # paid work, and each stands where its question was
     "v2.feedon", "v2.feedoff",   # each stands where the other, or its question, was
     "v2.weekgo",   # it stands where Approve all was
+    "v2.done", "v2.undone",   # the reports are numbered anew: the second half of a double tap closed the next one
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
@@ -183,9 +191,10 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
                   "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
                   "v2.weekswap",
+                  "v2.slidetype", "v2.slideset", "v2.slidedraw", "v2.slidedeck", "v2.slideuse", "v2.slidekeep",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
-                  "v2.claudeask", "v2.claudeon", "v2.claudeset", "v2.claudecmp",
+                  "v2.done", "v2.undone", "v2.claudeask", "v2.claudeon", "v2.claudeset", "v2.claudecmp",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
                   "v2.ideago", "v2.idealimit"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
@@ -198,7 +207,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
 OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
-              "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask"}
+              "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask",
+              "v2.slidetype", "v2.slidedeck"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
 # open until the question is answered.

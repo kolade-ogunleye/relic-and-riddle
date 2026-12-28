@@ -8,14 +8,11 @@ fact-check findings, the video check, self-healing re-plans, release-gate holds,
 decisions. This module keeps them, so a recurring problem is counted instead of rediscovered:
 
 1. Findings ledger: each problem is stored with a stable class ("script.poll", "release.asset_rights").
-2. Proposals: a class that recurs (MIN_RECURRENCE times in RECURRENCE_DAYS) becomes a proposal:
-   - prompt tier (script.*): a one-line writing rule is drafted from the examples and TESTED on the
-     before/after eval (free quota only) against the current prompt. Only a rule that wins with no
-     regression is put to you; nothing changes until you tap Adopt.
-   - code tier (everything else): the evidence is put to you as a card; "Queue" adds it to
-     docs/improvements/queue.md for the next development session. Code is never changed automatically.
-   - info tier (POLICY_CLASSES): a count of what one of your settings does, shown as information only.
-3. A weekly digest in Telegram: what recurred, what was fixed, what waits for you, how videos did.
+2. Writing rules, in silence: a script class that recurs (MIN_RECURRENCE times in RECURRENCE_DAYS) gets a one-line
+   rule, drafted from the examples and TESTED on the before/after eval (free quota only) against the current prompt.
+   Only a rule that has won with no regression is put to you; nothing changes until you tap Adopt. Everything else is
+   counted and shown on the digest: no other suggestion asks you anything (operator, 2026-12-28).
+3. The digest (/digest): your open reports with Done, what went wrong this week, and how the videos did.
 
 Guardrails: the loop never touches the fact rules' strictness, the release gate or rights checks
 (no class from those sources can become a prompt rule that loosens them), every adopted rule is
@@ -46,7 +43,6 @@ RECURRENCE_DAYS = 14
 MIN_RECURRENCE = 3
 MIN_RUNS = 2  # a run problem must show in at least this many separate runs before it becomes a proposal
 PATCHES_FILE = config.BASE_DIR / "data" / "prompt_patches.json"
-QUEUE_FILE = config.BASE_DIR / "docs" / "improvements" / "queue.md"
 EVAL_MIN_TOPICS = 4          # paired topics a candidate rule needs before it is put to you
 REASONS = {"facts": "Facts or wording", "hook": "Hook / story", "pacing": "Pacing / length",
            "voice": "Voice", "pictures": "Pictures", "sound": "Music / sound", "cover": "Cover / text",
@@ -674,12 +670,20 @@ def triage_issue(db, issue_id: str, critique: str, run_id: Optional[str]) -> str
 
 
 # ------------------------------------------------------------------ proposals
-OPEN_STATUSES = ("testing", "ready", "queued")
+OPEN_STATUSES = ("testing", "ready")
+ENDED = "retired"   # a suggestion for the code of before 2026-12-28: closed unanswered, and no decision of yours
+# Your own notes on a review say what you want of the next version: never counted as a fault of the pipeline
+NOT_FAULTS = "review."
+# Counted for the record: the code settled these by itself, or a rule of ours is at work
+SETTLED = ("pictures.licence_excluded", "script.ending_closed", "script.poll_repaired", "script.shipped_minor",
+           "script.other_writer", "script.bait_removed", "script.length_near_miss")
+DRAFTS_A_NIGHT = 3   # new writing rules drafted a night, at most
 
 
 def recurring(db, days: int = RECURRENCE_DAYS, min_count: int = MIN_RECURRENCE,
               after_decisions: bool = False) -> List[Dict[str, Any]]:
-    """Classes found at least min_count times in the last `days` days (retired rows never count).
+    """Classes found at least min_count times in the last `days` days. Retired rows and your own review notes never
+    count, and the same words said more than once about one run count once.
     after_decisions: a class you already decided (declined, adopted, reverted, or a rule that lost its
     eval) counts only what was found after that decision: the class was proposed again the next night
     from the same findings (ledger audit, 2026-10-28)."""
@@ -689,18 +693,20 @@ def recurring(db, days: int = RECURRENCE_DAYS, min_count: int = MIN_RECURRENCE,
                " AND (d.decided IS NULL OR f.created_at > d.decided)")
     join = ("" if not after_decisions else
             " LEFT JOIN (SELECT klass, MAX(decided_at) AS decided FROM proposals WHERE decided_at IS NOT NULL"
-            f" AND status NOT IN ({','.join('?' * len(OPEN_STATUSES))}) GROUP BY klass) d ON d.klass = f.klass")
-    head = tuple(OPEN_STATUSES) if after_decisions else ()
-    where = f"f.created_at >= ? AND f.klass NOT LIKE '{RETIRED}%'" + decided
+            f" AND status NOT IN ({','.join('?' * len(OPEN_STATUSES + (ENDED,)))}) GROUP BY klass) d ON d.klass = f.klass")
+    head = (*OPEN_STATUSES, ENDED) if after_decisions else ()
+    where = f"f.created_at >= ? AND f.klass NOT LIKE '{RETIRED}%' AND f.klass NOT LIKE '{NOT_FAULTS}%'" + decided
+    once = "COUNT(DISTINCT COALESCE(f.run_id, 'row ' || f.id) || char(31) || COALESCE(f.detail, ''))"
     with db._conn() as conn:
-        rows = conn.execute(f"""SELECT f.klass AS klass, COUNT(*) AS n, COUNT(DISTINCT f.run_id) AS runs
+        rows = conn.execute(f"""SELECT f.klass AS klass, {once} AS n, COUNT(DISTINCT f.run_id) AS runs
                                 FROM findings f{join} WHERE {where}
                                 GROUP BY f.klass HAVING n >= ? ORDER BY n DESC""",
                             head + (since, min_count)).fetchall()
         out = []
         for r in rows:
             examples = [x["detail"] for x in conn.execute(
-                f"SELECT f.detail AS detail FROM findings f{join} WHERE f.klass = ? AND {where} ORDER BY f.id DESC LIMIT 5",
+                f"SELECT f.detail AS detail FROM findings f{join} WHERE f.klass = ? AND {where} GROUP BY f.detail "
+                f"ORDER BY MAX(f.id) DESC LIMIT 5",
                 head + (r["klass"], since)).fetchall()]
             out.append({"klass": r["klass"], "count": r["n"], "runs": r["runs"], "examples": examples})
     return out
@@ -732,103 +738,63 @@ def _set_status(db, pid: str, status: str, by: Optional[str] = None, eval_result
                      (status, by, _now(), pid))
 
 
-# Sources whose classes may never become a writing rule: loosening them is what a self-improving
-# system must not do to itself.
-PROTECTED = ("release.", "check.", "run.failed")
-
-
 class _Rule(BaseModel):
     rule: str
 
 
-# Classes no longer proposed: a rule of ours at work, never a defect. Findings an earlier release filed stay in the
-# ledger, and an open card of one says this. (Until rc92 a setting let share-alike pictures in.)
-POLICY_CLASSES = {
-    "pictures.licence_excluded": (
-        "This is our licence rule at work, not a defect: pictures under share-alike licences are left out of new "
-        "videos. Nothing needs fixing."),
-}
-
-# Gate classes and the sources that look at the same thing independently: when they found the same beat in
-# the same run, the gate held a real defect and the fix belongs upstream (production, release.visual_checks
-# 5x, each beat also found by the video check or the self-healing pass: ledger audit, 2026-10-28).
-CONFIRMING_SOURCES = {"release.visual_checks": ("qa", "self_healing")}
-GATE_CORRECT_ADVICE = ("Gate correct, fix upstream: the video check found the same beat(s) in {confirmed} of these "
-                       "{runs} run(s), so the release gate is right to hold them. Fix what put the picture there "
-                       "(scene planning, picture choice), not the gate.")
-
-
-def _gate_confirmations(db, klass: str, days: int = RECURRENCE_DAYS) -> Tuple[int, int]:
-    """(runs in which another source found the same beat as the gate's finding, runs with the gate's finding)."""
-    sources = CONFIRMING_SOURCES.get(klass)
-    if not sources:
-        return 0, 0
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    with db._conn() as conn:
-        gate = conn.execute("SELECT run_id, detail FROM findings WHERE klass = ? AND created_at >= ? AND run_id IS NOT NULL",
-                            (klass, since)).fetchall()
-        confirmed = set()
-        for g in gate:
-            detail = g["detail"] or ""
-            beats = {int(b) for b in re.findall(r'"beat":\s*(\d+)', detail)}
-            issues = [i[:60] for i in re.findall(r'"issue":\s*"((?:[^"\\]|\\.)*)', detail) if len(i) >= 20]
-            others = conn.execute(f"SELECT detail FROM findings WHERE run_id = ? AND source IN ({','.join('?' * len(sources))})",
-                                  (g["run_id"], *sources)).fetchall()
-            for o in others:
-                text = o["detail"] or ""
-                beat = classify_beat_line(text)[0]
-                if (beat is not None and beat in beats) or any(i and i in text for i in issues):
-                    confirmed.add(g["run_id"])
-                    break
-    return len(confirmed), len({g["run_id"] for g in gate})
-
-
 def make_proposals(db) -> List[Dict[str, Any]]:
-    """Turns new recurring classes into proposals (one open proposal per class)."""
-    try:  # old misfilings never lead the counts (the ledger is still proposed from if this fails)
+    """Drafts a writing rule for each recurring script class that has none open, a few a night: it is then tested in
+    silence (update_gates), and only one that wins is put to you."""
+    try:  # old misfilings never lead the counts (the ledger is still read if this fails)
         reclassify_ledger(db)
     except Exception as e:
         log.warning("Could not re-file old findings: %s", e)
     open_classes = {p["klass"] for p in proposals(db) if p["status"] in OPEN_STATUSES}
-    made = []
+    made: list[dict[str, Any]] = []
     for rec in recurring(db, after_decisions=True):
         klass = rec["klass"]
-        if klass in open_classes:
+        # Recurring means across runs (21 rejections in one run's drafts are one problem)
+        if klass in open_classes or klass in SETTLED or not klass.startswith("script.") or rec["runs"] < MIN_RUNS:
             continue
-        if klass in POLICY_CLASSES:
-            continue
-        # Recurring means across runs (21 rejections in one run's drafts are one problem) and, for reports,
-        # still-open ones (a report filed before reports were linked cannot be told apart, so it never counts).
-        if klass.startswith("issue."):
-            with db._conn() as conn:
-                linked = conn.execute("SELECT COUNT(*) FROM findings WHERE klass = ? AND source LIKE 'issue:%'", (klass,)).fetchone()[0]
-            if linked < MIN_RECURRENCE:
-                continue
-        elif rec["runs"] < MIN_RUNS:
+        if len(made) == DRAFTS_A_NIGHT:
+            break
+        rule = _draft_rule(klass, rec["examples"])
+        if not rule:
             continue
         pid = "imp_" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "_" + re.sub(r"\W", "", klass)[:20]
         if get_proposal(db, pid):  # a class proposed again within the same second (after a decision)
             pid += "_" + str(sum(1 for p in proposals(db) if p["id"].startswith(pid)) + 1)
-        prompt_tier = klass.startswith("script.") and not klass.startswith(PROTECTED)
-        change, status, tier = None, "ready", "code"
-        if prompt_tier:
-            rule = _draft_rule(klass, rec["examples"])
-            if rule:
-                change, status, tier = {"rule": rule, "provenance": _provenance(db, klass, rec)}, "testing", "prompt"
-        times = f"{rec['count']}× in {rec['runs']} runs"
-        title = (f"Writing rule for recurring '{klass}' ({times})" if change
-                 else f"Recurring '{klass}' ({times}) needs a fix")
-        if klass in CONFIRMING_SOURCES:
-            confirmed, runs = _gate_confirmations(db, klass)
-            if confirmed:
-                rec["advice"] = GATE_CORRECT_ADVICE.format(confirmed=confirmed, runs=runs)
-                title = f"Release gate held '{klass}' ({times}): gate correct, fix upstream"
+        change = {"rule": rule, "provenance": _provenance(db, klass, rec)}
+        title = f"{plain_name(klass)} ({rec['count']} times in {rec['runs']} runs)"
         with db._conn() as conn:
             conn.execute("""INSERT INTO proposals (id, klass, tier, title, evidence_json, change_json, status, created_at)
-                            VALUES (?,?,?,?,?,?,?,?)""",
-                         (pid, klass, tier, title, json.dumps(rec), json.dumps(change), status, _now()))
+                            VALUES (?,?,'prompt',?,?,?,'testing',?)""",
+                         (pid, klass, title, json.dumps(rec), json.dumps(change), _now()))
         made.append(get_proposal(db, pid))
     return made
+
+
+SUGGESTIONS_ENDED = "suggestions-ended"   # setting: when the open suggestions were closed, and what each was
+
+
+def end_suggestions(db) -> int:
+    """At each start: the suggestions for the code still open or queued are closed, unanswered. No decision of yours is
+    written, so what a queued one was about counts again. Which they were is kept (SUGGESTIONS_ENDED). Returns how
+    many; none is left after the first start."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, klass, status FROM proposals WHERE tier != 'prompt' AND status IN ('ready', 'queued')")]
+        conn.executemany("UPDATE proposals SET status = ? WHERE id = ?", [(ENDED, r["id"]) for r in rows])
+    if rows:
+        db.set_setting(SUGGESTIONS_ENDED, json.dumps({"at": _now(), "closed": rows}))
+        log.info("Suggestions ended: %d closed (%s).", len(rows), ", ".join(sorted({r["klass"] for r in rows})))
+    return len(rows)
+
+
+def rules_won(db) -> list[dict[str, Any]]:
+    """The writing rules that won their test and wait for your yes or no."""
+    return [p for p in proposals(db, "ready") if p["tier"] == "prompt" and p.get("change")]
 
 
 @contextmanager
@@ -933,7 +899,7 @@ def _provenance(db, klass: str, rec: dict[str, Any]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ safety findings (QF-215)
 # A class whose single occurrence matters more than any frequent one: a card that let a blocked version be approved.
-# It is shown on its own, ahead of the most frequent classes, on the digest and Improvements, whatever its count.
+# It is shown on its own, ahead of the most frequent classes, on the digest, whatever its count.
 SAFETY_CLASSES = ("ui.approve_on_blocked",)
 UNSAFE_RAISED = "unsafe-approval-raised:"   # setting: the Needs-you item of a confirmed unsafe approval was raised
 
@@ -1040,10 +1006,6 @@ def safety_buttons(db, days: int = 7) -> list[list[dict[str, str]]]:
     return _safety_lines(db, (datetime.now(UTC) - timedelta(days=days)).isoformat())[1]
 
 
-def _safety_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(rows, key=lambda r: r["klass"] not in SAFETY_CLASSES)
-
-
 # ------------------------------------------------------------------ learned writing rules
 def _patches() -> List[Dict[str, Any]]:
     try:
@@ -1072,35 +1034,17 @@ def adopt(db, pid: str, by: str) -> str:
     p = get_proposal(db, pid)
     if not p:
         return "Unknown proposal."
-    if p["tier"] == "prompt" and p.get("change"):
-        patches = [x for x in _patches() if x.get("id") != pid]
-        patches.append({"id": pid, "klass": p["klass"], "rule": p["change"]["rule"], "status": "active",
-                        "adopted_at": _now(), "adopted_by": by, "eval": p.get("eval"),
-                        "provenance": p["change"].get("provenance")})
-        _save_patches(patches)
-        _set_status(db, pid, "adopted", by)
-        return f"Adopted: the writer now follows “{p['change']['rule']}”. Revert any time with /improve."
-    ev = p.get("evidence") or {}
-    entry = (f"\n## {pid} · {p['klass']}\n- Queued: {_now()} by {by}\n- {p['title']}\n"
-             + "".join(f"- Example: {e}\n" for e in ev.get("examples", [])))
-    queue = _append_queue(entry)
-    _set_status(db, pid, "queued", by)
-    return f"Queued for the next development session ({queue})."
-
-
-def _append_queue(entry: str) -> str:
-    """Appends to the queue in docs/ (development), or under data/ where the application tree is
-    read-only to the pipeline account (production, 2026-10-24: 'Access is denied'). Returns the path used."""
-    for path in (QUEUE_FILE, config.DATA_DIR / "improvements" / "queue.md"):
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as f:
-                f.write(entry)
-            return str(path.relative_to(config.BASE_DIR)).replace("\\", "/")
-        except OSError as e:
-            log.info("Could not write %s (%s).", path, e)
-    from .operator_jobs import Refusal   # a sentence for the operator: shown as it is (rc86 fix round 2, F1)
-    raise Refusal("No writable improvement queue (docs/improvements or data/improvements).")
+    if p["tier"] != "prompt" or not p.get("change"):   # a button of a card from before 2026-12-28
+        return "Suggestions of this kind have ended. Nothing was done."
+    if p["status"] != "ready":
+        return "Nothing was done: this rule does not wait for your word."
+    patches = [x for x in _patches() if x.get("id") != pid]
+    patches.append({"id": pid, "klass": p["klass"], "rule": p["change"]["rule"], "status": "active",
+                    "adopted_at": _now(), "adopted_by": by, "eval": p.get("eval"),
+                    "provenance": p["change"].get("provenance")})
+    _save_patches(patches)
+    _set_status(db, pid, "adopted", by)
+    return f"Adopted: the writer now follows “{p['change']['rule']}”. Revert any time with /digest."
 
 
 def revert(db, pid: str, by: str) -> str:
@@ -1115,10 +1059,12 @@ def revert(db, pid: str, by: str) -> str:
 
 def decline(db, pid: str, by: str) -> str:
     p = get_proposal(db, pid)
+    if not p or p["tier"] != "prompt":
+        return "Suggestions of this kind have ended. Nothing was done."
+    if p["status"] != "ready":   # an adopted one is taken back with Revert, which stops the rule too
+        return "Nothing was done: this rule does not wait for your word."
     _set_status(db, pid, "declined", by)
-    if p and p.get("tier") == "info":
-        return "Noted. Nothing is changed; it is shown again only if it recurs after this."
-    return "Declined. The class keeps being counted; it won't be proposed again unless it recurs after this."
+    return "Declined. Another rule for this is tried only if the problem comes back."
 
 
 # ------------------------------------------------------------------ eval gate
@@ -1169,39 +1115,26 @@ def provenance_line(prov: dict[str, Any] | None) -> str:
     sources = ", ".join(prov.get("sources") or []) or "unrecorded"
     return html.escape(
         f"Provenance: drafted by the {prov.get('drafted_by', 'free model')} on {str(prov.get('drafted_at', ''))[:10]} "
-        f"from {prov.get('findings')} findings of '{prov.get('klass')}' in {prov.get('runs')} runs "
+        f"from {prov.get('findings')} findings of “{plain_name(str(prov.get('klass')))}” in {prov.get('runs')} runs "
         f"(sources: {sources}); checked against the rule grammar ({prov.get('grammar', 'Never/Always')}).", quote=False)
 
 
 def card(p: Dict[str, Any]) -> Tuple[str, List[List[Dict[str, str]]]]:
+    """A writing rule that won its test, with its yes and no."""
     import html
     e = html.escape
     ev = p.get("evidence") or {}
-    lines = [f"🧭 <b>Improvement proposal</b> · {e(p['id'])}", f"<b>{e(p['title'])}</b>", ""]
-    if p.get("change"):
-        lines.append(f"Proposed writing rule: <i>{e(p['change']['rule'])}</i>")
-        lines.append(provenance_line(p["change"].get("provenance")))
+    lines = ["🧭 <b>A new writing rule won its test</b>", e(p["title"]), "",
+             f"The rule: <i>{e(p['change']['rule'])}</i>", provenance_line(p["change"].get("provenance"))]
     if p.get("eval"):
         v = p["eval"]
-        lines.append(f"Eval on {v['paired_topics']} topics: better on {v['wins']}, worse on {v['losses']}, "
-                     f"traced claims {v['traced_delta']:+.0%}.")
-    # A policy class or a gate an independent check confirmed says so, instead of inviting a "fix" that
-    # would loosen the gate (ledger audit, 2026-10-28). The policy note is by class, so older cards get it too.
-    advice = ev.get("advice") or POLICY_CLASSES.get(p.get("klass"))
-    if advice:
-        lines.append(f"<i>{e(advice)}</i>")
+        lines.append(f"Tried on {v['paired_topics']} topics: better on {v['wins']}, worse on {v['losses']}; "
+                     f"claims with a source {v['traced_delta']:+.0%}.")
     examples = [f"• {e(x[:900])}" for x in ev.get("examples", [])[:3]]
     if examples:  # whole, folded: cut at 200 characters they ended mid-word (2026-10-24)
         lines.append("<blockquote expandable>" + "\n".join(examples) + "</blockquote>")
-    if p["tier"] == "info" or p.get("klass") in POLICY_CLASSES:
-        buttons = [[{"text": "✔ Noted", "callback_data": f"impno:{p['id']}"}]]
-    elif p["tier"] == "prompt":
-        buttons = [[{"text": "✅ Adopt rule", "callback_data": f"impok:{p['id']}"},
-                    {"text": "✖ Decline", "callback_data": f"impno:{p['id']}"}]]
-    else:
-        buttons = [[{"text": "🛠 Queue fix", "callback_data": f"impok:{p['id']}"},
-                    {"text": "✖ Dismiss", "callback_data": f"impno:{p['id']}"}]]
-    return "\n".join(lines), buttons
+    return "\n".join(lines), [[{"text": "✅ Adopt rule", "callback_data": f"impok:{p['id']}"},
+                               {"text": "✖ Decline", "callback_data": f"impno:{p['id']}"}]]
 
 
 AREA_NAMES = {"bot": "the bot", "script": "scripts", "facts": "facts", "voice": "the voice", "pictures": "pictures",
@@ -1248,7 +1181,7 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "video.text_mismatch": "On-screen text that differs from the narration",
                  "video.picture_text": "Pictures with printed text (placards, signs)",
                  "video.timing": "A picture or graphic at the wrong moment",
-                 "pictures.licence_excluded": "Pictures left out by your licence setting",
+                 "pictures.licence_excluded": "Pictures left out by our licence rule",
                  "pictures.short_pool": "Fewer pictures than photo beats",
                  "pictures.repair_failed": "A repair of the pictures that stopped with an error",
                  "release.asset_rights": "Release gate: picture or music rights",
@@ -1289,75 +1222,65 @@ def plain_name(klass: str) -> str:
     return f"{name}: {rest.replace('_', ' ').replace('.', ' ')}" if rest else name
 
 
-def improve_text(db) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """/improve in plain words: your reports, decisions waiting for you, what keeps going wrong, and the
-    adopted rules (with Revert)."""
-    import html
-    ready = [p for p in proposals(db) if p["status"] == "ready"]
-    testing = proposals(db, "testing")
-    active = [x for x in _patches() if x.get("status") == "active"]
+CLOSED_BY_YOU = "closed by you"
+
+
+def report_done(db, issue_id: str, undo: bool = False) -> str:
+    """Done on a report, and its Undo: the report is closed (or open again), and what was filed with it counts no
+    more (or again). What was done, in one line."""
+    ensure_schema(db)
+    source = f"issue:{issue_id}"
+    if not (db.reopen_issue(issue_id, CLOSED_BY_YOU) if undo else db.resolve_issue(issue_id, CLOSED_BY_YOU)):
+        return "Nothing was done: that report was already " + ("open." if undo else "closed.")
+    with db._conn() as conn:
+        if undo:
+            conn.execute("UPDATE findings SET klass = substr(klass, ?) WHERE source = ? AND klass LIKE ?",
+                         (len(RETIRED) + 1, source, RETIRED + "%"))
+        else:
+            conn.execute("UPDATE findings SET klass = ? || klass WHERE source = ? AND klass NOT LIKE ?",
+                         (RETIRED, source, RETIRED + "%"))
+    return "↩️ The report is open again." if undo else "✔ The report is closed."
+
+
+REPORTS_SHOWN = 6
+
+
+def _open_reports(db) -> list[dict[str, Any]]:
     sync_issue_files(db)
-    open_reports = db.list_open_issues()
-    fixed = db.count_issues("fixed") if hasattr(db, "count_issues") else 0
-    lines = ["🧭 <b>Improvements</b>",
-             "<i>Problems you report and the ones runs record are counted here. One that keeps happening becomes a "
-             "suggested fix for you to approve; a fix is tried on a test set before it is offered.</i>", ""]
-    buttons: List[List[Dict[str, str]]] = []
-    safety, safety_rows = _safety_lines(db, (datetime.now(UTC) - timedelta(days=RECURRENCE_DAYS)).isoformat())
-    lines += [s.lstrip("\n") for s in safety] + ([""] if safety else [])
-    buttons += safety_rows
-    lines.append(f"<b>Your reports</b> · {len(open_reports)} open · {fixed} fixed")
-    for issue in open_reports[:5]:
-        lines.append(f"• {html.escape(_clip(issue.get('critique') or '', 140))}")   # at a word, never mid-word
-    if ready:
-        lines.append(f"\n<b>Suggested fixes waiting for your decision</b> · {len(ready)}")
-        for p in ready[:6]:
-            lines.append(f"• {html.escape(p['title'])}")
-            buttons.append([{"text": _label(f"🧭 {plain_name(p['klass'])}"), "callback_data": f"impinfo:{p['id']}"}])
-    if testing:
-        lines.append(f"\n<b>Being tried on the test set</b> · {len(testing)}")
-        for p in testing[:6]:
-            lines.append(f"• {html.escape(plain_name(p['klass']))}: <i>{html.escape((p.get('change') or {}).get('rule', ''))}</i>")
-    top = _safety_first(recurring(db, min_count=1))[:6]
-    if top:
-        lines.append(f"\n<b>What keeps going wrong</b> (last {RECURRENCE_DAYS} days)")
-        for r in top:
-            if r["klass"].startswith("issue."):
-                count = f"{r['count']} report" + ("s" if r["count"] != 1 else "")
-            else:
-                count = f"{r['runs']} run" + ("s" if r["runs"] != 1 else "") + (f" ({r['count']}×)" if r["count"] != r["runs"] else "")
-            lines.append(f"• {html.escape(plain_name(r['klass']))}: {count}")
-    lines.append(f"\n<b>Writing rules adopted</b> · {len(active) or 'none yet'}")
-    for x in active:
-        lines.append(f"• {html.escape(x['rule'])}")
-        buttons.append([{"text": _label(f"↩ Revert {plain_name(x['klass'])}"), "callback_data": f"imprev:{x['id']}"}])
-    return "\n".join(lines), buttons
+    return db.list_open_issues()
 
 
 def digest_text(db) -> str:
-    """The weekly digest."""
+    """The digest as it stands now: your open reports, what went wrong in the last 7 days, and the results."""
     import html
     since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     ensure_schema(db)
-    with db._conn() as conn:
-        live = f"created_at >= ? AND klass NOT LIKE '{RETIRED}%'"  # re-filed passes and repairs are not findings
-        n = conn.execute(f"SELECT COUNT(*) FROM findings WHERE {live}", (since,)).fetchone()[0]
-        runs = conn.execute(f"SELECT COUNT(DISTINCT run_id) FROM findings WHERE {live}", (since,)).fetchone()[0]
-    lines = ["📰 <b>Weekly digest</b>", "",
-             f"{n} findings across {runs} runs this week."]
+    reports = _open_reports(db)
+    lines = ["📰 <b>Digest</b>", "<i>The last 7 days, as they stand now</i>", "",
+             f"<b>Your reports</b> · {len(reports) or 'none'} open"]
+    for n, issue in enumerate(reports[:REPORTS_SHOWN], 1):
+        said = str(issue.get("critique") or "").partition("\n\n[Replied card]:")[0]
+        lines.append(f"{n}. {html.escape(_clip(said, 140))}")   # at a word, never mid-word
+    if len(reports) > REPORTS_SHOWN:
+        lines.append(f"<i>and {len(reports) - REPORTS_SHOWN} older</i>")
+    lines += _safety_lines(db, since)[0]   # QF-215: ahead of the frequent classes, whatever its count
+    top = [r for r in recurring(db, days=7, min_count=1) if not r["klass"].startswith("issue.")
+           and r["klass"] not in SETTLED][:6]
+    lines.append("\n<b>What went wrong</b>" + ("" if top else " · nothing recorded"))
+    lines += [f"• {html.escape(plain_name(r['klass']))}: {r['count']}×"
+              + (f" in {r['runs']} run{'s' if r['runs'] != 1 else ''}" if r["runs"] else "") for r in top]
     with db._conn() as conn:   # rc89: said as what it was, never among the failures
         waited = conn.execute("SELECT COUNT(*) FROM runs WHERE status = 'waiting_research' AND created_at >= ?",
                               (since,)).fetchone()[0]
     if waited:
         lines.append(f"{waited} run{'' if waited == 1 else 's'} waited for Wikimedia: no fault, nothing was made.")
-    lines += _safety_lines(db, since)[0]   # QF-215: ahead of the frequent classes, whatever its count
-    top = recurring(db, days=7, min_count=1)[:6]
-    if top:
-        lines.append("\n<b>Most frequent:</b>")
-        lines += [f"• {html.escape(plain_name(r['klass']))}: {r['count']}×" for r in top]   # words, not "script.facts"
-    ready = [p for p in proposals(db) if p["status"] == "ready"]
-    if ready:
-        lines.append(f"\n<b>{len(ready)} suggested fix(es) wait for you</b>: Status → Improvements")
+    won, active = rules_won(db), [x for x in _patches() if x.get("status") == "active"]
+    if won:
+        lines.append(f"\n<b>Writing rules that won their test</b> · {len(won)}")
+        lines += [f"• {html.escape(p['change']['rule'])}" for p in won]
+    if active:
+        lines.append(f"\n<b>Writing rules in use</b> · {len(active)}")
+        lines += [f"• {html.escape(x['rule'])}" for x in active]
     try:  # QF-74: each budgeted stage's p50 / p90 this week, and runs stopped at the deadline
         from .stage_timer import weekly_lines
         lines += weekly_lines(db, since)
@@ -1368,4 +1291,19 @@ def digest_text(db) -> str:
         lines += digest_lines(db)
     except Exception as e:
         log.info("Audience section unavailable: %s", e)
-    return "\n".join(lines)
+    # A saved record may hold half a character, which Telegram takes in no way: "?" stands there, never no page
+    return "\n".join(lines).encode("utf-8", "replace").decode("utf-8")
+
+
+def digest_page(db, said: str = "", undo: str = "") -> tuple[str, list[list[dict[str, str]]]]:
+    """/digest: its text, led by what a tap just did, and its buttons. `undo`: the report that tap closed."""
+    text = digest_text(db)
+    done = [{"text": f"✔ {n} done", "callback_data": f"v2.done:{issue['id']}"}
+            for n, issue in enumerate(db.list_open_issues()[:REPORTS_SHOWN], 1)]
+    rows = [[{"text": "↩️ Undo", "callback_data": f"v2.undone:{undo}"}]] if undo else []
+    rows += [done[i:i + 3] for i in range(0, len(done), 3)] + safety_buttons(db)
+    rows += [[{"text": _label(f"🧭 Rule: {plain_name(p['klass'])}"), "callback_data": f"impinfo:{p['id']}"}]
+             for p in rules_won(db)]
+    rows += [[{"text": _label(f"↩ Revert {plain_name(x['klass'])}"), "callback_data": f"imprev:{x['id']}"}]
+             for x in _patches() if x.get("status") == "active"]
+    return (f"{said}\n\n{text}" if said else text), rows

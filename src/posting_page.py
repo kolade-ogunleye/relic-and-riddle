@@ -19,6 +19,7 @@ from .posting_view import (
     no_slot_told,
     post_error,
     reel_failed_platforms,
+    reel_unsure,
     reel_targets,
     short_state,
     _skipped,
@@ -49,6 +50,7 @@ def _fresh(p: dict[str, Any]) -> bool:
 
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
     """What of this episode needs you, a line each (HTML): it may be out, it did not go out, or it has no free time."""
+    from .slide_fix import is_held, standing
     out = []
     if not _is_over(posts) and (why := _skipped(db, run_id)):
         out.append(f"⚠️ It is booked, but {html.escape(why)}")
@@ -60,7 +62,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
             p["kind"] == "reel"
             and p["status"] in ("unknown", "failed")
             and run.get("status") == "published"
-            and not (reel_failed_platforms(db, run_id)[0])
+            and not (reel_failed_platforms(db, run_id)[0] or reel_unsure(db, run_id))
         ):
             continue  # a retry took it out since
         if partly and p["status"] in ("unknown", "failed") and _fresh(p):
@@ -69,6 +71,8 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
             out.append(f"❓ {what}: did it go out?")
         elif p["status"] == "blocked":
             out.append(f"⛔ {what}: held by its checks")
+        elif is_held(p):   # rc102
+            out.append(f"❓ {what}: {standing(db, p)}")
         elif p["status"] == "failed" and _fresh(p):
             why = post_error(p.get("detail") or {})
             out.append(f"❌ {what}: did not go out" + (f"\n{html.escape(_short(why))}" if why else ""))

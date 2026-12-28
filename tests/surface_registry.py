@@ -587,6 +587,10 @@ def branches() -> dict[str, dict[str, Callable]]:
                                 "plate": _only("tall", _on_world("map", _same_geo, {
                                     "lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu Underground City",
                                     "region": "Cappadocia", "country": "Turkey", "approximate": False})),
+                                # rc100: a name of two words that one row holds is tried on two as well (stacked)
+                                "two_words": _only("tall", _on_world("map", _coast_geo, {
+                                    "lat": 38.3735, "lon": 34.7347, "label": "Machu Picchu", "region": "Cusco",
+                                    "country": "Turkey", "approximate": False})),
                                 "long_home": _only("tall", _on_world("map", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
                                     "country": "French Southern and Antarctic Lands", "approximate": False}))},

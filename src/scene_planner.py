@@ -14,7 +14,7 @@ import itertools
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import logging
 import threading
 import time
@@ -357,10 +357,13 @@ def scale_score(entry: Optional[Dict[str, Any]]) -> Optional[float]:
     return score + min(pixels, 50e6) / 1e9   # at most +0.05: resolution only breaks ties
 
 
+SCALE_LEAST = 0.5         # of scale_score: at least one scale mention, net of detail ones
+
+
 def hook_shot(stills: List[Path]) -> Optional[Path]:
     """The still with the strongest recorded scale evidence, or None when no photo's record says it shows
     the scale (the plan's own opening then stands). Ties keep pool order (best-first)."""
-    best, best_score = None, 0.5   # at least one scale mention, net of detail ones
+    best, best_score = None, SCALE_LEAST
     for p in stills:
         score = scale_score(_photo_entry(p))
         if score is not None and score > best_score:
@@ -368,8 +371,8 @@ def hook_shot(stills: List[Path]) -> Optional[Path]:
     return best
 
 
-def open_on_scale(chosen: List[Path], stills: List[Path],
-                  pinned: dict[int, Path] | None = None) -> List[Path]:
+def open_on_scale(chosen: List[Path], stills: List[Path], pinned: dict[int, Path] | None = None,
+                  judge: Callable[[Path], Any] | None = None) -> List[Path]:
     """`chosen` with the hook beat on the topic's strongest scale shot (hook_shot), when the planned opening
     is a still whose record shows less scale. A shot already placed later trades places with the opening, so
     the set of pictures (and their credits) stays the same; footage and clips at the opening already move
@@ -377,25 +380,34 @@ def open_on_scale(chosen: List[Path], stills: List[Path],
     still in pool order (best-first), one already placed before one that is not; none at all leaves the plan
     alone. `pinned` (plan_scenes): a pinned opening stands, and a picture pinned on a later beat is never the
     opening, since its pin puts it back there and it would be shown twice (dev run, 2026-12-13); a planned opening
-    that is one gives way like a context photo."""
+    that is one gives way like a context photo. `judge` (a Reel's: opening_shot.judge_for): rc100, the scale shot is the
+    widest of the photos that fill the frame with their subject large; with none, a strong planned opening stands."""
     if not chosen or is_video(Path(chosen[0])) or (pinned and 0 in pinned):
         return chosen
     held = {picture_id(Path(p)) for k, p in (pinned or {}).items() if 0 < k < len(chosen)}
     if held:
         stills = [s for s in stills if picture_id(Path(s)) not in held]
     taken = bool(held) and picture_id(Path(chosen[0])) in held
-    best, why = hook_shot(stills), "the widest recorded view"
+    best, why = (hook_shot(stills) if judge is None else None), "the widest recorded view"
+    from . import opening_shot
+    if judge is not None:
+        scores = {p: scale_score(_photo_entry(p)) for p in map(Path, stills)}
+        best, why = opening_shot.pick(Path(chosen[0]), [Path(s) for s in stills], [Path(p) for p in chosen],
+                                      {p: s for p, s in scores.items() if s is not None and s > SCALE_LEAST},
+                                      strong_shot, judge, taken) or (None, why)
     if best is None:
         if strong_shot(Path(chosen[0])) and not taken:
             return chosen
         strong = [s for s in stills if strong_shot(Path(s))]
+        if judge is not None:   # a photograph before a map or a scanned sheet
+            strong.sort(key=lambda s: opening_shot.is_sheet(Path(s)))
         best = next((s for s in strong if s in chosen), strong[0] if strong else None)
         why = "a Topic or Kept photo; the planned one is " + ("pinned on a later beat" if taken else "not")
         if best is None:
             return chosen
     elif Path(best) == Path(chosen[0]):
         return chosen
-    else:
+    elif judge is None:
         current = scale_score(_photo_entry(Path(chosen[0])))
         if not taken and current is not None and current >= scale_score(_photo_entry(best)):
             return chosen
@@ -668,8 +680,8 @@ def last_footage_trace() -> Optional[Dict[str, Any]]:
 def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = "",
                 use_storyboard: bool = True, reserve: Optional[List[Path]] = None,
                 pinned: Optional[Dict[int, Path]] = None, attempts: int | None = None,
-                retry_seconds: float | None = None,
-                documentary_chapters: bool = False) -> Tuple[List[Path], List[float], str]:
+                retry_seconds: float | None = None, documentary_chapters: bool = False,
+                title: str | None = None) -> Tuple[List[Path], List[float], str]:
     """Returns (media per beat, duration per beat, notes). A motion hook clip stays first.
     `feedback` lists problems a reviewer found with a previous plan, so they are avoided.
     `use_storyboard`: honour an approved Reel storyboard (its beats are numbered for a Reel; a
@@ -677,7 +689,8 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     picture would otherwise be shown twice (no_repeats), never to the planner or the opening.
     `pinned`: {0-based beat index: Path} beats verified as passing in a previous pass, locked against re-planning.
     `attempts` / `retry_seconds`: the planner's tries and first wait (default SCENE_PLAN_ATTEMPTS and
-    SCENE_PLAN_RETRY_SECONDS; a carousel drawn at its slot uses fewer, QF-81)."""
+    SCENE_PLAN_RETRY_SECONDS; a carousel drawn at its slot uses fewer, QF-81). `title`: the topic's, for a Reel only:
+    its opening must fill the 9:16 frame with the subject large (opening_shot)."""
     attempts = config.SCENE_PLAN_ATTEMPTS if attempts is None else max(1, int(attempts))
     durations = [b["end"] - b["start"] for b in beats]
     hook = media[0] if media and is_video(media[0]) and not _is_graphic(media[0]) else None
@@ -835,7 +848,10 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     # The opening shows the scale at once, on a Topic or Kept photo (open_on_scale); an approved storyboard's
     # opening is the operator's and stands (a context shot there is said on the card: storyboard_opening_note).
     if notes != STORYBOARD_NOTES and stills:
-        chosen = open_on_scale(chosen, stills, pinned)
+        from .opening_shot import judge_for
+        tall = title is not None and config.VIDEO_HEIGHT > config.VIDEO_WIDTH
+        chosen = open_on_scale(chosen, stills, pinned,
+                               judge_for(str(beats[0].get("text") or ""), title or "") if tall else None)
 
     _track_footage(trace, before, chosen, "the opening shot is a photograph")
     # rc92: a clip never freezes past its end, and a context clip stands only under a line that names its place or time

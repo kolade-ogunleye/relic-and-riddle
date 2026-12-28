@@ -221,7 +221,7 @@ def test_the_check_runs_after_the_verified_script_and_before_the_voice():
     # B1209-L1: the pre-voice checks are one method (_script_for_voice), shared with a short take's extension
     checks = inspect.getsource(main.PipelineCoordinator._script_for_voice)
     assert checks.index("current_fact_review(payload)") < checks.index("self._lines_against_pictures(")
-    src = inspect.getsource(main.PipelineCoordinator._produce_and_publish)
+    src = inspect.getsource(main.PipelineCoordinator._run_stages)
     assert src.index("payload = for_voice(payload, kept_words)") < src.index("voice_inputs = self.voice_inputs(")
 
 

@@ -149,9 +149,9 @@ def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
 
 def _proposals(db) -> list[dict[str, Any]]:
     # QF-188: a failed read of the improvement ledger raises to current(), which keeps the item as it was; it no
-    # longer reads as "no proposals" and resolves a proposal still waiting for a decision
+    # longer reads as "none" and resolves a rule still waiting for a decision
     from . import improve
-    ready = [p for p in improve.proposals(db) if p["status"] == "ready"]
+    ready = improve.rules_won(db)
     return [proposals_item(ready)] if ready else []
 
 
@@ -322,6 +322,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
     with db._conn() as conn:
         runs = [r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'publish_unknown' ORDER BY rowid")]
     out = []
+    from .posting_view import where_unsure
     for run_id in runs:
         if notes.has_open(db, notes.UNCONFIRMED_PREFIX + run_id) or notes.has_open(db, notes.FAIL_PREFIX + run_id):
             continue
@@ -329,8 +330,8 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
                     "title": "Did it post?", "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
-                            "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
-                            "or It didn't post.",
+                            f"its topic stays held until you answer. Check {where_unsure(db, run_id)}, then tap "
+                            "It posted or It didn't post.",
                     "actions": notes.upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]})
     # Lander ruling on QF-166: after "It didn't post" the choice stays one item until made (Retry Reel or Back to
     # queue), its topic held out of the queue meanwhile; a retry under way or of unknown outcome says so
@@ -412,14 +413,15 @@ def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
 
 
 def proposals_item(ready: list[dict[str, Any]]) -> dict[str, Any]:
-    """The night's ready proposals as one item (design §6.1.3: three proposal cards were the 29 Oct complaint)."""
+    """The writing rules that won their test as one item (design §6.1.3: three cards were the 29 Oct complaint)."""
     n = len(ready)
-    names = ", ".join(html.escape(str(p.get("title") or p.get("id"))) for p in ready[:3])
-    more = f" and {n - 3} more" if n > 3 else ""
+    names = "\n".join("• " + html.escape(str((p.get("change") or {}).get("rule") or p.get("id"))) for p in ready[:3])
+    more = f"\nand {n - 3} more" if n > 3 else ""
     return {"key": PREFIX + "proposals", "section": notes.INFO, "emoji": "🧭",
-            "title": f"{n} suggested fix{'es' if n != 1 else ''}", "subject": "",
-            "body": f"{names}{more}.\nSay yes or no to each in 🧭 Improvements.",
-            "count": n, "actions": [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]}
+            "title": f"{n} new writing rules won their tests" if n != 1 else "A new writing rule won its test",
+            "subject": "", "body": f"{names}{more}\nIt is used only once you say yes.", "count": n,
+            "actions": [{"text": "🧭 Yes or no", "callback_data": f"impinfo:{ready[0]['id']}"} if n == 1 else
+                        {"text": "📰 Digest", "callback_data": "cdigest:"}]}
 
 
 def sync(db, now: float | None = None) -> dict[str, int]:
@@ -516,7 +518,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 # the others at their own resolving event, through notifications.resolve)
 _EVENT_PATTERNS = ("not-ready:%", "gate:%", "unlicensed:%", "missed:%", notes.VERSION_WAIT + "%", "post-failed:%",
                    "post-held:%", "carousel-expired:%", "rehearsal:%", "tiktok-not-booked:%", "undelivered:%",
-                   "review-lost:%", "review-blocked:%", "research-named:%")
+                   "review-lost:%", "review-blocked:%", "research-named:%", "second-check:%")
 _EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped", "no-video", "worker-crash",
                "batch-failed")
 # A run that got past its review, or was given up there: what was said of sending or resuming the review is over. A
@@ -576,6 +578,9 @@ def resolve_events(db) -> int:
             done = bool(run) and (run.get("status") in SETTLED or (
                 run.get("status") != "approved" and bool(notes.replaced_runs(db, [run["run_id"]], made=True))))
             done = _since(db, key, bool(run) and run.get("status") in SETTLED, (run or {}).get("updated_at")) and done
+        elif kind == "second-check":   # rc102: nothing of that run posts; you gave it up, or its topic was made again
+            done = (db.get_run(ref) or {}).get("status") in ("rejected", "regenerate", "cancelled") or bool(
+                db.made_again(ref))
         elif kind == "research-named":   # you dropped that topic, or put it on hold: there is nothing to ask for again
             from .db import SET_ASIDE_STATUSES
             topic = db.get_topic_by_id(ref)

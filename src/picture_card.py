@@ -111,6 +111,7 @@ class PictureCard:
             if fetch_hold(topic["id"])
             else [[{**job_button(self.db, f"fetchimages:{ref}", more), **({"style": "primary"} if lead else {})}, own]]
         )
+        rows.append([{"text": "🎞 Archive film", "callback_data": f"filmlist:{ref}"}])
         if subject_line(topic["id"], topic["serial"])[1]:  # the page its pictures are checked against (rc87)
             rows.append([{"text": "📖 Set the subject page", "copy_text": {"text": f"/photos {ref} subject "}}])
         return rows

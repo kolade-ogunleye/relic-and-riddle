@@ -503,8 +503,8 @@ def _elements(run_dir: Path) -> Iterable[tuple[str, str, dict[str, Any]]]:
             continue
         if isinstance(card, dict) and card.get("text"):
             yield "end_card", "end_card", {"name": "end_card", "text": str(card["text"])}
-    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is shown nowhere, so it is judged nowhere
-    for rec_file in shown(run_dir, sorted(run_dir.rglob("*.contrast.json"))):
+    from .graphic_repair import going_out   # D-16b, rc100: a drawing in no post (withdrawn, not used) is not judged
+    for rec_file in going_out(run_dir, sorted(run_dir.rglob("*.contrast.json"))):
         if any(p in SKIP_DIRS for p in rec_file.relative_to(run_dir).parts):
             continue
         try:
@@ -579,15 +579,25 @@ def caption_sequence(record: Mapping[str, Any]) -> str:
 # and cards' contrast records, the thumbnail's qa record): a run with such a surface and no judged text is held,
 # never passed (production audit 2026-11-18: three published runs passed with 0 elements judged).
 DRAWN_SURFACES = ("carousel/carousel_slide_*.jpg", "carousel_fb/carousel_slide_*.jpg",
-                  "graphics/graphic_*.mp4", "thumbnail_*.jpg")
+                  "graphics/graphic_*.mp4", "graphics/retimed/graphic_*.mp4", "thumbnail_*.jpg")
 
 
 def drawn_surfaces(run_dir: Path) -> list[str]:
     """The run's drawn surface files (DRAWN_SURFACES), relative to the run."""
-    from .graphic_repair import shown   # D-16b: never a drawing the run withdrew
+    from .graphic_repair import going_out   # D-16b, rc100: never a drawing the run withdrew or did not use
     run_dir = Path(run_dir)
     return sorted({f.relative_to(run_dir).as_posix() for pat in DRAWN_SURFACES
-                   for f in shown(run_dir, run_dir.glob(pat))})
+                   for f in going_out(run_dir, run_dir.glob(pat))})
+
+
+def without_poster(run_dir: Path) -> list[str]:
+    """rc100: each of our graphics the video shows that has no poster: the colour check reads that picture, and passed
+    the graphic by its absence. (One with no contrast record is found by its text: DRAWN_SURFACES.)"""
+    from .graphic_repair import used_clips
+    folder = Path(run_dir) / "graphics"
+    return [f"graphics/{clip}: shown, but it has no poster, so its colours were not judged"
+            for clip in sorted(used_clips(run_dir) or ())
+            if Path(clip).name.startswith("graphic_") and not (folder / clip).with_suffix(".jpg").is_file()]
 
 
 TEXT_NAMES = re.compile(r"^(heading|body|kicker|stat|title|eyebrow|line|tagline|badge|share|figure|label|unit|"
@@ -1057,6 +1067,7 @@ def check_run(run_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
     present = drawn_surfaces(run_dir)
     missing = [rel for rel in present if not recorded(rel) and ("/" in rel or not texted)]
     unrecorded += [f"{rel}: drawn, but no layout record carries its drawn text" for rel in missing]
+    unrecorded += without_poster(run_dir)
     return {"faults": faults, "unrecorded": unrecorded, "judged": judged, "derived": derived,
             "surfaces": len(surfaces), "drawn_surfaces": len(present)}
 

@@ -16,12 +16,12 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
-from typing import Dict, Any, ClassVar, Iterator, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
@@ -1048,6 +1048,72 @@ class PipelineDatabase:
             claim = {}
         return {"n": int(claim.get("n") or 0), "platforms": list(claim.get("platforms") or [])}
 
+    def open_retry(self, run_id: str) -> dict[str, Any] | None:
+        """A Reel retry of unknown outcome that no not-posted choice holds (rc100): {"id": its receipt, "n",
+        "platforms"}; None when the run's last retry has an answer, or the choice holds it (retry_claim)."""
+        with self._conn() as conn:
+            return self._open_retry(conn, run_id)
+
+    def _open_retry(self, conn: sqlite3.Connection, run_id: str) -> dict[str, Any] | None:
+        if self._retry_claim(conn, run_id) is not None:
+            return None
+        row = conn.execute("SELECT id, status, response_payload_json FROM publications WHERE run_id = ? AND channel = "
+                           "'reel-retry' ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
+        if row is None or row["status"] != "unknown":
+            return None
+        try:
+            said = json.loads(row["response_payload_json"] or "{}")
+        except ValueError:
+            said = {}
+        number = str(said.get("retry") or "").partition("-")[0].removeprefix("retry")
+        return {"id": int(row["id"]), "n": int(number) if number.isdigit() else 0,
+                "platforms": [str(p) for p in said.get("platforms") or []]}
+
+    def _answer_open_retry(self, conn: sqlite3.Connection, run_id: str, n: int | None, posted: bool,
+                           now: str) -> str | None:
+        """answer_retry for a retry no choice holds, inside its transaction: the receipt says your answer, and a retry
+        that posted settles the run, its topic and its Reel's booking as one answered by the platform does."""
+        waiting = self._open_retry(conn, run_id)
+        if waiting is None:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?",
+                               (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
+            return row["value"] if row else "none"
+        if n is None or waiting["n"] != n:
+            return self.RETRY_SUPERSEDED
+        self._answer_receipt(conn, run_id, waiting["id"], posted)
+        if posted:
+            self._settle_posted(conn, run_id, now)
+            for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' "
+                                    "AND status IN ('failed', 'unknown')", (run_id,)).fetchall():
+                detail = {**json.loads(row["detail_json"] or "{}"), "posted_at": now, "retried": "you said it posted"}
+                conn.execute("UPDATE scheduled_posts SET status = 'published', detail_json = ?, updated_at = ? "
+                             "WHERE id = ?", (json.dumps(detail, default=str), now, row["id"]))
+        return None
+
+    @staticmethod
+    def _answer_receipt(conn: sqlite3.Connection, run_id: str, receipt: int, posted: bool) -> None:
+        """Your answer on a retry's own receipt. Not posted: it says up to which receipt (not_posted_to), so the unknown
+        ones its publishers wrote after it are answered too, and no later upload's."""
+        row = conn.execute("SELECT response_payload_json, (SELECT MAX(id) FROM publications WHERE run_id = ?) AS last "
+                           "FROM publications WHERE id = ?", (run_id, receipt)).fetchone()
+        try:
+            said = json.loads(row["response_payload_json"] or "{}")
+        except ValueError:
+            said = {}
+        conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
+                     ("published" if posted else "failed",
+                      json.dumps(said if posted else {**said, "not_posted_to": row["last"]}), receipt))
+
+    def _settle_posted(self, conn: sqlite3.Connection, run_id: str, now: str) -> None:
+        """The run and its topic, posted: counted once, whatever settles it."""
+        run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if run and run["status"] != "published":
+            conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
+                         (now, run_id))
+            conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                         "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                         (run_id, now, run["topic_id"]))
+
     def answer_retry(self, run_id: str, n: int | None, posted: bool) -> str | None:
         """Your It posted / It didn't post for retry `n` of unknown outcome (rpok / rpno), in one transaction: only
         while that retry still holds the choice. Returns None when it settled (posted: run, topic and booking
@@ -1058,9 +1124,7 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             claim = self._retry_claim(conn, run_id)
             if claim is None:
-                row = conn.execute("SELECT value FROM settings WHERE key = ?",
-                                   (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
-                return row["value"] if row else "none"
+                return self._answer_open_retry(conn, run_id, n, posted, now)
             if n is None or claim["n"] != n:
                 return self.RETRY_SUPERSEDED
             # The retry's receipt says your answer, so it counts ("retry 2 of 2") and its platforms read true: written
@@ -1077,14 +1141,17 @@ class PipelineDatabase:
                     mine = row
             if mine is None:
                 run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+                claimed = conn.execute("SELECT updated_at FROM settings WHERE key = ?",   # when it was sent
+                                       (self.RETRY_CLAIM_PREFIX + run_id,)).fetchone()
                 conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
                              "created_at) VALUES (?, ?, 'reel-retry', ?, ?, ?)",
                              (run["topic_id"] if run else "", run_id, status,
                               json.dumps({"retry": f"retry{n}-{'-'.join(claim['platforms'])}",
                                           "platforms": claim["platforms"],
-                                          "answered": "by you after the process ended"}), now))
+                                          "answered": "by you after the process ended",
+                                          "attempted_at": claimed["updated_at"] if claimed else None}), now))
             elif mine["status"] == "unknown":
-                conn.execute("UPDATE publications SET status = ? WHERE id = ?", (status, mine["id"]))
+                self._answer_receipt(conn, run_id, mine["id"], posted)
             self._move_choice(conn, run_id, self.CHOICE_POSTED if posted else self.CHOICE_OPEN,
                               (self.CHOICE_RETRYING,), now)
             return None
@@ -1102,13 +1169,7 @@ class PipelineDatabase:
                          (self.RETRY_CLAIM_PREFIX + run_id,
                           json.dumps({"n": int(n), "platforms": list((retry or {}).get("platforms") or [])}), now))
         if to == self.CHOICE_POSTED:   # its retry posted (or you said it did): one result everywhere (F3)
-            run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-            if run and run["status"] != "published":
-                conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
-                             (now, run_id))
-                conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
-                             "times_published = times_published + 1, updated_at = ? WHERE id = ?",
-                             (run_id, now, run["topic_id"]))
+            self._settle_posted(conn, run_id, now)
             for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? "
                                     "AND kind = 'reel' AND status = 'cancelled'", (run_id,)).fetchall():
                 detail = json.loads(row["detail_json"] or "{}")
@@ -1131,13 +1192,14 @@ class PipelineDatabase:
                              (now, run["topic_id"]))
 
     def retry_unanswered(self, run_id: str, lock_free: bool | None = None) -> bool:
-        """True while the not-posted choice is held by a Retry Reel that is no longer under way: the run's upload lock
+        """True while a Retry Reel waits for your answer, one that holds the not-posted choice or an ordinary one of
+        unknown outcome (open_retry), and is no longer under way: the run's upload lock
         (the OS publication_lock that main.retry_reel holds from its claim to its receipt, as publish_run holds it for
         its upload) is free, so the retry ended with an unknown outcome or its process died mid-upload. Then the
         retry's own It posted / It didn't post settles it (review F1). While the lock is held the retry is under way,
         however long it takes (lander ruling R2-4: the process's own lock, never a timer). `lock_free` is the
         caller's own reading when it already holds the lock for the answer."""
-        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING:
+        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING and self.open_retry(run_id) is None:
             return False
         if lock_free is None:
             from .publication_lock import exclusive
@@ -1826,12 +1888,30 @@ class PipelineDatabase:
         ]
 
     # ------------------------------------------------------------ publications
-    def record_publication(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: Dict[str, Any]):
+    def record_publication(self, topic_id: str, run_id: str, channel: str, status: str,
+                           response_payload: dict[str, Any]) -> int:
+        """Writes a receipt; returns its id."""
         with self._conn() as conn:
-            conn.execute("""
+            return int(conn.execute("""
             INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            """, (topic_id, run_id, channel, status, meta_tokens(json.dumps(response_payload, default=str)), _now()))
+            """, (topic_id, run_id, channel, status, meta_tokens(json.dumps(response_payload, default=str)),
+                  _now())).lastrowid or 0)
+
+    def settle_receipt(self, receipt: int, status: str, response_payload: dict[str, Any]) -> None:
+        """The answer to an upload whose receipt was written before it was sent; the receipt keeps its date."""
+        with self._conn() as conn:
+            conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
+                         (status, meta_tokens(json.dumps(response_payload, default=str)), receipt))
+
+    def record_upkeep(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: dict[str, Any]):
+        """The receipt of work on a post that is already out: its cover, its captions, its thumbnail. `channel` is one
+        of topic_policy.UPKEEP_CHANNELS, which every reader of "when was this posted" leaves out (rc100). `status` may
+        be "pending": YouTube has not taken the cover yet (short_cover.outcome)."""
+        from .topic_policy import UPKEEP_CHANNELS
+        if channel not in UPKEEP_CHANNELS:
+            raise ValueError(f"{channel} is not in topic_policy.UPKEEP_CHANNELS")
+        self.record_publication(topic_id, run_id, channel, status, response_payload)
 
     # A video's own receipts: every channel but the companions ("upload-post:carousel", "facebook:cover", ...), the dry
     # run and the coordinator's placeholder. One run counts once whatever the number of platforms or retries. A
@@ -1916,18 +1996,23 @@ class PipelineDatabase:
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
-                              expect: str | None = None, expect_due: str | None = None) -> bool | None:
+                              expect: str | None = None, expect_due: str | None = None,
+                              settings: dict[str, str] | None = None,
+                              when: Callable[[sqlite3.Connection], bool] | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
         brought the cancelled Reel back to be posted). With `expect`, returns whether it applied (None without it, as
-        before)."""
+        before). `settings`: written with it, or not at all (a correction of its slides: src/slide_fix.py). `when`:
+        asked inside the transaction; the write applies only when it says so."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and self._as_read(row["status"]) != expect):
                 return False if expect is not None else None
             if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
+                return False
+            if when is not None and not when(conn):
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
@@ -1938,6 +2023,9 @@ class PipelineDatabase:
                          (self._as_kept(row["kind"], status), due_at,
                           json.dumps(detail, default=str) if detail is not None else None,
                           json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
+            if settings and cur.rowcount == 1:
+                conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                 [(key, value, _now()) for key, value in settings.items()])
             return cur.rowcount == 1 if expect is not None else None
 
     # A booked Facebook gallery (src/fb_gallery.py) is kept under a status of its own and read and written as
@@ -1986,10 +2074,12 @@ class PipelineDatabase:
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():
                 return None
-            # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands
+            # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands. A carousel held
+            # for a correction of its slides (src/slide_fix.py) goes too: it was booked with the Reel
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled',
                 detail_json = CASE WHEN kind = 'reel' THEN ? ELSE ? END, updated_at = ?
-                WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'carousel', 'tiktok')""",
+                WHERE run_id = ? AND kind IN ('reel', 'carousel', 'tiktok') AND (status IN ({open_marks}) OR
+                (kind = 'carousel' AND status = 'failed' AND detail_json LIKE '%"correcting": {{%'))""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
                                 _now(), run_id, *self._OPEN_KEPT))
             if run is not None and run["status"] == "scheduled":
@@ -2124,6 +2214,12 @@ class PipelineDatabase:
         with self._conn() as conn:
             return conn.execute("UPDATE issues SET status='fixed', diagnosis=? WHERE id=? AND status='open'",
                                 (diagnosis, issue_id)).rowcount == 1
+
+    def reopen_issue(self, issue_id: str, diagnosis: str) -> bool:
+        """Takes back a close that was recorded with these words; one closed otherwise is left as it is."""
+        with self._conn() as conn:
+            return conn.execute("UPDATE issues SET status='open', diagnosis=NULL WHERE id=? AND status='fixed' "
+                                "AND diagnosis=?", (issue_id, diagnosis)).rowcount == 1
 
     def count_issues(self, status: str) -> int:
         with self._conn() as conn:

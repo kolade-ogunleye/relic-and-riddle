@@ -531,7 +531,7 @@ def test_the_request_has_the_short_captions_and_no_comment_of_the_credits(stone,
 
     def offline(url, **kw):
         asked.append(dict(kw["data"]))
-        raise publisher.requests.ConnectionError("offline")
+        raise publisher.requests.ConnectionError("NewConnectionError: Failed to establish a new connection")
     monkeypatch.setattr(publisher.requests, "post", offline)
     for live in (False, True):
         if live:

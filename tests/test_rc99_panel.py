@@ -298,6 +298,19 @@ def test_a_review_that_could_not_be_resumed_stays_until_its_run_is_settled(db, k
     assert not n.has_open(db, f"{key}lost-failed") and n.has_open(db, f"{key}lost-approved")
 
 
+@pytest.mark.parametrize("status", ["pending_approval", "approved", "scheduled"])
+def test_a_second_check_that_said_no_stays_until_the_topic_is_made_again_or_the_run_given_up(db, status):
+    for run in ("r", "given-up"):
+        _run(db, run, status, topic=int(run == "given-up"))
+        n.post(db, n.NEEDS, f"second-check:{run}", "Second fact check did not pass", "x", run=run, now=T0)
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, "second-check:r") and n.has_open(db, "second-check:given-up")
+    db.update_run("given-up", "rejected")
+    _run(db, "new", "pending_approval", made=HOUR)
+    notice_conditions.resolve_events(db)
+    assert not n.has_open(db, "second-check:r") and not n.has_open(db, "second-check:given-up")
+
+
 def test_a_tiktok_that_was_not_booked_closes_once_it_is(db):
     _run(db, "r", "scheduled")
     n.post(db, n.NEEDS, "tiktok-not-booked:r", "TikTok was not booked", "x", run="r", now=T0)
@@ -313,7 +326,7 @@ def test_every_kind_that_needs_you_was_looked_at():
     """A new kind of message says here how it ends when a newer run, booking or post overtakes it."""
     overtaken = {"fail:", "cond:late:", "gate:", "fact-starved:", "regen-limit:", "rerender-refused",   # by a newer run
                  "post-failed:", "post-held:", "missed:", "rehearsal:", "carousel-expired:", "tiktok-not-booked:",
-                 "worker-crash", "undelivered:", "review-lost:",
+                 "worker-crash", "undelivered:", "review-lost:", "second-check:",
                  "preflight", "batch-failed", "research-wait", "research-named:"}   # each by its own next start
     itself = {"cond:reviews", "cond:low-queue", "cond:empty-queue", "cond:disk", "cond:providers", "cond:unconfirmed:",
               "cond:notposted:", "cond:booking-unknown:", "cond:queued:", "cond:accounts",   # by their state

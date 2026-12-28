@@ -97,10 +97,10 @@ def test_facebook_captions_go_as_a_type_graph_accepts(monkeypatch, tmp_path):
     assert name == "captions.en_US.srt" and content_type in ("application/octet-stream", "text/plain")
 
 
-def test_a_graph_refusal_is_said_in_facebooks_own_words():
-    e = Exception("Graph POST https://graph.facebook.com/v26.0/41/captions -> 400: {'message': '(#100) Invalid file. "
-                  "Expected file of one of the following types: application/octet-stream, text/plain', "
-                  "'type': 'OAuthException', 'code': 100, 'fbtrace_id': 'Arm'}")
-    assert main.graph_reason(e) == ("(#100) Invalid file. Expected file of one of the following types: "
-                                    "application/octet-stream, text/plain")
+def test_a_graph_refusal_is_said_in_our_words_with_its_numbers():
+    """Meta's own sentence may repeat the token (rc99 review): never kept."""
+    from src.publisher import PublishFailed
+    e = PublishFailed("Graph POST https://graph.facebook.com/v26.0/41/captions", status=400, code=100)
+    assert main.graph_reason(e) == "Meta cannot do that with this video or file (HTTP 400, code 100)"
+    assert "permission is missing (HTTP 403, code 200)" in main.graph_reason(PublishFailed("x", status=403, code=200))
     assert main.graph_reason(Exception("No cover image at c.jpg")) == "No cover image at c.jpg"

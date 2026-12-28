@@ -898,6 +898,14 @@ def _status_reason(body: dict[str, Any]) -> str:
     return ("; ".join(said) or platform_words(body) or "no reason given")[:300]
 
 
+def _graph_failed(method: str, url: str, status: int, body: Any) -> PublishFailed:
+    """A Graph refusal by its numbers alone: Meta's own words may repeat the token (src/token_mask.py)."""
+    from .token_mask import meta_tokens, refusal
+    error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    return PublishFailed(f"Graph {method} {meta_tokens(url.split('?')[0])}: {refusal(status, error)}", status=status,
+                         code=error.get("code"), subcode=error.get("error_subcode"))
+
+
 class InstagramGraphPublisher:
     """Instagram Reels via Content Publishing API resumable upload (Facebook Login for Business token)."""
 
@@ -921,10 +929,9 @@ class InstagramGraphPublisher:
         try:
             body = resp.json()
         except ValueError:
-            body = {"raw": resp.text[:500]}
+            body = {"error": {}} if resp.ok else {}      # no JSON: nothing of it is kept
         if not resp.ok or "error" in body:
-            raise PublishFailed(f"Graph {method} {url.split('?')[0].replace(self.token, '***')} -> {resp.status_code}: {body.get('error', body)}",
-                                status=resp.status_code)
+            raise _graph_failed(method, url, resp.status_code, body)
         return body
 
     def publish(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
@@ -988,7 +995,7 @@ class InstagramGraphPublisher:
             if code == "FINISHED":
                 return
             if code in ("ERROR", "EXPIRED"):
-                raise PublishFailed(f"Instagram processing {code}: {status.get('status')}")
+                raise PublishFailed(f"Instagram processing {code}")
             time.sleep(self.poll_interval)
         raise PublishFailed("Instagram container not ready in time; it expires unpublished after 24h.")
 
@@ -1038,11 +1045,9 @@ class FacebookPageReelsPublisher:
         try:
             body = resp.json()
         except ValueError:
-            body = {"raw": resp.text[:500]}
+            body = {"error": {}} if resp.ok else {}      # no JSON: nothing of it is kept
         if not resp.ok or "error" in body:
-            err = body.get("error") if isinstance(body.get("error"), dict) else {}
-            raise PublishFailed(f"Graph {method} {url.split('?')[0]} -> {resp.status_code}: {body.get('error', body)}",
-                                status=resp.status_code, code=err.get("code"), subcode=err.get("error_subcode"))
+            raise _graph_failed(method, url, resp.status_code, body)
         return body
 
     CAPTION_LOCALE = "en_US"

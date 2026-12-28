@@ -3323,7 +3323,8 @@ class PipelineCoordinator:
         except NotConfigured:
             return "💬 Facebook captions need the Meta token (META_ACCESS_TOKEN) and META_PAGE_ID in production's .env."
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed", {"error": str(e)[:500]})
+            self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed",
+                                       {"error": graph_reason(e)})
             return f"💬 Facebook did not take the captions: {html.escape(graph_reason(e))}"
         self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "published",
                                    {k: v for k, v in res.items() if k != "result"})
@@ -3377,7 +3378,7 @@ class PipelineCoordinator:
             return ("🖼 The Facebook cover needs the Meta token (META_ACCESS_TOKEN) in production's "
                     ".env; the Page id comes from UPLOAD_POST_FACEBOOK_PAGE_ID unless META_PAGE_ID is set.")
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": str(e)[:500]})
+            self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": graph_reason(e)})
             return f"🖼 Facebook did not take the cover: {html.escape(graph_reason(e))}"
         self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "published",
                                    {k: v for k, v in res.items() if k != "result"})
@@ -9706,11 +9707,12 @@ def record_posting_mode(coordinator) -> None:
 
 
 def graph_reason(error: Exception) -> str:
-    """Facebook's own sentence from a Graph error ("(#100) Invalid file. ..."), without the request URL and the
-    rest of its reply; the whole error when it has no such sentence."""
-    text = str(error)
-    found = re.search(r"""['"]message['"]:\s*['"](.+?)['"],\s*['"](?:type|code)['"]""", text)
-    return (found[1] if found else text)[:300]
+    """What a Graph refusal means, in words of ours with its numbers (never Meta's own sentence, which may repeat the
+    token: src/token_mask.py); any other error as it is, masked before it is cut."""
+    from src.token_mask import meta_tokens, words
+    if getattr(error, "status", None) is not None:
+        return words(error.status, getattr(error, "code", None), getattr(error, "subcode", None))
+    return meta_tokens(str(error))[:300]
 
 
 def cover_job(jobs) -> list[tuple[str, Any, Any]]:

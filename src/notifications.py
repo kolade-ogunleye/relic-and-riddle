@@ -32,6 +32,7 @@ from typing import Any, Self
 
 from .db import OUTAGE_HOLD_PREFIX
 from .db import RUN_OUTAGE_PREFIX as OUTAGE_PREFIX
+from .token_mask import meta_tokens
 
 log = logging.getLogger(__name__)
 NEEDS, INFO = "needs", "info"
@@ -318,6 +319,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
     if section not in (NEEDS, INFO):
         raise ValueError(f"a notification needs a section (needs or info), not {section!r}")
     from . import message_table as table
+    title, body, subject = (meta_tokens(str(x or "")) for x in (title, body, subject))
+    alert = meta_tokens(alert) if alert else alert
     ensure(db)
     now = time.time() if now is None else now
     kind = table.find(key)

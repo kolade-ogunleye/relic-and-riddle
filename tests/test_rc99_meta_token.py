@@ -140,6 +140,89 @@ def test_the_derived_token_is_never_written_logged_or_shown(meta, db, caplog, mo
     assert token not in status_page.text(db)
 
 
+# a token pasted with one character missing: Meta repeats it, and it equals no setting
+PASTED = "EAAG" + "x7Qk2bLm9ZpRtVw4" * 6
+BROKEN = PASTED[:50] + PASTED[51:]
+
+
+def _pieces(text):
+    return [BROKEN[i:i + 20] for i in range(len(BROKEN) - 19) if BROKEN[i:i + 20] in text]
+
+
+@pytest.mark.parametrize("where", ["cover", "captions", "insights", "accounts", "daily check", "instagram"])
+def test_a_broken_token_that_meta_repeats_is_kept_nowhere(meta, db, tmp_path, monkeypatch, caplog, where):
+    from pathlib import Path
+
+    import main
+    from src import notifications
+    caplog.set_level(logging.DEBUG)
+    answer = SimpleNamespace(status_code=400, ok=False, text=f"Malformed access token {BROKEN}", content=b"{}",
+                             json=lambda: {"error": {"message": f"Malformed access token {BROKEN}", "code": 190,
+                                                     "type": "OAuthException"}})
+    monkeypatch.setattr(requests, "request", lambda *a, **k: answer)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: answer)
+    monkeypatch.setattr(config, "META_ACCESS_TOKEN", PASTED)
+    monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", PASTED[::-1])
+    said = []
+
+    def tell(text, **k):
+        said.append(text)
+        notifications.post(db, notifications.NEEDS, k.get("key") or "k", "Meta", text)
+        return True
+    _measured(db, "r1", days=6)
+    folder = tmp_path / "r1"
+    folder.mkdir()
+    for name in ("thumbnail_cover.jpg", "m.srt"):
+        (folder / name).write_text("1\n", encoding="utf-8")
+    db.update_run("r1", "published", master_video_path=folder / "m.mp4",
+                  thumbnail_cover_path=folder / "thumbnail_cover.jpg")
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db, c._binding_problem = db, lambda *a, **k: None
+    if where == "cover":
+        said.append(c.set_facebook_cover("r1"))
+    elif where == "captions":
+        said.append(c.add_facebook_captions("r1"))
+    elif where == "insights":
+        audience.collect(db, NOW)
+        audience.fill_retention(db, NOW, lambda s: None)
+    elif where == "accounts":
+        said += accounts.problems(accounts.check(db, force=True))
+    elif where == "instagram":
+        with pytest.raises(publisher.PublishFailed) as e:
+            publisher.InstagramGraphPublisher()._call("GET", "https://graph.facebook.com/v26.0/1", params={})
+        said.append(str(e.value))
+    else:
+        mt.check(db, tell, NOW)
+    with db._conn() as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    stored = Path(db.db_path).read_bytes().decode("latin-1")
+    assert not _pieces(stored) and not _pieces(caplog.text) and not _pieces(" ".join(map(str, said)))
+    if where in ("cover", "captions"):
+        assert "code 190" in said[-1]
+
+
+def test_every_place_that_stores_or_shows_masks_a_meta_token_by_its_form(db):
+    from src import notifications
+    text = f"Malformed access token {BROKEN}"
+    assert BROKEN[4:24] not in ops.SecretMasker().mask(text) + audience._redact(text)
+    db.set_setting("x", text)
+    db.record_publication("t", "r", "c", "failed", {"error": text})
+    notifications.post(db, notifications.NEEDS, "k", "Meta", text, alert=text)
+    with db._conn() as conn:
+        rows = [tuple(r) for table in ("settings", "publications", "notifications")
+                for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
+    assert not _pieces(json.dumps(rows, default=str))
+    signature = "abc/EAA" + "q" * 40                                           # a signature is no token
+    db.set_setting("sig", signature)
+    assert db.get_setting("sig") == signature
+
+
+def test_a_page_token_that_was_replaced_stays_masked(meta):
+    first = mt.page_token()
+    assert mt.page_token(renew=first) != first and first in mt.secrets()
+    assert first not in ops.SecretMasker().mask(f"late answer: {first}")
+
+
 def test_the_old_tokens_end_is_not_watched_once_it_is_not_used(meta, monkeypatch):
     monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", OLD)
     monkeypatch.setattr(graph_watch, "_token_dates", lambda token: ({}, "Meta reports it is no longer valid"))

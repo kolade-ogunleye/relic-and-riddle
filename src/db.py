@@ -25,6 +25,7 @@ from typing import Dict, Any, ClassVar, Iterator, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
+from .token_mask import meta_tokens
 
 DB_PATH = DATA_DIR / "pipeline.db"
 # A topic stuck "in_production" longer than this is assumed to be from a crashed run.
@@ -1424,6 +1425,7 @@ class PipelineDatabase:
         return row["value"] if row else default
 
     def set_setting(self, key: str, value: str):
+        value = meta_tokens(value) if isinstance(value, str) else value     # no Meta token is ever stored
         with self._conn() as conn:
             conn.execute("""
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -1807,7 +1809,7 @@ class PipelineDatabase:
             conn.execute("""
             INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now()))
+            """, (topic_id, run_id, channel, status, meta_tokens(json.dumps(response_payload, default=str)), _now()))
 
     # A video's own receipts: every channel but the companions ("upload-post:carousel", "facebook:cover", ...), the dry
     # run and the coordinator's placeholder. One run counts once whatever the number of platforms or retries. A

@@ -23,6 +23,7 @@ import requests
 
 from . import config
 from .config import BASE_DIR, OUTPUT_DIR, FONTS_DIR, is_configured
+from .token_mask import meta_tokens
 
 # Telegram bot tokens appear inside request URLs (".../bot<id>:<secret>/sendPhoto").
 _TELEGRAM_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{20,}")
@@ -89,7 +90,7 @@ class SecretMasker:
     def mask(self, text: str) -> str:
         if not text:
             return text
-        sanitized = str(text)
+        sanitized = meta_tokens(str(text))     # by its form first: a broken one equals no setting (src/token_mask.py)
         whole = {str(getattr(config, n, "") or "") for n in ("FACT_RECORD_KEY", "CREDITS_PAGE_TOKEN")}
         import sys
         meta = sys.modules.get(f"{__package__}.meta_token")

@@ -34,6 +34,7 @@ import requests
 
 from . import config
 from .config import is_configured
+from .token_mask import number, refusal
 
 log = logging.getLogger(__name__)
 
@@ -55,11 +56,17 @@ ALL = ("MANAGE", "PROFILE_PLUS_FULL_CONTROL", "PROFILE_PLUS_MANAGE")
 
 _lock = threading.RLock()
 _derived: dict[tuple[str, str], str] = {}    # {(the one token, Page id): the Page's token}
+_retired: list[str] = []     # derived before and replaced: still masked, for a late answer may name one
 _failed: dict[tuple[str, str], tuple[float, str]] = {}   # {the same: (when, why)}
 
 
 class Refused(RuntimeError):
-    """Meta's answer when it gives no Page token, in its own words."""
+    """A refusal of Meta's, by its numbers (src/token_mask.py)."""
+
+    def __init__(self, status: int, error: Any) -> None:
+        super().__init__(refusal(status, error))
+        found = error if isinstance(error, dict) else {}
+        self.status, self.code, self.subcode = status, number(found.get("code")), number(found.get("error_subcode"))
 
 
 class NoAnswer(RuntimeError):
@@ -78,8 +85,7 @@ def _ask(path: str, token: str, params: dict[str, Any]) -> dict[str, Any]:
     if r.status_code == 429 or r.status_code >= 500 or not isinstance(body, dict):
         raise NoAnswer(f"HTTP {r.status_code}")
     if r.status_code >= 400 or error:
-        said = str((error or {}).get("message") or "")[:200] if isinstance(error, dict) else ""
-        raise Refused(f"HTTP {r.status_code}: {said}".rstrip(": "))
+        raise Refused(r.status_code, error)
     return body
 
 
@@ -101,7 +107,8 @@ def _derive(renew: str = "") -> str:
         failed = _failed.get(pair)
         if failed and time.monotonic() - failed[0] < ASK_AGAIN and not (renew and held):
             return ""
-        _derived.pop(pair, None)
+        if gone := _derived.pop(pair, None):
+            _retired.append(gone)
         try:
             token = str(_ask(pair[1], pair[0], {"fields": "access_token"}).get("access_token") or "")
             why = "" if token else "Meta names no token for this Page: the system user has no role on it"
@@ -156,13 +163,14 @@ def with_page_token(call: Callable[[str], T]) -> T:
 
 def secrets() -> list[str]:
     """The derived tokens, for whatever keeps secrets out of logs, messages and the database."""
-    return [t for t in list(_derived.values()) if t]   # no lock: a log line never waits for Meta's answer
+    return [t for t in (*list(_derived.values()), *_retired) if t]   # no lock: a log line never waits for Meta's answer
 
 
 def forget() -> None:
     """Everything held in memory goes (tests)."""
     with _lock:
         _derived.clear()
+        _retired.clear()
         _failed.clear()
 
 

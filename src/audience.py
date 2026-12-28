@@ -49,6 +49,7 @@ import requests
 
 from . import config
 from .config import is_configured
+from .token_mask import meta_tokens, refusal
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ def _secrets() -> List[str]:
 def _redact(text: Any) -> str:
     """Any message that may reach a log or the database, without a credential: requests' own errors
     carry the full URL, query string (access_token=...) included."""
-    text = str(text)
+    text = meta_tokens(str(text))
     for s in _secrets():
         text = text.replace(s, "***")
     text = re.sub(r"(access_token=)[^&\s'\"]+", r"\1***", text)
@@ -109,12 +110,13 @@ def _redact(text: Any) -> str:
 
 
 class ApiError(RuntimeError):
-    """An API's refusal as _get raises it: the redacted text every caller reads (str(e), unchanged), with the
-    Graph's own error code and message kept so a caller can tell a refused metric from anything else."""
+    """An API's refusal as _get raises it: the redacted text every caller reads (str(e)); of a Graph refusal only its
+    numbers (src/token_mask.py). `metric`: whether it refused the metric list, all that its message is read for."""
 
-    def __init__(self, text: str, code: Any = None, message: str = "", status: int | None = None):
+    def __init__(self, text: str, code: Any = None, metric: bool = False, status: int | None = None,
+                 subcode: Any = None):
         super().__init__(text)
-        self.code, self.message, self.status = code, message, status
+        self.code, self.metric, self.status, self.subcode = code, metric, status, subcode
 
 
 def _refused_metric(error: Exception) -> bool:
@@ -122,8 +124,7 @@ def _refused_metric(error: Exception) -> bool:
     ("(#100) The value must be a valid insights metric"). An expired token (190), a rate limit (4, 17, 32, 613), a
     permission (10, 200), a server error or an object that does not exist is no such refusal: asking metric by
     metric would only repeat it."""
-    return (isinstance(error, ApiError) and str(error.code) == "100"
-            and re.search(r"metric|invalid parameter", error.message, re.IGNORECASE) is not None)
+    return isinstance(error, ApiError) and str(error.code) == "100" and error.metric
 
 
 def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -137,14 +138,11 @@ def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = N
         body = {}
     if not resp.ok or "error" in body:
         err = body.get("error")
-        code, message = None, ""
         if isinstance(err, dict):  # Graph: {"error": {"message", "code", "error_subcode"}}
-            code, message = err.get("code"), str(err.get("message", ""))
-            detail = f"{err.get('message', '')} (code {err.get('code')})" if err.get("code") is not None else err.get("message", "")
-        else:
-            detail = err or body.get("message") or ""
-        raise ApiError(_redact(f"HTTP {resp.status_code}: {detail}"), code=code, message=_redact(message),
-                       status=resp.status_code)
+            raise ApiError(refusal(resp.status_code, err), code=err.get("code"), status=resp.status_code,
+                           subcode=err.get("error_subcode"), metric=re.search(
+                               r"metric|invalid parameter", str(err.get("message", "")), re.IGNORECASE) is not None)
+        raise ApiError(_redact(f"HTTP {resp.status_code}: {err or body.get('message') or ''}"), status=resp.status_code)
     return body
 
 
@@ -328,7 +326,7 @@ def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tup
 
 
 def instagram_insights(media_id: str, carousel: bool = False) -> Dict[str, Any]:
-    """The media's insights; raises RuntimeError (Meta's own message) when none could be read."""
+    """The media's insights; raises RuntimeError (Meta's codes) when none could be read."""
     metrics = IG_CAROUSEL_METRICS if carousel else IG_METRICS
     out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{media_id}/insights", metrics,
                             config.META_ACCESS_TOKEN, "IG")
@@ -340,7 +338,7 @@ def instagram_insights(media_id: str, carousel: bool = False) -> Dict[str, Any]:
 
 
 def facebook_insights(video_id: str) -> Dict[str, Any]:
-    """A Facebook video's insights (Page token; raises RuntimeError with Meta's message)."""
+    """A Facebook video's insights (Page token; raises RuntimeError with Meta's codes)."""
     if not _fb_ready():
         return {}
     from .meta_token import with_page_token

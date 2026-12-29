@@ -85,6 +85,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
 | `src/line_rewording.py` | One sentence said again, once in a run, toward a photo the topic has, before the run is given up for that line; the same facts, or not taken (rc100). |
+| `src/lost_videos.py` | Why finished attempts did not become an approved video: six short lines on /digest and one silent message after a release (rc103). |
 | `src/opening_shot.py` | Whether a photo may open a Reel: it fills the 9:16 frame at its own resolution with its subject large (rc100). |
 | `src/meta_token.py` | One Meta token for everything (rc99): the Page's token derived from it and kept in memory, renewed when refused, and the daily check of what it reaches. |
 | `src/number_words.py` | The numbers a text says in words ("over one hundred", "half a million"), for the number check. |
@@ -279,6 +280,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
+| `src/sentence_ends.py` | Where a sentence ends, the one rule of every reader that cuts text into sentences: an initial, a title, an abbreviation or an ordinal's full stop is no end (rc103). |
 | `src/short_caption.py` | A post's caption at the length the platforms recommend, with one credit line (rc91): whole sentences of the reviewed caption only. |
 | `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |
 | `src/slowdown.py` | Why a run is slower than usual right now, in plain words, for its progress card: the free model retrying, the billed key standing in, Telegram's flood control. |
@@ -315,6 +317,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |
 | `src/topic_proposer.py` | Keeps the topic queue full. |
 | `src/topic_store.py` | Serialize topic-bank mutations and recover interrupted metadata commits. |
+| `src/topic_updates.py` | Checked records for topics that still wait in the queue, sent to the bot as a file: every record checked, the change shown, nothing changed before the button (rc103). |
 | `src/topic_subject.py` | What a topic is about, as words, and whether research and scripts stay on it: the sheet-relevance gate and the review card's off-subject warning. |
 | `src/trace_check.py` | The first fact check when a topic has a verified fact sheet (src/fact_sheet.py): every claim in everything that gets published must trace to a fact on the... |
 | `src/trusted_image.py` | Decoding our own large rasters (the Natural Earth relief, a 4x upscale) past Pillow's decompression-bomb limit without touching ``Image.MAX_IMAGE_PIXELS``. |

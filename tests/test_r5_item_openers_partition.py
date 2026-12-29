@@ -63,8 +63,8 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.openaiask", "v2.slidedeck", "v2.slidetype",
-           "v2.timeat", "v2.timetype", "v2.weekask"]
+           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.openaiask", "v2.slidedeck",
+           "v2.slidetype", "v2.timeat", "v2.timetype", "v2.weekask"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"

@@ -404,7 +404,8 @@ def test_a_kept_free_day_says_where_the_gallery_goes_and_books_it_at_once(world,
     for name in ("gol_gumbaz", "colossi"):
         [said] = [t for _, t, _, _ in coord.said if "Carousel posted" in t and plat.pv.html.escape(
             db.run_label(ids[name]["run_id"])) in t]
-        assert "Instagram only: today is not a Facebook carousel day" in said and "Its gallery goes to Facebook" in said
+        # rc103: the day in plain words, no setting's name
+        assert ". Instagram only: today is a day for Instagram only. Its gallery goes to Facebook " in said
 
 
 def test_posting_shows_it_with_its_own_line_and_a_cancel(world):

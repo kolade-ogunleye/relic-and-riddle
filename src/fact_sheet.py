@@ -478,6 +478,8 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
         sheet["depth"] = DEEP
     if topic.get(STAMP):
         sheet[STAMP] = topic[STAMP]
+    if topic.get("traps"):   # for whoever checks a text against this sheet (topic_updates.traps_check)
+        sheet["traps"] = list(topic["traps"])
     from . import claude_first
     if claude_first.on() and wrote:   # who wrote its card fields, so that nobody checks its own
         sheet["written_by"] = list(dict.fromkeys(wrote))

@@ -23,6 +23,7 @@ import pytest
 import main as main_module
 from src import config, control, fact_evidence, free_llm, gemini, groq, llm, openai_llm, operator_jobs
 from src import db as db_module
+from src.openai_tier import OpenAIBudgetExceeded
 from src.operator_jobs import Refusal, final_refusal, refusal_of
 from src.second_check import StillMissing
 from src.telegram_bot import refusal_screen
@@ -71,6 +72,7 @@ DECIDED = {
     "src.llm.LLMRefusal": False,                    # no or rejected Claude key
     "src.llm.CreditExhausted": False,               # Anthropic credit spent; the usage limit (until its date)
     "src.llm.BudgetExceeded": False,               # the monthly Claude budget: until next month or a raise
+    "src.openai_tier.OpenAIBudgetExceeded": False,  # rc104: OpenAI's cap or brake: until a new month, day or a raise
     "src.llm.IndependentCheckUnavailable": False,   # settings: no independent second checker
     "src.free_llm.FreeQuotaUnavailable": False,     # no free key, FREE_TIER_HEAVY=false, the paid cap or credit
     #                                                 (after a free outage: temporary on the instance, fix round 4)
@@ -95,6 +97,7 @@ def _all_subclasses(cls):
 
 def test_every_refusal_class_decides_whether_it_is_temporary():
     assert issubclass(StillMissing, Refusal)   # its module loads late: without it the class was not counted
+    assert issubclass(OpenAIBudgetExceeded, Refusal)   # rc104: so does this one's
     found = {f"{c.__module__}.{c.__qualname__}": c for c in [Refusal, *_all_subclasses(Refusal)]
              if c.__module__.startswith("src.")}
     assert set(found) == set(DECIDED), "a Refusal class was added or removed: decide its `temporary` here"

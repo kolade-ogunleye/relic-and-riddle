@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Rows of the official World Heritage List (whc.unesco.org/en/list/xml) as it names them: the sites of
+     the shipped topic bank, and those a topic once took for a shared word (tests/test_rc104_add.py). Of a
+     description only the one sentence a test reads. -->
+<query>
+<row><id_number>18</id_number><site>Rock-Hewn Churches, Lalibela</site><states>Ethiopia</states><short_description></short_description></row>
+<row><id_number>20</id_number><site>Ancient City of Damascus</site><states>Syrian Arab Republic</states><short_description></short_description></row>
+<row><id_number>30</id_number><site>Historic Centre of Warsaw</site><states>Poland</states><short_description>During the Warsaw Uprising in August 1944, more than 85% of Warsaw's historic centre was destroyed by Nazi troops.</short_description></row>
+<row><id_number>32</id_number><site>Wieliczka and Bochnia Royal Salt Mines</site><states>Poland</states><short_description></short_description></row>
+<row><id_number>64</id_number><site>Tikal National Park</site><states>Guatemala</states><short_description></short_description></row>
+<row><id_number>86</id_number><site>Memphis and its Necropolis – the Pyramid Fields from Giza to Dahshur</site><states>Egypt</states><short_description></short_description></row>
+<row><id_number>88</id_number><site>Nubian Monuments from Abu Simbel to Philae</site><states>Egypt</states><short_description></short_description></row>
+<row><id_number>91</id_number><site>Historic Centre of Rome, the Properties of the Holy See in that City Enjoying Extraterritorial Rights and San Paolo Fuori le Mura</site><states>Holy See,Italy</states><short_description></short_description></row>
+<row><id_number>130</id_number><site>Ħal Saflieni Hypogeum</site><states>Malta</states><short_description></short_description></row>
+<row><id_number>243</id_number><site>Ellora Caves</site><states>India</states><short_description></short_description></row>
+<row><id_number>274</id_number><site>Historic Sanctuary of Machu Picchu</site><states>Peru</states><short_description></short_description></row>
+<row><id_number>278</id_number><site>Babylon</site><states>Iraq</states><short_description></short_description></row>
+<row><id_number>292</id_number><site>Cologne Cathedral</site><states>Germany</states><short_description></short_description></row>
+<row><id_number>294</id_number><site>Baalbek</site><states>Lebanon</states><short_description></short_description></row>
+<row><id_number>307</id_number><site>Statue of Liberty</site><states>United States of America</states><short_description></short_description></row>
+<row><id_number>326</id_number><site>Petra</site><states>Jordan</states><short_description></short_description></row>
+<row><id_number>364</id_number><site>Great Zimbabwe National Monument</site><states>Zimbabwe</states><short_description></short_description></row>
+<row><id_number>392</id_number><site>Temple of Apollo Epicurius at Bassae</site><states>Greece</states><short_description></short_description></row>
+<row><id_number>411</id_number><site>Pre-Hispanic City and National Park of Palenque</site><states>Mexico</states><short_description></short_description></row>
+<row><id_number>415</id_number><site>Historic Centre of Oaxaca and Archaeological Site of Monte Albán</site><states>Mexico</states><short_description></short_description></row>
+<row><id_number>428</id_number><site>City of Bath</site><states>United Kingdom of Great Britain and Northern Ireland</states><short_description></short_description></row>
+<row><id_number>488</id_number><site>Tower of London</site><states>United Kingdom of Great Britain and Northern Ireland</states><short_description></short_description></row>
+<row><id_number>578</id_number><site>Shark Bay, Western Australia</site><states>Australia</states><short_description></short_description></row>
+<row><id_number>592</id_number><site>Borobudur Temple Compounds</site><states>Indonesia</states><short_description></short_description></row>
+<row><id_number>600</id_number><site>Paris, Banks of the Seine</site><states>France</states><short_description></short_description></row>
+<row><id_number>668</id_number><site>Angkor</site><states>Cambodia</states><short_description>They include the famous Temple of Angkor Wat and, at Angkor Thom, the Bayon Temple with its countless sculptural decorations.</short_description></row>
+<row><id_number>688</id_number><site>Historic Monuments of Ancient Kyoto (Kyoto, Uji and Otsu Cities)</site><states>Japan</states><short_description></short_description></row>
+<row><id_number>700</id_number><site>Lines and Geoglyphs of Nasca and Palpa</site><states>Peru</states><short_description></short_description></row>
+<row><id_number>715</id_number><site>Rapa Nui National Park</site><states>Chile</states><short_description></short_description></row>
+<row><id_number>775</id_number><site>Hiroshima Peace Memorial (Genbaku Dome)</site><states>Japan</states><short_description></short_description></row>
+<row><id_number>829</id_number><site>Archaeological Areas of Pompei, Herculaneum and Torre Annunziata</site><states>Italy</states><short_description></short_description></row>
+<row><id_number>849</id_number><site>Archaeological Site of Troy</site><states>Türkiye</states><short_description></short_description></row>
+<row><id_number>956</id_number><site>Island of Saint-Louis</site><states>Senegal</states><short_description></short_description></row>
+<row><id_number>1008</id_number><site>Archaeological Landscape of the First Coffee Plantations in the South-East of Cuba</site><states>Cuba</states><short_description></short_description></row>
+<row><id_number>1182</id_number><site>Islands and Protected Areas of the Gulf of California</site><states>Mexico</states><short_description></short_description></row>
+<row><id_number>1220</id_number><site>Bahá’i Holy Places in Haifa and the Western Galilee</site><states>Israel</states><short_description></short_description></row>
+<row><id_number>1250</id_number><site>Central University City Campus of the Universidad Nacional Autónoma de México (UNAM)</site><states>Mexico</states><short_description></short_description></row>
+<row><id_number>1503</id_number><site>Nan Madol: Ceremonial Centre of Eastern Micronesia</site><states>Micronesia (Federated States of)</states><short_description></short_description></row>
+<row><id_number>1572</id_number><site>Göbekli Tepe</site><states>Türkiye</states><short_description></short_description></row>
+<row><id_number>1703</id_number><site>The Historic Centre of Odesa</site><states>Ukraine</states><short_description></short_description></row>
+</query>

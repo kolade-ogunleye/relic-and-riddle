@@ -356,13 +356,13 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
     from .unesco import UNESCOEngine, listed_id
     unesco_engine = UNESCOEngine()
     if not u_site:
-        # rc104: the page you give says what the topic is about. Only a World Heritage List page names a site; with
-        # any other page no site is guessed (a guess took an aircraft for an island and a spy flight for a coffee
-        # landscape, and the site's place, facts and picture words went into the topic).
-        if source_url:
-            u_site = unesco_engine.get_site_by_id(listed) if (listed := listed_id(source_url)) else None
-        else:
-            u_site = unesco_engine.find_site(title)
+        # rc104: a World Heritage List page names its own site, whatever the title. Otherwise the title has to name
+        # the site (unesco.match_topic: every word of it, short ones and numbers too), with a page of your own or
+        # without: "Stonehenge | its Wikipedia page" is still Stonehenge. No site is guessed from a shared word (a
+        # guess took an aircraft for an island and a spy flight for a coffee landscape, and the site's place, facts
+        # and picture words went into the topic).
+        listed = listed_id(source_url) if source_url else None
+        u_site = unesco_engine.get_site_by_id(listed) if listed else unesco_engine.find_site(title)
     unesco_desc = None
     loc_country = "Global"
     loc_lat, loc_lon = 0.0, 0.0

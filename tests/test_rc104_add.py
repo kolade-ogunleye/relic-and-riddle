@@ -1,11 +1,13 @@
 """rc104: a topic takes a World Heritage site only when it names it (src/unesco.py), and /add says what it took."""
 import json
+from pathlib import Path
 
 import pytest
 
 from src import unesco
 from src.config import TOPICS_DIR
 from src.unesco import UNESCOEngine, has_dataset, listed_id
+from tests import test_rc93_ideas as rc93
 
 # Rows of the official list as it names them (id, site, states, the first sentence of its description)
 ROWS = [
@@ -16,7 +18,8 @@ ROWS = [
     (364, "Great Zimbabwe National Monument", "Zimbabwe", "The ruins of Great Zimbabwe cover nearly 80 ha."),
     (274, "Historic Sanctuary of Machu Picchu", "Peru", "Machu Picchu stands 2,430 m above sea-level."),
     (88, "Nubian Monuments from Abu Simbel to Philae", "Egypt", "This outstanding archaeological area."),
-    (668, "Angkor", "Cambodia", "Angkor is one of the most important archaeological sites in South-East Asia."),
+    (668, "Angkor", "Cambodia", "Angkor is one of the most important archaeological sites in South-East Asia. They "
+     "include the famous Temple of Angkor Wat and, at Angkor Thom, the Bayon Temple."),
     (20, "Ancient City of Damascus", "Syrian Arab Republic", "Founded in the 3rd millennium B.C."),
     (1182, "Islands and Protected Areas of the Gulf of California", "Mexico", "The site comprises 244 islands."),
     (243, "Ellora Caves", "India", "These 34 monasteries and temples extend over more than 2 km."),
@@ -96,6 +99,79 @@ def test_only_a_page_of_the_list_names_a_site(url, site):
     assert listed_id(url) == site
 
 
+# ------------------------------------------------------------------ every word counts (review of rc104)
+# 40 rows of the official list as it names them: the 21 sites of the shipped bank, and 19 that a title or a place
+# once took for one shared word.
+SHIPPED_ROWS = Path(__file__).parent / "fixtures" / "unesco_sites_rc104.xml"
+
+
+@pytest.fixture(scope="module")
+def shipped():
+    sites = unesco.held_sites(SHIPPED_ROWS)
+    assert sites is not None and len(sites) == 40
+    return UNESCOEngine(sites=sites)   # read once, and no download ever writes over the rows
+
+
+@pytest.mark.parametrize("title", [
+    "Apollo 11",                        # it took the Temple of Apollo Epicurius: "11" was not read
+    "St Louis", "St. Louis", "Louis XIV",                    # the Island of Saint-Louis
+    "London Eye", "London Zoo", "Paris Gun", "Paris Zoo",    # the Tower of London; Paris, Banks of the Seine
+    "Babylon 5", "Hiroshima Day", "Holy See", "Cologne War", "Troy VI", "Petra II", "Tikal 2", "Kyoto 794",
+    "Bath Bun", "Bath Spa",
+    "Angkor Beer", "Angkor Air", "Angkor Wat Hotel",         # more than the site's name, and the List says no such
+    "Warsaw Uprising",                  # the List's description says it, but Warsaw's site is its Historic Centre
+])
+def test_a_short_word_or_a_number_beside_a_sites_name_names_something_else(shipped, title):
+    assert found(shipped, title) is None
+
+
+@pytest.mark.parametrize(("title", "site"), [
+    ("Angkor", 668), ("Angkor Wat", 668), ("Angkor Wat: The City of Temples", 668),   # a part the List names so
+    ("Petra", 326), ("Babylon", 278), ("Tikal", 64), ("Tower of London", 488), ("The Tower of London", 488),
+    ("Hiroshima Peace Memorial", 775), ("Cologne Cathedral", 292), ("The Statue of Liberty", 307),
+    ("Island of Saint-Louis", 956), ("Machu Picchu", 274), ("Great Zimbabwe", 364), ("Abu Simbel", 88),
+    ("Temple of Apollo Epicurius", 392), ("Historic Centre of Warsaw", 30),
+])
+def test_a_sites_own_name_still_names_it_on_the_real_rows(shipped, title, site):
+    assert found(shipped, title) == site
+
+
+def test_the_small_joining_words_are_few_and_st_is_not_one_of_them():
+    assert not {"st", "saint", "san", "santa", "new", "old", "i", "ii", "v"} & unesco.SMALL_WORDS
+    assert unesco._tokens("The Temple of Apollo 11 at St. Louis") == {"temple", "apollo", "11", "st", "louis"}
+
+
+@pytest.mark.parametrize(("title", "place"), [
+    ("The Great Stink", {"name": "London", "country": "United Kingdom", "latitude": 51.5, "longitude": -0.12}),
+    ("The Ghost Army", {"name": "Paris", "country": "France", "latitude": 48.85, "longitude": 2.35}),
+    ("The Emu War", {"name": "Campion, Western Australia", "country": "Australia", "latitude": -31.0,
+                     "longitude": 118.5}),
+    ("The Sword Makers", {"name": "Damascus", "country": "Syria", "latitude": 33.5, "longitude": 36.3}),
+    ("The Night Market", {"name": "Old Town, Warsaw", "country": "Poland", "latitude": 52.25, "longitude": 21.0}),
+])
+def test_a_city_or_a_region_where_a_topic_is_names_no_site(shipped, title, place):
+    assert found(shipped, title, **place) is None
+
+
+@pytest.mark.parametrize(("title", "place", "site"), [
+    ("The Kailasa Temple Monolith", {"name": "Kailasa Temple, Ellora Caves", "country": "India"}, 243),
+    ("The Ravens", {"name": "Tower of London, London", "country": "United Kingdom"}, 488),
+    ("The Sunlit Statues", {"name": "Great Temple, Abu Simbel", "country": "Egypt"}, None),   # half its name
+    ("The Stone Birds", {"name": "Great Zimbabwe", "country": "Zimbabwe"}, None),             # no "monument"
+    ("The Stone Birds", {"name": "Great Zimbabwe National Monument", "country": "Zimbabwe"}, 364),
+])
+def test_a_place_that_says_a_sites_whole_name_names_it(shipped, title, place, site):
+    assert found(shipped, title, **place, latitude=1.0, longitude=1.0) == site
+
+
+def test_the_bank_keeps_its_21_sites_on_the_rows_shipped_with_the_tests(shipped):
+    """Never skipped: the rows the bank's sites need ship with the tests. The same on the whole list is asked below,
+    where this computer holds it."""
+    bank = json.loads((TOPICS_DIR / "topic_bank.json").read_text(encoding="utf-8"))["topics"]
+    assert len(bank) == 103 and len(BANK_SITES) == 21
+    assert {t["id"]: site.id_number for t in bank if (site := shipped.match_topic(t))} == BANK_SITES
+
+
 # ------------------------------------------------------------------ the real list and the real bank
 # Every topic of the shipped bank that has a site, as measured on the official list on 2026-12-29. Before rc104 three
 # more had one, each for one shared word: liberty_bell_crack #307 (Statue of Liberty), island_of_california #1182
@@ -129,6 +205,17 @@ def test_the_two_topics_of_production_take_no_site_on_the_real_list():
     assert real.find_site("Spirit of St. Louis") is None
     assert real.find_site("The U-2 Photographs of Cuba, 1962") is None
     assert real.find_site("Island of Saint-Louis").id_number == 956
+
+
+@real_list
+def test_short_words_and_numbers_count_on_the_real_list_too():
+    real = UNESCOEngine()
+    for title in ("Apollo 11", "St Louis", "Louis XIV", "London Eye", "London Zoo", "Paris Gun", "Babylon 5",
+                  "Hiroshima Day", "Holy See", "Cologne War", "Warsaw Uprising", "Angkor Beer"):
+        assert real.find_site(title) is None, title
+    assert real.find_site("Angkor Wat").id_number == 668
+    assert real.match_topic({"title": "The Great Stink", "location": {
+        "name": "London", "latitude": 51.5, "longitude": -0.12}}) is None
 
 
 # ------------------------------------------------------------------ /add
@@ -178,11 +265,24 @@ def test_a_title_that_names_a_site_takes_it_and_says_which(db, add):
     assert new["sources"][0]["url"] == "https://whc.unesco.org/en/list/956/"
 
 
-def test_with_a_page_of_your_own_no_site_is_guessed(db, add):
-    reply = add("Island of Saint-Louis | https://en.wikipedia.org/wiki/Saint-Louis,_Senegal")
+def test_with_a_page_of_your_own_a_title_that_names_a_site_still_takes_it(db, add):
+    page = "https://en.wikipedia.org/wiki/Saint-Louis,_Senegal"
+    reply = add(f"Island of Saint-Louis | {page}")
     new = topic(db, "island_of_saint_louis")
-    assert "No World Heritage site matched" in reply
+    assert "UNESCO Verified:</b> #956 (Island of Saint-Louis)" in reply and "No World Heritage site" not in reply
+    assert new["location"]["unesco_id"] == 956 and new["location"]["country"] == "Senegal"
+    assert new["sources"] == [{"title": "Island of Saint-Louis", "url": page}]      # your page stays its source
+    assert new["sub_theme"] == "World Heritage Sites"
+
+
+def test_with_a_page_of_your_own_a_title_that_names_no_site_takes_none(db, add):
+    reply = add("Spirit of St. Louis | https://en.wikipedia.org/wiki/Spirit_of_St._Louis")
+    new = topic(db, "spirit_of_st_louis")
+    assert "No World Heritage site matched" in reply and "UNESCO Verified" not in reply
     assert new["location"]["unesco_id"] is None and new["key_facts"] == [] and new["sub_theme"] == ""
+    reply = add("Saint-Louis by Night | https://en.wikipedia.org/wiki/Saint-Louis,_Senegal")
+    assert "No World Heritage site matched" in reply
+    assert topic(db, "saint_louis_by_night")["location"]["unesco_id"] is None
 
 
 def test_a_page_of_the_list_names_the_site_whatever_the_title(db, add):
@@ -199,3 +299,30 @@ def test_what_was_decided_at_the_add_is_what_research_reads(db, add):
     engine = UNESCOEngine()
     assert engine.match_topic(db.get_topic_by_id("spirit_of_st_louis")) is None
     assert engine.match_topic(db.get_topic_by_id("island_of_saint_louis")).id_number == 956
+
+
+# ------------------------------------------------------------------ an idea that joins the bank
+world = rc93.world   # the desk of rc93's ideas: an idea that passed every check, and the one way into the bank
+
+
+def test_an_approved_idea_has_its_site_decided_as_it_joins_the_bank(world):
+    from src import topic_proposer as tp
+    write_list(unesco.CACHE_FILE)
+    peru = {"name": "Machu Picchu", "city": "", "region": "Cusco", "country": "Peru"}
+    world.passed("Amber Kettle")
+    world.passed("Machu Picchu", location=peru)
+    world.passed("Brass Lantern", location={"name": "Angkor", "city": "", "region": "", "country": "Cambodia"})
+    assert tp.add_many(world.db, ["amber_kettle", "machu_picchu", "brass_lantern"]) == [
+        "amber_kettle", "machu_picchu", "brass_lantern"]
+    assert topic(world.db, "machu_picchu")["location"]["unesco_id"] == 274
+    assert topic(world.db, "amber_kettle")["location"]["unesco_id"] is None
+    assert topic(world.db, "brass_lantern")["location"]["unesco_id"] is None      # a place without coordinates
+    assert UNESCOEngine().match_topic(world.db.get_topic_by_id("machu_picchu")).id_number == 274
+
+
+def test_without_a_list_on_this_computer_an_idea_joins_undecided_and_nobody_is_asked(world, monkeypatch):
+    from src import topic_proposer as tp
+    monkeypatch.setattr(unesco.requests, "get", lambda *a, **k: pytest.fail("the network was asked for the list"))
+    world.passed("Amber Kettle")
+    tp.add_many(world.db, ["amber_kettle"])
+    assert "unesco_id" not in topic(world.db, "amber_kettle")["location"]

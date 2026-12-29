@@ -595,3 +595,16 @@ def clip(text: str, n: int = 90) -> str:
 
 def enabled() -> bool:
     return bool(config.PICTURE_VISION_CHECK) and bool(getattr(config, "PRE_VOICE_LINE_CHECK", True))
+
+
+def writer_inventory(topic_dir: Path, media: list[Path]) -> list[dict[str, str]]:
+    """What the run's screened photos show, for the script writer before its first draft (pool_descriptions' rows),
+    so it can pick facts the pictures carry; [] while config.WRITER_PICTURE_INVENTORY is off. Never raises: a writer
+    without the list writes as before."""
+    if not getattr(config, "WRITER_PICTURE_INVENTORY", False):
+        return []
+    try:
+        return pool_descriptions(topic_dir, media)
+    except Exception as e:  # noqa: BLE001 - the list is a help, never a reason to stop a run
+        log.warning("The writer's picture list could not be made (%s); it writes without one.", e)
+        return []

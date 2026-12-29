@@ -310,6 +310,34 @@ LITERAL SCIENTIFIC FIDELITY: When citing or referencing studies, analyses, or ar
 Use at most 8 distinct facts and reuse the same wording for a fact wherever it appears. Questions and framing are fine if they assert nothing new.
 List sources only from retrieved_sources."""
 
+# The writer's picture list (config.WRITER_PICTURE_INVENTORY): what the video's screened photos show, given before the
+# first draft, so the facts it picks are ones the pictures can carry. Off or empty, no prompt changes by a character.
+PICTURES_SHOWN = 24            # prevoice_lines.POOL_MAX: the pool a video can draw on
+PICTURE_CHARS = 200            # of one photo's line (its archive caption and the photo review's reason)
+_PICTURES_TAIL = (" Do not describe or mention the pictures. A key fact that no picture shows may still be told once "
+                  "(it will get a graphic or a map), but do not build several sentences on things no picture shows. "
+                  "Never invent what a picture shows.")
+PICTURES_RULE = ("PICTURES: available_pictures lists what the video's licensed photos show. Prefer facts these "
+                 "pictures can show." + _PICTURES_TAIL)
+PICTURES_EDIT_RULE = ("PICTURES: available_pictures lists what the video's licensed photos show. Where a sentence "
+                      "is replaced by another verified fact, prefer one these pictures can show." + _PICTURES_TAIL)
+
+
+def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_note: bool = True) -> str:
+    """The picture list for a writer's prompt, or "" when there is none. `photos`: prevoice_lines.pool_descriptions'
+    rows. A caption is text from outside: each line is cleaned and cut (prompt_fence.safe_caption: no markup, no
+    sentence that addresses the model) and the list stands inside the call's fence, like quoted evidence."""
+    lines = []
+    for p in list(photos or [])[:PICTURES_SHOWN]:
+        said = prompt_fence.safe_caption(p.get("text") if isinstance(p, dict) else "", PICTURE_CHARS)
+        if said != '""':
+            lines.append(f"{len(lines) + 1}. {said}")
+    if not lines:
+        return ""
+    return ("\n\n" + (prompt_fence.fence_note(mark) + "\n" if with_note else "")
+            + prompt_fence.fence("available_pictures", "\n".join(lines), mark) + "\n" + rule)
+
+
 REVISE_SYSTEM = """You fix a short history video package so it passes fact-checking. For each finding, replace ONLY
 the rejected sentence or phrase: hedge it naturally using fluent English (e.g. 'models suggest', 'scientists calculate', 'roughly'), or replace it with a verified
 fact, or remove it. A hedged claim stays in the body: never in the first sentence, the payoff or the final loop sentence.
@@ -3692,6 +3720,7 @@ class ScriptEngine:
         self._sheets: Dict[str, Optional[Dict[str, Any]]] = {}    # topic_id -> verified fact sheet
         self._starved: Dict[str, fact_sheet.FactStarvedTopicError] = {}  # topics research couldn't sustain
         self.progress: Optional[Callable[[str], None]] = None  # the run's progress card, told each draft
+        self.picture_inventory: list[dict[str, str]] = []  # what the run's photos show, for the writer; [] = not given
 
     def _report(self, text: str) -> None:
         if self.progress:
@@ -4196,6 +4225,8 @@ class ScriptEngine:
         """Replace only the sentences the checks rejected, using the fact sheet; everything else stays.
         Returns None if the edits can't be applied cleanly (the caller then rewrites the draft)."""
         draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
+        mark = prompt_fence.new_token()
+        pictures = available_pictures(getattr(self, "picture_inventory", None), mark, PICTURES_EDIT_RULE)
         result = _structured(
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
@@ -4205,8 +4236,10 @@ class ScriptEngine:
             + (f"<graphics>\n" + "\n".join(graphic_paths(draft)) + "\n</graphics>\n\n" if graphic_paths(draft) else "")
             + f"<findings>\n{findings}\n</findings>"
             + mandatory_hedges_note(sheet) + unit_trace.us_note(sheet)
-            + repeat_rules(draft.get("narration_script") or ""),
+            + repeat_rules(draft.get("narration_script") or "") + pictures,
             Edits, effort="medium", max_tokens=6000)
+        if pictures:
+            prompt_fence.check_reply(result, mark)
         placed = self._edited_by_number(draft, result.edits, findings)
         if placed is None:
             return None
@@ -4887,6 +4920,8 @@ class ScriptEngine:
             key_facts="; ".join(topic.get("key_facts", [])),
         )
         sheet = self._sheet(topic)
+        mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
+        inventory = getattr(self, "picture_inventory", None)
         if sheet is not None:
             # Verify first, then write: the writer may use only the verified facts, with their hedges.
             notes, retrieved = self._sheet_context(sheet)
@@ -4902,7 +4937,7 @@ class ScriptEngine:
                         seen_q.add(q_text)
                         evidence_listing.append(f"- \"{q_text[:400]}\"")
             evidence_block = "\n".join(evidence_listing[:35])
-            mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
+            pictures = available_pictures(inventory, mark, with_note=not evidence_block)
             raw_evidence_str = (
                 "\n\n" + prompt_fence.fence_note(mark) + "\n"
                 + prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n"
@@ -4915,7 +4950,7 @@ class ScriptEngine:
                 + raw_evidence_str
                 + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
                 + FACTS_ONLY_RULES + fact_sheet.best_facts_note(sheet) + mandatory_hedges_note(sheet)
-                + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}"
+                + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}" + pictures
                 + traps_note(topic) + improve.learned_rules() + feedback
             )
         elif free_llm.enabled():
@@ -4927,18 +4962,19 @@ class ScriptEngine:
                     raise LLMError("Research cited no sources; refusing to write an ungrounded script.")
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
+            pictures = available_pictures(inventory, mark)
             prompt = (
                 caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
                 + f"<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."
-                + traps_note(topic) + feedback
+                + pictures + traps_note(topic) + feedback
             )
         from .engagement_learning import steer_note as engagement_steer
         from .hook_learning import steer_note
         steers = steer_note(topic.get("hook_form")) + engagement_steer(topic.get("engagement_forms"))
         core = (ask or _structured)(SYSTEM_PROMPT, prompt + steers + length_target_note(), ScriptCore, effort="high")
-        if sheet is not None:
+        if sheet is not None or pictures:
             prompt_fence.check_reply(core, mark)
         if spoken_length_problems(ScriptPackage(**core.model_dump())):
             # This draft will be sent back for its length: graphics are planned only for one that can be kept.

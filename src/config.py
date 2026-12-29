@@ -898,6 +898,10 @@ BEAT_IMAGES_ENABLED = os.getenv("BEAT_IMAGES_ENABLED", "true").lower() in ("true
 # A found picture is looked at (a light vision call) before it is kept: the title and metadata checks let a
 # photograph of the wrong temple through (quality step 1, 2026-10-24). At most one call per kept candidate.
 PICTURE_VISION_CHECK = os.getenv("PICTURE_VISION_CHECK", "true").lower() in ("true", "1", "yes")
+# The script writer is given what the run's screened photos show (their captions and the photo review's reasons)
+# before its first draft, so it prefers facts the pictures can carry (src/script_engine.available_pictures). Off by
+# default: off, no prompt changes. Measured first with /claude compare pictures (src/claude_compare.py).
+WRITER_PICTURE_INVENTORY = (os.getenv("WRITER_PICTURE_INVENTORY") or "false").lower() in ("true", "1", "yes")
 # A picture check that fails (model overloaded, rate-limited, down) is asked once more after this wait before the
 # picture is left out (operator, 2026-10-27: the gate is enforced, but a good photo is not lost to a blip).
 PICTURE_CHECK_RETRY_SECONDS = max(0.0, float(os.getenv("PICTURE_CHECK_RETRY_SECONDS") or 15))

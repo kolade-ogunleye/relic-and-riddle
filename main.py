@@ -4616,6 +4616,9 @@ class PipelineCoordinator:
             self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])
             hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
             log.info("Scene media: %d items.", len(scene_media))
+            # What these photos show, for this run's writer ([] while WRITER_PICTURE_INVENTORY is off)
+            from src.prevoice_lines import writer_inventory
+            self._writer_pictures = (run_id, writer_inventory(self.visual_engine.assets_dir / topic["id"], scene_media))
 
             from src.checkpoints import Checkpoints, file_inputs
             # rc98: a process that died in a repair left the best pass aside, with its bed and its stage records: back
@@ -5159,6 +5162,9 @@ class PipelineCoordinator:
                                   if attempt else text)
         self.script_engine.progress = show
         self.script_engine.length_run = run_id  # its drafts' length window is this run's (script_engine)
+        # The picture list of this run alone: another run's, or none, leaves the writer without one
+        for_run, pictures = getattr(self, "_writer_pictures", None) or ("", [])
+        self.script_engine.picture_inventory = list(pictures) if for_run == run_id else []
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
         drafts, structural = 0, []  # every draft written, the engine's own structural rejections included
         for revision in range(MAX_FACT_REVISIONS + 1):

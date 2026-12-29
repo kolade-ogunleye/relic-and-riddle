@@ -1015,7 +1015,14 @@ def test_a_held_carousel_expired_before_seven_days_says_why_and_until_when_on_po
     listed, details = _posting_words(c, "r1")
     for screen in (listed, details):
         assert "7 days" not in screen
-    assert "· Reel; its carousel did not go out" in listed and f"🖼 <b>Carousel</b> · expired: {why} {until}" in details
+    if path == "the posting loop":
+        # rc103: Home counts its open message, so the episode stands under Needs you and no longer under Lately
+        # (test_home_and_posting_name_the_same_posts); what is out and what is not are still said of it
+        assert "❌ Carousel not posted\nIts message is on the pinned card\nOut: Reel" in listed
+        assert "· Reel; its carousel did not go out" not in listed              # once, where it needs you
+    else:
+        assert "· Reel; its carousel did not go out" in listed                  # no message: it is over, under Lately
+    assert f"🖼 <b>Carousel</b> · expired: {why} {until}" in details
     assert "cancelled with the failed slot" not in details                      # nothing was cancelled
     assert details.count(why) == 1                                              # said once, in its status
 

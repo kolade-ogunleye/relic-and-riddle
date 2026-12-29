@@ -67,19 +67,22 @@ def _no_way_on(db, p: dict[str, Any]) -> bool:
     return p["kind"] in NO_WAY_ON or never_posts(db, p)
 
 
-def _said(db, run_id: str) -> list[str]:
+def _said(db, run_id: str, posts: list[dict[str, Any]]) -> list[str]:
     """The open messages about this episode's posts that Home counts, a line each: what `trouble` finds no words for
-    itself, so that no counted post is missing here."""
+    itself, so that no counted post is missing here. Lately said what of the episode is out ("Reel; its carousel did not
+    go out"); the episode stands here instead, so its line says that too."""
     from . import message_table
     from . import notifications as notes
 
+    out = " and ".join(dict.fromkeys(_kind(p) for p in posts if p["status"] == "published"))
+    out = f"\nOut: {html.escape(out)}" if out else ""
     rows = []
     for item in notes.open_items(db):
         kind = message_table.find(item["dedupe_key"])
         if item["section"] == notes.NEEDS and item.get("run_id") == run_id and kind and (
                 kind.page == "Posting" and kind.rule in (5, 6, 7)):
             rows.append(f"{html.escape(item.get('emoji') or '❗')} {html.escape(item['title'])}\n"
-                        "Its message is on the pinned card")
+                        f"Its message is on the pinned card{out}")
     return rows
 
 
@@ -123,7 +126,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
     short = short_state(db, run_id, reel) if recent else None
     if short and short[0] in ("❌", "❓", "⚠️"):
         out.append(f"{short[0]} YouTube Short: {html.escape(_short(short[1]))}")
-    return out or _said(db, run_id)
+    return out or _said(db, run_id, posts)
 
 
 def _short(text: str) -> str:

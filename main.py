@@ -2970,6 +2970,41 @@ class PipelineCoordinator:
                     key=f"photos-turned:{topic['id']}")
         return still
 
+    def _video_photos(self, topic: dict[str, Any]) -> tuple[list, set]:
+        """(the photos a video of this topic can use, in order; the names left out because they are still turned
+        over). A run's first step, and the same for a trial of the writer's picture list (photo_lines): photos never
+        looked at are screened, turned ones are fetched upright or left out, and photos with text printed into them
+        (a placard, a caption strip) are set aside, looked at once each."""
+        still_turned = self._upright_photos(topic)   # before screening: a photo fetched again is screened as it is now
+        self._screen_photos(topic)
+        scene_media = self.visual_engine.get_scene_sequence(topic)
+        if still_turned:  # never used turned over
+            scene_media = [m for m in scene_media if Path(str(m)).name not in still_turned]
+        scene_media = beat_images.without_burned_in_text(
+            scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES, about=own_lettering.about(topic)
+        )
+        return scene_media, set(still_turned or ())
+
+    def photo_lines(self, topic: dict[str, Any], scene_media: list | None = None) -> list[dict[str, str]]:
+        """What the photos a video of this topic can use show, a line each (prevoice_lines.pool_descriptions): for
+        the script writer's picture list. `scene_media`: the run's photos; None makes them as a run's first step
+        does (_video_photos), for a trial that is no run (src/claude_compare.py)."""
+        from src.prevoice_lines import pool_descriptions
+        if scene_media is None:
+            scene_media, _ = self._video_photos(topic)
+        return pool_descriptions(self.visual_engine.assets_dir / topic["id"], scene_media)
+
+    def _writer_list(self, topic: dict[str, Any], scene_media: list) -> list[dict[str, str]]:
+        """The picture list for this run's writer: photo_lines, or [] while WRITER_PICTURE_INVENTORY is off. Never
+        raises: a writer without the list writes as before."""
+        if not config.WRITER_PICTURE_INVENTORY:
+            return []
+        try:
+            return self.photo_lines(topic, scene_media)
+        except Exception as e:  # noqa: BLE001 - the list is a help, never a reason to stop a run
+            log.warning("The writer's picture list could not be made (%s); it writes without one.", e)
+            return []
+
     def _screen_photos(self, topic: Dict[str, Any]) -> None:
         """Vision verdicts for the topic's photos that have none (src/image_review.py). Never fails a run:
         a photo left unscreened is simply not used."""
@@ -4601,24 +4636,14 @@ class PipelineCoordinator:
             # 1. Visual assets first: fail before spending on LLM/TTS calls. Any photo never looked at (added after
             # an approval) is screened first, so the video uses only photos with a verdict (2026-10-25).
             # before screening: a photo fetched again is screened as it is now
-            still_turned = self._upright_photos(topic)
-            self._screen_photos(topic)
-            scene_media = self.visual_engine.get_scene_sequence(topic)
-            if still_turned:  # never used turned over
-                scene_media = [m for m in scene_media if Path(str(m)).name not in still_turned]
+            scene_media, still_turned = self._video_photos(topic)
             self._still_turned = set(still_turned or ())  # the reserve photos (_reserve_stills) skip these too
-            # Photos with text printed into them (a placard, a caption strip) are set aside, looked at once each.
-            scene_media = beat_images.without_burned_in_text(
-                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES, about=own_lettering.about(topic)
-            )
             from src.image_review import strong_stems
             # The carousel: no context
             self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])
             hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
             log.info("Scene media: %d items.", len(scene_media))
-            # What these photos show, for this run's writer ([] while WRITER_PICTURE_INVENTORY is off)
-            from src.prevoice_lines import writer_inventory
-            self._writer_pictures = (run_id, writer_inventory(self.visual_engine.assets_dir / topic["id"], scene_media))
+            self._writer_pictures = (run_id, self._writer_list(topic, scene_media))
 
             from src.checkpoints import Checkpoints, file_inputs
             # rc98: a process that died in a repair left the best pass aside, with its bed and its stage records: back
@@ -5165,6 +5190,9 @@ class PipelineCoordinator:
         # The picture list of this run alone: another run's, or none, leaves the writer without one
         for_run, pictures = getattr(self, "_writer_pictures", None) or ("", [])
         self.script_engine.picture_inventory = list(pictures) if for_run == run_id else []
+        given = len(self.script_engine.picture_inventory)
+        if given:
+            log.info("The writer is given what %d photo%s of this topic show.", given, "s" * (given != 1))
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
         drafts, structural = 0, []  # every draft written, the engine's own structural rejections included
         for revision in range(MAX_FACT_REVISIONS + 1):
@@ -5316,6 +5344,8 @@ class PipelineCoordinator:
                      " without a fact checker (unreviewed curated, dry run)" if unchecked_pass(payload)
                      else " (human reviewed: the review is recorded, not counted as a fact check)"
                      if payload.get("human_reviewed") else "")
+        if given:   # how many photos the writer's picture list held, with the run's script
+            payload["writer_pictures"] = given
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         self.db.update_run(run_id, "producing", script_payload=payload)
         if not passed:
@@ -11203,7 +11233,8 @@ def _script_comparison(coordinator, bot) -> Callable[[list[dict[str, Any]], int]
     """/claude compare, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
     def start(topics: list[dict[str, Any]], limit: int, mode: str = "") -> None:
         from src import claude_compare
-        bot.start_operator_job("Comparing scripts", lambda: claude_compare.job(coordinator, topics, limit, mode),
+        bot.start_operator_job("Trying the picture list" if mode == claude_compare.PICTURES else "Comparing scripts",
+                               lambda: claude_compare.job(coordinator, topics, limit, mode),
                                resource=claude_compare.RESOURCE, late=True,
                                subject=f"{len(topics)} topic{'s' * (len(topics) != 1)}, at most ${limit}")
     return start

@@ -48,6 +48,8 @@ STAGE = "picture_lines"
 RECORD_FILE = "picture_lines.json"
 NOTE_LABEL = "🖼 Lines no photo shows"
 POOL_MAX = 24          # image_review.MAX_PHOTOS: the pool a video can draw on
+REVIEW_LEAD = " (the photo review: "   # in a photo's description, before the photo review's reason (pool_descriptions)
+PHOTOS_LEAD = "The photos: "           # in the writer's brief, before the photos' descriptions (revision_note)
 
 
 class LineVerdict(ReconstructionAssessment):
@@ -124,9 +126,16 @@ def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]
             continue
         seen.add(rec["file"])
         reason = verdict_reason((rec.get("vision_review") or {}).get("reason"))  # a stored stray note too
-        text = commons.caption(rec, 200) + (f" (the photo review: {reason})" if reason else "")
+        text = commons.caption(rec, 200) + (f"{REVIEW_LEAD}{reason})" if reason else "")
         out.append({"file": rec["file"], "text": text})
     return out[:POOL_MAX]
+
+
+def description_parts(text: str) -> tuple[str, str]:
+    """(the archive caption, the photo review's reason or "") of one of pool_descriptions' texts."""
+    text = str(text or "")
+    caption, lead, rest = text.rpartition(REVIEW_LEAD)
+    return (caption, rest[:-1]) if lead and rest.endswith(")") else (text, "")
 
 
 def keys(narration: str, photos: List[Dict[str, str]]) -> Dict[str, Any]:
@@ -493,7 +502,7 @@ def revision_note(lines: List[Dict[str, Any]], photos: List[Dict[str, str]], min
     return (note + "Keep every other sentence word for word, keep the length, and use only the verified facts. "
             + ("The reviewer sent this version back for its pictures only: change as few words as you can in these "
                "sentences, keep the same facts in them, and change nothing else at all. " if minimal else "")
-            + "The photos: " + "; ".join(f"{i}. {p['text']}" for i, p in enumerate(photos, 1)) + ".")
+            + PHOTOS_LEAD + "; ".join(f"{i}. {p['text']}" for i, p in enumerate(photos, 1)) + ".")
 
 
 # A regeneration whose reason is the pictures (production Derinkuyu re-render, 2026-10-29): the script it kept word
@@ -595,16 +604,3 @@ def clip(text: str, n: int = 90) -> str:
 
 def enabled() -> bool:
     return bool(config.PICTURE_VISION_CHECK) and bool(getattr(config, "PRE_VOICE_LINE_CHECK", True))
-
-
-def writer_inventory(topic_dir: Path, media: list[Path]) -> list[dict[str, str]]:
-    """What the run's screened photos show, for the script writer before its first draft (pool_descriptions' rows),
-    so it can pick facts the pictures carry; [] while config.WRITER_PICTURE_INVENTORY is off. Never raises: a writer
-    without the list writes as before."""
-    if not getattr(config, "WRITER_PICTURE_INVENTORY", False):
-        return []
-    try:
-        return pool_descriptions(topic_dir, media)
-    except Exception as e:  # noqa: BLE001 - the list is a help, never a reason to stop a run
-        log.warning("The writer's picture list could not be made (%s); it writes without one.", e)
-        return []

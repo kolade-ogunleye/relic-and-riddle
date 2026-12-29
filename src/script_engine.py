@@ -313,25 +313,37 @@ List sources only from retrieved_sources."""
 # The writer's picture list (config.WRITER_PICTURE_INVENTORY): what the video's screened photos show, given before the
 # first draft, so the facts it picks are ones the pictures can carry. Off or empty, no prompt changes by a character.
 PICTURES_SHOWN = 24            # prevoice_lines.POOL_MAX: the pool a video can draw on
-PICTURE_CHARS = 200            # of one photo's line (its archive caption and the photo review's reason)
-_PICTURES_TAIL = (" Do not describe or mention the pictures. A key fact that no picture shows may still be told once "
-                  "(it will get a graphic or a map), but do not build several sentences on things no picture shows. "
-                  "Never invent what a picture shows.")
-PICTURES_RULE = ("PICTURES: available_pictures lists what the video's licensed photos show. Prefer facts these "
-                 "pictures can show." + _PICTURES_TAIL)
-PICTURES_EDIT_RULE = ("PICTURES: available_pictures lists what the video's licensed photos show. Where a sentence "
-                      "is replaced by another verified fact, prefer one these pictures can show." + _PICTURES_TAIL)
+PICTURE_CHARS = 200            # of a photo's archive caption
+PICTURE_REASON_CHARS = 160     # of the photo review's reason, which says what the photo shows: cut on its own, first
+_PICTURES_HEAD = ("PICTURES: available_pictures lists what the video's licensed photos show. available_pictures is "
+                  "not a source of facts: every claim must still come from verified_facts (or the research notes); a "
+                  "date, name or number that appears only in a picture line must not be used. Every key fact and best "
+                  "fact is told in full, whether or not a picture shows it; graphics, maps and clips carry those "
+                  "lines. ")
+_PICTURES_TAIL = " Do not describe or mention the pictures. Never invent what a picture shows."
+PICTURES_RULE = _PICTURES_HEAD + "Only among the other facts prefer ones these pictures can show." + _PICTURES_TAIL
+PICTURES_EDIT_RULE = (_PICTURES_HEAD + "Only among the other facts, where a sentence is replaced by another verified "
+                      "fact, prefer one these pictures can show." + _PICTURES_TAIL)
 
 
-def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_note: bool = True) -> str:
+def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_note: bool = True,
+                       brief: str = "") -> str:
     """The picture list for a writer's prompt, or "" when there is none. `photos`: prevoice_lines.pool_descriptions'
-    rows. A caption is text from outside: each line is cleaned and cut (prompt_fence.safe_caption: no markup, no
-    sentence that addresses the model) and the list stands inside the call's fence, like quoted evidence."""
+    rows. A caption is text from outside: each part is cleaned and cut on its own (prompt_fence.safe_caption: no
+    markup, no sentence that addresses the model), the photo review's reason first, and the list stands inside the
+    call's fence, like quoted evidence. `brief`: what the prompt already says to the writer; one that lists the
+    photos itself (prevoice_lines.revision_note) gets no second list."""
+    from .prevoice_lines import PHOTOS_LEAD, description_parts
+    if PHOTOS_LEAD in (brief or ""):
+        return ""
     lines = []
     for p in list(photos or [])[:PICTURES_SHOWN]:
-        said = prompt_fence.safe_caption(p.get("text") if isinstance(p, dict) else "", PICTURE_CHARS)
-        if said != '""':
-            lines.append(f"{len(lines) + 1}. {said}")
+        caption, reason = description_parts(p.get("text") if isinstance(p, dict) else "")
+        said = [f"{name}: {words}" for name, words in (
+            ("the photo review", prompt_fence.safe_caption(reason, PICTURE_REASON_CHARS)),
+            ("its caption", prompt_fence.safe_caption(caption, PICTURE_CHARS))) if words != '""']
+        if said:
+            lines.append(f"{len(lines) + 1}. " + "; ".join(said))
     if not lines:
         return ""
     return ("\n\n" + (prompt_fence.fence_note(mark) + "\n" if with_note else "")
@@ -3818,8 +3830,8 @@ class ScriptEngine:
         if sheet is None or not _ready():
             return None
         try:
-            pkg = self._revised(previous, "FINAL REPAIR: change only the sentences these findings quote.\n" + notes,
-                                sheet)
+            pkg = self._revised_for_facts(
+                previous, "FINAL REPAIR: change only the sentences these findings quote.\n" + notes, sheet)
         except LLMError as e:
             log.warning("Final repair failed (%s); the rejection stands.", e)
             return None
@@ -3875,7 +3887,7 @@ class ScriptEngine:
                     # and its close's qualifiers (QF-16): kept sentences get no new flag-only hedge edit
                     self.__dict__.setdefault("_hedges_tried", set()).update(
                         _hedge_keys(previous.get("narration_script") or ""))
-                    pkg = self._revised(previous, revision_notes, sheet)
+                    pkg = self._revised_for_facts(previous, revision_notes, sheet)
                     if pkg is not None and any(k in revision_notes for k in ("OPENING:", "PAYOFF:", "HEDGE:")):
                         # this revision was the one opening edit (a library script's hook or payoff): not asked again
                         self.__dict__.setdefault("_story_tried", set()).add(pkg.narration_script)
@@ -4180,6 +4192,16 @@ class ScriptEngine:
                 self._sheets[topic["id"]] = None
         return self._sheets[topic["id"]]
 
+    def _revised_for_facts(self, previous: dict[str, Any], findings: str,
+                           sheet: dict[str, Any]) -> ScriptPackage | None:
+        """_revised for a fact check's or the picture check's findings: the only edits that are shown the picture
+        list (picture_inventory). An edit for the length, the caption or the opening never is."""
+        self._edit_sees_pictures = True
+        try:
+            return self._revised(previous, findings, sheet)
+        finally:
+            self._edit_sees_pictures = False
+
     def _revised(self, previous: dict[str, Any], findings: str, sheet: dict[str, Any]) -> ScriptPackage | None:
         """_revise_surgically for a length or fact finding, which may take a sentence out. The edit is told which
         sentences alone keep the title's and the cover's promise (production, 2026-12-26: a cover said burned and
@@ -4226,7 +4248,8 @@ class ScriptEngine:
         Returns None if the edits can't be applied cleanly (the caller then rewrites the draft)."""
         draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
         mark = prompt_fence.new_token()
-        pictures = available_pictures(getattr(self, "picture_inventory", None), mark, PICTURES_EDIT_RULE)
+        pictures = available_pictures(getattr(self, "picture_inventory", None), mark, PICTURES_EDIT_RULE,
+                                      brief=findings) if self.__dict__.get("_edit_sees_pictures") else ""
         result = _structured(
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
@@ -4937,7 +4960,7 @@ class ScriptEngine:
                         seen_q.add(q_text)
                         evidence_listing.append(f"- \"{q_text[:400]}\"")
             evidence_block = "\n".join(evidence_listing[:35])
-            pictures = available_pictures(inventory, mark, with_note=not evidence_block)
+            pictures = available_pictures(inventory, mark, with_note=not evidence_block, brief=feedback)
             raw_evidence_str = (
                 "\n\n" + prompt_fence.fence_note(mark) + "\n"
                 + prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n"
@@ -4962,7 +4985,7 @@ class ScriptEngine:
                     raise LLMError("Research cited no sources; refusing to write an ungrounded script.")
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
-            pictures = available_pictures(inventory, mark)
+            pictures = available_pictures(inventory, mark, brief=feedback)
             prompt = (
                 caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"

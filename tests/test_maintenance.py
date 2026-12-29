@@ -55,9 +55,17 @@ def test_apply_ignores_live_run_data_and_commits_only_the_pins(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="main" if args[:2] == ["git", "rev-parse"] else "", stderr="")
     monkeypatch.setattr(maintenance, "_run", run)
     monkeypatch.setattr(maintenance, "_write_pins", lambda updates: None)
+    # rc104: applied only where the installation says that it is development, and locked again with uv
+    monkeypatch.setattr(maintenance.config, "RELIC_ENVIRONMENT", "development")
+    monkeypatch.setattr(maintenance.config, "RELIC_ENVIRONMENT_SET", True)
+    monkeypatch.setattr(maintenance.shutil, "which", lambda name: "uv")
     plan = UpdatePlan([Update("pillow", "12.2.0", "12.3.0", "security", ["A"])])
     maintenance.apply(plan)
     status = next(c for c in commands if c[:2] == ["git", "status"])
     assert status[-3:] == [".", ":!assets", ":!data"]
     commit = next(c for c in commands if c[:2] == ["git", "commit"])
-    assert "-am" not in commit and commit[-2:] == ["--", str(maintenance.REQUIREMENTS)]
+    # rc104: the pins stand in four files now (requirements.txt, pyproject.toml, uv.lock, requirements.lock), and
+    # the commit still names its files one by one
+    assert "-am" not in commit and "-a" not in commit
+    assert commit[commit.index("--"):] == ["--", *(str(p) for p in maintenance.PIN_FILES)]
+    assert maintenance.PIN_FILES[0] == maintenance.REQUIREMENTS and len(maintenance.PIN_FILES) == 4

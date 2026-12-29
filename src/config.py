@@ -519,6 +519,9 @@ STAGE_BUDGET_FILE = BASE_DIR / "data" / "stage_budget.json"
 # Telegram Bot Chat Upgrade v2 (Topics & Two-Card System)
 # Feature-flagged: disabled by default until operator acceptance.
 RELIC_ENVIRONMENT = (os.getenv("RELIC_ENVIRONMENT") or "development").strip().lower()
+# Whether the value above was set at all. Unset reads as "development" for what is merely looser there; what must
+# never run outside development (src/maintenance.py, Apply updates) asks for the statement itself.
+RELIC_ENVIRONMENT_SET = bool((os.getenv("RELIC_ENVIRONMENT") or "").strip())
 TELEGRAM_CARDS_V2 = os.getenv("TELEGRAM_CARDS_V2", "false").lower() in ("true", "1", "yes")
 RELIC_STRICT_TOPICS = os.getenv("RELIC_STRICT_TOPICS", "false").lower() in ("true", "1", "yes")
 # How long a decision taken on a V2 review card can be undone: the worker acts on it only once this has passed, so the

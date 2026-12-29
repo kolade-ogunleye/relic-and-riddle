@@ -26,7 +26,16 @@ from .credits import (
     set_rows,
     sha256_file,
 )
-from .image_review import people_open, readiness, required_photos, tier, usable_photos
+from . import fitting
+from .image_review import (
+    CONTEXT_SHOTS_MAX,
+    PORTRAITS_MAX,
+    people_open,
+    readiness,
+    required_photos,
+    tier,
+    usable_photos,
+)
 
 ON = ("used", "fresh")  # the states in which it is part of the set a video takes from
 GONE = "That picture is not in this set any more. Nothing was changed."
@@ -60,7 +69,29 @@ class Picture:
         """What the picture check said of it, or why it is not used."""
         if self.state in ("licence", "barred"):
             return rights_gap(self.row)
+        if self.state == "spare":
+            return not_counted(self.row)
         return str((self.row.get("vision_review") or {}).get("reason") or "")
+
+
+def not_counted(row: dict[str, Any]) -> str:
+    """Why a picture the check or the count leaves out does not count, in a few words."""
+    v = row.get("vision_review") or {}
+    if why := fitting.reason(row):
+        return why
+    if v.get("shows_topic") == "no":
+        return "it shows something else"
+    if v.get("duplicate_of") is not None:
+        return "nearly the same as another picture here"
+    if v.get("safe") is False:
+        return "it cannot be shown to everyone"
+    if v.get("usable") is False:
+        return "not sharp or clear enough"
+    if v.get("shows_topic") == "partly":
+        return f"it shows the surroundings: only {CONTEXT_SHOTS_MAX} such pictures count"
+    if v.get("portrait") is True:
+        return f"one more portrait: only {PORTRAITS_MAX} count"
+    return "nearly the same as another picture here"
 
 
 def approved(data: dict[str, Any]) -> bool:
@@ -124,6 +155,8 @@ def _off(topic_dir: Path, data: dict[str, Any], row: dict[str, Any]) -> None:
 def _on(topic_dir: Path, data: dict[str, Any], key: str, row: dict[str, Any]) -> None:
     if gap := rights_gap(row):
         raise ValueError(f"It stays off: its licence cannot be shown to be in order ({gap}).")
+    if fitting.extremist(row):
+        raise ValueError(f"It stays off: {fitting.EXTREMIST}.")
     back = {k: v for k, v in row.items() if k not in (OFF, PLACE, "operator_drop", "undo_until")}
     back[ANSWERED] = True
     if key == "images":

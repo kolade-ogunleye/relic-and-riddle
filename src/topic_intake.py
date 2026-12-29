@@ -71,7 +71,8 @@ class Intake:
     need: int = 0
     why: str = ""          # "" for a topic in the queue
     authority: str = ""    # AUTHORITY or WIKIPEDIA_ONLY once its facts are proven: shown, never required
-    pending: bool = False  # approved, and a run's start looks at its unchecked pictures first
+    pending: bool = False  # approved, with pictures no one looked at that could make it enough: a run asked for by name
+    # looks at them first (rc104: none of them counts before, so the topic is not ready)
     failed: bool = False   # its facts were researched and did not suffice
 
     @property
@@ -141,8 +142,10 @@ def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
 
 
 def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
-    """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
-    unchecked ones the run looks at first), else what they wait for."""
+    """The topic's pictures alone: `in` when the video could be made from them (approved, 9 usable, one of them clear
+    enough to open it), else what they wait for. rc104: an approved set whose pictures nobody had looked at counted too;
+    a set of twelve such pictures was ready (28 December 2026)."""
+    from . import fitting
     from .asked_pictures import holding, missed
     from .asset_pipeline import pool_readiness
     from .image_review import needs_text, rights_held_text
@@ -156,7 +159,12 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     if r["ready"] or r["pending"]:
         if unseen := missed(credits):
             return says(MISSED, unseen[0].upper() + unseen[1:])
-        return replace(says(IN, ""), pending=not r["ready"])
+        if not r["ready"]:
+            return replace(says(APPROVE, f"{r['unchecked_usable']} of its pictures were not looked at yet"),
+                           pending=True)
+        if fitting.unopened(credits.get("images") or []):
+            return says(SHORT, fitting.UNOPENED)
+        return says(IN, "")
     if r["usable"] >= r["need"] and (unseen := holding(credits)) and not r["unchecked_usable"]:
         return says(SHORT, unseen[0].upper() + unseen[1:])
     if r["usable"] >= r["need"]:
@@ -356,7 +364,7 @@ def next_step(seen: Intake, credits: dict[str, Any]) -> tuple[str, datetime | No
     if seen.kind in (IDENTITY, UNREADABLE):
         return YOU, None
     if seen.kind == APPROVE:
-        return (YOU if credits.get("reviewed_by") == "operator" else LOOK), None
+        return (YOU if credits.get("reviewed_by") == "operator" and not seen.pending else LOOK), None
     if seen.kind in (UNMEASURED, SHORT, RIGHTS, MISSED):
         start = search_from(seen, credits)
         return (SEARCH, start) if start else (YOU, None)
@@ -378,11 +386,14 @@ def search_from(seen: Intake, credits: dict[str, Any]) -> datetime | None:
     """From when a night may look for the pictures of a waiting topic, or None: it waits for something else, or for
     you (a set you decided on). A complete search that left it short rests SEARCH_AGAIN_DAYS, except once for the
     share-alike rule (rule_search_due)."""
+    from . import fitting
     from .image_review import short_by_rule
     if seen.kind == MISSED:
         return missed_search_from(credits)
     if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
         return None
+    if fitting.search_due(credits):   # rc104: enough until its pictures were judged by what they show
+        return LONG_AGO
     if credits.get("reviewed_by") == "operator" and not (
             credits.get("reviewed") is True and short_by_rule(credits["images"])):
         return None
@@ -471,8 +482,10 @@ def filling(ready: int) -> bool:
 def to_look_at(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None
                ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(the waiting topics whose judged pictures are enough and only lack the review's word, those with pictures to
-    judge). A set you decided on is in neither. Pictures an unfinished episode kept here are removed on the way."""
+    judge). A set you decided on is only among the second, for pictures nobody looked at. Pictures an unfinished
+    episode kept here are removed on the way."""
     from . import asset_pipeline as ap
+    from . import fitting
     from .credits import pool_lock
     from .image_review import rating_due, remove_surplus
     folder = Path(assets_dir or ap.ASSETS_DIR)
@@ -492,7 +505,9 @@ def to_look_at(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None
                     remove_surplus(t["id"], folder / t["id"])
             except (OSError, ValueError, RuntimeError) as e:
                 log.info("The surplus pictures of %s stay for now: %s", t["id"], e)
-        if seen.kind == APPROVE and credits.get("reviewed_by") != "operator":
+        if fitting.due(credits.get("images") or []) or seen.pending:   # rc104: whoever approved the set
+            unchecked.append(t)
+        elif seen.kind == APPROVE and credits.get("reviewed_by") != "operator":
             (judged if seen.have >= seen.need else unchecked).append(t)
         elif rating_due(credits, folder / t["id"], t):   # never a set you decided on
             unchecked.append(t)

@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import fitting
 from .asked_pictures import holding, missed
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
 from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
@@ -753,7 +754,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     def settled() -> bool:
         # A run start never searches or re-reviews a ready set (production 2026-12-17: a vision-approved set of 9-11
         # photos was searched and re-judged at each run start and lost the approval of the topic it was to make).
-        if doc_due or seeking():
+        if doc_due or seeking() or (refresh and fitting.unopened(credits.get("images", []))):
             return False
         if pool_ready(tid, assets_dir, beats) and (not refresh or credits.get("reviewed_by") == "operator"
                                                    or not refresh_due(credits)):
@@ -763,6 +764,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     # rc95: a short set judged by an older rule, or a ready one whose look was not whole, is judged once more before it
     # is used or anything is downloaded, whenever it was last searched; a run that is choosing its topic does so only
     # within its listing time.
+    if fitting.look(topic, folder):   # rc104: whether they count, asked once of those judged before that question
+        credits = _load_pool(folder)
     if rating_due(credits, folder, topic) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
         log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
         credits = _load_pool(folder)
@@ -778,7 +781,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     # rc92: a set you approved that only the share-alike rule left short is searched by the nightly pass. Your approval
     # and your photos stay as they are; a found photo is added and looked at, and used only when that look accepts it.
     yours = refresh and credits.get("reviewed") is True and credits.get("reviewed_by") == "operator" \
-        and short_by_rule(credits.get("images", []))
+        and (short_by_rule(credits.get("images", [])) or fitting.search_due(credits))
     if credits.get("reviewed_by") == "operator" and not yours:
         log.info("Photo pool for %s: %s.", tid, not_ready_reason(tid, assets_dir))
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
@@ -804,7 +807,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
             target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))
-        unseen = holding(credits) or seeking()   # rc97: looked for first, while the set waits for it
+        # rc97: looked for first, while the set waits for it; rc104: so is a picture that can open the video
+        unseen = holding(credits) or seeking() or fitting.unopened(images)
         if (held < target or refresh_due(credits) or gap or doc_gap or unseen or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within
@@ -889,7 +893,8 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
     for topic in topics:
         try:
             if ensure_pool(topic, assets_dir):
-                unseen = missed(_load_pool((assets_dir or ASSETS_DIR) / topic["id"])) if _choosing.get() else ""
+                credits = _load_pool((assets_dir or ASSETS_DIR) / topic["id"]) if _choosing.get() else {}
+                unseen = missed(credits) or fitting.holds(credits) if credits else ""
                 if not unseen:
                     return topic
                 reason = unseen   # rc97: approved just now without what its question asks to see: never by itself

@@ -732,7 +732,8 @@ class PipelineCoordinator:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
                 intake = topic_intake.choose(ranked)[1]   # as the topics stand after this run looked for their pictures
-                unusable = [(t, why) for t, why in skipped if t["id"] in intake and intake[t["id"]].pictures_ready]
+                unusable = [(t, why) for t, why in skipped if t["id"] in intake and (
+                    intake[t["id"]].pictures_ready or intake[t["id"]].pending)]
                 left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
                 raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
                                   "No topic in the queue has enough pictures yet.")

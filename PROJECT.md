@@ -192,6 +192,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/image_presentation.py` | Explicit essential-photo exceptions, bound to bytes and inherited by derivatives. |
 | `src/image_quarantine.py` | Pre-render quarantine for generated illustrations (the illustration tier, src/image_gen.py). |
 | `src/image_review.py` | Merit-based review of a topic's photo pool, so an unavailable operator never blocks production. |
+| `src/fitting.py` | rc104: whether a picture of a set counts toward a video (no extremist symbol, nudity, gore or cartoon, clear at a glance) and whether one can open it. |
 | `src/image_rights.py` | Recorded image-rights bases |
 | `src/image_upload.py` | Durable, per-operator image upload prompts. |
 | `src/improve.py` | Continuous audit and improvement. |

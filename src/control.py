@@ -1377,7 +1377,7 @@ def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
     except Exception as e:  # noqa: BLE001 - a damaged record waits for you (topic_intake.pictures logged it)
         log.debug("The next step of %s is not known: %s", t["id"], e)
         _STEPS[key] = (topic_intake.YOU, None)
-    cached = _READY_CACHE[key] = (stamp, seen.ready and not seen.pending, seen.ready)
+    cached = _READY_CACHE[key] = (stamp, seen.ready, seen.ready or seen.pending)
     return cached[1]
 
 

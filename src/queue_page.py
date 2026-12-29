@@ -370,7 +370,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     lines.append("In the queue" + (" · moved to the front" if front else ""))
     blocked = "" if state is None else render_blocker(db, t, assets_dir)
     missed = state is not None and state.kind == topic_intake.MISSED  # a run you start takes it, none by itself
-    can = state is not None and (state.pictures_ready or missed) and not hold and not blocked
+    can = state is not None and (state.pictures_ready or missed or state.pending) and not hold and not blocked
     if state is None:
         from .control import COUNTING_POOLS
 
@@ -388,6 +388,9 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
                 "🟡 <b>Its pictures are ready, its facts are not proven.</b> A run looks them up first; with too "
                 "few it stops, and nothing is made.",
             ]
+        elif state.pending:
+            lines += ["", f"🟡 <b>{html.escape(state.why)}.</b> The bot looks at them by itself, or first when you "
+                      "start it."]
         else:
             lines += ["", "🟢 <b>Ready.</b>"]
         lines.append("The video comes to you for review; nothing goes out without your yes.")

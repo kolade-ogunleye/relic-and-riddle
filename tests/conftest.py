@@ -505,6 +505,8 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr("src.museum_sources.CACHE_FILE", sandbox / "museum_search.json")  # never a real run's searches
     # A museum another test left resting is not skipped here (search_all honours the rests too, 2026-12-07).
     monkeypatch.setattr("src.museum_sources._down_until", {})
+    # nor a real hold of the National Archives catalogue read or written
+    monkeypatch.setattr("src.national_archives.HOLD_FILE", sandbox / "national_archives_hold.json")
     monkeypatch.setattr("src.script_engine.WORD_PACE_FILE", sandbox / "word_pace.json")
     # A test that spends a budget to its cap must not mark the real environment's provider as shut.
     monkeypatch.setattr("src.provider_status._file", lambda: sandbox / "provider_status.json")

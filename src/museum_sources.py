@@ -14,6 +14,9 @@ Openverse photos a set already holds.
     re-render asks no museum again.
   - Openverse: no search (rc92). reconfirm_openverse asks Commons again about the held photos that came from it.
 
+rc104: the US National Archives catalogue is a second source, "nara" (src/national_archives.py), registered only
+while NATIONAL_ARCHIVES_ENABLED is true.
+
 rc92 (2026-12-24) removed the searches of the Library of Congress, the Art Institute of Chicago, Europeana, the
 Smithsonian, NASA and Openverse with its Flickr check: none had given a picture of its own to an episode. Pictures
 already taken from them keep their records, rights and credits (src/image_rights.py, src/credits.py, src/footage.py).
@@ -355,7 +358,15 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
+def national_archives_search(query: str, limit: int = 12) -> list[dict]:
+    """The US National Archives catalogue (src/national_archives.py): federal photographs it marks unrestricted."""
+    from . import national_archives
+    return national_archives.search(query, limit=limit)
+
+
 SOURCES = {"met": met_search}
+if config.NATIONAL_ARCHIVES_ENABLED:   # off unless the setting is on: then asked after The Met, by the same callers
+    SOURCES["nara"] = national_archives_search
 
 
 def _names_subject(cand: Dict, kws: List[str]) -> bool:

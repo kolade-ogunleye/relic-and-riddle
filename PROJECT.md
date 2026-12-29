@@ -218,6 +218,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/narrative_hedges.py` | The hedge rule's lexical parts (QF-16): one quantity matcher, the uncertainty markers, the automatic hedge's scope. |
 | `src/narrative_payoff.py` | Offline noun continuity between the opening and the stated payoff (QF-15). |
 | `src/narrator_manifest.py` | The narrator's identity, read from the versioned voice manifest (QF-78). |
+| `src/national_archives.py` | The US National Archives catalogue (catalog.archives.gov) as a picture source beside The Met: photographs of federal records the catalogue itself marks free to use. Off unless `NATIONAL_ARCHIVES_ENABLED` is true. |
 | `src/notice_conditions.py` | The notifications panel's condition items (UI-01, design §6.1.2): derived from the state on every sync, not written by a sender. |
 | `src/notifications.py` | The pinned notifications panel's items (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §6.1, §8, §9). |
 | `src/onedrive_backup.py` | Personal OneDrive transport: delegated MSAL auth, resumable uploads, read-back verification. |

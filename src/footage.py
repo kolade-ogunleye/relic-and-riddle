@@ -48,13 +48,16 @@ ALLOWED_HOSTS = {
     # (checked 2026-12-25: 302, then the JPEG). Until this every Met picture was refused.
     "met": {"images.metmuseum.org", "images2.metmuseum.org"},
     "nasa": {"images-assets.nasa.gov"},
+    # The US National Archives catalogue names its picture files on its own host (src/national_archives.py; every
+    # object address in the answers saved on 2026-12-28 was there).
+    "nara": {"catalog.archives.gov"},
     # ids.si.edu's download links redirect to the Smithsonian's own Open Access bucket (AWS Registry of Open Data,
     # "smithsonian-open-access", managed by the Smithsonian; 2026-12-21): that one bucket, no other S3 host.
     "smithsonian": {"ids.si.edu", "smithsonian-open-access.s3-us-west-2.amazonaws.com"},
 }
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
 # may come from any of their hosts.
-IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian")
+IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian", "nara")
 CREDIT_PREFIX, CLIP_PREFIX = "🎥 Footage:", "🎥 Film clip:"   # real film; one that is not recorded as real
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 

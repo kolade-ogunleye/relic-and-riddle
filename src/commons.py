@@ -162,6 +162,9 @@ def hold_seconds(retry_after, host: str) -> int:
         log.warning("%s asked for a wait of %s s (Retry-After); it is held for %d s, the longest hold kept.", host,
                     text[:20], RATE_LIMIT_HOLD_MAX)
     return max(RATE_LIMIT_HOLD, min(asked, RATE_LIMIT_HOLD_MAX))
+# rc104: a host whose first 429 is final, whatever wait it names: nothing is waited out and asked again, the host is
+# held at once (the US National Archives catalogue, src/national_archives.py: its searches and its picture files).
+STOP_AT_429 = frozenset({"catalog.archives.gov"})
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
 HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
 DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
@@ -233,7 +236,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     here is a read. Each refusal is logged once per run (_log_refusal).
     A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
     nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88), at most
-    RATE_LIMIT_HOLD_MAX (rc89: hold_seconds).
+    RATE_LIMIT_HOLD_MAX (rc89: hold_seconds). A host in STOP_AT_429 is held at its first 429, never waited on.
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     host = (urlparse(str(url or "")).hostname or "").lower()
@@ -269,6 +272,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         retry_after = resp.headers.get("Retry-After", "")
         if stream:
             resp.close()
+        if resp.status_code == 429 and host in STOP_AT_429:
+            break
         wait = int(retry_after) if retry_after.isdigit() else 15 * 2 ** attempt
         if wait + (time.monotonic() - started) > max_wait:
             break  # don't hang for hours; re-run later (or set COMMONS_CONTACT)

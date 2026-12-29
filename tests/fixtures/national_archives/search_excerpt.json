@@ -1,0 +1,1320 @@
+{
+ "body": {
+  "hits": {
+   "total": {
+    "value": 12,
+    "relation": "eq"
+   },
+   "max_score": null,
+   "hits": [
+    {
+     "_index": "nac-records4-v2",
+     "_id": "301667",
+     "_score": 77,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "subjects": [
+        {
+         "heading": "Treasury warrants",
+         "authorityType": "specificRecordsType",
+         "naId": 10658415
+        }
+       ],
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Treasury Warrant in the Amount of $7.2 Million for the Purchase of Alaska",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Textual Records"
+       ],
+       "generalNotes": [
+        "Exhibit History: \"American Originals,\" December 1995 - June 1996, National Archives Rotunda, Washington, DC, Exhibit No. 624.0050. \"Russian America: The Forgotten Frontier\" (traveling exhibit organized by Anchorage Museum of History and Art), July 1990 - September 1992, Exhibit No. 1088.xxxx Warrant 927, Treasury Dept. segment from 1868. Treasury Warrant 927."
+       ],
+       "productionDates": [
+        {
+         "month": 8,
+         "year": 1868,
+         "day": 1,
+         "logicalDate": "1868-08-01"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "19-2797a.gif",
+         "objectCreatedDate": "2026-08-22 13:36:47.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/dc-metro/rg-217/301665/19-2797a.gif",
+         "objectFileSize": 349699,
+         "objectDesignator": "PAGE1",
+         "objectId": "14993686",
+         "objectType": "Image (GIF)"
+        },
+        {
+         "objectFilename": "19-2798a.gif",
+         "objectCreatedDate": "2026-08-22 13:36:47.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/dc-metro/rg-217/301665/19-2798a.gif",
+         "objectFileSize": 79483,
+         "objectDesignator": "PAGE2",
+         "objectId": "14993687",
+         "objectType": "Image (GIF)"
+        },
+        {
+         "objectFilename": "301667_1.pdf",
+         "objectUrl": "https://catalog.archives.gov/medialz/dc-metro/rg-217/301665/301667_1.pdf",
+         "objectFileSize": 2145910,
+         "objectId": "14993688",
+         "objectDescription": "Download the PDF",
+         "objectType": "Portable Document File (PDF)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1775,
+          "logicalDate": "1775-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 217,
+         "inclusiveEndDate": {
+          "year": 1978,
+          "logicalDate": "1978-12-31"
+         },
+         "title": "Records of the Accounting Officers of the Department of the Treasury",
+         "naId": 544
+        },
+        {
+         "inclusiveStartDate": {
+          "month": 3,
+          "year": 1801,
+          "logicalDate": "1801-03-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "Department of the Treasury. Office of the Register of the Treasury. Notes, Coupon, Currency, and Files Division. (ca. 1797 - ca. 1921)",
+           "abolishDate": {
+            "year": 1921,
+            "logicalDate": "1921-12-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "year": 1797,
+            "logicalDate": "1797-01-01"
+           },
+           "naId": 10468193
+          }
+         ],
+         "inclusiveEndDate": {
+          "month": 12,
+          "year": 1921,
+          "logicalDate": "1921-12-31"
+         },
+         "title": "Warrants",
+         "naId": 301665
+        }
+       ],
+       "scopeAndContentNote": "In 1866 the Russian government offered to sell the territory of Alaska to the United States. Secretary of State William H. Seward, enthusiastic about the prospect of American expansion, negotiated the deal for the Americans. Eduard de Stoekl, Russian Minister to the United States, negotiated for the Russians. On March 30, 1867, the two parties agrees that the United States would pay Russia $7.2 million for the territory of Alaska. For less than 2 cents an acre, the United States acquired nearly 600,000 square miles. Opponents of the Alaska Purchase persisted in calling it \"Seward's Folly\" or \"Seward's Icebox\" until 1896, when the great Klondike Gold Rush convinced even the harshest critics that Alaska was a valuable addition to the United States.",
+       "naId": 301667
+      }
+     }
+    },
+    {
+     "_index": "nac-records3-v2",
+     "_id": "1634221",
+     "_score": 99.20628,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Photograph of Richard M. Nixon and Elvis Presley at the White House",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "pinnedTerms": [
+        "Nixon and Elvis"
+       ],
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "productionDates": [
+        {
+         "month": 12,
+         "year": 1970,
+         "day": 21,
+         "logicalDate": "1970-12-21"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "5598_2004_a.jpg",
+         "objectCreatedDate": "2026-08-04 10:07:49.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/presidential-libraries/nixon/rn-whpo/194277/5598_2004_a.jpg",
+         "ocrCompletedDate": "2022-07-17 03:27:54.000000",
+         "objectFileSize": 156078,
+         "objectId": "14723765",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "collectionIdentifier": "RN-WHPO",
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 1969,
+          "day": 20,
+          "logicalDate": "1969-01-20"
+         },
+         "distance": 2,
+         "levelOfDescription": "collection",
+         "inclusiveEndDate": {
+          "month": 8,
+          "year": 1974,
+          "day": 9,
+          "logicalDate": "1974-08-09"
+         },
+         "title": "White House Photo Office Collection (Nixon Administration)",
+         "naId": 1179
+        },
+        {
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 1969,
+          "day": 20,
+          "logicalDate": "1969-01-20"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "President (1969-1974 : Nixon). White House Photo Office. (1969 - 1974)",
+           "abolishDate": {
+            "year": 1974,
+            "logicalDate": "1974-12-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "year": 1969,
+            "logicalDate": "1969-01-01"
+           },
+           "naId": 10468968
+          },
+          {
+           "creatorType": "Most Recent",
+           "heading": "General Services Administration. National Archives and Records Service. Office of Presidential Libraries. Office of Presidential Papers. (01/20/1969 - ca. 12/1974)",
+           "abolishDate": {
+            "month": 12,
+            "year": 1974,
+            "logicalDate": "1974-12-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 1,
+            "year": 1969,
+            "day": 20,
+            "logicalDate": "1969-01-20"
+           },
+           "naId": 10446922
+          }
+         ],
+         "inclusiveEndDate": {
+          "month": 8,
+          "year": 1974,
+          "day": 9,
+          "logicalDate": "1974-08-09"
+         },
+         "title": "Nixon White House Photographs",
+         "naId": 194277
+        }
+       ],
+       "naId": 1634221
+      }
+     }
+    },
+    {
+     "_index": "nac-records3-v2",
+     "_id": "210375401",
+     "_score": 97.448685,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "We Were There When Nixon Met Elvis. Jerry Schilling, veteran music industry professional and long-time friend of Elvis Presley",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "64-CFDA-20100106-01-044.jpg",
+       "productionDates": [
+        {
+         "month": 1,
+         "year": 2010,
+         "day": 6,
+         "logicalDate": "2010-01-06"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "64-CFDA-20100106-01-044.jpg",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/064-cfda/64-CFDA-20100106-01/64-CFDA-20100106-01-044.jpg",
+         "objectFileSize": 1234,
+         "objectId": "210375402",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1789,
+          "logicalDate": "1789-01-01"
+         },
+         "distance": 3,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 64,
+         "inclusiveEndDate": {
+          "dateQualifier": "ca.",
+          "year": 2007,
+          "logicalDate": "2007-12-31"
+         },
+         "title": "Records of the National Archives and Records Administration",
+         "naId": 393
+        },
+        {
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 2006,
+          "day": 3,
+          "logicalDate": "2006-01-03"
+         },
+         "distance": 2,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "National Archives and Records Administration. (04/01/1985 - )",
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 4,
+            "year": 1985,
+            "day": 1,
+            "logicalDate": "1985-04-01"
+           },
+           "naId": 10468371
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 2018,
+          "logicalDate": "2018-12-31"
+         },
+         "title": "Photographs of Events, Officials, Facilities, and Operations",
+         "naId": 178931322
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "fileUnit",
+         "title": "Panel: We Were There When Nixon Met Elvis",
+         "naId": 184341236
+        }
+       ],
+       "scopeAndContentNote": "Photographer: Earl McDonald, NARA Staff.",
+       "naId": 210375401
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "180326",
+     "_score": 96.47139,
+     "_source": {
+      "record": {
+       "levelOfDescription": "fileUnit",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "false",
+       "title": "Airlift Memorial Berlin, Germany",
+       "coverageEndDate": {
+        "month": 7,
+        "year": 1978,
+        "day": 15,
+        "logicalDate": "1978-07-15"
+       },
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "coverageStartDate": {
+        "month": 7,
+        "year": 1978,
+        "day": 15,
+        "logicalDate": "1978-07-15"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "contributors": [
+        {
+         "heading": "Kightlinger, Jack E., 1932-2009",
+         "deathDate": {
+          "year": 2009,
+          "logicalDate": "2009-12-31"
+         },
+         "contributorType": "Photographer",
+         "authorityType": "person",
+         "birthDate": {
+          "year": 1932,
+          "logicalDate": "1932-01-01"
+         },
+         "naId": 10610541
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "nlc06575cs.jpg",
+         "objectCreatedDate": "2026-08-03 16:13:10.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/presidential-libraries/carter/jc-whsp/173341/batch-002/nlc06575cs.jpg",
+         "ocrCompletedDate": "2022-07-16 01:42:53.000000",
+         "objectFileSize": 744509,
+         "objectId": "23809799",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "collectionIdentifier": "JC-WHSP",
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 1977,
+          "day": 20,
+          "logicalDate": "1977-01-20"
+         },
+         "distance": 2,
+         "levelOfDescription": "collection",
+         "inclusiveEndDate": {
+          "month": 1,
+          "year": 1981,
+          "day": 20,
+          "logicalDate": "1981-01-20"
+         },
+         "title": "White House Staff Photographers Collection",
+         "naId": 1120
+        },
+        {
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 1977,
+          "day": 20,
+          "logicalDate": "1977-01-20"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "President (1977-1981 : Carter). White House Staff Photographers. (01/20/1977 - 01/20/1981)",
+           "abolishDate": {
+            "month": 1,
+            "year": 1981,
+            "day": 20,
+            "logicalDate": "1981-01-20"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 1,
+            "year": 1977,
+            "day": 20,
+            "logicalDate": "1977-01-20"
+           },
+           "naId": 10468184
+          }
+         ],
+         "inclusiveEndDate": {
+          "month": 1,
+          "year": 1981,
+          "day": 20,
+          "logicalDate": "1981-01-20"
+         },
+         "title": "Jimmy Carter's Presidential Photographs",
+         "naId": 173341
+        }
+       ],
+       "naId": 180326
+      }
+     }
+    },
+    {
+     "_index": "nac-records1-v2",
+     "_id": "348541884",
+     "_score": 91.13592,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "subjects": [
+        {
+         "heading": "Children",
+         "authorityType": "topicalSubject",
+         "naId": 10638853
+        },
+        {
+         "heading": "Berlin Blockade, 1948-1949",
+         "authorityType": "topicalSubject",
+         "naId": 10637718
+        },
+        {
+         "heading": "Crowds",
+         "authorityType": "topicalSubject",
+         "naId": 10639681
+        },
+        {
+         "heading": "Cold War",
+         "authorityType": "topicalSubject",
+         "naId": 10639401
+        },
+        {
+         "heading": "Airplanes",
+         "authorityType": "topicalSubject",
+         "naId": 10639608
+        }
+       ],
+       "useRestriction": {
+        "note": "This Item is restricted fully due to copyright.",
+        "specificUseRestrictions": [
+         "Copyright"
+        ],
+        "status": "Restricted - Fully"
+       },
+       "audiovisual": "False",
+       "title": "Berlin Airlift, Airplane Flies over Crowd",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "2013-3708",
+       "productionDates": [
+        {
+         "month": 10,
+         "year": 1948,
+         "day": 10,
+         "logicalDate": "1948-10-10"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "New York Times Company",
+         "contributorType": "Photographer",
+         "authorityType": "organization",
+         "naId": 10442908
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "2013-3708.jpg",
+         "objectCreatedDate": "2023-12-29 20:41:38.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/presidential-libraries/truman/photographs/2013/2013-3708.jpg",
+         "ocrCompletedDate": "2024-01-19 11:03:32.000000",
+         "objectFileSize": 238442,
+         "objectId": "348541885",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "collectionIdentifier": "HST-PHC",
+         "inclusiveStartDate": {
+          "year": 1957,
+          "logicalDate": "1957-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "collection",
+         "inclusiveEndDate": {
+          "year": 2023,
+          "logicalDate": "2023-12-31"
+         },
+         "title": "Photograph Collection",
+         "naId": 1207
+        },
+        {
+         "inclusiveStartDate": {
+          "year": 1957,
+          "logicalDate": "1957-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "National Archives and Records Administration. Office of Presidential Libraries. Harry S. Truman Library. (04/01/1985 - 07/31/2011)",
+           "abolishDate": {
+            "month": 7,
+            "year": 2011,
+            "day": 31,
+            "logicalDate": "2011-07-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 4,
+            "year": 1985,
+            "day": 1,
+            "logicalDate": "1985-04-01"
+           },
+           "naId": 10498627
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 2023,
+          "logicalDate": "2023-12-31"
+         },
+         "title": "Photographs Relating to the Administration, Family, and Personal Life of Harry S. Truman",
+         "naId": 198606
+        }
+       ],
+       "scopeAndContentNote": "Berlin Airlift plane flies low over people as it delivers food to Berlin, Germany after the Soviet Blockade.  There are children in the crowd.  From: Photos used in the 1984 Truman Centennial Exhibit.\nCredit:\nNew York Times",
+       "naId": 348541884
+      }
+     }
+    },
+    {
+     "_index": "nac-records1-v2",
+     "_id": "341666631",
+     "_score": 90.9979,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "subjects": [
+        {
+         "heading": "Military aircraft",
+         "authorityType": "topicalSubject",
+         "naId": 10641952
+        },
+        {
+         "heading": "Airports",
+         "authorityType": "topicalSubject",
+         "naId": 10639886
+        },
+        {
+         "heading": "Berlin Blockade, 1948-1949",
+         "authorityType": "topicalSubject",
+         "naId": 10637718
+        }
+       ],
+       "useRestriction": {
+        "note": "The copyright status of this photograph is unknown.",
+        "status": "Undetermined"
+       },
+       "audiovisual": "False",
+       "title": "Berlin Airlift planes at Templehof Airport",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "83-175",
+       "productionDates": [
+        {
+         "month": 8,
+         "year": 1948,
+         "logicalDate": "1948-08-01"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "83-175.jpg",
+         "objectCreatedDate": "2023-12-20 23:08:33.000000",
+         "objectUrl": "https://catalog.archives.gov/medialz/presidential-libraries/truman/photographs/83/83-175.jpg",
+         "objectFileSize": 2847226,
+         "objectId": "341666632",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "collectionIdentifier": "HST-PHC",
+         "inclusiveStartDate": {
+          "year": 1957,
+          "logicalDate": "1957-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "collection",
+         "inclusiveEndDate": {
+          "year": 2023,
+          "logicalDate": "2023-12-31"
+         },
+         "title": "Photograph Collection",
+         "naId": 1207
+        },
+        {
+         "inclusiveStartDate": {
+          "year": 1957,
+          "logicalDate": "1957-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "National Archives and Records Administration. Office of Presidential Libraries. Harry S. Truman Library. (04/01/1985 - 07/31/2011)",
+           "abolishDate": {
+            "month": 7,
+            "year": 2011,
+            "day": 31,
+            "logicalDate": "2011-07-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 4,
+            "year": 1985,
+            "day": 1,
+            "logicalDate": "1985-04-01"
+           },
+           "naId": 10498627
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 2023,
+          "logicalDate": "2023-12-31"
+         },
+         "title": "Photographs Relating to the Administration, Family, and Personal Life of Harry S. Truman",
+         "naId": 198606
+        }
+       ],
+       "scopeAndContentNote": "Overview of Templehof Airport, Berlin, Germany, with the airplanes lined up for the Berlin Airlift.",
+       "naId": 341666631
+      }
+     }
+    },
+    {
+     "_index": "nac-records3-v2",
+     "_id": "209278912",
+     "_score": 89.31929,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Vietnam; U.S. (Atomic Testing); Korea",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "554-NP-64",
+       "productionDates": [
+        {
+         "month": 4,
+         "year": 1955,
+         "day": 11,
+         "logicalDate": "1955-04-11"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "554-NP-064.tif",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/554-np/554-NP-064.tif",
+         "objectFileSize": 263059696,
+         "objectId": "577250651",
+         "objectType": "Image (TIFF)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1945,
+          "logicalDate": "1945-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 554,
+         "inclusiveEndDate": {
+          "year": 1960,
+          "logicalDate": "1960-12-31"
+         },
+         "title": "Records of General Headquarters, Far East Command, Supreme Commander Allied Powers, and United Nations Command",
+         "naId": 560073
+        },
+        {
+         "inclusiveStartDate": {
+          "year": 1954,
+          "logicalDate": "1954-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "Department of Defense. Department of the Army. U.S. Army Forces, Far East. Office of Troop Information and Education. (1952 - 1957)",
+           "abolishDate": {
+            "year": 1957,
+            "logicalDate": "1957-12-31"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "year": 1952,
+            "logicalDate": "1952-01-01"
+           },
+           "naId": 10466996
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 1956,
+          "logicalDate": "1956-12-31"
+         },
+         "title": "\"This Week's News\" Weekly News Posters",
+         "naId": 558704
+        }
+       ],
+       "naId": 209278912
+      }
+     }
+    },
+    {
+     "_index": "nac-records3-v2",
+     "_id": "18519886",
+     "_score": 89.91452,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Dr. Solon J. Buck and Children Examining Japanese Surrender Documents",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "64-NA-440",
+       "productionDates": [
+        {
+         "month": 4,
+         "year": 1946,
+         "logicalDate": "1946-04-01"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Martin, Jackie, 1903-1969",
+         "deathDate": {
+          "year": 1969,
+          "logicalDate": "1969-12-31"
+         },
+         "contributorType": "Photographer",
+         "authorityType": "person",
+         "birthDate": {
+          "year": 1903,
+          "logicalDate": "1903-01-01"
+         },
+         "naId": 118571543
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "64-NA-440.jpg",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/064-na/64-NA-440.jpg",
+         "objectFileSize": 18717676,
+         "objectId": "83891404",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1789,
+          "logicalDate": "1789-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 64,
+         "inclusiveEndDate": {
+          "dateQualifier": "ca.",
+          "year": 2007,
+          "logicalDate": "2007-12-31"
+         },
+         "title": "Records of the National Archives and Records Administration",
+         "naId": 393
+        },
+        {
+         "inclusiveStartDate": {
+          "year": 1935,
+          "logicalDate": "1935-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "General Services Administration. National Archives and Records Service. Office of Educational Programs. Education Division. (? - 04/01/1985)",
+           "abolishDate": {
+            "month": 4,
+            "year": 1985,
+            "day": 1,
+            "logicalDate": "1985-04-01"
+           },
+           "authorityType": "organization",
+           "naId": 10468386
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 1975,
+          "logicalDate": "1975-12-31"
+         },
+         "title": "Historic Photograph File of National Archives Events and Personnel",
+         "naId": 518146
+        }
+       ],
+       "scopeAndContentNote": "Original caption, obtained from the Jackie Martin Papers, Syracuse University: \"Archivist of the U.S.A., Dr. Solon Buck shows original Japanese surrender instrument to young Archives visitors. Head of the National Archives, the Franklin D. Roosevelt Library, and other related bodies, Dr. Buck shows the Jap surrender instrument to (l-r) Roger McDonald Barr, 12, of Pueblo, Colorado; Donald Lee Bloum, 12 of Berrien Springs, Michigan; Earl Meulenberg, 10, of Orlando, Florida; and Russell James Dillon, 9, of Hobart, Indiana. This document, signed on the USS Missouri riding at anchor in Tokyo Bay, Japan, the 2nd of Sept. 1945 was signed by Foreign Minister Shigemitsu and General Umezu for the Emperor and the Japanese Government, and by General Douglas MacArthur, Supreme Commander for the Allied Powers. In signing his name, Gen. MacArthur used 5 pens, one of which was to come to the Archives...officials of which unhappily report that said pen has never arrived within their portals. The flags in the background are old German army banners captured by our advancing forces during the last days of the war in Germany, displayed in the Archives Exhibit Hall.\" Photograph by Jackie Martin, International News Photos.",
+       "naId": 18519886
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "404792725",
+     "_score": 85.22646,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "note": "This image may be subject to copyright or other intellectual property restrictions.",
+        "specificUseRestrictions": [
+         "Copyright"
+        ],
+        "status": "Restricted - Possibly"
+       },
+       "audiovisual": "False",
+       "title": "Flag of Guatemala With Liberation Army Color Guards of Castillo Armas Forces",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "306-N-54-10517",
+       "digitalObjects": [
+        {
+         "objectFilename": "306-N-54-10517_001.jpg",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/306-n/Batch0005/306-N-54-10517_001.jpg",
+         "objectFileSize": 3552438,
+         "objectId": "404792726",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1900,
+          "logicalDate": "1900-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 306,
+         "inclusiveEndDate": {
+          "year": 2003,
+          "logicalDate": "2003-12-31"
+         },
+         "title": "Records of the U.S. Information Agency",
+         "naId": 622
+        },
+        {
+         "inclusiveStartDate": {
+          "dateQualifier": "ca.",
+          "year": 1953,
+          "logicalDate": "1953-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "U.S. Information Agency. (08/24/1982 - 10/01/1999)",
+           "abolishDate": {
+            "month": 10,
+            "year": 1999,
+            "day": 1,
+            "logicalDate": "1999-10-01"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 8,
+            "year": 1982,
+            "day": 24,
+            "logicalDate": "1982-08-24"
+           },
+           "naId": 10452775
+          },
+          {
+           "creatorType": "Predecessor",
+           "heading": "International Communication Agency. Associate Directorate for Programs. Press and Publications Service. Publications Division. (04/01/1978 - 08/24/1982)",
+           "abolishDate": {
+            "month": 8,
+            "year": 1982,
+            "day": 24,
+            "logicalDate": "1982-08-24"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 4,
+            "year": 1978,
+            "day": 1,
+            "logicalDate": "1978-04-01"
+           },
+           "naId": 10466016
+          },
+          {
+           "creatorType": "Predecessor",
+           "heading": "U.S. Information Agency. Press and Publications Service. Visual Services Branch. Photo Library. (1953 - 04/01/1978)",
+           "abolishDate": {
+            "month": 4,
+            "year": 1978,
+            "day": 1,
+            "logicalDate": "1978-04-01"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "year": 1953,
+            "logicalDate": "1953-01-01"
+           },
+           "naId": 10526338
+          }
+         ],
+         "inclusiveEndDate": {
+          "dateQualifier": "ca.",
+          "year": 1994,
+          "logicalDate": "1994-12-31"
+         },
+         "title": "Photographs of U.S. and Foreign Personalities, World Events, and American Economic, Social, and Cultural Life",
+         "naId": 541875
+        }
+       ],
+       "scopeAndContentNote": "Original Caption: GUATEMALA, CITY, GUATEMALA: FLAG OF GUATEMALA WITH LIBERATION ARMY COLOR GUARDS OF CASTILLO ARMAS FORCES.  SOURCE: USIS",
+       "naId": 404792725
+      }
+     }
+    },
+    {
+     "_index": "nac-records3-v2",
+     "_id": "292565",
+     "_score": 111.28447,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Inflatable dummy weapons",
+       "coverageEndDate": {
+        "dateQualifier": "ca.",
+        "year": 1959,
+        "logicalDate": "1959-12-31"
+       },
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "coverageStartDate": {
+        "dateQualifier": "ca.",
+        "year": 1944,
+        "logicalDate": "1944-01-01"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "11-3084a.gif",
+         "objectUrl": "https://catalog.archives.gov/medialz/kansas-city/rg-338/292562/11-3084a.gif",
+         "objectFileSize": 128164,
+         "objectId": "14960650",
+         "objectType": "Image (GIF)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1917,
+          "logicalDate": "1917-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 338,
+         "inclusiveEndDate": {
+          "year": 1999,
+          "logicalDate": "1999-12-31"
+         },
+         "title": "Records of U.S. Army Operational, Tactical, and Support Organizations (World War II and Thereafter)",
+         "naId": 651
+        },
+        {
+         "inclusiveStartDate": {
+          "dateQualifier": "ca.",
+          "year": 1972,
+          "logicalDate": "1972-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "Department of Defense. Department of the Army. Fort Leavenworth, Kansas. (09/18/1947 - )",
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 9,
+            "year": 1947,
+            "day": 18,
+            "logicalDate": "1947-09-18"
+           },
+           "naId": 10452297
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 1994,
+          "logicalDate": "1994-12-31"
+         },
+         "title": "Signal Corps Photograph Collection: Equipment File",
+         "naId": 292562
+        }
+       ],
+       "scopeAndContentNote": "Project \"LOIS\" - Simulation device: low fidelity; penumatic; tank, 90-mm gun, M47.",
+       "naId": 292565
+      }
+     }
+    },
+    {
+     "_index": "nac-records5-v2",
+     "_id": "505633069",
+     "_score": 89.49389,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "audiovisual": "False",
+       "title": "Dust Cloud Rolling Over Clayton, New Mexico",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "localIdentifier": "114-P-37-NM-260",
+       "productionDates": [
+        {
+         "month": 5,
+         "year": 1937,
+         "day": 21,
+         "logicalDate": "1937-05-21"
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectFilename": "114-P-37-NM-260_001.tif",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/114-p/Batch0002/114-P-37-NM-260_001.tif",
+         "objectFileSize": 1234,
+         "objectId": "505633070",
+         "objectType": "Image (TIFF)"
+        },
+        {
+         "objectFilename": "114-P-37-NM-260_002.jpg",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/114-p/Batch0002/114-P-37-NM-260_002.jpg",
+         "objectFileSize": 1234,
+         "objectId": "505633071",
+         "objectType": "Image (JPG)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1875,
+          "logicalDate": "1875-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 114,
+         "inclusiveEndDate": {
+          "year": 2002,
+          "logicalDate": "2002-12-31"
+         },
+         "title": "Records of the Natural Resources Conservation Service",
+         "naId": 443
+        },
+        {
+         "inclusiveStartDate": {
+          "year": 1933,
+          "logicalDate": "1933-01-01"
+         },
+         "distance": 1,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "Department of Agriculture. Soil Conservation Service. (06/29/1945 - 10/20/1994)",
+           "abolishDate": {
+            "month": 10,
+            "year": 1994,
+            "day": 20,
+            "logicalDate": "1994-10-20"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 6,
+            "year": 1945,
+            "day": 29,
+            "logicalDate": "1945-06-29"
+           },
+           "naId": 10481645
+          }
+         ],
+         "inclusiveEndDate": {
+          "year": 1977,
+          "logicalDate": "1977-12-31"
+         },
+         "title": "General Photographic File, 1933-1977",
+         "naId": 531530
+        }
+       ],
+       "scopeAndContentNote": "Original caption: State: New Mexico                       Photographer: Al Carter, Clayton, New Mex.\nCounty: Union         Time: 6 P. M.\nDistance and direction from town: In Clayton             Weather: Clear, Calm\nPhotographer's position: Top of Palace Hotel - looking northeast\nLand Owner or Operator Name: Al Carter\nAddress: Palace Hotel, Clayton, New Mexico\nSubject and History: The day had been relatively calm with light wind from southwest. The dust storm rolled in an a very light wind but about 15 minutes later a regular hurricane struck which lasted for about three hours. The heavy black cloud lasted about 30 minutes. Visibility was zero, and tightly closed rooms were filled with fine choking dust.",
+       "naId": 505633069
+      }
+     }
+    },
+    {
+     "_index": "nac-records2-v2",
+     "_id": "271784650",
+     "_score": 91.20095,
+     "_source": {
+      "record": {
+       "generalRecordsTypes": [
+        "Textual Records"
+       ],
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "productionDates": [
+        {
+         "month": 5,
+         "year": 1943,
+         "day": 31,
+         "logicalDate": "1943-05-31"
+        }
+       ],
+       "audiovisual": "False",
+       "digitalObjects": [
+        {
+         "objectFilename": "5916738-833.jpg",
+         "objectUrl": "https://catalog.archives.gov/medialz/riverside/rg-171/5916738/5916738-833.jpg",
+         "objectFileSize": 1234,
+         "objectId": "271784652",
+         "objectType": "Image (JPG)"
+        },
+        {
+         "objectFilename": "5916738-833.pdf",
+         "objectUrl": "https://catalog.archives.gov/medialz/riverside/rg-171/5916738/5916738-833.pdf",
+         "objectFileSize": 1234,
+         "objectId": "271784651",
+         "objectType": "Portable Document File (PDF)"
+        }
+       ],
+       "ancestors": [
+        {
+         "inclusiveStartDate": {
+          "year": 1939,
+          "logicalDate": "1939-01-01"
+         },
+         "distance": 3,
+         "levelOfDescription": "recordGroup",
+         "recordGroupNumber": 171,
+         "inclusiveEndDate": {
+          "year": 1945,
+          "logicalDate": "1945-12-31"
+         },
+         "title": "Records of the Office of Civilian Defense",
+         "naId": 500
+        },
+        {
+         "inclusiveStartDate": {
+          "month": 1,
+          "year": 1943,
+          "logicalDate": "1943-01-01"
+         },
+         "distance": 2,
+         "levelOfDescription": "series",
+         "creators": [
+          {
+           "creatorType": "Most Recent",
+           "heading": "Office for Emergency Management. Office of Civilian Defense. Region IX. Southern Sector Office. 7/10/1941-7/1/1944",
+           "abolishDate": {
+            "month": 7,
+            "year": 1944,
+            "day": 1,
+            "logicalDate": "1944-07-01"
+           },
+           "authorityType": "organization",
+           "establishDate": {
+            "month": 7,
+            "year": 1941,
+            "day": 10,
+            "logicalDate": "1941-07-10"
+           },
+           "naId": 10451794
+          }
+         ],
+         "inclusiveEndDate": {
+          "month": 6,
+          "year": 1943,
+          "logicalDate": "1943-06-30"
+         },
+         "title": "Los Angeles County Civilian Defense Council Bulletins",
+         "naId": 5916738
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "fileUnit",
+         "title": "700-800",
+         "naId": 262112423
+        }
+       ],
+       "title": "Office of Price Administration: Ration Coupon Data and Dates. Bulletin No. 702",
+       "naId": 271784650
+      }
+     }
+    }
+   ]
+  }
+ },
+ "statusCode": 200,
+ "headers": {
+  "content-type": "application/json; charset=UTF-8"
+ }
+}

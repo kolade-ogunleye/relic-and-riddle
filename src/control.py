@@ -2128,6 +2128,21 @@ def _counts(m: Dict[str, Any], full: bool = False) -> List[str]:
     return [p for p in parts if p]
 
 
+def _answers(m: dict[str, Any]) -> str:
+    """How a Facebook Reel was answered, in one line, each figure Facebook did not give named as such (rc103); "" for
+    any other post, and for one that was not measured."""
+    from .audience import SIGNALS, compact
+    if m.get("platform") != "facebook" or not m.get("measured"):
+        return ""
+    rate = f" ({compact(m['like_rate'] * 100)} per 100 views)" if m.get("like_rate") is not None else ""
+    said = {"likes": rate, "comments": " (our own first one included, if it was sent)" if m.get("comments") else ""}
+    parts = [_plural(m[k], k[:-1]) + said.get(k, "") for k in SIGNALS if m.get(k) is not None]
+    parts += [f"{compact(m['angry'])} of the likes angry"] if m.get("angry") else []
+    gaps = [k for k in SIGNALS if m.get(k) is None]
+    missing = f"({' and '.join(', '.join(gaps).rsplit(', ', 1))} not reported)" if gaps else ""
+    return " ".join(x for x in (", ".join(parts), missing) if x)
+
+
 def _retention(m: Dict[str, Any], duration_s: Optional[float] = None) -> List[str]:
     from .audience import compact
     parts = [f"{m['watch_ratio']:.0%} watched" if m.get("watch_ratio") is not None else "",
@@ -2144,7 +2159,10 @@ def _measured_text(m: Dict[str, Any], duration_s: Optional[float] = None, full: 
     if not m.get("measured"):
         reason = m.get("unavailable") or "no numbers returned"
         return "not measurable: " + (reason if full else label(reason, 48))
-    return ", ".join(_counts(m, full) + _retention(m, duration_s if full else None)) or "no numbers yet"
+    answers = _answers(m) if full else ""
+    counts = _counts({**m, "likes": None, "comments": None, "shares": None} if answers else m, full)
+    return ", ".join([*counts, *([answers] if answers else []), *_retention(m, duration_s if full else None)]
+                     ) or "no numbers yet"
 
 
 def _extra_name(platform_label: str) -> str:
@@ -2421,7 +2439,11 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
             lines.append(html.escape(_upper(f"{_posted(v, now)} · snapshots {', '.join(order)} · {_next_snapshot(v, snaps, now)}")))
             snap, m = audience.latest(snaps) or audience.latest(snaps, measured=False)
             if m.get("measured"):
-                lines.append(f"{snap}: " + html.escape(", ".join(_counts(m)) or "no counts reported"))
+                answers = _answers(m)
+                counts = _counts({**m, "likes": None, "shares": None} if answers else m)
+                lines.append(f"{snap}: " + html.escape(", ".join(counts) or "no counts reported"))
+                if answers:
+                    lines.append("Answers: " + html.escape(answers[1:-1] if answers.startswith("(") else answers))
                 kept = _retention(m, v.get("duration_s"))
                 lines.append("Retention: " + html.escape(", ".join(kept)) if kept else
                              "Retention: not reported" + (" by Upload-Post" if m.get("source") == "upload-post" else ""))

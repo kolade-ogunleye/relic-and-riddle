@@ -75,7 +75,7 @@ def reward(row: dict[str, Any]) -> float | None:
     if num("share_rate") is not None or num("save_rate") is not None:
         parts.append(min(1.0, ((num("share_rate") or 0.0) + (num("save_rate") or 0.0)) / ENGAGED))
     elif num("likes") is not None and num("views"):
-        parts.append(min(1.0, num("likes") / num("views") / LIKED))
+        parts.append(min(1.0, num("likes") / (num("rate_views") or num("views")) / LIKED))
     return sum(parts) / len(parts) if parts else None
 
 

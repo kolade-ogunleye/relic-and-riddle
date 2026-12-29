@@ -32,7 +32,14 @@ AREAS = (
     "Meta AI-generated content labeling and disclosure ('AI info') requirements",
     "Instagram and Facebook Reels publishing rules (length, branded content, music)",
     "Meta Graph API / Instagram Content Publishing API changes, version deprecations and rate limits",
+    "Facebook's list of content it demotes (transparency.meta.com/features/approach-to-ranking/"
+    "types-of-content-we-demote): a type or page added, removed or reworded",
+    "Any limit on links in the posts, Reels captions or comments of Facebook Pages and professional profiles, and paid "
+    "plans that lift it (Meta's own help or news page first; say so when only the press reports it)",
 )
+FIRST_AREAS = AREAS[:6]        # searched before AREAS_KEY was kept
+AREAS_KEY = "policy_watch_areas"
+FIRST_LOOK = timedelta(days=365)   # how far back an area is searched the first time: what applies already counts too
 
 RESEARCH_SYSTEM = """You monitor platform policy for a small Facebook/Instagram creator account that publishes AI-assisted, faceless, fact-checked history documentary Reels with an AI-generated voice, and posts through the Instagram/Facebook publishing APIs. Find official announcements and reputable reporting of changes. Prefer Meta's own pages (transparency.meta.com, about.fb.com, facebook.com/business/help, developers.facebook.com) and established tech/creator press. Report only changes announced or taking effect in the given window, with dates and the URL of each source. If you find nothing new, say so plainly."""
 
@@ -67,8 +74,10 @@ def check(db: PipelineDatabase, now: Optional[datetime] = None) -> List[PolicyCh
     since = datetime.fromisoformat(last) if last else now - timedelta(days=30)
     window = f"{since:%Y-%m-%d} to {now:%Y-%m-%d}"
 
+    known = set(json.loads(db.get_setting(AREAS_KEY) or "null") or (FIRST_AREAS if last else AREAS))
+    fresh_from = f" (searched for the first time: its window is {now - FIRST_LOOK:%Y-%m-%d} to {now:%Y-%m-%d})"
     prompt = (f"Window: {window}.\nCheck each area for changes in that window:\n"
-              + "\n".join(f"- {a}" for a in AREAS)
+              + "\n".join(f"- {a}{'' if a in known else fresh_from}" for a in AREAS)
               + "\nFor every change: date, area, what changed, the source URL.")
     def by_claude() -> tuple[str, list]:
         return research(RESEARCH_SYSTEM, prompt, web_search_uses=8, effort="medium")
@@ -99,6 +108,7 @@ def check(db: PipelineDatabase, now: Optional[datetime] = None) -> List[PolicyCh
             fresh.append(c)
     db.set_setting(SEEN_KEY, json.dumps(sorted(seen)))
     db.set_setting(LAST_CHECK_KEY, now.isoformat())
+    db.set_setting(AREAS_KEY, json.dumps(AREAS))
     return fresh
 
 

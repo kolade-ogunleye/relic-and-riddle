@@ -13875,6 +13875,8 @@ def main(argv=None) -> int:
                     log.info("Audience metrics: %d snapshot(s) stored.", n)
                     log.info("Audience sources: %s", " | ".join(audience.sources_health(coordinator.db)["lines"]))
                 audience.fill_retention(coordinator.db)   # rc99: the Facebook graphs that no token could read before
+                from src import fb_caption_check
+                fb_caption_check.check(coordinator.db, coordinator._alert)   # rc103: the credit line, read back once
                 audience.star_slots(coordinator.db)   # rc93: the posting times that did better so far
                 from src import fb_post_report
                 fb_post_report.collect(coordinator.db)   # rc100: the Facebook text posts and photo cards, apart

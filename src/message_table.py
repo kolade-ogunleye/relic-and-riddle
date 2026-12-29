@@ -130,6 +130,7 @@ TABLE = (
     Kind("fbphoto:", AS_TODAY, 3, "A Facebook photo card to decide", "Posting", 6),
     Kind("fb-dry:", AS_TODAY, 0, "A Facebook post on a dry run", "Posting", 6),
     Kind("fb-finishing:", AS_TODAY, 18, "Captions or cover are missing on Facebook", "Posting", 6),
+    Kind("caption-credit:", WAITS, 18, "The credit line of a posted Reel is missing or cut on Facebook", "Posting"),
     Kind("credits-page:", WAITS, 18, "The public credits page is not up", "Posting", 6),
     Kind("credits-token", AS_TODAY, 18, "The credits pages' token ends soon, or does not work", "Posting", 6),
     Kind("facts-again:", AS_TODAY, 0, "Its facts were checked again before it posts", "Posting", 6),

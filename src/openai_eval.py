@@ -141,11 +141,17 @@ def asked_for(args: str) -> bool:
     return (args.split() or [""])[0].lower() in KINDS
 
 
-def _dev_only() -> None:
+def _dev_bot() -> None:
+    """Refuses anywhere but the development bot: the environment says development and the token is that bot's own.
+    Every part of a measurement asks it, also one that asks no model (the draft of the picture set)."""
     from .bot_identity import DEVELOPMENT_BOT_ID, bot_id
-    from .openai_llm import available
     if config.RELIC_ENVIRONMENT != "development" or bot_id(config.TELEGRAM_BOT_TOKEN) != DEVELOPMENT_BOT_ID:
         raise Refusal("The measurements run in the development bot only")
+
+
+def _dev_only() -> None:
+    from .openai_llm import available
+    _dev_bot()
     if not (available() and config.OPENAI_MONTHLY_BUDGET_USD > 0):
         raise Refusal("OpenAI needs OPENAI_API_KEY and OPENAI_MONTHLY_BUDGET_USD above 0 in the settings")
     with openai_tier.measuring():
@@ -233,10 +239,7 @@ def _folders(text: str) -> list[Path]:
     return found
 
 
-def set_digest(path: Path | None = None) -> str:
-    """The sha256 of the file of picture cases and fixed answers, as it is on disk: it goes into the pass-mark record,
-    so a result can be held against the very answers it was measured on."""
-    return hashlib.sha256((path or folder("pictures") / SET).read_bytes()).hexdigest()
+READ_SET = "_set"   # in a job's `asked`: (cases, left out, sha256) of the one reading of the set (`read_set`)
 
 
 def _resolve(name: str, folders: list[Path]) -> Path | None:
@@ -249,6 +252,15 @@ def _resolve(name: str, folders: list[Path]) -> Path | None:
 
 
 def load_set(folders: list[Path], path: Path | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """(the cases that can be asked, why each other one is left out): `read_set` without its sha256."""
+    good, left, _ = read_set(folders, path)
+    return good, left
+
+
+def read_set(folders: list[Path], path: Path | None = None) -> tuple[list[dict[str, Any]], list[str], str]:
+    """(the cases that can be asked, why each other one is left out, the file's sha256). The file is read once and
+    the sha256 is of the bytes the cases were read from: it goes into the pass-mark record, so a result can be held
+    against the very answers it was measured on, also when the file changes while a job runs."""
     """(the cases that can be asked, why each other one is left out). A case needs a task, its pictures in the folders
     given, and the answer a person fixed: none is ever filled in here."""
     path = path or folder("pictures") / SET
@@ -256,8 +268,9 @@ def load_set(folders: list[Path], path: Path | None = None) -> tuple[list[dict[s
         raise Refusal(f"There is no set of picture cases yet ({path.name} in data/evals/openai_pictures). "
                       "/claude openai pictures draft FOLDER lists a run's pictures as empty cases to fill in")
     try:
-        cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
-    except (ValueError, KeyError, TypeError) as e:
+        raw = path.read_bytes()   # once: the sha256 is of the very bytes the cases are read from
+        cases = json.loads(raw.decode("utf-8"))["cases"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
         raise Refusal(f"{path.name} cannot be read: {e}") from e
     good, left = [], []
     for n, case in enumerate(cases, 1):
@@ -275,7 +288,7 @@ def load_set(folders: list[Path], path: Path | None = None) -> tuple[list[dict[s
             left.append(f"{name}: its answer is not one this task can give")
         else:
             good.append({**case, "id": name, "paths": found})
-    return good, left
+    return good, left, hashlib.sha256(raw).hexdigest()
 
 
 def _well_formed(task: str, expected: Any) -> bool:
@@ -401,8 +414,9 @@ def picture_outcome(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def run_pictures(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where: Path) -> str:
     from .llm import LLMError
     folders = [Path(p) for p in asked["folders"]]
-    digest = set_digest()   # of the answers this run is held against (_job refused a set that changed since the ask)
-    cases, left = load_set(folders)
+    # the answers this run is held against, read once with their sha256: by _job, which refused a set that changed
+    # since the question, or here when a caller brings none
+    cases, left, digest = asked.get(READ_SET) or read_set(folders)
     rows: list[dict[str, Any]] = []
     stopped = ""
     try:
@@ -676,8 +690,7 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
         with claude_compare.with_arms(claude_compare.openai_arms()):
             return claude_compare.screen(db, rest)
     if kind == "pictures" and rest.strip().lower().startswith("draft"):
-        if config.RELIC_ENVIRONMENT != "development":
-            raise Refusal("The measurements run in the development bot only")
+        _dev_bot()
         made = draft(_folders(rest.strip()[len("draft"):]))
         cases = len(json.loads(made.read_text(encoding="utf-8"))["cases"])
         return (f"📝 {cases} empty cases are in data/evals/openai_pictures/{made.name}. Choose each one's task, fix "
@@ -688,12 +701,11 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
         folders = _folders(rest)
         if not folders:
             raise Refusal("Name the folders of the runs the pictures are from: /claude openai pictures FOLDER FOLDER")
-        cases, left = load_set(folders)
+        cases, left, digest = read_set(folders)
         if not cases:
             raise Refusal("No case can be asked: " + "; ".join(left[:4]))
         usd = estimate(kind, len(cases), models())
         limit = limit_for(kind, typed, usd, models())
-        digest = set_digest()
         by_task = ", ".join(f"{sum(c['task'] == t for c in cases)} × {words}" for t, words in PICTURE_TASKS.items()
                             if any(c["task"] == t for c in cases))
         what = (f"{len(cases)} picture cases with a fixed answer ({by_task}), each asked of Gemini and of "
@@ -774,14 +786,17 @@ class _Purse(claude_compare.Purse):
 def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
     from .run_cost import run_context
     _affords_first(kind, limit, asked["models"])   # before anything is asked or spent, Gemini included
-    if kind == "pictures" and asked.get("set_sha256") not in (None, set_digest()):
-        raise Refusal(f"{SET} changed since you were asked: its fixed answers are not the ones the question showed. "
-                      "Send /claude openai pictures again")
+    if kind == "pictures":   # read once for the whole job: what is compared, recorded and asked is one reading
+        cases, left, digest = read_set([Path(p) for p in asked["folders"]])
+        if asked.get("set_sha256") not in (None, digest):
+            raise Refusal(f"{SET} changed since you were asked: its fixed answers are not the ones the question "
+                          "showed. Send /claude openai pictures again")
+        asked = {**asked, READ_SET: (cases, left, digest)}
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     where = folder(kind) / stamp
     where.mkdir(parents=True)
     mark = {"pictures": PICTURES_MARK, "facts": FACTS_MARK, "checker": CHECKER_MARK}[kind]
-    more = (f"The fixed answers: {SET}, sha256 {set_digest()}\n" if kind == "pictures" else
+    more = (f"The fixed answers: {SET}, sha256 {asked[READ_SET][2]}\n" if kind == "pictures" else
             f"{_search_price_note()}\n" if kind == "facts" else "")
     _write(where / "pass_mark.md", f"# The pass mark, fixed before the run ({stamp})\n\n{mark}\n\n"
            f"Models: {', '.join(asked.get('models') or [])}\n{more}")   # before the first request

@@ -472,6 +472,10 @@ def test_a_topic_whose_run_just_crashed_waits_its_day_also_at_the_front(works):
 @pytest.mark.parametrize("noted", [True, False])
 def test_the_page_of_a_topic_that_rests_says_so_and_ends_it(works, monkeypatch, tmp_path, noted):
     monkeypatch.setattr(control, "render_blocker", lambda *a, **k: "")
+    # The version that runs is known and older than the crash, in every checkout: a crash from before it is parked
+    # for the next version and rests no day (rc98), and a first look that only then met the version read it so.
+    monkeypatch.setattr("src.release_info.release_label", lambda *a: "v103")
+    recovery.release_seen(works, NOW - timedelta(days=30))
     tid = topic_of(works, 2)
     works.bump_topic(tid)
     run(works, 5, "failed", topic=2, error="WorkerCrash: the worker process crashed")

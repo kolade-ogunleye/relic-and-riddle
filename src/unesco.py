@@ -89,6 +89,40 @@ def _country_key(states: str) -> str:
     return COUNTRY_ALIASES.get(folded, folded)
 
 
+_HEAD = re.compile(r"\s*(?::|\(|\s[-\u2013\u2014]\s)")   # where a title's name ends and what it tells of it begins
+
+
+def _words(text: str) -> set:
+    """Every word of a name that counts, the kinds of place among them: a name that says "steel" or "treaty" beside
+    a city is not the city's."""
+    return {w for w in re.findall(r"[a-z0-9]+", _fold(text)) if len(w) > 3}
+
+
+def _named(words: set, site: "UNESCOSite") -> set:
+    """The distinctive words by which a name (`words`: _words of it) names `site`; none when it says anything the
+    site's own name does not, or only the site's country while the site is called more than that ("Cuba" names no
+    landscape in Cuba, "Great Zimbabwe" is Great Zimbabwe)."""
+    own = _words(site.site)
+    if not words <= own:
+        return set()
+    hits = words - GENERIC_WORDS
+    if hits <= _words(site.states) and not (own - GENERIC_WORDS) <= words:
+        return set()
+    return hits
+
+
+def listed_id(url: str) -> int | None:
+    """The site a World Heritage List page is about (https://whc.unesco.org/en/list/956), or None for any other
+    page."""
+    from urllib.parse import urlparse
+    try:
+        page = urlparse(url.strip())
+    except ValueError:
+        return None
+    found = re.fullmatch(r"/(?:[a-z]{2}/)?list/(\d{1,5})/?", page.path or "")
+    return int(found[1]) if found and (page.hostname or "").lower() == "whc.unesco.org" else None
+
+
 class UNESCOSite(BaseModel):
     id_number: int
     site: str
@@ -219,11 +253,14 @@ class UNESCOEngine:
         return self.match_topic({"title": name, "location": location})
 
     def match_topic(self, topic: Dict[str, Any]) -> Optional[UNESCOSite]:
-        """The inscribed site a topic is actually about, or None. Evidence from the wrong site is
-        worse than none, so a match needs the site's own name to share a distinctive word with the
-        topic's title, or with its location name when the topic has real coordinates (a location
-        name without them can be a whole province). Cities and regions never match on their own:
-        they find the site's surroundings, not the site. A topic can pin the answer with
+        """The inscribed site a topic is actually about, or None. Evidence from the wrong site is worse than none, so
+        the topic has to NAME the site: its title, the title's head before a colon or a dash, or (with real
+        coordinates only: a location name without them can be a whole province) its location name or a part of it
+        between commas must be made of the site's own words alone, one of them distinctive. One shared word is no
+        evidence (rc104: "Spirit of St. Louis", the aircraft, took the Island of Saint-Louis in Senegal for "Louis",
+        and "The U-2 Photographs of Cuba, 1962" a coffee landscape for "Cuba"): a title that says more than the site's
+        name is about something at, from or named after the place. Cities and regions never match on their own: they
+        find the site's surroundings, not the site. A topic whose title tells a story about a site pins the answer with
         location.unesco_id (a number, or null for "none")."""
         loc = topic.get("location") or {}
         if "unesco_id" in loc:
@@ -231,10 +268,12 @@ class UNESCOEngine:
         country = _country_key(loc.get("country") or "")
         lat, lon = loc.get("latitude", loc.get("lat")), loc.get("longitude", loc.get("lon"))
         located = lat is not None and lon is not None and (abs(float(lat)) > 1e-6 or abs(float(lon)) > 1e-6)
-        wanted = _distinctive(topic.get("title", ""))
+        title = topic.get("title", "")
+        names = [title, _HEAD.split(title, maxsplit=1)[0]]
         if located:
-            wanted |= _distinctive(loc.get("name") or "")
-        if not wanted:
+            names += [loc.get("name") or "", *(loc.get("name") or "").split(",")]
+        given = [words for words in map(_words, names) if words - GENERIC_WORDS]
+        if not given:
             return None
         best, best_key = None, None
         for site in self.load_sites().values():
@@ -242,10 +281,10 @@ class UNESCOEngine:
                 continue
             # Exact words only: a one-letter difference can be a transliteration (Nazca/Nasca)
             # or a different place (Zhang/Chang'an); such topics pin location.unesco_id instead.
-            hits = _distinctive(site.site) & wanted
+            hits = max((_named(words, site) for words in given), key=len)
             if not hits:
                 continue
-            key = (len(hits), difflib.SequenceMatcher(None, _fold(topic.get("title", "")), _fold(site.site)).ratio())
+            key = (len(hits), difflib.SequenceMatcher(None, _fold(title), _fold(site.site)).ratio())
             if best_key is None or key > best_key:
                 best, best_key = site, key
         return best

@@ -789,7 +789,8 @@
         "region": "Odesa Oblast",
         "country": "Ukraine",
         "latitude": 0.0,
-        "longitude": 0.0
+        "longitude": 0.0,
+        "unesco_id": 1703
       },
       "key_facts": [
         "The total length is uncertain: 2,500 km is often quoted, but only about 1,700 km is reported as surveyed",
@@ -1235,7 +1236,8 @@
         "region": "Lesser Poland",
         "country": "Poland",
         "latitude": 0.0,
-        "longitude": 0.0
+        "longitude": 0.0,
+        "unesco_id": 32
       },
       "key_facts": [
         "Salt was mined at Wieliczka from the 13th century until 1996",
@@ -1781,7 +1783,8 @@
         "name": "Great Pyramid of Giza",
         "city": "Giza",
         "region": "Giza Governorate",
-        "country": "Egypt"
+        "country": "Egypt",
+        "unesco_id": 86
       },
       "key_facts": [
         "The void above the Grand Gallery is at least 30 metres long.",
@@ -2338,7 +2341,8 @@
         "name": "Herculaneum",
         "city": "Ercolano",
         "region": "Campania",
-        "country": "Italy"
+        "country": "Italy",
+        "unesco_id": 829
       },
       "key_facts": [
         "More than 600 of the scrolls remain unopened.",
@@ -3471,7 +3475,8 @@
         "name": "Notre-Dame de Paris",
         "city": "Paris",
         "region": "Île-de-France",
-        "country": "France"
+        "country": "France",
+        "unesco_id": 600
       },
       "key_facts": [
         "What is kept in Paris is a ring of rushes without any trace of thorns.",
@@ -4611,7 +4616,8 @@
         "name": "Baalbek",
         "city": "Baalbek",
         "region": "Baalbek-Hermel",
-        "country": "Lebanon"
+        "country": "Lebanon",
+        "unesco_id": 294
       },
       "key_facts": [
         "The stone, Hajjar al-Hibla, weighs about 1,000 tons. It was meant for the Temple of Jupiter at Baalbek.",

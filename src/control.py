@@ -353,14 +353,20 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
     slug = topic_proposer._slugify(title)
     topic_id = slug
 
-    from .unesco import UNESCOEngine
+    from .unesco import UNESCOEngine, listed_id
     unesco_engine = UNESCOEngine()
     if not u_site:
-        u_site = unesco_engine.find_site(title)
+        # rc104: the page you give says what the topic is about. Only a World Heritage List page names a site; with
+        # any other page no site is guessed (a guess took an aircraft for an island and a spy flight for a coffee
+        # landscape, and the site's place, facts and picture words went into the topic).
+        if source_url:
+            u_site = unesco_engine.get_site_by_id(listed) if (listed := listed_id(source_url)) else None
+        else:
+            u_site = unesco_engine.find_site(title)
     unesco_desc = None
     loc_country = "Global"
     loc_lat, loc_lon = 0.0, 0.0
-    u_tag = ""
+    u_tag = "\nℹ️ <b>No World Heritage site matched:</b> it is researched from its source alone."
     if u_site:
         unesco_desc = f"{u_site.site} (UNESCO #{u_site.id_number}): {u_site.short_description or u_site.justification}"
         loc_country = u_site.states or loc_country
@@ -391,13 +397,15 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
     new_topic = {
         "id": topic_id,
         "title": title,
-        "sub_theme": "Historical Curiosities & Ancient Marvels",
+        "sub_theme": topic_proposer.SITE_THEME if u_site else "",   # nothing is said of a subject nobody assessed
         "hook": "",
-        # latitude/longitude: the keys every reader uses (lat/lon here were never read).
-        "location": {"name": title, "country": loc_country, "latitude": loc_lat, "longitude": loc_lon},
+        # latitude/longitude: the keys every reader uses (lat/lon here were never read). unesco_id: what was decided
+        # here stands (unesco.match_topic), so research never guesses another site later; a file can correct it.
+        "location": {"name": title, "country": loc_country, "latitude": loc_lat, "longitude": loc_lon,
+                     "unesco_id": u_site.id_number if u_site else None},
         "key_facts": described[:5],
         "meta_categories": ["History & Philosophy", "Travel & Culture"],
-        "hashtags": [f"#{slug[:20].replace('_', '')}", "#ancienthistory", "#archaeology", "#relicandriddle"],
+        "hashtags": topic_proposer.added_hashtags(slug, bool(u_site)),
         "sources": sources,
         "region_group": UNCLASSIFIED,
         "sensitivity": [UNASSESSED],   # counted as sensitive until someone assesses it in the bank

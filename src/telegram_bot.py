@@ -170,6 +170,7 @@ JOB_PARENTS = {
     "fetchimages": ("← Pictures", "cimages:"),
     "photosubject": ("← Pictures", "cimages:"),
     "mfetch": ("← Music", "cmusic:"),
+    "topic-file": ("← Queue", "qrefresh:"),   # rc104: a file's new topics are added as a job (topic_updates.job)
 }
 
 

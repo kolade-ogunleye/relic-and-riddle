@@ -1,11 +1,13 @@
 """rc104: a file sent to the bot adds topics too, and corrects a topic's place, site, theme and hashtags
 (src/topic_updates.py)."""
 import json
+import threading
+from pathlib import Path
 
 import pytest
 
-from src import photo_queries, topic_store, topic_updates as tu
-from src.operator_jobs import Refusal
+from src import control, operator_jobs, photo_queries, topic_store, topic_updates as tu
+from src.operator_jobs import JobCancelled, Refusal
 from src.topic_policy import UNASSESSED, UNCLASSIFIED
 from tests import test_rc103_topic_facts as rc103
 from tests.test_rc103_topic_facts import FACTS, RECORD, codes, send, topic
@@ -45,6 +47,31 @@ def refusal(db, records):
     with pytest.raises(Refusal) as said:
         send(db, records)
     return str(said.value)
+
+
+def raises(error):
+    def fail(*a, **k):
+        raise error
+    return fail
+
+
+def state(db):
+    """Every byte the topics are kept in, and their rows in the database."""
+    bank = db.topic_bank_file
+    kept = (bank, bank.with_name(tu.QUERIES_NAME), bank.with_name(topic_store.UPDATES_FILE),
+            bank.with_suffix(".transaction.json"))
+    with db._conn() as conn:
+        rows = [tuple(r) for r in conn.execute(
+            "SELECT id, title, hook, location_json, key_facts_json, hashtags_json, editorial_json, status "
+            "FROM topics ORDER BY id")]
+    return {p.name: p.read_bytes() if p.is_file() else None for p in kept}, rows
+
+
+def others(n, **fields):
+    """n new topics whose titles are not close to each other's."""
+    names = ["The Rope Walk of Chatham", "A Lighthouse Lens", "The Glass Harmonica", "Iron Lung", "A Diving Bell",
+             "The Orrery of Derby"]
+    return {f"new_topic_{i}": {**NEW, "title": names[i], **fields} for i in range(n)}
 
 
 # ------------------------------------------------------------------ the way through the chat
@@ -202,9 +229,28 @@ def test_undo_leaves_an_added_topic_that_was_touched_since(files):
     files.create_run("r1", "spirit_of_st_louis")
     files.update_run("r1", "failed")
     files.handle("v2.factsok", send(files, {"rope_walk": {"region_group": "Europe"}}))
-    text, _ = files.handle("v2.factsundo", token)
+    text, rows = files.handle("v2.factsundo", token)
     assert "Out of the queue again: 1 topic" in text and "was started" in text and "changed since" in text
     assert topic(files, "spirit_of_st_louis") and topic(files, "rope_walk") and topic(files, "third_one") is None
+    assert f"v2.factsundo:{token}" in codes(rows)                  # the two that were left can be tried again
+    text, _ = files.handle("v2.factsundo", token)
+    assert "Out of the queue again" not in text and "was started" in text and "third_one" not in text
+
+
+def test_an_undo_that_left_a_topic_for_a_minute_can_be_tried_again(files):
+    """Review of rc104: the first Undo used the button up, so "try again in a minute" could never be done."""
+    from src import publication_lock
+    token = send(files, {"spirit_of_st_louis": NEW, **others(1)})
+    files.handle("v2.factsok", token)
+    with publication_lock.publication_lock(files.db_path, "topic-images:new_topic_0"):      # its pictures are fetched
+        text, rows = files.handle("v2.factsundo", token)
+    assert "Out of the queue again: 1 topic" in text and "try again in a minute" in text
+    assert topic(files, "spirit_of_st_louis") is None and topic(files, "new_topic_0")
+    assert [b["text"] for row in rows for b in row if b["callback_data"] == f"v2.factsundo:{token}"] == [
+        "↩️ Try the rest again"]
+    text, rows = files.handle("v2.factsundo", token)
+    assert "Out of the queue again: 1 topic" in text and topic(files, "new_topic_0") is None
+    assert f"v2.factsundo:{token}" not in codes(rows)
     with pytest.raises(Refusal, match="undone already"):
         files.handle("v2.factsundo", token)
 
@@ -231,6 +277,185 @@ def test_a_database_error_adds_nothing_and_the_button_works_again(files, monkeyp
     assert "spirit_of_st_louis" not in searches(files)
     assert topic(files, "spirit_of_st_louis") is None and not topic_store.updates(files.topic_bank_file)
     assert "<b>New: 1 topic</b>" in files.handle("v2.factsok", token)[0]
+
+
+# ------------------------------------------------------------------ all or none (review of rc104, finding 1)
+@pytest.mark.parametrize("error", [OSError("no space left on device"), PermissionError("the file is in use")])
+def test_changed_records_that_cannot_be_written_add_nothing_and_the_button_works_again(files, monkeypatch, error):
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    before = state(files)
+    with monkeypatch.context() as broken, pytest.raises(Refusal, match="Nothing was changed"):
+        broken.setattr(topic_store, "write_updates", raises(error))
+        files.handle("v2.factsok", token)
+    assert state(files) == before                       # rc104 as built: the new topic stood in the bank file
+    assert topic(files, "spirit_of_st_louis") is None and "spirit_of_st_louis" not in searches(files)
+    assert "<b>New: 1 topic</b>" in files.handle("v2.factsok", token)[0]
+    assert topic(files, "spirit_of_st_louis")["status"] == "queued"
+
+
+@pytest.mark.parametrize("error", [OSError("no space left on device"), PermissionError("the file is in use")])
+def test_a_bank_that_cannot_be_written_after_its_searches_adds_nothing_now_or_at_the_next_start(
+        files, monkeypatch, error):
+    """The second write of the commit: the searches are written, then the bank is refused. Nothing may stay, and
+    no journal that would add the topic when the bank is opened next."""
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    before, write = state(files), topic_store.host_state.write_json
+
+    def refused(path, value, **how):
+        if Path(path).name == files.topic_bank_file.name:
+            raise error
+        return write(path, value, **how)
+    with monkeypatch.context() as broken, pytest.raises(Refusal, match="Nothing was changed"):
+        broken.setattr(topic_store.host_state, "write_json", refused)
+        files.handle("v2.factsok", token)
+    assert state(files) == before
+    with topic_store.transaction(files.topic_bank_file):          # the next start: nothing is left to finish
+        pass
+    files._seed_topics_from_json()
+    assert state(files) == before and topic(files, "spirit_of_st_louis") is None
+    assert "<b>New: 1 topic</b>" in files.handle("v2.factsok", token)[0]
+
+
+def test_a_commit_that_fails_outright_adds_nothing_and_the_button_works_again(files, monkeypatch):
+    token = send(files, {"spirit_of_st_louis": NEW})
+    before = state(files)
+    with monkeypatch.context() as broken, pytest.raises(Refusal, match="Nothing was changed"):
+        broken.setattr(topic_store, "commit", raises(PermissionError("the folder is read-only")))
+        files.handle("v2.factsok", token)
+    assert state(files) == before
+    assert "<b>New: 1 topic</b>" in files.handle("v2.factsok", token)[0]
+
+
+@pytest.mark.parametrize("broken_write", ["write_updates", "commit"])
+def test_an_undo_the_computer_does_not_take_undoes_nothing_and_its_button_works_again(
+        files, monkeypatch, broken_write):
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    files.handle("v2.factsok", token)
+    before = state(files)
+    with monkeypatch.context() as broken, pytest.raises(Refusal, match="Nothing was changed"):
+        broken.setattr(topic_store, broken_write, raises(OSError("no space left on device")))
+        files.handle("v2.factsundo", token)
+    assert state(files) == before and topic(files, "spirit_of_st_louis") and topic(files)["key_facts"] == FACTS
+    text, _ = files.handle("v2.factsundo", token)
+    assert "Out of the queue again: 1 topic" in text and "Put back: 1 topic" in text
+
+
+# ------------------------------------------------------------------ adding is a job (review of rc104, finding 2)
+def test_the_bots_button_starts_a_job_and_writes_and_asks_nothing_itself(files):
+    started = []
+    handle = control.make_command_handler(files, lambda: None, lambda *a: "", run_actions={
+        "v2.factsok": lambda token, new: started.append((token, new))})
+    token = send(files, {"spirit_of_st_louis": NEW, **others(2), "tower": RECORD})
+    before = state(files)
+    assert handle("v2.factsok", token) is None                    # the job draws its own card
+    assert started == [(token, 3)] and not files.asked and state(files) == before
+    text, rows = tu.job(files, token)                             # what the job then does
+    assert "<b>New: 3 topics</b>" in text and "<b>Changed: 1 topic</b>" in text
+    assert f"v2.factsundo:{token}" in codes(rows) and codes(rows)[-1] == "cdash:"
+    assert started == [(token, 3)] and "already" in handle("v2.factsok", token)[0]      # a second tap starts none
+
+
+def test_a_file_that_adds_nothing_asks_nobody_and_is_used_at_once(files):
+    handle = control.make_command_handler(files, lambda: None, lambda *a: "", run_actions={
+        "v2.factsok": lambda *a: pytest.fail("a job was started for a file without new topics")})
+    text, _ = handle("v2.factsok", send(files, {"tower": RECORD}))
+    assert "<b>Changed: 1 topic</b>" in text and not files.asked
+
+
+def test_the_job_is_named_and_one_runs_at_a_time():
+    from pathlib import Path as P
+
+    from src import job_names
+    assert job_names.KINDS[tu.RESOURCE] == job_names.GIVEN and ":" not in tu.RESOURCE      # one resource: one job
+    main = (P(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    assert main.count('"v2.factsok": _topic_file_adds(') == 2      # both of the bot's handlers start it as a job
+    assert "resource=topic_updates.RESOURCE" in main and "topic_updates.JOB_TITLE" in main
+
+
+def test_after_the_first_answer_that_is_none_wikidata_is_asked_no_more(files):
+    files.names = {"unchecked": "Wikidata did not answer for 'Spirit of St. Louis' (ConnectionError)"}
+    text, _ = files.handle("v2.factsok", send(files, {"spirit_of_st_louis": NEW, **others(4)}))
+    assert files.asked == ["Spirit of St. Louis"]                  # rc104 as built: five times, each up to minutes
+    assert "<b>New: 5 topics</b>" in text and "5 of them were added with their names not checked" in text
+    kept = searches(files)
+    assert "did not answer" in kept["spirit_of_st_louis"]["names_unchecked"]
+    for topic_id in others(4):                                     # as one whose own lookup failed
+        assert kept[topic_id]["names_unchecked"].startswith("Wikidata was not asked: it had not answered")
+        assert kept[topic_id]["wikidata_title"] == "Spirit of St. Louis" and topic(files, topic_id)
+
+
+def test_a_topic_without_a_wikipedia_page_that_is_not_asked_for_takes_its_first_picture_word(files):
+    files.names = {"unchecked": "no answer"}
+    museum = {"title": "A Diving Bell", "picture_words": ["Halley diving bell", "diving bell"], "sources": [
+        {"title": "Museum: the bell", "url": "https://museum.example.org/bell"}]}
+    files.handle("v2.factsok", send(files, {"spirit_of_st_louis": NEW, "diving_bell": museum}))
+    assert files.asked == ["Spirit of St. Louis"]
+    spec = searches(files)["diving_bell"]
+    assert spec["wikidata_title"] == "Halley diving bell" and spec["names_unchecked"].startswith("Wikidata was not")
+
+
+def test_the_names_of_one_file_have_a_time_and_the_rest_is_added_unchecked(files, monkeypatch):
+    clock = iter([0.0, 10.0, 100.0, 250.0])                        # the start, then before each of three topics
+    monkeypatch.setattr(tu, "_clock", lambda: next(clock))
+    adds, unsearched, unchecked = tu.searches(tu.plan(files, {"spirit_of_st_louis": NEW, **others(3)}))
+    assert tu.NAMES_SECONDS == 240 and len(files.asked) == 2 and not unsearched     # asked at 10 s and at 100 s
+    assert unchecked == ["new_topic_1", "new_topic_2"] and len(adds) == 4
+    assert adds["new_topic_2"][1]["names_unchecked"] == "Wikidata was not asked: the time for a file's names ran out"
+    assert "names_unchecked" not in adds["new_topic_0"][1]
+
+
+def test_one_answer_says_how_many_names_were_not_checked(files):
+    files.names = {"unchecked": "no answer"}
+    text, _ = files.handle("v2.factsok", send(files, {"spirit_of_st_louis": NEW}))
+    assert "1 of them was added with its names not checked" in text
+
+
+def test_a_429_from_wikidata_is_the_last_request_of_the_file(desk, monkeypatch):
+    """Nothing patched but the network: one request, no waiting out, no second subject asked."""
+    from src import commons
+    sent, slept = [], []
+
+    class Refused:
+        status_code, headers, text = 429, {"Retry-After": "5", "Content-Type": "text/html"}, ""
+
+        def close(self):
+            pass
+    monkeypatch.setattr(commons.requests, "get", lambda url, **k: sent.append(url) or Refused())
+    monkeypatch.setattr(commons.time, "sleep", slept.append)
+    text, _ = desk.handle("v2.factsok", send(desk, {"spirit_of_st_louis": NEW, **others(3)}))
+    assert len(sent) == 1 and "wikidata.org" in sent[0] and sum(slept) <= 1.0      # the pause before a request only
+    assert "<b>New: 4 topics</b>" in text and "4 of them were added with their names not checked" in text
+    assert "www.wikidata.org" in commons.held_hosts()               # and nobody else asks it for now
+    assert photo_queries._names_wait.get() == photo_queries.NAMES_WAIT             # /add waits as before
+
+
+def test_cancel_stops_before_the_next_subject_and_nothing_was_written(files, monkeypatch):
+    token, stop = send(files, {"spirit_of_st_louis": NEW, **others(3), "tower": RECORD}), threading.Event()
+    before = state(files)
+    monkeypatch.setattr(photo_queries, "subject_names", lambda page: files.asked.append(page) or stop.set() or {
+        "qid": "Q1", "label": "", "native": [], "parts": []})
+    with pytest.raises(JobCancelled), operator_jobs.cancellable(stop):
+        tu.job(files, token)
+    assert len(files.asked) == 1 and state(files) == before
+    text, _ = tu.job(files, token)                                 # the file's button still works
+    assert "<b>New: 4 topics</b>" in text and "<b>Changed: 1 topic</b>" in text
+
+
+def test_a_cancel_that_comes_during_the_write_takes_the_topics_out_again(files, monkeypatch):
+    token, stop, seed = send(files, {"spirit_of_st_louis": NEW}), threading.Event(), files._seed_topics_from_json
+    monkeypatch.setattr(files, "_seed_topics_from_json", lambda: stop.set() or seed())      # tapped while it writes
+    with pytest.raises(JobCancelled), operator_jobs.cancellable(stop):
+        tu.job(files, token)
+    assert topic(files, "spirit_of_st_louis") is None and "spirit_of_st_louis" not in searches(files)
+
+
+def test_a_job_whose_write_the_computer_did_not_take_shows_the_way_back_to_the_file(files, monkeypatch):
+    token = send(files, {"spirit_of_st_louis": NEW})
+    with monkeypatch.context() as broken:
+        broken.setattr(topic_store, "write_updates", raises(OSError("no space left on device")))
+        text, rows = tu.job(files, token)
+    assert "Nothing was changed" in text and f"v2.facts:{token}" in codes(rows)
+    assert "<b>New: 1 topic</b>" in tu.job(files, token)[0]
 
 
 def test_a_topic_whose_pictures_cannot_be_searched_is_left_and_says_so(files, monkeypatch):
@@ -316,3 +541,104 @@ def test_the_earlier_version_skips_an_entry_it_cannot_read_and_this_one_reads_it
     assert topic_store._readable(held) and isinstance(held["new"]["location"], dict)
     assert not topic_store._readable({**held, "new": {"location": "Cuba"}})
     assert not topic_store._readable({**held, "new": {"hashtags": [5]}})
+
+
+# ------------------------------------------------------------------ the List's own page, care, IDs, hashtags, words
+LISTED = {"title": "The Town on the Sandbank", "picture_words": ["Saint-Louis, Senegal"], "sources": [
+    {"title": "UNESCO World Heritage List: Island of Saint-Louis", "url": "https://whc.unesco.org/en/list/956"}]}
+
+
+def test_a_page_of_the_list_with_a_number_the_list_does_not_have_refuses_its_record(files):
+    from src import unesco
+    from tests.test_rc104_add import write_list
+    write_list(unesco.CACHE_FILE)
+    wrong = {**LISTED, "sources": [{"title": "UNESCO World Heritage List: a site",
+                                    "url": "https://whc.unesco.org/en/list/99999"}]}
+    token = send(files, {"town_on_the_sandbank": wrong, "spirit_of_st_louis": NEW})
+    text, _ = files.handle("v2.facts", token)
+    assert "1 topic refused" in text and "<b>New: 1 topic</b>" in text
+    assert "page number 99999, and no site has that number" in text and "World Heritage site #99999" not in text
+    files.handle("v2.factsok", token)
+    assert topic(files, "town_on_the_sandbank") is None and topic(files, "spirit_of_st_louis")
+
+
+def test_a_topic_added_with_its_site_starts_in_the_sites_country_as_with_add(files):
+    from src import unesco
+    from tests.test_rc104_add import write_list
+    write_list(unesco.CACHE_FILE)
+    placed = {**NEW, "title": "The Stone Birds", "unesco_id": 364, "location": {"name": "The Hill Complex"}}
+    files.handle("v2.factsok", send(files, {"town_on_the_sandbank": LISTED, "stone_birds": placed, "own_country": {
+        **NEW, "title": "A Lighthouse Lens", "unesco_id": 274, "location": {"country": "Bolivia"}}}))
+    assert topic(files, "town_on_the_sandbank")["location"] == {
+        "name": "The Town on the Sandbank", "country": "Senegal", "latitude": 0.0, "longitude": 0.0, "unesco_id": 956}
+    assert topic(files, "stone_birds")["location"] == {
+        "name": "The Hill Complex", "country": "Zimbabwe", "latitude": 0.0, "longitude": 0.0, "unesco_id": 364}
+    assert topic(files, "own_country")["location"]["country"] == "Bolivia"          # the record's own place stands
+
+
+def test_the_place_on_the_map_comes_from_the_list_when_it_gives_one():
+    from types import SimpleNamespace
+    site = SimpleNamespace(states="Senegal", latitude=16.0278, longitude=-16.5044)
+    assert tu._start("town", LISTED, {956: site})["location"] == {
+        "name": "The Town on the Sandbank", "country": "Senegal", "latitude": 16.0278, "longitude": -16.5044,
+        "unesco_id": 956}
+
+
+def test_a_new_topic_always_says_how_its_care_stands(files):
+    token = send(files, {"none_said": {**NEW, "sensitivity": []}, "not_said": others(1)["new_topic_0"],
+                         "some_said": {**NEW, "title": "A Lighthouse Lens", "sensitivity": ["A wreck with deaths"]}})
+    text, _ = files.handle("v2.facts", token)
+    assert "no World Heritage site. Reasons for care: none (the file says so)" in text
+    assert "The Rope Walk of Chatham</b>: en.wikipedia.org, no World Heritage site, care not assessed" in text
+    assert "no World Heritage site. Reasons for care: A wreck with deaths" in text
+    pages = [files.handle("v2.facts", f"{token}:{n}")[0] for n in (1, 2, 3)]
+    assert "<b>Reasons for care</b>\n➕ none (the file says so)" in pages[0]
+    assert "<b>Reasons for care</b>\n⚠️ care not assessed" in pages[1] and "pending" not in pages[1]
+    assert "<b>Reasons for care</b>\n➕ A wreck with deaths" in pages[2]
+
+
+@pytest.mark.parametrize("topic_id", ["con", "nul", "aux", "prn", "com1", "com9", "lpt1", "lpt9"])
+def test_a_name_windows_keeps_for_itself_is_no_id(files, topic_id):
+    why = refusal(files, {topic_id: NEW})
+    assert "a name Windows keeps for itself" in why and "Nothing of the file was used" in why
+    assert tu.plan(files, {"console": NEW, "com10": others(1)["new_topic_0"]})[0]["why"] == []
+
+
+@pytest.mark.parametrize("tag", ["#ReelsViral", "#reelsviral"])
+def test_a_hashtag_the_bank_never_carries_is_refused_in_a_file_too(files, tag):
+    from src.topic_policy import banned_hashtags, lint_bank
+    assert banned_hashtags([tag, "#history"]) == [tag]
+    rows = tu.plan(files, {"spirit_of_st_louis": {**NEW, "hashtags": ["#aviation", tag]},
+                           "tower": {"hashtags": [tag]}, "bridge": {"hashtags": ["#history"]}})
+    assert [bool(r["why"]) for r in rows] == [True, True, False]
+    assert all(f"Hashtags: {tag} is never used here" in r["why"][0] for r in rows[:2])
+    assert any("remove the #ReelsViral hashtag" in p for p in lint_bank({"topics": [
+        {"id": "x", "title": "X", "hashtags": [tag]}]}))                     # the bank's own rule, by the same test
+
+
+def test_the_list_is_read_once_for_a_whole_file(files, monkeypatch):
+    from src import unesco
+    from tests.test_rc104_add import write_list
+    write_list(unesco.CACHE_FILE)
+    read, parse, fromstring = [], unesco.ET.parse, unesco.ET.fromstring
+    monkeypatch.setattr(unesco.ET, "parse", lambda *a, **k: read.append("parse") or parse(*a, **k))
+    monkeypatch.setattr(unesco.ET, "fromstring", lambda *a, **k: read.append("fromstring") or fromstring(*a, **k))
+    rows = tu.plan(files, {"tower": {"unesco_id": 956}, "bridge": {"unesco_id": 4242}, "lake": {"unesco_id": 364},
+                           "town_on_the_sandbank": LISTED, "stone_birds": {**NEW, "unesco_id": 274}})
+    assert read == ["parse"]                                        # rc104 as built: twice for every record
+    assert [bool(r["why"]) for r in rows] == [False, True, False, False, False]
+
+
+def test_the_words_say_topics_where_a_file_adds_them(files):
+    from src.telegram_ui import BUTTON_LIMIT, SCREENS
+    for code in ("v2.facts", "v2.factsok", "v2.factsundo"):
+        assert SCREENS[code][1] == "Topic file" and "fact" not in control.AUDIT_NAMES[code].lower()
+    token = send(files, others(2))
+    text, rows = files.handle("v2.facts", token)
+    assert "<b>New: 2 topics</b>" in text and "Changed" not in text           # rc104 as built: "Changed: 0 topics"
+    assert "Changes for 1 topic" in files.handle("v2.facts", send(files, {"tower": {"sub_theme": "Towers"}}))[0]
+    both = others(3) | {i: {"sub_theme": "Changed"} for i in ("tower", "bridge", "lake")}
+    labels = [b["text"] for row in files.handle("v2.facts", send(files, both))[1] for b in row]
+    assert "✅ Add 3, change 3" in labels and all(len(label) <= BUTTON_LIMIT for label in labels)
+    for longest in ("✅ Add 40, change 100", "↩️ Try the rest again", "📄 Back to the file"):
+        assert len(longest) <= BUTTON_LIMIT

@@ -150,6 +150,11 @@ def picture_problems(entry: dict[str, Any]) -> list[str]:
         ["free_photos must be a count"] if type(free) is not int or free < 0 else [])
 
 
+def banned_hashtags(tags: Any) -> list[str]:
+    """The hashtags of a topic that the bank never carries (lint_bank); a file sent to the bot is held to the same."""
+    return [str(tag) for tag in tags or [] if str(tag).casefold() == VIRAL_TAG]
+
+
 def lint_bank(bank: dict[str, Any]) -> list[str]:
     """Every problem of the committed bank (scripts/lint_topic_bank.py, CI): a topic without a source, a hook that
     fails QF-14's rule or drops a hedge its key facts keep, no concrete fact, no region group or sensitivity
@@ -181,7 +186,7 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
             problems.append(f"{tid}: sensitivity must be an assessed list of reasons ([] for none)")
         if not isinstance(topic.get("hold", ""), str):
             problems.append(f"{tid}: hold must be a reason")
-        if any(str(tag).casefold() == VIRAL_TAG for tag in topic.get("hashtags") or []):
+        if banned_hashtags(topic.get("hashtags")):
             problems.append(f"{tid}: remove the #ReelsViral hashtag")
         dates = topic.get("anniversaries", [])
         if not isinstance(dates, list):

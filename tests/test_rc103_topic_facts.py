@@ -55,7 +55,7 @@ def why(db, record, topic_id="tower"):
 def test_a_file_is_shown_then_changes_the_topic_and_holds_after_a_restart(desk):
     token = send(desk, {"tower": RECORD})
     text, rows = desk.handle("v2.facts", token)
-    assert "New facts for 1 topic" in text and "Nothing has changed yet" in text
+    assert "Changes for 1 topic" in text and "Nothing has changed yet" in text
     assert f"v2.factsok:{token}" in codes(rows)
     page, _ = desk.handle("v2.facts", f"{token}:1")
     assert "➖ Old and wrong." in page and f"➕ {FACTS[0]}" in page and "museum.example.org" in page
@@ -654,7 +654,7 @@ def chat(bench, db, monkeypatch):
 def test_a_file_sent_to_the_bot_opens_its_page_in_the_navigator(chat):
     waiting = next(t for t in chat.db.list_all_topics() if t["status"] == "queued" and not t.get("sensitivity"))
     chat.send(json.dumps({waiting["id"]: RECORD}).encode())
-    assert "New facts for 1 topic" in chat.text() and "Nothing has changed yet" in chat.text()
+    assert "Changes for 1 topic" in chat.text() and "Nothing has changed yet" in chat.text()
     assert re.search(r"v2\.factsok:\S+", str(chat.chat.messages[chat.home()]))
     assert chat.db.get_topic_by_id(waiting["id"])["key_facts"] == waiting["key_facts"]
 

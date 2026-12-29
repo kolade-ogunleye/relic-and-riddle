@@ -24,9 +24,9 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.topic": ("📋", "Topic", "qrefresh:"), "v2.aside": ("📥", "Set aside", "qrefresh:"),
     "v2.front": ("📋", "Queue", HOME_CB), "v2.out": ("📋", "Queue", HOME_CB), "v2.back": ("📋", "Queue", HOME_CB),
     "v2.make": ("📋", "Queue", HOME_CB),
-    # rc103: checked records for waiting topics, sent as a file (src/topic_updates.py)
-    "v2.facts": ("📄", "New facts", "qrefresh:"), "v2.factsok": ("📄", "New facts", "qrefresh:"),
-    "v2.factsundo": ("📄", "New facts", "qrefresh:"),
+    # rc103: checked records for waiting topics, sent as a file; rc104: new topics too (src/topic_updates.py)
+    "v2.facts": ("📄", "Topic file", "qrefresh:"), "v2.factsok": ("📄", "Topic file", "qrefresh:"),
+    "v2.factsundo": ("📄", "Topic file", "qrefresh:"),
     # rc93: Ideas, its list, its cards one by one with their filter, and the ideas only you can decide on
     "cideas": ("💡", "Ideas", "qrefresh:"), "cprop": ("❓", "Decide", "cideas:"),
     "v2.idealist": ("📋", "Ideas that passed", "cideas:"), "v2.idealeave": ("📋", "Ideas that passed", "cideas:"),

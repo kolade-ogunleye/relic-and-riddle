@@ -20,6 +20,10 @@ proven its pictures and its facts (topic_intake), as every added topic. New topi
 ones, and Undo takes an added topic out again while nobody has touched it. A new record that cannot be read refuses
 the whole file: half a batch is not what was sent. A record may also correct a topic's place, its World Heritage
 site ("unesco_id": a number, or null for none), its theme and its hashtags.
+
+Adding asks Wikidata for each new subject's names, so the bot does it as a job with its Cancel (job), never on a
+thread that answers buttons. Nothing is written before every name was asked for; then the bank, the searches, the
+changed records and the database change together or not at all (_replace).
 """
 from __future__ import annotations
 
@@ -56,6 +60,12 @@ NAMES = {"title": "Title", "hook": "First sentence", "region_group": "Region", "
          "picture_words": "Picture words"}
 QUERIES_NAME = "image_queries.json"                 # the picture searches, beside the bank (topic_proposer.QUERIES)
 ID_SHAPE = r"[a-z0-9]+(?:_[a-z0-9]+)*"              # an ID is also its pictures' folder: a slug, as /add makes one
+# ... and never a name Windows keeps for a device, whatever comes behind it: no folder can be called so
+DEVICE_NAMES = frozenset({"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(10))})
+RESOURCE = "topic-file"        # the job that adds a file's topics: one at a time (operator_jobs, job_names)
+JOB_TITLE = "Adding topics"
+NAMES_SECONDS = 240.0          # what all of a file's new topics together may take to ask Wikidata for their names
+NOT_ASKED = "Wikidata was not asked: {why}"   # a new topic's "names_unchecked" when its file stopped asking
 FILE, UNDO = "topic-file", "topic-file-undo"   # telegram_state namespaces: a file shown, a change that can be undone
 KEPT_SECONDS = 24 * 3600
 PAGE_CHARS = 3200
@@ -164,15 +174,18 @@ def _shape_problems(record: dict[str, Any]) -> list[str]:
     return said
 
 
-def problems(topic: dict[str, Any], record: dict[str, Any], titles: list[str], new: bool = False) -> list[str]:
+def problems(topic: dict[str, Any], record: dict[str, Any], titles: list[str], new: bool = False,
+             sites: Any = ...) -> list[str]:
     """Why `record` may not change `topic` (as it stands now); `titles`: the other topics'. The rules are the bank's
     own (topic_policy), held to the topic as it would be. `new`: the record adds the topic (`topic`: what it starts
-    with before the record)."""
+    with before the record). `sites`: the World Heritage List as this computer holds it (_list), read here when a
+    caller has not."""
     from .fact_sheet import MIN_VERIFIED_FACTS
     from .script_engine import hook_problems
     from .topic_policy import (
         UNASSESSED,
         UNCLASSIFIED,
+        banned_hashtags,
         care_words,
         has_concrete_fact,
         hook_hedge_problems,
@@ -184,8 +197,13 @@ def problems(topic: dict[str, Any], record: dict[str, Any], titles: list[str], n
     after = {**topic, **record}
     if "picture_words" in record and not new:
         said.append("picture words come with a new topic only; its pictures are changed under Pictures")
-    if (site := record.get("unesco_id")) is not None and not _on_the_list(site):
+    sites = _list() if sites is ... else sites
+    if (site := record.get("unesco_id")) is not None and not _on_the_list(site, sites):
         said.append(f"no World Heritage site has the number {site}")
+    if new and "unesco_id" not in record and (site := _listed(record)) and not _on_the_list(site, sites):
+        said.append(f"its first source is the World Heritage List's page number {site}, and no site has that number")
+    if bad := banned_hashtags(record.get("hashtags")):
+        said.append("Hashtags: " + ", ".join(dict.fromkeys(bad)) + " is never used here; take it out")
     if "key_facts" in record:
         if "sources" not in record:
             said.append("new facts need their sources in the same record")
@@ -225,10 +243,23 @@ def problems(topic: dict[str, Any], record: dict[str, Any], titles: list[str], n
     return said
 
 
-def _on_the_list(site: int) -> bool:
-    """Whether the World Heritage List has this number; yes while this computer holds no list to ask."""
+def _list() -> dict[int, Any] | None:
+    """The World Heritage List as this computer holds it, read once for a whole file (2.5 MB; rc104 read it twice
+    for every record); None when it holds none. The network is never asked here."""
     from . import unesco
-    return not unesco.has_dataset() or unesco.UNESCOEngine().get_site_by_id(site) is not None
+    return unesco.held_sites()
+
+
+def _on_the_list(site: int, sites: dict[int, Any] | None) -> bool:
+    """Whether the World Heritage List (`sites`) has this number; yes while this computer holds no list to ask."""
+    return sites is None or site in sites
+
+
+def _listed(record: dict[str, Any]) -> int | None:
+    """The site a new topic's first source is the World Heritage List's own page of, or None."""
+    from .unesco import listed_id
+    sources = record.get("sources") or []
+    return listed_id(str(sources[0].get("url") or "")) if sources and isinstance(sources[0], dict) else None
 
 
 # ------------------------------------------------------------------ a new topic
@@ -246,6 +277,8 @@ def _unreadable(topic_id: str, record: dict[str, Any]) -> list[str]:
     do): what it lacks is not a rule the topic breaks but half a record."""
     said = [] if re.fullmatch(ID_SHAPE, topic_id) and len(topic_id) <= 50 else [
         "its ID must be small letters and digits joined by _, at most 50 characters"]
+    if topic_id in DEVICE_NAMES:
+        said.append(f"its ID is a name Windows keeps for itself, so no folder can be called {topic_id}; choose another")
     said += _shape_problems(record)
     if not said and not record.get("sources"):
         said.append("it needs the subject's page as its first source")
@@ -254,19 +287,22 @@ def _unreadable(topic_id: str, record: dict[str, Any]) -> list[str]:
     return said
 
 
-def _start(topic_id: str, record: dict[str, Any]) -> dict[str, Any]:
+def _start(topic_id: str, record: dict[str, Any], sites: dict[int, Any] | None = None) -> dict[str, Any]:
     """The topic a record adds, as /add starts one (control._add_topic_to_bank): nothing is made up. Its care counts
     as not assessed and its region as unknown unless the record says them, no fact stands that the record does not
     give, and its World Heritage site is the record's, else the one its first source is the List's page of, else
-    none: no site is guessed from a title."""
+    none: no site is guessed from a title. With a site it starts in the site's country, and at its place on the map
+    when the List (`sites`) gives one, as /add copies them; the record's own place stands over both."""
     from .topic_policy import UNASSESSED, UNCLASSIFIED
     from .topic_proposer import SITE_THEME, added_hashtags, added_record
-    from .unesco import listed_id
-    site = record["unesco_id"] if "unesco_id" in record else listed_id(record["sources"][0]["url"])
+    site = record["unesco_id"] if "unesco_id" in record else _listed(record)
+    listed = (sites or {}).get(site) if site else None
     return {
         "id": topic_id, "title": record["title"], "sub_theme": record.get("sub_theme", SITE_THEME if site else ""),
         "hook": record.get("hook", ""),
-        "location": {"name": record["title"], "country": "Global", "latitude": 0.0, "longitude": 0.0,
+        "location": {"name": record["title"], "country": (listed and listed.states) or "Global",
+                     "latitude": (listed and listed.latitude) or 0.0,
+                     "longitude": (listed and listed.longitude) or 0.0,
                      **(record.get("location") or {}), "unesco_id": site},
         "key_facts": record.get("key_facts", []),
         "meta_categories": ["History & Philosophy", "Travel & Culture"],
@@ -278,17 +314,56 @@ def _start(topic_id: str, record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _spec(row: dict[str, Any]) -> dict[str, Any]:
+def _spec(row: dict[str, Any], unasked: str = "") -> dict[str, Any]:
     """A new topic's picture search (photo_queries.new_topic_spec, as /add): its subject is its first source when that
     is an English Wikipedia page, else the first of its picture words that is one. It asks Wikidata for the
-    subject's names, so it is made before any lock is taken."""
+    subject's names, so it is made before any lock is taken, and never where a button is answered (searches).
+    `unasked`: why Wikidata is not asked for this one; its names then count as not checked, as after a lookup that
+    got no answer."""
     from .photo_queries import new_topic_spec
     topic, words = row["topic"], list(row.get("words") or [])
     place = topic["location"]
     page = _wiki_page(topic["sources"][0]["url"])
     places = tuple(str(place.get(k) or "") for k in ("city", "region", "country") if place.get(k) != "Global")
     return new_topic_spec({"queries": words, "keywords": [w.lower() for w in words]}, wikipedia_title=page,
-                          places=places, city=str(place.get("city") or ""), candidates=() if page else words)
+                          places=places, city=str(place.get("city") or ""), candidates=() if page else words,
+                          **({"unasked": NOT_ASKED.format(why=unasked)} if unasked else {}))
+
+
+def _clock() -> float:
+    """The seconds a file's names are timed by."""
+    return time.monotonic()
+
+
+def searches(rows: list[dict[str, Any]], seconds: float | None = None
+             ) -> tuple[dict[str, tuple[dict[str, Any], dict[str, Any]]], dict[str, str], list[str]]:
+    """The picture searches of the new topics among `rows`: ({ID: (the topic, its search)}, {ID: why it has none},
+    the IDs whose names Wikidata did not check). Nothing is written here.
+
+    Wikidata is asked one subject at a time and without waiting out a refusal (photo_queries.no_waiting). After the
+    first answer that is none (the network down, a 503, a 429: commons then holds the host), and once `seconds` have
+    passed, it is asked nothing more: forty topics that each wait out a refusal held a thread for half an hour. The
+    topics not asked for are added as one whose lookup failed, their names marked as not checked. A job that was
+    cancelled stops before the next one (operator_jobs.checkpoint)."""
+    from .operator_jobs import checkpoint
+    from .photo_queries import no_waiting
+    adds, unsearched, unchecked = {}, {}, []
+    stopped, until = "", _clock() + (NAMES_SECONDS if seconds is None else seconds)
+    for row in (r for r in rows if r.get("new") and r["now"] and not r["why"]):
+        checkpoint()
+        if not stopped and _clock() >= until:
+            stopped = "the time for a file's names ran out"
+        try:
+            with no_waiting():
+                spec = _spec(row, stopped)
+        except ValueError as e:   # photo_queries: no search names its subject
+            unsearched[row["id"]] = f"its pictures cannot be searched: {e}"
+            continue
+        adds[row["id"]] = (row["topic"], spec)
+        if spec.get("names_unchecked"):
+            unchecked.append(row["id"])
+            stopped = stopped or "it had not answered for an earlier topic of the file"
+    return adds, unsearched, unchecked
 
 
 # ------------------------------------------------------------------ what would change
@@ -312,7 +387,7 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     "topic" it would add and the picture "words" it gave. A Refusal when a new topic's record cannot be read, or
     there are more than MOST_NEW of them."""
     from .topic_policy import UNASSESSED
-    bank = _by_id(db)
+    bank, sites = _by_id(db), _list()
     fresh = [i for i, r in records.items() if i not in bank and "title" in r]   # without a title: a wrong ID
     if len(fresh) > MOST_NEW:
         raise Refusal(f"At most {MOST_NEW} new topics in one file; this one has {len(fresh)}")
@@ -330,17 +405,17 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         titles = [new_titles.get(i, t["title"]) for i, t in bank.items() if i != topic_id]
         titles += [records[i]["title"] for i in fresh if i != topic_id]
         if topic_id in fresh:
-            start = _start(topic_id, record)
+            start = _start(topic_id, record, sites)
             row.update(title=record["title"], new=True, topic=start, words=record.get("picture_words") or [],
                        now={f: start[f] for f in FIELDS if start.get(f)})
-            row["why"] = problems({"sensitivity": [UNASSESSED]}, record, titles, new=True)
+            row["why"] = problems({"sensitivity": [UNASSESSED]}, record, titles, new=True, sites=sites)
             if not row["why"] and db.get_topic_by_id(topic_id):
                 row["why"] = ["a topic had this ID before"]
             continue
         if topic is None:
             row["why"] = ["no topic has this ID"]
             continue
-        row["why"] = problems(topic, record, titles)
+        row["why"] = problems(topic, record, titles, sites=sites)
         if row["why"]:
             continue
         row["now"] = {f: v for f, v in _change(topic, record).items() if topic.get(f) != v}
@@ -390,9 +465,10 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
              takes: dict[str, dict[str, Any]] | None = None) -> tuple[dict[str, str], dict[str, Any]]:
     """The topics' entries, replaced by what `makes` say from (the entry, the topic now, the bank's own): whether the
     topic still stands as it was shown, and its new entry. While no run can take one of them. ({topic: why it is left},
-    {topic: {"before", "now"}}). All of the second are changed or none: one write of the file and one transaction, and
-    the file is put back when the database does not take it. `agreed` is called with them before anything is written:
-    their Undo is kept by then, so a computer that stops in between loses nothing.
+    {topic: {"before", "now"}}). All of the second are changed or none, across the bank, the searches, the changed
+    records and the database: whichever write fails, the files stand again byte for byte as before
+    (topic_store.all_or_none) and the database is synced to them again. `agreed` is called with them before anything
+    is written: their Undo is kept by then, so a computer that stops in between loses nothing.
 
     `adds` ({ID: (the topic, its picture search)}) join this host's own topics and `takes` ({ID: the topic as it was
     added}) leave them, in the same go; theirs of the second are {"added": topic} and {"removed": topic}. A title is
@@ -466,43 +542,59 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             agreed(changes)
             come = {i: c["added"] for i, c in changes.items() if "added" in c}
             gone = [i for i, c in changes.items() if "removed" in c]
-            if come or gone:   # before the entries: commit reads the bank through those that stand now
-                searches = bank.with_name(QUERIES_NAME)
-                had = topic_store.read_bank(bank), topic_store.read_queries(searches)
-                topics = [t for t in had[0]["topics"] if t.get("id") not in gone] + list(come.values())
-                topic_store.commit(bank, searches, {**had[0], "topics": topics, "total": len(topics)},
-                                   {k: v for k, v in had[1].items() if k not in gone} | {i: adds[i][1] for i in come})
-            topic_store.write_updates(bank, entries)
+            kept = bank.with_name(QUERIES_NAME)
             try:
-                db._seed_topics_from_json()
-                with db._conn() as conn:
-                    conn.executemany("DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL",
-                                     [(i,) for i in gone])
-            except BaseException:
-                topic_store.write_updates(bank, stored)
-                if come or gone:
-                    topic_store.commit(bank, searches, *had)
+                with topic_store.all_or_none(bank, kept):
+                    if come or gone:   # before the entries: commit reads the bank through those that stand now
+                        had = topic_store.read_bank(bank), topic_store.read_queries(kept)
+                        topics = [t for t in had[0]["topics"] if t.get("id") not in gone] + list(come.values())
+                        topic_store.commit(
+                            bank, kept, {**had[0], "topics": topics, "total": len(topics)},
+                            {k: v for k, v in had[1].items() if k not in gone} | {i: adds[i][1] for i in come})
+                    topic_store.write_updates(bank, entries)
+                    db._seed_topics_from_json()
+                    _leave(db, gone)
+            except Exception:   # not a process that is stopped: its next start finishes this, with its Undo
+                _resynced(db, list(come))
                 raise
     return left, changes
 
 
+def _leave(db: Any, topic_ids: list[str]) -> None:
+    """Takes topics that are no longer in the bank out of the database, while they wait and were never made."""
+    with db._conn() as conn:
+        conn.executemany("DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL",
+                         [(i,) for i in topic_ids])
+
+
+def _resynced(db: Any, come: list[str]) -> None:
+    """The database as the files stand again after a change that was not taken: the records it may have synced are
+    read back from them, and a topic it may have added leaves. Tried once; the sync at the next start does the same
+    for the records."""
+    try:
+        db._seed_topics_from_json()
+        _leave(db, come)
+    except Exception as e:  # noqa: BLE001 - the failure that brought us here is the one that is said
+        log.warning("The database could not be synced to the topic files again: %s", e)
+
+
 def apply(db: Any, rows: list[dict[str, Any]], agreed: Callable[[dict[str, Any]], None] = lambda changes: None
-          ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+          ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     """Changes what `rows` (plan's, as they were shown) say, and adds their new topics: the rows with what came of
-    each, and what undoes it."""
+    each, what undoes it, and the topics added with their names not checked (searches). Every name is asked for
+    first; a job that is cancelled meanwhile has written nothing."""
+    from .operator_jobs import checkpoint
+
     def make(row: dict[str, Any]) -> Make:
         return lambda held, topic, base: (all(topic.get(f) == v for f, v in row["was"].items()),
                                           _entry(base, held, row["now"]))
     use = [r for r in rows if r["now"] and not r["why"]]
-    adds, unsearched = {}, {}
-    for row in (r for r in use if r.get("new")):
-        try:
-            adds[row["id"]] = (row["topic"], _spec(row))
-        except ValueError as e:   # photo_queries: no search names its subject
-            unsearched[row["id"]] = f"its pictures cannot be searched: {e}"
+    adds, unsearched, unchecked = searches(use)
+    checkpoint()
     left, changes = _replace(db, {r["id"]: make(r) for r in use if not r.get("new")}, agreed, adds)
     left |= unsearched
-    return [{**r, "why": [left[r["id"]]]} if r["id"] in left else r for r in rows], changes
+    return ([{**r, "why": [left[r["id"]]]} if r["id"] in left else r for r in rows], changes,
+            [i for i in unchecked if i in changes])
 
 
 def undo(db: Any, changes: dict[str, Any], agreed: Callable[[dict[str, Any]], None] = lambda changes: None
@@ -616,10 +708,11 @@ def _brief(row: dict[str, Any]) -> str:
     if row.get("new"):
         from .topic_policy import UNASSESSED
         topic = row["topic"]
-        site = topic["location"]["unesco_id"]
+        site, care = topic["location"]["unesco_id"], topic["sensitivity"]
         return (f"🆕 {name}: {_line(urlparse(topic['sources'][0]['url']).hostname or '', 80)}, "
                 + (f"World Heritage site #{site}" if site else "no World Heritage site")
-                + (", care not assessed" if UNASSESSED in topic["sensitivity"] else ""))
+                + (", care not assessed" if UNASSESSED in care else
+                   f". {NAMES['sensitivity']}: " + (_line("; ".join(care), 200) if care else NO_CARE)))
     if not row["now"]:
         return f"➖ {name}: nothing new"
     return f"✏️ {name}: {', '.join(NAMES[f].lower() for f in FIELDS if f in row['now'])}" + (
@@ -641,11 +734,20 @@ def _shown(field: str, value: Any) -> list[str]:
     return [str(v) for v in value or []] if isinstance(value, list) else [str(value)] if value else []
 
 
+NO_CARE = "none (the file says so)"   # a new topic whose file gives [] as its reasons for care
+
+
 def _changes(row: dict[str, Any]) -> list[str]:
-    """The lines of one topic: per field what goes and what comes."""
+    """The lines of one topic: per field what goes and what comes. A new topic always says how its care stands: the
+    reasons its file gives, that its file says there is none, or that nobody assessed it."""
     from .topic_policy import UNASSESSED
     lines = []
-    for field in (f for f in FIELDS if f in row["now"]):
+    care = row["topic"]["sensitivity"] if row.get("new") else None
+    for field in (f for f in FIELDS if f in row["now"] or (f == "sensitivity" and care is not None)):
+        if care is not None and field == "sensitivity" and (not care or UNASSESSED in care):
+            lines += ["", f"<b>{NAMES[field]}</b>", f"➕ {NO_CARE}" if not care else
+                      "⚠️ care not assessed: it counts as sensitive until someone says"]
+            continue
         was, now = _shown(field, row["was"].get(field)), _shown(field, row["now"][field])
         stay = sum(v in was for v in now)
         lines += ["", f"<b>{NAMES[field]}</b>" + (f" · {stay} stay" if stay else "")]
@@ -668,9 +770,9 @@ def pages(rows: list[dict[str, Any]]) -> list[str]:
                    ["Nothing has changed yet." + (" ▶ shows each one." if new or changing else "")]
                    + ([f"⛔ {_topics(len(refused))} refused.", *map(_brief, refused)] if refused else [])
                    + ["", f"<b>New: {_topics(len(new))}</b>", *map(_brief, new)]
-                   + ["", f"<b>Changed: {_topics(len(changing))}</b>", *map(_brief, rest)])]
+                   + (["", f"<b>Changed: {_topics(len(changing))}</b>", *map(_brief, rest)] if rest else []))]
     else:
-        blocks = [(f"📄 <b>New facts for {_topics(len(changing))}</b>",
+        blocks = [(f"📄 <b>Changes for {_topics(len(changing))}</b>",
                    ["Nothing has changed yet." + (" ▶ shows each change." if changing else "")]
                    + ([f"⛔ {_topics(len(refused))} refused."] if refused else [])
                    + ["", *(_brief(r) for r in sorted(rows, key=lambda r: not r["why"]))])]
@@ -712,14 +814,57 @@ def screen(db: Any, token: str, page: int = 0) -> tuple[str, list[list[dict[str,
     return shown[page], [*buttons, [{"text": "✖ Not now" if count else "📋 Queue", "callback_data": "qrefresh:"}]]
 
 
-def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
-    """The file's pages, its button and the Undo (control.make_command_handler)."""
+Screen = tuple[str, list[list[dict[str, str]]]]
+
+
+def answer(db: Any, command: str, args: str, start: Callable[[str, int], Any] | None = None) -> Screen | None:
+    """The file's pages, its button and the Undo (control.make_command_handler). `start(token, how many new topics)`
+    is the bot's: it runs job() with a progress card and its Cancel, and the answer is then None (the job draws its
+    own screen). A file that adds nothing asks nobody and is used at once; so is every file in a process without a
+    bot of its own, which answers no other button meanwhile."""
     token, _, page = args.strip().partition(":")
     if command == "v2.factsok":
+        if start is not None and (new := _to_add(db, token)):
+            start(token, new)
+            return None
         return _changed(db, token)
     if command == "v2.factsundo":
         return _undone(db, token)
     return screen(db, token, int(page) if page.isdecimal() else 0)
+
+
+def _to_add(db: Any, token: str) -> int:
+    """How many topics the file behind a button would add now; 0 for one that was used already (its answer says so)."""
+    from .telegram_state import get, initialize
+    initialize(db)
+    if get(db, FILE, token) is None:
+        return 0
+    return sum(bool(r.get("new")) and bool(r["now"]) and not r["why"] for r in _file(db, token))
+
+
+def job(db: Any, token: str) -> Screen:
+    """The file's button as a job of the bot (answer): every new subject's names first, where Cancel stops it with
+    nothing written, then the one write. A cancel that arrives during that write is honoured as well: what was added
+    is taken out again. A write the computer did not take is said with the way back to the file, whose button works
+    again."""
+    from .operator_jobs import cancel_asked
+    from .telegram_state import get, initialize
+    from .telegram_ui import HOME
+    initialize(db)
+    unused = get(db, FILE, token) is not None   # else its answer is "already", and a cancel undoes nothing of it
+    try:
+        text, buttons = _changed(db, token)
+    except Refusal as e:
+        if str(e) != NOT_WRITTEN:
+            raise
+        return f"⛔ <b>{html.escape(NOT_WRITTEN)}</b>", [
+            [{"text": "📄 Back to the file", "callback_data": f"v2.facts:{token}"}], QUEUE, [HOME]]
+    if unused and cancel_asked():
+        try:
+            _undone(db, token)
+        except Refusal as e:   # nothing had been written
+            log.info("A cancelled topic file had nothing to take out: %s", e)
+    return text, [*buttons, [HOME]]
 
 
 QUEUE = [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
@@ -743,7 +888,7 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
             raise Refusal(GONE)
         put(db, UNDO, token, changes)
     try:
-        done, changes = apply(db, rows, agreed)
+        done, changes, unchecked = apply(db, rows, agreed)
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not used: %s", e)
         _back_to(db, (UNDO, None), (FILE, held), token=token)
@@ -755,6 +900,11 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     added = [i for i, c in changes.items() if "added" in c]
     lines = [f"✅ <b>New: {_topics(len(added))}</b>", "Each joins the queue once the bot has proven its pictures and "
              "its facts; a nightly check looks for them."] if added else []
+    if unchecked:
+        one = len(unchecked) == 1
+        lines.append(f"⚠️ {len(unchecked)} of them {'was' if one else 'were'} added with {'its' if one else 'their'} "
+                     "names not checked: Wikidata gave no answer or the time for it ran out, and it was asked no "
+                     f"more. {'Its' if one else 'Their'} pictures are searched by the page's name alone.")
     if len(changes) > len(added):
         lines.append(f"✅ <b>Changed: {_topics(len(changes) - len(added))}</b>")
     if any(r["id"] in changes and not r.get("new") and set(r["now"]) & set(topic_store.RESEARCHED) for r in done):
@@ -763,15 +913,19 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
 
 
 def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
-    from .telegram_state import get, initialize, take
+    from .telegram_state import get, initialize, put, take
     initialize(db)
     held = get(db, UNDO, token) if token else None
     if not isinstance(held, dict):
         raise Refusal("This was undone already")
 
     def agreed(changes: dict[str, Any]) -> None:
+        """The button is used up for what is undone now; what is left keeps it (rc104: one topic "worked on just
+        now; try again in a minute" could never be tried again once another of its file was undone)."""
         if take(db, UNDO, token) is None:
             raise Refusal("This was undone already")
+        if rest := {i: c for i, c in held.items() if i not in changes}:
+            put(db, UNDO, token, rest)
     try:
         back, left = undo(db, held, agreed)
     except (sqlite3.Error, OSError) as e:
@@ -781,11 +935,12 @@ def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     _logged(db, "Topic file undone", back)
     names = _by_id(db)
     out = [i for i in back if "added" in held[i]]
+    again = [[{"text": "↩️ Try the rest again", "callback_data": f"v2.factsundo:{token}"}]] if left else []
     return _joined([*([f"↩️ <b>Out of the queue again: {_topics(len(out))}</b>"] if out else []),
                     *([f"↩️ <b>Put back: {_topics(len(back) - len(out))}</b>"] if len(back) > len(out) or not out
                       else []),
                     *(f"⛔ <b>{_line(names.get(i, {}).get('title', i), MOST_CHARS)}</b>: {html.escape(why)}"
-                      for i, why in left.items())]), [QUEUE]
+                      for i, why in left.items())]), [*again, QUEUE]
 
 
 def _back_to(db: Any, *records: tuple[str, Any], token: str) -> None:

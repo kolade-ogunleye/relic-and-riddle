@@ -11234,6 +11234,17 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     return (lease.get("review") or None) if isinstance(lease, dict) else None
 
 
+def _topic_file_adds(db, bot) -> Callable[[str, int], None]:
+    """A topic file that adds topics, once its button is tapped: an operator job, shown in Jobs with its Cancel. It
+    asks Wikidata for each new subject's names, which is no work for a thread that answers buttons."""
+    def start(token: str, new: int) -> None:
+        from src import topic_updates
+        bot.start_operator_job(topic_updates.JOB_TITLE, lambda: topic_updates.job(db, token),
+                               resource=topic_updates.RESOURCE, late=True,
+                               subject=f"{new} new topic{'s' * (new != 1)} from a file")
+    return start
+
+
 def _source_checks(db, bot) -> Callable[[Any], None]:
     """/sources check, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
     def start(asked: Any) -> None:
@@ -12960,6 +12971,7 @@ def main(argv=None) -> int:
                          "pubno": coordinator.confirm_not_posted,
                          "resend": resend_for_review,
                          "v2.srccheck": _source_checks(db, bot),
+                         "v2.factsok": _topic_file_adds(db, bot),
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "v2.claudecmp": _script_comparison(coordinator, bot),
@@ -14028,6 +14040,7 @@ def main(argv=None) -> int:
                                        voice_quota=coordinator.audio_engine.voice_quota,
                                        apply_updates=apply_updates, propose_topics=propose_topics,
                                        run_actions={"pubok": coordinator.confirm_posted,
+                                                    "v2.factsok": _topic_file_adds(coordinator.db, bot),
                                                     "pubno": coordinator.confirm_not_posted,
                                                     "resend": resend_for_review,
                                                     "edit": getattr(coordinator, "edit_copy", None),

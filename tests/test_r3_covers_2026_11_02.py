@@ -194,9 +194,9 @@ def test_paper_card_sits_on_flat_ink_with_one_grid_and_its_kicker() -> None:
     assert names["eyebrow"]["fill"] == list(brand.INK)
     tab = names["eyebrow"]["box"]
     x0, y0, x1, y1 = lay.meta["composition"]["image_box"]
-    # A 3:2 photograph: half the card's height now (47% before), inside the card's one grid, x 96-984.
+    # A 3:2 photograph: half the card's height now (47% before), inside the card's one grid, x 84-996.
     ap = lay.meta["sandwich"]["aperture"]
-    assert ap[0] == 96 and ap[2] == 984 and 96 <= x0 and x1 <= 984 and (y1 - y0) >= 0.5 * (1479 - 440)
+    assert ap[0] == 84 and ap[2] == 996 and 84 <= x0 and x1 <= 996 and (y1 - y0) >= 0.5 * (1479 - 440)
     assert y1 == ap[3]                                               # foot of the window on the aperture's foot
     kicker_gap = names["title_1"]["box"][1] - tab[3]
     assert abs((tab[1] - y1) - 2 * kicker_gap) <= 24

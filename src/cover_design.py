@@ -281,7 +281,7 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
         ("tagline", "tagline", brand.TEXT_FONT, TAGLINE_PX, TAGLINE_MIN, brand.STONE_LT, 0),
     ]
     rows, shortened = [], []
-    titles, lockup_rec = _lockup(measure, copy, width, int(sizes[0] * factor))
+    titles, lockup_rec = _two_rows(measure, copy, width, int(sizes[0] * factor))
     hedge = hedge_line(copy, figure)
     for name, key, face, size, minimum, colour, gap in specs:
         text = display(copy.get(key)).strip().upper()
@@ -451,6 +451,19 @@ def _lockup(measure, copy, width, size, single_gold=True):
     return out, {"tier": None, "off_ladder": off, "ratio": ratio, "line1": l1, "line2": l2}
 
 
+def _two_rows(measure, copy, width, size):
+    """_lockup, a headline over two rows at `size` set at the lockup's fallback size instead: the block grows down from
+    one place (COVER_EYEBROW_BASE), and at that size two rows usually hold it and three still end over COVER_TYPE_FOOT.
+    The larger form stands where the smaller one is off the ladder."""
+    out, rec = _lockup(measure, copy, width, size)
+    if sum(len(runs) for _, runs in out.values()) <= 2 or rec.get("off_ladder") or rec.get("tier") != 0:
+        return out, rec
+    small, small_rec = _lockup(measure, copy, width, round(size * LOCKUP_FALLBACK))
+    if small_rec.get("off_ladder"):
+        return out, rec
+    return small, {**small_rec, "tier": 1, "stepped_for_rows": rec["sizes"]}
+
+
 def _best_balance(measure, got, width_at, width):
     """Freeze cycle 8 (captype item 2, panel 9 TY-R3-BREAK: THE ROOM / STOLEN IN 36 HOURS at balance 0.50 where THE ROOM
     STOLEN / IN 36 HOURS, 0.66, is legal at the same size): a stacked two-field lockup whose rows balance under
@@ -608,6 +621,48 @@ def _height(rows):
     return sum(r["height"] + r["gap"] for r in rows if not r.get("same_line"))
 
 
+# One place for every cover's type (operator, 2026-12-28: in the profile grid the text of a cover stood 3 % lower than
+# its neighbour's, because the stack was set up from its foot and the foot changed with the photograph). The block
+# hangs from the eyebrow's baseline and grows down; the photograph ends over it, never the other way round. The place is
+# the one the wide covers' two-row headlines already had, so new covers line up with the ones posted before.
+COVER_EYEBROW_BASE = 1156   # the eyebrow's baseline (without an eyebrow the headline keeps its place)
+COVER_MARGIN = 84           # its left edge, on every style
+COVER_TYPE_FOOT = 1500      # nothing of the block under it: inside the centre square, over the grid tile's view count
+ROW_OVERSHOOT = 2           # px a row's round letters pass its cap line and baseline by (added to its gap)
+ROW_CLEAR = 4               # px at least between a row's lowest ink (a comma) and the next one's highest (an accent)
+
+
+def _hang(rows, foot=COVER_TYPE_FOOT):
+    """Sets every row's baseline ("base") from COVER_EYEBROW_BASE down, by cap height and the row's gap, so an accent, a
+    comma or a headline's size never moves the block. Returns (the block's cap line, its lowest ink, px it was lifted):
+    a block that would pass `foot` is lifted by what is over."""
+    eyebrow = next((r for r in rows if r["name"] == "eyebrow"), None)
+    base, under, gap = COVER_EYEBROW_BASE, 0, 22     # the eyebrow's gap, for a cover without one
+    line = base
+    for i, row in enumerate(rows):
+        if row.get("same_line"):
+            row["base"] = line
+        elif row is eyebrow and i == 0:
+            row["base"] = line = base
+        else:
+            on_line = [row, *_same_line(rows, i)]
+            rise = max(-r["font"].getbbox(r["text"], anchor="ls")[1] for r in on_line)
+            line = row["base"] = base + max(gap + ROW_OVERSHOOT + cap_h_of(row["font"]), under + ROW_CLEAR + rise)
+        under = max(under if row.get("same_line") else 0, row["font"].getbbox(row["text"], anchor="ls")[3])
+        base, gap = line, row["gap"]
+    low = max((r["base"] + r["font"].getbbox(r["text"], anchor="ls")[3] for r in rows), default=base)
+    lift = max(0, low - foot)
+    for row in rows:
+        row["base"] -= lift
+    return COVER_TYPE_TOP - lift, low - lift, lift
+
+
+def _same_line(rows, i):
+    """The runs that follow row `i` on its own line."""
+    from itertools import takewhile
+    return list(takewhile(lambda r: r.get("same_line"), rows[i + 1:]))
+
+
 TAB_PAD = (24, 14)   # Discovery's eyebrow tab: horizontal, vertical padding
 DIM_ROOM = 36        # Monument: the dimension line's room under the figure
 
@@ -637,8 +692,9 @@ def _paint(im, rows, x, top, centered, lay):
             rule, gap, thick = kicker_lead(row["font"])
             w_txt = tracked_width(row["text"], row["font"], row.get("track", 0))
             x0 = x - (rule + gap + w_txt) / 2 if centered else x
-            mid = top - row["font"].getbbox(row["text"], anchor="ls")[1] - cap_h_of(row["font"]) / 2
-            xy, anchor = _top_anchor((x0 + rule + gap, top), row["text"], row["font"], "lt", row.get("track", 0))
+            base = row.get("base", top - row["font"].getbbox(row["text"], anchor="ls")[1])
+            mid = base - cap_h_of(row["font"]) / 2
+            xy, anchor = (x0 + rule + gap, base), "ls"
             plate, rec = plan_kicker(im, xy, row["text"], row["font"], row["fill"], anchor, row.get("track", 0),
                                      rule=(round(x0), round(mid - thick / 2), round(x0) + rule - 1,
                                            round(mid - thick / 2) + thick - 1))
@@ -653,7 +709,9 @@ def _paint(im, rows, x, top, centered, lay):
                 im = plate.draw(im)
                 plates.setdefault(row["name"], []).append(plate)
         else:
-            if "dx" in row:
+            if "base" in row:
+                xy, anchor = (x + row.get("dx", 0), row["base"]), "ls"
+            elif "dx" in row:
                 x0 = (x - row["line_w"] / 2 if centered else x) + row["dx"]
                 xy, anchor = _top_anchor((x0, top), row["text"], row["font"], "lt", row.get("track", 0))
             else:
@@ -705,7 +763,7 @@ COVER_INK_CLEAR = 10        # px of plain INK between that fade's end and the ty
 
 
 COVER_GRID_FOCUS = 0.80     # of a reviewed feature inside the profile square (y from COVER_GRID_TOP), at least
-COVER_TYPE_TOP = 1180       # where the type's stack usually starts (1434 less a three-row stack): the hero pick's
+COVER_TYPE_TOP = COVER_EYEBROW_BASE - 28   # the block's cap line (the eyebrow's caps): the photograph ends over it
 COVER_SHOWN_MIN = 0.5       # of an unreviewed photograph's salience a full-width crop shows unobscured, at least: a
                             # crop that leaves most of the photograph out of sight is not that photograph (the
                             # miniature of two ships cut to 9:16 showed parchment and a flame's edge); it stays whole
@@ -819,14 +877,16 @@ def _filled(source, focus, top, lay):
 # The upright cover (operator ruling, 2026-12-25: an upright photograph stood as a small inset with black above and
 # beside it; "it's better if the entire subject is visible where feasible, but it should just about take the entire
 # space; some margin is reasonable"). The whole photograph is set as large as it goes between the top of the 3:4
-# profile grid and the type; the type stands UPRIGHT_FOOT less a wide cover's 1434 lower to make the room, and still
-# ends inside the centre square. Measurements and the switch point: docs/reviews/rc92-covers-2026-12-25/.
+# profile grid and the type. Until 2026-12-28 its type stood 66 px lower than a wide cover's to make more room; the two
+# side by side in the grid did not line up (COVER_EYEBROW_BASE). Measurements and the switch point:
+# docs/reviews/rc92-covers-2026-12-25/.
 UPRIGHT_MAX = 1.2           # width / height: at or under this a photograph is upright; over it, wide (_filled)
 UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CROP_34)
-UPRIGHT_FOOT = 1500         # the type's foot: over the grid tile's own view count, inside the centre square
 UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
 UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
 UPRIGHT_SPILL = 0.08        # of its height: what a photograph run to both edges may lose under the type's soft edge
+UPRIGHT_CROP = 0.065        # of its height: what a nearly square one may lose under the edge besides, where the
+                            # photo-fitness rules still find its subject (near_square)
 PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (256 px wide, any channel) is under it
 PLAIN_LAG, PLAIN_DRIFT = 12, 16   # and a softer one: this much (0-255, any channel) within this many rows
 PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
@@ -909,6 +969,37 @@ def edge_to_edge(size, end, room, ground):
     return 1080 / sw, 0, round(max(y, UPRIGHT_TOP - room * h))
 
 
+def near_square(src, end):
+    """(crop in picture px, y) of a nearly square photograph over the full width down to `end`, or None: for one
+    edge_to_edge finds up to UPRIGHT_CROP too high. Raising the type by 66 px (COVER_EYEBROW_BASE) had put these in a
+    frame of INK; the blind raters preferred them edge to edge (2026-12-25).
+
+    Nothing of the picture is ever lost at its top, where a head may be (review, 2026-12-28: salience does not see one):
+    only its own straight black border goes (photo_fitness' content box), and what is plain there (plain_top) runs up over
+    the profile grid's top. The foot gives the rest, under the fade, where the rules of an unreviewed full-width crop
+    find the subject kept (photo_fitness); else the photograph stays whole."""
+    from . import photo_fitness as pf
+    sw, sh = src.size
+    zone, h = end - UPRIGHT_TOP, 1080 / sw * sh
+    if h <= zone or h * (1 - UPRIGHT_SPILL - UPRIGHT_CROP) > zone:
+        return None
+    analysis = pf.analyse(src.convert("RGB"))
+    x0, y0, x1, y1 = analysis.content_box if analysis.matte_share > pf.MATTE_MAX else (0, 0, sw, sh)
+    k = 1080 / max(1, x1 - x0)
+    over = (y1 - y0) * k - zone
+    if over < 0:
+        return None
+    up = min(over, plain_top(src.crop((x0, y0, x1, y1))) * (y1 - y0) * k, UPRIGHT_TOP)
+    size = (1080, round(zone + up))
+    clear = (0, up, 1080, size[1] - COVER_INK_FADE)
+    # its frame is not judged: rounded corners cannot go without rows of the picture, and show as they do on a whole one
+    window = pf.Window(size, view=clear, hold=clear, shown_min=COVER_SHOWN_MIN, centre_half=True,
+                       checks=("upscale", "subject", "flat"), name="reel cover near square")
+    box = (x0, y0, x1, min(y1, y0 + size[1] / k))
+    rec = pf.measure(analysis, box, window)
+    return None if pf.problems(rec, window) else (tuple(round(v) for v in box), round(UPRIGHT_TOP - up))
+
+
 def _upright(source, focus, foot, end, lay):
     """The upright photograph (or a wide one no full-width crop of which is fit) on INK, as upright_place sets it, and
     what a reviewed one runs on to under its subject fading out between `foot` and `end`, above the type."""
@@ -922,8 +1013,13 @@ def _upright(source, focus, foot, end, lay):
     room = 0.0 if box else plain_top(src)
     full = None if box or essential or not upright(src.size) else edge_to_edge(
         (sw, sh), end, room, plain_top(ImageOps.flip(src)))
-    s, x, y = full or upright_place((sw, sh), box, foot, room, enlarge=not essential)
-    photo = src.resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
+    cut = None if full or box or essential or not upright(src.size) else near_square(src, end)
+    if cut:
+        cut, y = cut
+        src = src.crop(cut)
+        full = 1080 / src.width, 0, y
+    s, x, y = full or upright_place(src.size, box, foot, room, enlarge=not essential)
+    photo = src.resize((max(1, round(src.width * s)), max(1, round(src.height * s))), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(photo, (x, y))
     shown = [max(0, x), max(0, y), min(1080, x + photo.width), min(end, y + photo.height)]
@@ -931,11 +1027,11 @@ def _upright(source, focus, foot, end, lay):
         im = _shade(im, end, 1920, strength=1.0, feather=COVER_INK_FADE if full else end - foot, colour=brand.INK)
     if lay is None:
         return im
-    mode = "upright" if upright(src.size) else "contain"
-    kx, ky = photo.width / sw, photo.height / sh
+    mode = "upright" if upright((sw, sh)) else "contain"
+    kx, ky, (cx, cy) = photo.width / src.width, photo.height / src.height, cut[:2] if cut else (0, 0)
     comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh], "image_box": shown,
-            "source_box": [round((shown[0] - x) / kx, 1), round((shown[1] - y) / ky, 1),
-                           round((shown[2] - x) / kx, 1), round((shown[3] - y) / ky, 1)],
+            "source_box": [round((shown[0] - x) / kx + cx, 1), round((shown[1] - y) / ky + cy, 1),
+                           round((shown[2] - x) / kx + cx, 1), round((shown[3] - y) / ky + cy, 1)],
             "zone": [UPRIGHT_SIDE, UPRIGHT_TOP, 1080 - UPRIGHT_SIDE, foot], "upscale": round(s, 3),
             "plain_top": round(room, 3)}
     if box:
@@ -945,13 +1041,16 @@ def _upright(source, focus, foot, end, lay):
         comp.update({"focus_box": box, "protected_box": held, "reviewed": focus.get("reviewed", ""),
                      "source_sha256": focus.get("sha256", "")})
     else:
-        lay.protected.append({"name": "photograph", "box": shown})
+        # one that fades out is INK over its last rows: an accent on the eyebrow stands there, not on the photograph
+        lay.protected.append({"name": "photograph",
+                              "box": [*shown[:3], shown[3] - (COVER_INK_CLEAR if full else 0)]})
     lay.meta["composition"] = comp
     if lay.meta.get("photo_fit") is not None:
         return im               # a wide photograph: why no full-width crop of it is fit (_filled)
     share = pf.analyse(src.convert("RGB")).matte_share
     problems = ["matte"] if share > pf.MATTE_MAX else []
     why = (pf.reason({"problems": problems}, "the cover's whole photograph") if problems
+           else "a full-width crop of a nearly square photograph, its subject kept" if cut
            else "the photograph stands whole between the profile grid's top and the type")
     lay.meta["photo_fit"] = {"fit": not problems, "layout": mode, "tried": [], "matte": round(share, 4),
                              "problems": problems, "reason": why}
@@ -1972,7 +2071,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         return _monument(im, copy, lay, tight, source, focus, figure)
     centered = style == "minimal"
     paper = style == "depth_sandwich"
-    margin = 96 if paper else 84
+    margin = COVER_MARGIN
     width = 1080 - 2 * margin
     rows, shortened = _rows(im, copy, width, style, tight, figure,
                             lay_record=lay.meta if lay is not None and isinstance(getattr(lay, "meta", None), dict) else None)
@@ -1993,23 +2092,25 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
     if lay is not None:
         lay.shortened = shortened
     # Round 7 (F20): one kicker on every style: the system kicker (no gold tab: it was a second kicker treatment)
-    height = _height(rows)
+    lifted = 0
+    if not centered:
+        top, foot, lifted = _hang(rows, SANDWICH_FOOT if paper else COVER_TYPE_FOOT)
+    if lifted and lay is not None:
+        lay.meta["type_lifted"] = lifted
     if (style == "badge" and not upright(source.size)) or (focus and style == "lower_third"):
         # Freeze cycle 5 (PHOTO-01 / PHOTO-07): the photograph fills its window with its own pixels or it is not
         # full-bleed (_filled: the photo-fitness ladder). A cover that cannot be filled shows the
         # photograph whole on a clean INK field below; nothing is padded, feathered into a blur or repeated.
-        top = 1434 - height
         placed = _filled(source, focus, top, lay)
         if placed is not None:
             im, mode = placed
             if mode == "full_bleed":
                 im = _shade(im, top + 10, 1920, strength=0.84 if style == "badge" else 0.78, feather=100,
-                            foot=(top + height + BADGE_FOOT[0], BADGE_FOOT[1], BADGE_FOOT[2])
+                            foot=(foot + BADGE_FOOT[0], BADGE_FOOT[1], BADGE_FOOT[2])
                             if style == "badge" else None)
             im = _brand(im, lay, grid_delivery=True)
             return _paint(im, rows, margin, top, False, lay)
     if style == "badge":     # an upright photograph, or a wide one no full-width crop of which is fit: whole
-        top = UPRIGHT_FOOT - height
         im = _brand(_upright(source, focus, top - UPRIGHT_GAP, top - COVER_INK_CLEAR, lay), lay, grid_delivery=True)
         return _paint(im, rows, margin, top, False, lay)
     # The contained window: the photograph appears once, whole, on a flat INK field (paper: inside its card). Freeze
@@ -2036,14 +2137,12 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         photo_top = top + height + 40
         aperture = (60, photo_top, 1020, 1456)
     elif paper:
-        # One internal grid on the card (round 3): the window, kicker, headline and tagline share x 96-984; the
+        # One internal grid on the card (round 3): the window, kicker, headline and tagline share one measure; the
         # window's foot to the kicker tab is twice the kicker-to-headline gap; the room saved goes to the window.
-        top = SANDWICH_FOOT - height
         kicker = next((r for r in rows if r["name"] == "eyebrow"), None)
         gap = 2 * (kicker["gap"] if kicker else 22)
         aperture = (margin, SANDWICH_WINDOW_TOP, 1080 - margin, top - gap)
     else:
-        top = 1434 - height
         aperture = (48, 528, 1032, top - 40)
     if paper and focus:
         im = _window(im, source, aperture, focus, lay)
@@ -2062,13 +2161,14 @@ SANDWICH_WINDOW_TOP = 520  # the paper card's window starts under the masthead (
                             # 4 px of it went to the deck's 32 px card foot, so the window keeps half the card)
 SANDWICH_CARD_FOOT = 1479   # the card's own foot (inside the 1:1 square, y 420-1500)
 SANDWICH_FOOT = SANDWICH_CARD_FOOT - 32   # the card's type ends here: >= 32 px of card under the deck (round 4)
-SANDWICH_INSET = 36         # the card's side inset to its type (x 60 -> 96); the masthead keeps it at the top too
+SANDWICH_INSET = 36         # the card's side inset to its type (x 48 -> COVER_MARGIN) and at its top
 
 
 def _sandwich_card():
     """The paper card's rectangle. Round 4: its top sits SANDWICH_INSET above the masthead's cap line (it was
     ~22 px, the visible cramp), never above the 1:1 square's top (y 420); the masthead itself stays locked."""
-    return (60, max(420, BRAND_TOP - SANDWICH_INSET), 1019, SANDWICH_CARD_FOOT)
+    side = COVER_MARGIN - SANDWICH_INSET
+    return (side, max(420, BRAND_TOP - SANDWICH_INSET), 1079 - side, SANDWICH_CARD_FOOT)
 
 
 def _window_scale(aw, ah, sw, sh, fw, fh):
@@ -2080,7 +2180,7 @@ def _window_scale(aw, ah, sw, sh, fw, fh):
 
 def _window(im, source, aperture, focus, lay):
     """The paper card's window filled by a reviewed photograph (round 4): scaled to cover the full aperture
-    (x 96-984) as far as the reviewed feature still fits inside it (the protecting scale Discovery uses, capped at
+    as far as the reviewed feature still fits inside it (the protecting scale Discovery uses, capped at
     2x), the feature centred across and the photograph's foot on the aperture's foot (the kicker gap). Where the
     feature needs a smaller scale the window is the photograph's own extent, bottom-aligned. Unreviewed photographs
     keep the complete-photograph containment (_photograph)."""
@@ -2130,17 +2230,16 @@ def sandwich_fill(copy, focus, source_size, figure=None):
         return None
     im = Image.new("RGBA", (1080, 1920))
     try:
-        rows, _ = _rows(im, copy, 1080 - 2 * 96, "depth_sandwich", False, figure)
+        rows, _ = _rows(im, copy, 1080 - 2 * COVER_MARGIN, "depth_sandwich", False, figure)
     except TextFitError:   # QF-23: the stack the card is drawn with then is the tighter fit's (still_layout.drawn)
         try:
-            rows, _ = _rows(im, copy, 1080 - 2 * 96, "depth_sandwich", True, figure)
+            rows, _ = _rows(im, copy, 1080 - 2 * COVER_MARGIN, "depth_sandwich", True, figure)
         except TextFitError:
             return 0.0     # the copy fits the paper card in neither fit: it is not offered
-    height = _height(rows)
     kicker = next((r for r in rows if r["name"] == "eyebrow"), None)
-    top = SANDWICH_FOOT - height
+    top = _hang(rows, SANDWICH_FOOT)[0]
     gap = 2 * (kicker["gap"] if kicker else 22)
-    ap = (96, SANDWICH_WINDOW_TOP, 984, top - gap)
+    ap = (COVER_MARGIN, SANDWICH_WINDOW_TOP, 1080 - COVER_MARGIN, top - gap)
     aw, ah = ap[2] - ap[0], ap[3] - ap[1]
     if aw <= 0 or ah <= 0:
         return 0.0

@@ -50,9 +50,9 @@ def test_an_upright_photograph_stands_whole_and_fills_the_height_or_the_width(tm
     assert abs((x1 - x0) / (y1 - y0) - size[0] / size[1]) < 0.01                     # in its own proportions
     assert y0 >= cd.UPRIGHT_TOP and top - y1 == pytest.approx(cd.UPRIGHT_GAP, abs=12)
     assert y0 <= cd.UPRIGHT_TOP + 1 or x1 - x0 == pytest.approx(1080 - 2 * cd.UPRIGHT_SIDE, abs=1)
-    assert max(e["box"][3] for e in entry["elements"]) <= cd.UPRIGHT_FOOT
+    assert max(e["box"][3] for e in entry["elements"]) <= cd.COVER_TYPE_FOOT
     with Image.open(cover) as im:                                                    # plain INK around it, no padding
-        for box in ((0, 0, 1080, y0 - 8), (0, y0, x0 - 8, y1), (0, cd.UPRIGHT_FOOT + 8, 1080, 1920)):
+        for box in ((0, 0, 1080, y0 - 8), (0, y0, x0 - 8, y1), (0, cd.COVER_TYPE_FOOT + 8, 1080, 1920)):
             if box[2] > box[0] and box[3] > box[1]:
                 part = np.asarray(im.convert("RGB").crop(box)).astype(int)
                 assert np.abs(part - np.array(cd.brand.INK)).max() <= 12
@@ -64,7 +64,7 @@ def test_a_wide_photograph_keeps_the_full_width_cover(tmp_path):
     _, _, entry = _cover(tmp_path, (2000, 1500))
     comp = entry["recipe"]["composition"]
     assert comp["mode"] in ("photo_over_ink", "full_bleed") and comp["image_box"][:3] == [0, 0, 1080]
-    assert max(e["box"][3] for e in entry["elements"]) <= 1434
+    assert max(e["box"][3] for e in entry["elements"]) <= cd.COVER_TYPE_FOOT
 
 
 def test_a_plain_sky_runs_up_above_the_grid_and_detail_never_does(tmp_path):
@@ -197,7 +197,8 @@ def test_a_subject_as_bright_as_its_sky_ends_the_plain_top(sky, dome, blur):
     assert cd.plain_top(im.filter(ImageFilter.GaussianBlur(blur)) if blur else im) <= 300 / 2000
 
 
-@pytest.mark.parametrize("size, full", [((1900, 1600), True), ((1800, 1600), True), ((1600, 1600), False)])
+@pytest.mark.parametrize("size, full", [((1900, 1600), True), ((1800, 1600), True),
+                                        ((1700, 1600), True), ((1600, 1600), False)])
 def test_a_nearly_square_photograph_runs_edge_to_edge_where_it_fits(tmp_path, size, full):
     """Blind raters, 2026-12-25: better than a frame of ink wherever the grid tile still holds the picture."""
     cover, _, entry = _cover(tmp_path, size)
@@ -206,7 +207,7 @@ def test_a_nearly_square_photograph_runs_edge_to_edge_where_it_fits(tmp_path, si
     assert ((x0, x1) == (0, 1080)) is full and comp["mode"] == "upright" and entry["problems"] == []
     if full:
         assert y0 >= cd.UPRIGHT_TOP
-        assert (comp["source_box"][3] - comp["source_box"][1]) / size[1] >= 1 - cd.UPRIGHT_SPILL
+        assert (comp["source_box"][3] - comp["source_box"][1]) / size[1] >= 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP
         with Image.open(cover) as im:                                        # its foot fades out, as a wide one's does
             low = np.asarray(im.convert("RGB").crop((0, y1 - 8, 1080, y1))).astype(int)
         assert np.abs(low - np.array(cd.brand.INK)).mean() < 12

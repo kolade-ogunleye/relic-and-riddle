@@ -11309,6 +11309,9 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
     else:
         return None
     db.set_setting("release_announced", key)
+    if receipt.get("outcome") == "deployed":   # rc103: one overview of the lost videos follows (report_release)
+        from src import lost_videos
+        lost_videos.released(db, str(receipt.get("tag")))
     if startup:  # the restart that installed it ended any job that was running: say which, not silently
         try:
             from src.operator_jobs import Jobs
@@ -13469,6 +13472,11 @@ def main(argv=None) -> int:
                 announce_release(coordinator.db, bot)
             except Exception as e:
                 log.debug("Release receipt check failed: %s", e)
+            from src import lost_videos
+            try:
+                lost_videos.tend(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - an overview: tried again at the next look
+                log.warning("The overview of lost videos could not be sent: %s", e)
 
         scheduler.add_job(report_release, "interval", minutes=5, max_instances=1, coalesce=True)
 

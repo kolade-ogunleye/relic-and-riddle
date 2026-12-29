@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -279,7 +280,9 @@ def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> lis
     research failed after them: it costs one research, the topics below cost a picture search each); then the waiting
     ones, the most hopeful first; last those kept for a planned day that is not near (anniversaries.kept_for), whatever
     they wait for (the daily run takes none of these: for_today). Every topic stays in the list, so a day is never lost
-    to the gate: with nothing in the queue the run looks for pictures as it did before the gate."""
+    to the gate: with nothing in the queue the run looks for pictures as it did before the gate.
+    rc104: inside each group but yours the categories take turns (src/variety.py), from the episodes made last on."""
+    from . import variety
     from .anniversaries import kept_for, today
     day = today()
 
@@ -294,7 +297,16 @@ def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> lis
         if s is None:   # not known: as a topic never looked at
             return _RANK[UNMEASURED]
         return 2.5 if s.failed else _RANK[s.kind]
-    return sorted(topics, key=group)
+    ordered = sorted(topics, key=group)
+    said = list(next((t[variety.BEFORE] for t in ordered if t.get(variety.BEFORE)), ()))
+    out: list[dict[str, Any]] = []
+    for _, some in groupby(ordered, key=group):
+        some = list(some)
+        if not (group(some[0]) == 0 or some[0].get("resting") or kept_for(some[0], day)):   # yours, and not these
+            some = variety.mix(some, said)
+        out += some
+        said += [variety.category(t) for t in some]
+    return out
 
 
 def for_today(topics: Sequence[dict[str, Any]], held_out: list[Any] | None = None) -> list[dict[str, Any]]:

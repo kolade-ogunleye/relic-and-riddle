@@ -20,7 +20,7 @@ from collections import Counter
 from functools import lru_cache
 from typing import Any, Optional
 
-from . import config
+from . import config, variety
 from .config import TOPICS_DIR
 from .topic_store import serialized
 from .db import PipelineDatabase
@@ -407,6 +407,7 @@ def bank_topic(record: dict[str, Any], via: str = "") -> dict[str, Any]:
         "hashtags": [tag for tag in p.hashtags if tag.casefold() != VIRAL_TAG],
         "sources": [s.model_dump() for s in p.sources],
         "region_group": p.region_group or "unclassified", "sensitivity": list(p.sensitivity),
+        **({"category": variety.FIELDS[record["field"]]} if record.get("field") in variety.FIELDS else {}),
         "added": added_record("research proposal", via or f"approved in Telegram ({len(p.sources)} sources)"),
     }
 

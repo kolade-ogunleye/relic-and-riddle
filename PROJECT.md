@@ -261,6 +261,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
 | `src/standstill.py` | Whether the channel is about to stand still, whatever the reason (rc98): one ring a day while no Reel is booked and none is coming. |
 | `src/stock.py` | A stock of finished videos (rc98): how many are ahead, whether another run is wanted, and which reviews are kept open. |
+| `src/variety.py` | rc104: what each topic is about (eight categories) and an order of the queue that mixes them. |
 | `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
 | `src/rehearsal.py` | rc98: every post is rehearsed with its slot's own code before its review and each night of the week before; nothing is sent or changed. |

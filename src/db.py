@@ -618,6 +618,7 @@ class PipelineDatabase:
         candidates: list[dict[str, Any]] = [self._topic_from_row(r) for r in rows]
         # The anniversary calendar: a topic whose own verified anniversary is 7-14 days ahead comes first (sooner
         # first), so its Reel is reviewed and booked for the day; only an operator's Bump goes before it.
+        from . import variety
         from .anniversaries import selection_rank, today as audience_day
         day = audience_day()
         anniversary = {t["id"]: selection_rank(t, day) for t in candidates}
@@ -653,7 +654,14 @@ class PipelineDatabase:
                     rehearsed.get(t["id"], 0), theme_clash,
                     region_clash, status_prio, -vps, times_pub)
 
+        try:   # rc104: what the episodes before were about, for the queue's mix (src/variety.py)
+            with self._conn() as conn:
+                before = variety.made_before(conn)
+        except Exception as e:  # noqa: BLE001 - as above
+            log.warning("What was made last could not be read: %s", e)
+            before = ()
         for t in candidates:
+            t[variety.BEFORE] = before
             if t["id"] in rest:   # rc103: the queue's order put one you had moved to the front first again
                 t["resting"] = True
         return sorted(candidates, key=candidate_sort_key)

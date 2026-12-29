@@ -94,3 +94,14 @@ window can hold) stands on its own picture, blurred and darkened, and the check 
 keeps its black. A film clip drawn as a window keeps the plain dark ground of the earlier ruling and its exemption.
 Videos made before this version keep the record they were made with, so none that is booked is blocked by it. Tried on
 one real photo and one object on black through the real filter and the real check: no bars.
+
+## 12. Variety
+
+Each topic has one of eight categories: people, art, objects, codes, nature, myths, places, events. Source: the field of
+the list of ideas (now kept with a new topic; older ones are found in the list), else the words of its theme, title and
+question. No model. Words alone are weak where a topic has no theme: against the 389 ideas with a field they were right
+149 times, which is why the field goes first; the 103 topics of the bank all have a theme and were read through by eye.
+
+Inside each group of the queue (ready, facts to prove, waiting) no two of one category follow each other and any five
+hold three, from the last four episodes on, as far as the group allows. Your "move to front" is untouched. An
+anniversary may slip a place or two behind a topic of another category.

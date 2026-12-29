@@ -459,6 +459,7 @@ def _a_carousel_review(db, tmp_path, monkeypatch, slides=2):
     handler = make_command_handler(db, lambda: "Mon 07:00", lambda: "", send_photo=bot.send_photo,
                                    run_actions={"carpreview": lambda run_id: drawn.append(run_id) or dict(record)})
     monkeypatch.setattr(bot, "_background", lambda: Now())
+    monkeypatch.setattr(bot, "_pages", lambda: Now())
     return bot, fake, mid, dash, handler, drawn, record
 
 
@@ -498,6 +499,7 @@ def test_a_preview_that_never_comes_back_is_given_up_and_a_face_moved_on_is_left
         def submit(self, work):
             held.append(work)
     monkeypatch.setattr(bot, "_background", lambda: Later())
+    monkeypatch.setattr(bot, "_pages", lambda: Later())
     _tap(bot, f"rvx:{key}", mid, handler)
     assert "Drawing both copies" in card(bot) and len(held) == 1
     _tap(bot, f"rvx:{key}", mid, handler)                                      # a second tap starts no second drawing

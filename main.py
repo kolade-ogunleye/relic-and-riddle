@@ -10599,7 +10599,7 @@ BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row
 BATCH_SAME_FAILURE_LIMIT = 3
 BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", "publish_unknown", "ended")
 BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and says why
-    "crashed": "its episode's worker process crashed",
+    "crashed": "the program that makes the video crashed",
     "queue_empty": "no queued topic is ready to make",
     WAITED: "what it would make next needs research, and Wikimedia asked us to slow down",
     "preflight_failed": "the pre-flight refused the run (its item says why)",

@@ -280,7 +280,7 @@ class Jobs:
         from .process_state import identity
         self.slots = getattr(executor, "_max_workers", self.slots)
         with self.lock:
-            if sum(self.pools.get(k, (None,))[0] == id(executor) for k in self.active) >= 12:
+            if sum(self.pools.get(k, (id(executor),))[0] == id(executor) for k in self.active) >= 12:
                 raise NotNow("The job queue is full; wait for a job or cancel one in /jobs")
             whole, short = (subject, subject) if subject else job_names.subject(self.db, resource)
             if resource and any(j[0]["resource"] == resource for j in self.active.values()):

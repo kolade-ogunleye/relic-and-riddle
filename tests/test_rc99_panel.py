@@ -209,6 +209,11 @@ def test_a_review_that_waits_is_not_overtaken_by_a_run_that_only_began(db):
 def test_a_held_post_closes_once_the_same_post_is_booked_again_or_out(db, key, later):
     _run(db, "colossi", "published")
     held = _post(db, "colossi", "carousel", "failed")
+    if key == "rehearsal:":   # rc103: it speaks of a post still to come, so it is over with this one already
+        n.post(db, n.NEEDS, f"{key}{held}", "Would not post", "x", run="colossi", now=T0)
+        notice_conditions.resolve_events(db)
+        assert not n.has_open(db, f"{key}{held}")
+        return
     n.post(db, n.NEEDS, f"{key}{held}", "Carousel held", "x", emoji="❌", subject="Colossi", run="colossi", now=T0)
     notice_conditions.resolve_events(db)
     _post(db, "colossi", "tiktok", later)                      # another kind says nothing of it

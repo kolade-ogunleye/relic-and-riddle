@@ -141,6 +141,7 @@ def _home_while_making(db, tmp_path, monkeypatch, step=1):
     from test_ui01e_review_panel import make_bot
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     monkeypatch.setattr(bot, "start_progress_ticker", lambda run_id: None)
     a_pending_review(db, tmp_path, "run_one", expires=1_900_000_000.0)
     run = a_run(db, "making")

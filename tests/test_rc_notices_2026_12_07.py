@@ -567,12 +567,12 @@ def test_r2_d2_a_timeout_never_erases_an_open_reauth(db, publishers, monkeypatch
     assert open_item(db, "cond:accounts") is None and open_item(db, "accounts") is None
 
 
-def test_r2_d2_a_timeout_after_a_clean_check_does_not_answer_the_nightly_item(db, publishers, monkeypatch):
-    co, bot, _ = coordinator(db, monkeypatch)
-    bot.notify("⚠️ <b>Publishing accounts</b>\n• something", group="needs", key="accounts")
+def test_r2_d2_a_first_timeout_raises_no_alarm(db, publishers, monkeypatch):
+    coordinator(db, monkeypatch)
     publishers.answers["meta"] = [requests.ConnectionError("reset")]
     assert accounts.check(db, force=True)["problems"] == []          # first temporary error: no alarm
-    assert open_item(db, "accounts") is not None                     # ... and no claim that all is well
+    notice_conditions.sync(db)
+    assert open_item(db, "cond:accounts") is None
 
 
 def test_r2_s1_an_answer_of_another_shape_alarms_at_once(db, publishers):

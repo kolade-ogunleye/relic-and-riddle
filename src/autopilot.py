@@ -422,7 +422,7 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
         lines += ["", f"⚠️ Only the daily run starts: {html.escape(why)}."]
     stop = stopped(db, now) if on and active(db) else None
     if on and not stop and (why := holds_back(db, now)):
-        lines += ["", f"⏳ No run starts now: {html.escape(why)}."]
+        lines += ["", f"🕒 No run starts now: {html.escape(why)}."]
     if stop:
         lines += ["", f"⛔ Only the daily run starts: {html.escape(stop['why'])}"]
     if on and active(db):

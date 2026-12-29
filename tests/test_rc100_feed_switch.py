@@ -102,7 +102,7 @@ def test_a_kind_without_a_free_day_is_not_switched_on_and_says_why(desk, monkeyp
         for kind in feed_switch.KINDS:
             text, rows = desk.handle(command, kind)
             assert "Not turned on" in text and "the carousel goes to Facebook then" in text, (command, kind)
-            assert "FACEBOOK_CAROUSEL_DAYS" in text and not feed_switch.on(desk, kind)
+            assert "goes to Instagram only" in text and not feed_switch.on(desk, kind)
             assert f"v2.feedon:{kind}" not in _codes(rows)
     monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["tue"])
     monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["sat:F1", "sun:F1"])

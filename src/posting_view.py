@@ -269,7 +269,7 @@ def facebook_days_line(db: Any) -> str:
     from . import config
     if config.FACEBOOK_CAROUSEL_DAYS is None and config.facebook_carousel_days_note:
         written = clip_words(" ".join(config.FACEBOOK_CAROUSEL_DAYS_RAW.split()), SET_ASIDE_CLIP)
-        return f'The days for carousels on Facebook could not be read ("{written}"): they go there every carousel day'
+        return f'FACEBOOK_CAROUSEL_DAYS "{written}" not used: carousels go to Facebook on every carousel day'
     feed = post_schedule.feed_posts_on(db)
     reach = {day: post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS}
     if not any(sent and "facebook" not in sent for sent in reach.values()):

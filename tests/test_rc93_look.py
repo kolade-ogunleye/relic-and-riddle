@@ -1083,8 +1083,10 @@ def test_the_pinned_cards_own_start_is_held_back_too_and_other_taps_never_are(st
         d for d in codes(still.chat.rows(card)) if d.startswith(f"n:{item['id']}:") and len(d.split(":")[2]) == 6
     )
     assert still.tap(again, card) == telegram_ui.JUST_MOVED and "rerender" not in still.asked
-    still.tap(f"n:{item['id']}:x", card)
-    assert notes.get(db, item["id"])["state"] == notes.DISMISSED  # no start: at once
+    # rc103: Dismiss too, as the next message takes its place; what only shows something acts at once
+    assert still.tap(f"n:{item['id']}:x", card) == telegram_ui.JUST_MOVED
+    assert notes.get(db, item["id"])["state"] == notes.OPEN
+    assert still.tap(f"n:{item['id']}", card) != telegram_ui.JUST_MOVED
 
 
 def test_an_edit_that_changed_nothing_and_an_old_time_hold_nothing_back(still):

@@ -46,7 +46,7 @@ def test_review_and_undo_clock_times_carry_the_label():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    for path, pattern in (("src/review_panel.py", r"Undo until \{show\(until, '%H:%M %Z'\)\}"),
+    for path, pattern in (("src/review_panel.py", r"Undo until \{self\._undo_ends\(until\)\}"),
                           ("src/review_panel.py", r"Review closes \{show\(closes, '%H:%M %Z'\)\}"),
                           ("src/layout_repost.py", r"Bot stopped \{show\(now, '%H:%M %Z'\)\}"),
                           ("src/control.py", r"Last heartbeat \{html.escape\(show\(at, '%a %H:%M %Z'\)\)\}"),

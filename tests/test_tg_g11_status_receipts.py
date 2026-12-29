@@ -384,6 +384,7 @@ def _screen(db, monkeypatch, data, next_run):
     from tests.test_ui01b_dashboard_in_place import make_bot
     bot, wire = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())   # Status runs as a background job: at once here
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     wire.messages[42] = {"text": "a card"}
     bot.next_run_func = lambda: next_run
     handle = control.make_command_handler(db, lambda: next_run, lambda: "")
@@ -460,6 +461,7 @@ def uploads(db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     bot, wire = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     staging = tmp_path / "staging"
     monkeypatch.setattr(bot, "image_wizard", lambda: ImageUpload(db, staging, tmp_path / "assets"))
     monkeypatch.setattr(bot, "download_image", lambda image: _png())
@@ -639,7 +641,7 @@ def test_qf195_r2_cancelling_a_postable_booked_reel_promises_post_for_real_and_k
     reel = live.db.add_scheduled_post("rev_a", "reel", "2026-12-24T23:00:00+00:00", [])
     live.actions["cancelpost"] = live.co.cancel_post
     asked, buttons = live.tap(f"cancelask:{reel}")
-    assert "Reviews → Post for real" in asked
+    assert "its page on Posting has 🕐 Post at another time" in asked
     said, _ = live.tap(next(b for b in buttons if b.startswith("cancelpost:")))
     assert "post candidate again" in said
     _, offered = live.tap(f"postreal:{live.db.run_key('rev_a')}")

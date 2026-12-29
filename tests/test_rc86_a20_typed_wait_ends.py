@@ -23,6 +23,7 @@ def clean_chat(monkeypatch):
 def _rig(db, monkeypatch, tmp_path):
     bot, fake, dash = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo,
                                           assets_dir=tmp_path / "assets")
     asked = []

@@ -332,7 +332,8 @@ def test_the_daemon_says_the_start_line_beside_its_other_start_lines():
 def _status(bench, monkeypatch, carousel, facebook, booked=()):
     plat._days(monkeypatch, carousel, facebook)
     db, _ = bench.build("status", list(booked), M.TODAY_NOW)
-    return control.status_text(db, None).splitlines()
+    # the next topic is counted meanwhile: it says nothing of the setting (rc103)
+    return [x for x in control.status_text(db, None).splitlines() if not x.startswith("• Next topic")]
 
 
 @pytest.mark.parametrize("carousel, facebook, line", [

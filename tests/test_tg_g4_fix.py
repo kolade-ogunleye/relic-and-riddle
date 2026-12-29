@@ -66,6 +66,7 @@ def _bot(db, monkeypatch, assets, tmp_path):
         return result
     monkeypatch.setattr(bot, "_api", api)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     wizard = ImageUpload(db, tmp_path / "uploads", assets)
     monkeypatch.setattr(bot, "image_wizard", lambda: wizard)
     handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo, assets_dir=assets)

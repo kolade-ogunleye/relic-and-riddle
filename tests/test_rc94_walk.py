@@ -83,7 +83,7 @@ def test_a_topics_page_says_what_helps_it(db, desk, monkeypatch):
     monkeypatch.setattr(
         control, "search_steps", lambda topics, a=None: {t["id"]: (topic_intake.LOOK, None) for t in topics}
     )
-    assert "Tonight the bot looks through them by itself." in desk("v2.topic", refs[1])[0]
+    assert "The bot looks through them by itself, a few topics a night." in desk("v2.topic", refs[1])[0]
 
 
 def test_one_count_of_the_ready_topics_everywhere(db, desk, monkeypatch):

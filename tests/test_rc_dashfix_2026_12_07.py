@@ -49,6 +49,7 @@ def _startup_home(db, tmp_path, monkeypatch):
     from src.control import startup_dashboard_card
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     bot.startup_card = lambda: startup_dashboard_card(db, mode="bot", assets_dir=config.ASSETS_DIR)
     dash = bot.show_dashboard(*bot.startup_card())
     bot.layout.tick(force=True)

@@ -27,6 +27,7 @@ def clean_chat(monkeypatch):
 def _rig(db, monkeypatch):
     bot, fake, dash, item = back._setup(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     return bot, fake, dash, item, _polled(bot, fake, monkeypatch)
 
 

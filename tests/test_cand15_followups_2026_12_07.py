@@ -254,6 +254,7 @@ def test_d13_the_dashboard_counts_a_review_that_arrives_or_leaves(db, tmp_path, 
     from test_ui01e_review_panel import make_bot
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     a_pending_review(db, tmp_path, "run_one", expires=1_900_000_000.0)
     dash = bot.show_dashboard()
     bot.layout.tick(force=True)
@@ -278,6 +279,7 @@ def test_d13_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, mo
     from src.control import make_command_handler
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     dash = bot.show_dashboard()
     bot.layout.tick(force=True)
     assert _reviews_button(fake, bot, dash) == ["🎬 Reviews"]
@@ -299,6 +301,7 @@ def _home_with_one_review(db, tmp_path, monkeypatch):
     from test_ui01e_review_panel import make_bot
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     a_pending_review(db, tmp_path, "run_one", expires=1_900_000_000.0)
     dash = bot.show_dashboard()
     bot.layout.tick(force=True)

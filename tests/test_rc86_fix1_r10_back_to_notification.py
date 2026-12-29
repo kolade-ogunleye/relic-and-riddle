@@ -46,6 +46,7 @@ SCENARIOS = [
 def test_back_to_the_notification_puts_back(db, monkeypatch, name, taps, put_back, path):
     bot, fake, dash, item = back._setup(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     tap = _polled(bot, fake, monkeypatch)
     for data in taps:
         tap(data, dash, back.handler)

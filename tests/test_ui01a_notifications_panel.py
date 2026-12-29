@@ -1074,7 +1074,7 @@ def test_a_re_render_reply_that_does_not_say_its_outcome_keeps_the_item(db, monk
     item = _failure_item(db, bot, [{"text": "Re-render", "callback_data": "rerender:r1"}])
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'rerender:r1'})}",
         make_command_handler(db, lambda: "Mon 07:00", lambda: ""))
-    assert n.get(db, item["id"])["state"] == "open" and "daemon is running" in n.get(db, item["id"])["note"]
+    assert n.get(db, item["id"])["state"] == "open" and "bot is running" in n.get(db, item["id"])["note"]
     item = _failure_item(db, bot, [{"text": "Re-render", "callback_data": "rerender:r2"}], key="fail:r2")
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'rerender:r2'})}",
         lambda a, b: "🔁 <b>Petra</b> is being re-rendered.")

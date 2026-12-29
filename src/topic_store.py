@@ -20,7 +20,9 @@ log = logging.getLogger(__name__)
 
 UPDATES_FILE = "topic_updates.json"   # beside the bank: records a file sent to the bot changed (topic_updates.py)
 STAMP = "record_stamp"                # which version of its record a changed topic has (fact_sheet.outdated)
-RESEARCHED = ("title", "hook", "key_facts", "sources", "traps")   # the fields its fact sheet is built from
+# The fields its fact sheet is built from. location: it holds the World Heritage site whose record is quoted as
+# evidence (unesco.match_topic), so a corrected place or site is researched again (rc104).
+RESEARCHED = ("title", "hook", "key_facts", "sources", "traps", "location")
 
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
@@ -77,7 +79,8 @@ class UpdatesUnreadable(ValueError):
     """The changed records cannot be read, so none is written over them."""
 
 
-_TEXTS, _LISTS = ("title", "hook", "region_group"), ("key_facts", "traps", "sensitivity", "sources")
+_TEXTS = ("title", "hook", "region_group", "sub_theme")
+_LISTS = ("key_facts", "traps", "sensitivity", "sources", "hashtags")
 _SAID: set[tuple[str, str]] = set()   # what was logged already: the bank is read many times an hour
 
 
@@ -86,8 +89,9 @@ def _readable(entry: object) -> bool:
     if not isinstance(entry, dict) or not all(isinstance(entry.get(k), dict) for k in ("old", "new")):
         return False
     return isinstance(entry.get("stamp"), str) and all(
-        isinstance(v, str) if f in _TEXTS else f in _LISTS and isinstance(v, list) and all(
-            isinstance(x, dict if f == "sources" else str) for x in v) for f, v in entry["new"].items())
+        isinstance(v, str) if f in _TEXTS else isinstance(v, dict) if f == "location" else
+        f in _LISTS and isinstance(v, list) and all(isinstance(x, dict if f == "sources" else str) for x in v)
+        for f, v in entry["new"].items())
 
 
 def _say_once(path: Path, what: str) -> None:

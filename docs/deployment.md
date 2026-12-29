@@ -93,9 +93,29 @@ production voices with ElevenLabs itself. Rules:
 
 ## Release notes
 
-- **OpenAI, second in line behind Claude (rc104).** Installing it changes nothing by itself. A host whose `.env`
-  already has `OPENAI_FALLBACK=true` (rc-openai's last tier) keeps exactly that: OpenAI is asked only when Gemini
-  and the Claude fallback both failed, and `OPENAI_MODEL` answers every such call. It stands second (Claude, OpenAI,
+- **OpenAI, second in line behind Claude (rc104).** Installing it does not move OpenAI in the line. A host whose
+  `.env` already has `OPENAI_FALLBACK=true` (rc-openai's last tier) keeps the last tier: OpenAI is asked only when
+  Gemini and the Claude fallback both failed, `OPENAI_MODEL` answers every such call, and the day's brake and the
+  rests after a failure do not count before it is switched on. On such a host these things differ from rc103, and
+  nothing else:
+  1. OpenAI no longer takes every call in the last position. A call with a picture in it, a task whose limits were
+     set on Gemini's answers, a task that searches the web and any task that is not on its list of text tasks
+     (`src/openai_tier.py`, `ALLOWED` and `LAST_TIER_ONLY`) end with the error of the tiers before it.
+  2. The most a request may cost is set aside against `OPENAI_MONTHLY_BUDGET_USD` before it is sent, together with
+     the requests under way. One that might pass the cap is not sent; rc103 sent requests until the cap was spent
+     and could pass it. A cap below what one large request is set aside at (about $1.64 and its input for the
+     default model) therefore sends none of them: the OpenAI page says so with a warning. A request whose process
+     died is counted at the most it may have cost, an answer that told no usage at its input, and when the spending
+     record cannot be written the request is not sent.
+  3. An `OPENAI_MODEL` that `src/openai_llm.PRICES` has no price for is not asked; rc103 asked it and counted the
+     dearest price.
+  4. A job's own stop (a cancel, its limit of money or time) is asked before an OpenAI request, as before a Claude
+     or Gemini one.
+  5. A script that any OpenAI model wrote is not checked by OpenAI; rc103 looked at `OPENAI_MODEL` only.
+  6. Without effect on a run: the last failure is kept for the OpenAI page, the page and its switch exist, and a
+     measurement the operator starts on the development bot may ask OpenAI inside a limit of its own.
+
+  It stands second (Claude, OpenAI,
   free Gemini, billed Gemini, for text tasks while Claude first is on and Claude is out) only after the operator
   confirmed the question on its page: `/claude openai on`, which shows the models, their list prices, the cap and
   the brake, then asks. That question is refused, with the reason on the page, until a writer comparison that
@@ -110,14 +130,18 @@ production voices with ElevenLabs itself. Rules:
   | `OPENAI_FALLBACK` | `false` | allows OpenAI at all; alone it gives the last tier only |
   | `OPENAI_API_KEY` | none | the key; never logged |
   | `OPENAI_MONTHLY_BUDGET_USD` | `0` | dollars a calendar month (UTC), counted at the list prices; 0 means never call |
-  | `OPENAI_DAILY_BRAKE_USD` | `5` | dollars a day; the bot's own setting (`/claude openai brake N`, 2 to 50) goes before it |
+  | `OPENAI_DAILY_BRAKE_USD` | `5` | dollars a day, counted only once OpenAI is switched on; the bot's own setting (`/claude openai brake N`, 2 to 50) goes before it |
   | `OPENAI_MODEL` | `gpt-6.2-astra` | writes and checks facts; the only model asked while OpenAI is not switched on |
   | `OPENAI_MID_MODEL` | `gpt-6.2-sol` | ideas and the post reader, once switched on |
   | `OPENAI_LIGHT_MODEL` | `gpt-6.1-terra` | small tasks, a script's copy edit and shortening, once switched on |
 
-  A model name `src/openai_llm.PRICES` has no price for keeps OpenAI off, and the page says which. Changing
-  `OPENAI_MODEL` or `OPENAI_LIGHT_MODEL` after it was switched on does not switch it off; a new comparison for the
-  new models is the operator's to run first. The measurements (`/claude openai compare`, `pictures`, `facts`,
+  A model name `src/openai_llm.PRICES` has no price for keeps OpenAI off, and the page says which. The switch is
+  kept with the models it was confirmed for: after a change of `OPENAI_MODEL` or `OPENAI_LIGHT_MODEL`, or once the
+  newest comparison that decided for these models is not a pass, OpenAI is the last tier only again until the
+  operator confirms the question for the new models or a new comparison passes; the page says which it is and how
+  to put it right. A comparison's folder counts only under its own name (`<UTC>` as `20261229T000000Z`): a copy
+  under another name is not read. The day's brake stops a new large request while less than one request's hold is
+  left under it, so the day ends up to one hold below the brake; the page says how many still fit. The measurements (`/claude openai compare`, `pictures`, `facts`,
   `checker`) run on the development bot only; the price of an OpenAI web search in `facts` is unverified and its
   question says so.
 - **Telegram review safety (TG G1).** A post is now checked against the posting

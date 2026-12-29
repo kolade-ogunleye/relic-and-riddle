@@ -5,12 +5,27 @@ What stands around every OpenAI call (rc104, operator 2026-12-29): which tasks O
 which task, what it may spend, and when nobody waits for it. The requests themselves are src/openai_llm.py's.
 
 Off at install. OPENAI_FALLBACK in the settings allows it, and the bot's switch has three places:
-- never set (an install, and a host that had rc-openai's last tier): what rc103 did and nothing more. OpenAI is the last
-  tier only, behind Gemini and the Claude fallback, and OPENAI_MODEL answers every call it takes.
+- never set (an install, and a host that had rc-openai's last tier): OpenAI is the last tier only, behind Gemini and
+  the Claude fallback, and OPENAI_MODEL answers every call it takes, as in rc103. The day's brake, a rest after a
+  failure and the cheaper models are not part of it (`limited`). What differs from rc103 in this place, all of it:
+  1. `refused`: a prompt with a picture, a task whose limits were set on Gemini's answers, a task that searches the
+     web and a task that is not on the list of text tasks are not given to OpenAI (rc103 gave it any call).
+  2. `hold`: the most a request may cost is set aside against the month's cap before it is sent, together with the
+     requests under way, and one that might pass the cap is not sent (rc103 sent until the cap was spent, and could
+     pass it). A cap below one request's hold serves no such request: the page says so (`lines`). With it: a hold
+     whose process died is booked at the most, an answer that told no usage at its input, and a ledger that cannot
+     be written keeps the request unsent.
+  3. An OPENAI_MODEL the price table does not know is not asked (rc103 asked it and counted the dearest price).
+  4. A job's own stop (a cancel, its limit of money or time: llm.before_request) is asked before the request.
+  5. A script any OpenAI model wrote is not checked by OpenAI (openai_llm.wrote; rc103 looked at OPENAI_MODEL only).
+  6. What does not change a run: a failure is kept for the page, the page and its switch exist, and a measurement
+     the operator starts on the development bot may ask OpenAI inside a limit of its own.
 - "on", set only by the confirmed question on its page (`may_switch_on`: the settings allow it, every model has a
   price, and the newest writer comparison holds a PASS for the models that would write): second in line. With Claude
   first on, the order of one text call is Claude, OpenAI, free Gemini, billed Gemini: OpenAI takes a call when Claude
   is out of credit, capped, rate-limited or unavailable (src/free_llm.call), and TASK_MODELS says which model answers.
+  The models it was confirmed for are kept with the switch: with other models in the settings, or once the newest
+  comparison that decided for them is no PASS, it is the last tier only again and the page says why (`not_second`).
 - "off": no call of a run goes to it.
 
 - ALLOWED says which tasks OpenAI may take: text only. A prompt with a picture in it, a task whose limits were set on
@@ -23,11 +38,11 @@ Off at install. OPENAI_FALLBACK in the settings allows it, and the bot's switch 
   cost could not be counted.
 - The money, as Claude's: `hold` reserves the most a request may cost before it is sent, in one transaction with what
   every other process holds, and the real cost takes its place. Two limits: the cap of the calendar month
-  (OPENAI_MONTHLY_BUDGET_USD, 0 = never call) and the brake of the day. A request whose process died is booked at the
-  most it may have cost. The measurements (src/openai_eval.py, /openai compare) each have a limit of their own, so the
-  day's brake does not count them; the month's cap does.
-- After a clear sign that OpenAI is out nobody waits for it for a while (`note_failure`): small and large calls rest
-  apart, longer each time, and it is asked again by itself. A call somebody waits for starts no rest.
+  (OPENAI_MONTHLY_BUDGET_USD, 0 = never call) and, once switched on, the brake of the day. A request whose process
+  died is booked at the most it may have cost. The measurements (src/openai_eval.py, /openai compare) each have a
+  limit of their own, so the day's brake does not count them; the month's cap does.
+- Once switched on: after a clear sign that OpenAI is out nobody waits for it for a while (`note_failure`): small and
+  large calls rest apart, longer each time, and it is asked again by itself. A call somebody waits for starts no rest.
 """
 from __future__ import annotations
 
@@ -35,6 +50,7 @@ import contextvars
 import html
 import json
 import logging
+import re
 import sqlite3
 import time
 import uuid
@@ -50,6 +66,7 @@ from .llm import BudgetExceeded, LLMError
 log = logging.getLogger(__name__)
 
 SWITCH, BRAKE, STATE, HOLD = "openai:switch", "openai:brake_usd", "openai:state", "openai:hold:"
+SWITCHED_FOR = "openai:switched_on_for"   # the writing models the confirmed question showed (`writing_models`)
 # Dollars a day. The least is above what one writing request of the top model is held at (`writing_hold`: $1.64 and its
 # input at the prices of 2026-12-08), so no brake that can be chosen serves none of them; the page says so should a
 # dearer model ever make it too small (`lines`).
@@ -116,10 +133,12 @@ def writing_models(top: str = "") -> dict[str, str]:
     return {size: model_for("script_writing", size, top) for size in (HEAVY, LIGHT)}
 
 
-def unknown_models() -> list[str]:
-    """The configured models the price table has no price for. Any of them keeps the tier off."""
+def unknown_models(top_only: bool = False) -> list[str]:
+    """The configured models the price table has no price for. Any of them keeps the tier off. `top_only`: of
+    OPENAI_MODEL alone, the one model asked while OpenAI is not switched on."""
     from .openai_llm import PRICES
-    return [m for m in dict.fromkeys(_names().values()) if m and m not in PRICES]
+    names = [config.OPENAI_MODEL] if top_only else list(dict.fromkeys(_names().values()))
+    return [m for m in names if m and m not in PRICES]
 
 
 # ------------------------------------------------------------------ which task may go to OpenAI
@@ -220,10 +239,54 @@ def switch(db: Any = None) -> str:
     return value if value in ("on", "off") else ""
 
 
+def switched_for(db: Any = None) -> dict[str, str]:
+    """The writing models OpenAI was switched on for, {} when none are kept."""
+    try:
+        got = json.loads((db or _db()).get_setting(SWITCHED_FOR) or "{}")
+    except ValueError:
+        return {}
+    return {str(k): str(v) for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+def _writers(models: dict[str, str]) -> str:
+    return f"{models.get(HEAVY) or 'no model'}, and {models.get(LIGHT) or 'no model'} for the small calls"
+
+
+def not_second(db: Any = None) -> str:
+    """Why OpenAI is switched on and still not second in line, "" when it is or when it is not switched on: the models
+    that would write are not the ones the confirmed question showed, or the newest writer comparison that decided for
+    them is no PASS any more. Written for the page: what happened, and how it is put right."""
+    db = db or _db()
+    if switch(db) != "on" or not allowed():
+        return ""
+    was, now = switched_for(db), writing_models()
+    if was != now:
+        other = (f"It was switched on for {_writers(was)}" if was else "The models it was switched on for are not kept")
+        fix = ("put the old names back in the settings and restart, or tap Turn OpenAI on to confirm the new ones"
+               if not writer_pass() else
+               "put the old names back in the settings and restart, or measure the new ones (/claude openai compare "
+               "on the test bot) and then tap Turn OpenAI on")
+        return f"{other}; the settings now name {_writers(now)}, which nobody confirmed. To put it right: {fix}."
+    if why := writer_pass():
+        return (f"{why} To put it right: run /claude openai compare on the test bot; once its newest result is a "
+                "PASS for these models OpenAI is second again by itself.")
+    return ""
+
+
 def second(db: Any = None) -> bool:
-    """Second in line behind Claude: allowed in the settings and switched on in the bot, by the confirmed question
-    and nothing else. A host that only has OPENAI_FALLBACK=true is not: its switch was never set."""
-    return allowed() and switch(db) == "on"
+    """Second in line behind Claude: allowed in the settings, switched on in the bot by the confirmed question and
+    nothing else, and still what was confirmed (`not_second`: the same writing models, and the newest writer
+    comparison that decided for them a PASS). A host that only has OPENAI_FALLBACK=true is not: its switch was never
+    set. A switch or a record that cannot be read is not on."""
+    db = db or _db()
+    return allowed() and switch(db) == "on" and not not_second(db)
+
+
+def limited(db: Any = None) -> bool:
+    """Whether the day's brake and the rests count for the call under way: only once the operator switched OpenAI on
+    (the stored switch, whatever its place in line is now), never in a measurement. With a switch nobody set OpenAI
+    is asked as rc103 asked it: the month's cap is its one limit."""
+    return not _measuring.get() and switch(db) == "on"
 
 
 def on(db: Any = None) -> bool:
@@ -240,6 +303,9 @@ def comparison_folder() -> Path:
 
 
 PASS_RECORD = "pass_mark.json"           # in a comparison's folder: each OpenAI arm against the pass mark
+# A comparison's folder is named by its UTC start (claude_compare.job), so the newest sorts last. Any other folder
+# beside them (a copy, a backup) is no record: by its name it would sort wherever its letters put it.
+RECORD_FOLDER = re.compile(r"\d{8}T\d{6}Z")
 
 
 def writer_pass() -> str:
@@ -248,9 +314,10 @@ def writer_pass() -> str:
     away, one that decided nothing (too few topics, stopped early, a script set aside) changes nothing. A verdict is
     for the models it was written with, large and small calls, so another OPENAI_MODEL or OPENAI_LIGHT_MODEL needs a
     comparison of its own. The record is on the machine that measured: it has to be on this one."""
-    found = sorted(comparison_folder().glob(f"*/{PASS_RECORD}"), reverse=True)
+    found = sorted((p for p in comparison_folder().glob(f"*/{PASS_RECORD}")
+                    if RECORD_FOLDER.fullmatch(p.parent.name)), reverse=True)
     now = writing_models()
-    models = f"{now[HEAVY]}, and {now[LIGHT]} for the small calls"
+    models = _writers(now)
     start = "/claude openai compare on the test bot measures it"
     if not found:
         return (f"No writer comparison with OpenAI is recorded on this machine ({start}; its record is "
@@ -319,19 +386,29 @@ def spent(db: Any = None, now: datetime | None = None) -> tuple[float, float]:
         return _spent_month(conn, now or datetime.now(UTC)), _spent_today(conn, now or datetime.now(UTC))
 
 
+def _amount(key: str, value: Any) -> tuple[float, str]:
+    """(dollars, until when) of one hold's row. NotAsked when it cannot be read: what is under way is then unknown,
+    so nothing more is sent, and the call ends as if OpenAI had not been ready."""
+    usd, _, until = str(value).partition("|")
+    try:
+        return float(usd), until
+    except ValueError:
+        raise NotAsked(f"OpenAI is not asked: a hold in its ledger cannot be read ({key}).") from None
+
+
 def _held(conn: sqlite3.Connection, now: datetime) -> float:
     """What the requests now under way may cost. One whose process died is booked at the most it may have cost."""
     from .cost_ledger import account
     from .openai_llm import TASK_PREFIX
     total = 0.0
     for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
-        usd, _, until = str(value).partition("|")
+        usd, until = _amount(key, value)
         if until > now.isoformat():
-            total += float(usd)
+            total += usd
             continue
         conn.execute("INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, "
                      "task, account) VALUES ('gpt (OpenAI, never told its cost)', 0, 0, 0, ?, ?, ?, ?)",
-                     (float(usd), now.isoformat(), f"{TASK_PREFIX}:heavy", account("gpt")))
+                     (usd, now.isoformat(), f"{TASK_PREFIX}:heavy", account("gpt")))
         conn.execute("DELETE FROM settings WHERE key = ?", (key,))
     return total
 
@@ -356,17 +433,18 @@ def _full(used: float, limit: float, of: str) -> Exception:
 
 
 def hold(usd: float) -> str:
-    """Reserves `usd` for one request, or raises when it might not fit any more (OpenAIBudgetExceeded, DoesNotFit).
-    Decided in one transaction with what every other process holds, so calls side by side cannot pass the cap
-    together. 0: only asks."""
+    """Reserves `usd` for one request, or raises when it might not fit any more (OpenAIBudgetExceeded, DoesNotFit;
+    NotAsked when a hold cannot be read). Decided in one transaction with what every other process holds, so calls
+    side by side cannot pass the cap together. The day's brake counts only once OpenAI was switched on (`limited`): a
+    switch nobody set has the month's cap alone, as rc103. 0: only asks."""
     db, now = _db(), datetime.now(UTC)
-    limit, day_limit, key = cap(), brake(db), HOLD + uuid.uuid4().hex
+    limit, day_limit, key, by_day = cap(), brake(db), HOLD + uuid.uuid4().hex, limited(db)
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
         under_way = _held(conn, now)   # before the sums: it may book one
         used, today = _spent_month(conn, now), _spent_today(conn, now)
         fits = used + under_way + usd <= limit and used < limit
-        braked = not _measuring.get() and (today + under_way + usd > day_limit or today >= day_limit)
+        braked = by_day and (today + under_way + usd > day_limit or today >= day_limit)
         if fits and not braked and usd:
             conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                          (key, f"{usd:.6f}|{(now + timedelta(minutes=HOLD_MINUTES)).isoformat()}", now.isoformat()))
@@ -503,14 +581,15 @@ def note_success(started: float, kind: str = HEAVY) -> None:
 
 def not_now(kind: str = HEAVY, db: Any = None) -> str:
     """Why OpenAI takes no call of this kind at the moment although the settings allow it, "" when it may: switched
-    off in the bot, a model without a price, the cap, the brake, a rest. A measurement asks only for the model and the
-    cap. A ledger that cannot be read keeps it shut."""
+    off in the bot, a model without a price, the cap, and once it was switched on (`limited`) the brake and a rest. A
+    measurement asks only for the model and the cap, and so does a switch nobody set, as rc103: there only
+    OPENAI_MODEL is ever asked, so only its price is. A ledger that cannot be read keeps it shut."""
     measured = _measuring.get()
     try:
         db = db or _db()
         if not measured and switch(db) == "off":
             return "switched off in the bot"
-        if unknown := unknown_models():
+        if unknown := unknown_models(top_only=not measured and switch(db) != "on"):
             return (f"no price is known for {', '.join(unknown)} (OPENAI_MODEL, OPENAI_MID_MODEL, OPENAI_LIGHT_MODEL): "
                     "its cost could not be counted")
         month, today = spent(db)
@@ -519,7 +598,7 @@ def not_now(kind: str = HEAVY, db: Any = None) -> str:
             provider_status.note_capped("openai", f"the ${cap():.2f} monthly cap is spent (${month:.2f})",
                                         until=provider_status.next_month())
             return f"the ${cap():.2f} monthly cap is spent"
-        if measured:
+        if not limited(db):
             return ""
         if today >= brake(db):
             return f"today's brake of ${brake(db):.2f} is reached"
@@ -541,11 +620,36 @@ def _ago(at: str, now: datetime) -> str:
             else f"{minutes // 1440} days ago")
 
 
+def _requests(n: int) -> str:
+    return f"{n} more large writing request{'s' * (n != 1)}"
+
+
+def room(db: Any, now: datetime | None = None) -> tuple[int, int | None]:
+    """How many whole writing requests of the top model still fit: (in what is left of the month's cap, under what is
+    left of the day's brake; None while the brake does not count, `limited`). Counted as `hold` decides, with what is
+    under way and without a request's input, so each number is the most that can fit."""
+    now = now or datetime.now(UTC)
+    one = writing_hold()
+    with db._conn() as conn:
+        month, today = _spent_month(conn, now), _spent_today(conn, now)
+        under_way = 0.0
+        for (value,) in conn.execute("SELECT value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
+            try:
+                under_way += float(str(value).partition("|")[0])
+            except ValueError:   # `hold` refuses while it stands; the page only counts
+                continue
+
+    def fit(limit: float, used: float) -> int:
+        return max(int((limit - used - under_way + 1e-9) // one), 0) if one > 0 and used < limit else 0
+    return fit(cap(), month), fit(brake(db), today) if limited(db) else None
+
+
 def lines(db: Any, now: datetime | None = None) -> list[str]:
-    """OpenAI's state in a few lines, for its own screen and for Claude's: its place, the month, the day, the last
-    error, and a brake too small for a writing request."""
+    """OpenAI's state in a few lines, for its own screen and for Claude's: its place, the month, the day, what the
+    cap and the brake still leave room for, the last error, and why it is not second in line although switched on."""
     now = now or datetime.now(UTC)
     month, today = spent(db, now)
+    stale, by_day = not_second(db), limited(db)
     if not config.OPENAI_FALLBACK:
         state = "off (OPENAI_FALLBACK is false in the settings)"
     elif not allowed():
@@ -554,17 +658,38 @@ def lines(db: Any, now: datetime | None = None) -> list[str]:
         state = "off (switched off here)"
     else:
         why = not_now(db=db)
-        state = ("on" if second(db) else "not switched on: the last tier only, behind Gemini and Claude") + (
+        state = ("on" if second(db) else "switched on, but the last tier only for now" if stale else
+                 "not switched on: the last tier only, behind Gemini and Claude") + (
             f", but not asked now: {html.escape(why, quote=False)}" if why else "")
     last = _state(db).get("last") or {}
     said = (f"Last error, {_ago(str(last.get('at') or ''), now)}: "
             f"{html.escape(str(last.get('words') or ''), quote=False)}" if last.get("words") else "Last error: none")
     out = [f"Now: <b>{state}</b>", f"💵 This month: ${month:.2f} of ${cap():.2f}",
-           f"Today: ${today:.2f} of ${brake(db):.2f}", said]
-    if brake(db) < (held := writing_hold()):
-        out.append(f"⚠️ The day's brake of ${brake(db):.2f} is less than one writing request of "
+           f"Today: ${today:.2f} of ${brake(db):.2f}" if by_day else
+           f"Today: ${today:.2f} (the day's brake counts only once it is switched on)", said]
+    if stale:
+        out.append(f"⚠️ {html.escape(stale, quote=False)}")
+    held, stop, limit = writing_hold(), brake(db), cap()
+    if not allowed() or switch(db) == "off" or held <= 0:
+        return out
+    in_month, in_day = room(db, now)
+    aside = f"each is set aside at ${held:.2f} and its input before it is sent"
+    if in_month == 0 and month < limit:   # also a cap below one hold, switched on or not: never refused in silence
+        out.append(f"⚠️ No large writing request fits in what is left of this month's cap (${limit - month:.2f} of "
+                   f"${limit:.2f}): {aside}, so none goes to OpenAI and the call ends as if OpenAI were not there. "
+                   "Small requests may still fit. A higher OPENAI_MONTHLY_BUDGET_USD in the settings makes room.")
+    elif month < limit:
+        out.append(f"Room this month for at most {_requests(in_month)}: {aside}.")
+    if by_day and stop < held:
+        out.append(f"⚠️ The day's brake of ${stop:.2f} is less than one writing request of "
                    f"{html.escape(config.OPENAI_MODEL)} is held at (${held:.2f} and its input): none of them is "
                    "served, the next tier takes each. Raise the brake.")
+    elif by_day and today < stop:
+        starts = f"a new one starts only while ${stop - held:.2f} or less of the ${stop:.2f} is spent or under way"
+        out.append(f"Room today for at most {_requests(in_day)}: {starts}, so that none can pass the brake."
+                   if in_day else
+                   f"⚠️ No large writing request fits under today's brake any more: {starts}. The next tier takes "
+                   "each. A higher brake makes room.")
     return out
 
 
@@ -578,14 +703,15 @@ def _priced(model: str) -> str:
 def screen(db: Any, note: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     stop, is_on, chosen = brake(db), second(db), switch(db)
     names = _names() if is_on else dict.fromkeys((TOP, MID, SMALL), config.OPENAI_MODEL)
-    why = "" if is_on else may_switch_on(db)
+    why, stale = "" if is_on else may_switch_on(db), not_second(db)
     text = ["🤖 <b>OpenAI</b>", *(["", note] if note else []), "", *lines(db), "",
             "Switched on, with Claude first on: when Claude is out of credit, capped, busy or not answering, OpenAI "
             "takes the text work before Gemini does. Not switched on, it is only the last tier, asked when Gemini and "
             "Claude both failed. Looks at pictures and web searches stay with Gemini.",
             "", f"Writing and fact checks: {html.escape(names[TOP])}", f"Small tasks: {html.escape(names[SMALL])}",
-            *([] if is_on else ["", f"⚠️ It cannot be switched on yet. {html.escape(why, quote=False)}" if why else
-                                "It can be switched on: the newest writer comparison passed for these models."]),
+            *([] if is_on or (stale and why) else [   # switched on and not second: `lines` said why, and the way out
+                "", f"⚠️ It cannot be switched on yet. {html.escape(why, quote=False)}" if why else
+                "It can be switched on: the newest writer comparison passed for these models."]),
             "", "<i>The cap is OPENAI_MONTHLY_BUDGET_USD in the settings, a calendar month. This counts "
                 f"{'production' if config.RELIC_ENVIRONMENT == 'production' else 'development'} only.</i>"]
     turn_on = {"text": "▶️ Turn OpenAI on", "callback_data": "v2.openaiask:"}
@@ -635,11 +761,13 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
     if command in ("v2.openaiask", "v2.openaion") or (command == "v2.openaiset" and what == "on"):
         if second(db):
             return screen(db, "Already on. Nothing changed.")
-        if why := may_switch_on(db):
+        if why := may_switch_on(db):   # also when it is switched on and not second: the page says the way out
             return screen(db, f"⚠️ Not turned on. {html.escape(why, quote=False)}")
         if command != "v2.openaion":   # typed or tapped: the question comes first, only its own button switches
             return ask(db)
-        _set(db, SWITCH, "on", "on, second in line behind Claude")
+        # the models the question showed: `second` holds only while these are the ones that would write
+        db.set_setting(SWITCHED_FOR, json.dumps(writing_models(), sort_keys=True))
+        _set(db, SWITCH, "on", f"on, second in line behind Claude, for {_writers(writing_models())}")
         return screen(db, "✅ Turned on. It takes text work when Claude is out.")
     if command != "v2.openaiset" or not what:
         return screen(db)

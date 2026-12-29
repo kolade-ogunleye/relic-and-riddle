@@ -398,7 +398,8 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
     out and is then booked at the most the request may have cost (openai_tier._held), as Claude's ledger does
     (claude_first.settle).
     Returns `read(response)`. Raises OpenAIUnavailable (an outage: 429, 5xx, timeout, unreachable),
-    OpenAICreditExhausted, openai_tier.OpenAIBudgetExceeded or another LLMError."""
+    OpenAICreditExhausted, openai_tier.OpenAIBudgetExceeded, openai_tier.NotAsked (nothing was sent for a reason on
+    this side: a ledger that cannot be written, a hold that cannot be read) or another LLMError."""
     import sqlite3
 
     from . import openai_tier
@@ -419,7 +420,7 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
                                    "seconds": round(time.perf_counter() - started, 2)}])
     try:
         try:
-            if not openai_tier.measured_now() and openai_tier.resting_model(model):
+            if openai_tier.limited() and openai_tier.resting_model(model):   # a rest: only once switched on
                 raise openai_tier.NotAsked(f"OpenAI ({model}) is not asked: it said it has no model of that name "
                                            f"({settings_naming(model)}).")
             tokens_in = estimated_input_tokens(system, prompt) + searches * UNVERIFIED_SEARCH_TOKENS_HELD
@@ -429,8 +430,10 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
                 before(cost)
                 status = "ok"
             held = openai_tier.hold(cost)
-        except sqlite3.Error as e:
-            raise LLMError(f"OpenAI is not asked: its ledger cannot be written ({type(e).__name__}).") from e
+        except sqlite3.Error as e:   # OpenAI's own side, as a hold that cannot be read: the tiers before it stand
+            status = "not sent"
+            raise openai_tier.NotAsked(
+                f"OpenAI is not asked: its ledger cannot be written ({type(e).__name__}).") from e
         except LLMError:
             status = status if status == STOPPED_BY_THE_JOB else "not sent"
             raise

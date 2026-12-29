@@ -4877,6 +4877,7 @@ class ScriptEngine:
     def _generate_with_claude(self, topic: Dict[str, Any], feedback: str,
                               ask: Callable[..., Any] | None = None) -> ScriptPackage:
         """One draft by the configured writer, or by `ask` (_other_writer's call) with the same prompt and facts."""
+        from .topic_updates import traps_note
         loc = topic.get("location", {})
         fields = dict(
             title=topic.get("title", ""),
@@ -4915,7 +4916,7 @@ class ScriptEngine:
                 + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
                 + FACTS_ONLY_RULES + fact_sheet.best_facts_note(sheet) + mandatory_hedges_note(sheet)
                 + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}"
-                + improve.learned_rules() + feedback
+                + traps_note(topic) + improve.learned_rules() + feedback
             )
         elif free_llm.enabled():
             raise LLMError("No verified fact sheet could be built; the free engine writes only from one.")
@@ -4931,7 +4932,7 @@ class ScriptEngine:
                 + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
                 + f"<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."
-                + feedback
+                + traps_note(topic) + feedback
             )
         from .engagement_learning import steer_note as engagement_steer
         from .hook_learning import steer_note

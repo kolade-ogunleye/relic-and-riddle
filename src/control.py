@@ -791,6 +791,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.claude": "Claude first", "v2.claudeask": "Turn Claude first on?",
                "v2.claudeon": "Turn Claude first on", "v2.claudeset": "Claude first",
                "v2.claudecmp": "Compare Claude and Gemini",
+               "v2.facts": "New facts for topics", "v2.factsok": "Change the topics' facts",
+               "v2.factsundo": "Undo the new facts",
                "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
                "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
@@ -4092,6 +4094,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command in ("qbump", "qdrop"):
                 return queue_page.topic_page(db, assets_dir, args, busy_topic(), old)
             return render_queue_text_and_buttons(said=old)
+        if command in ("v2.facts", "v2.factsok", "v2.factsundo"):   # rc103: a file with checked topic records
+            from .topic_updates import answer as facts_answer
+            text, buttons = facts_answer(db, command, args)
+            return text, buttons + [[HOME]]
         if command in ("v2.topic", "v2.front", "v2.out", "v2.back", "v2.aside"):   # rc93: a topic's own page
             from . import queue_page
             if command == "v2.topic":

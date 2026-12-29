@@ -668,6 +668,35 @@ class PipelineDatabase:
                 f"SELECT 1 FROM runs WHERE topic_id = ? AND status IN ({run_marks}) LIMIT 1",
                 (topic_id, *self.IN_PLAY_TOPIC, topic_id, *self.IN_PLAY_RUN)).fetchone() is not None
 
+    def topic_untouched(self, topic_id: str) -> str:
+        """Why a file may not change this topic's record now (src/topic_updates.py), in plain words; "" when it may: it
+        waits in the queue, nothing of it was posted, is booked, is being made or is in review, and no stopped run of
+        it can still go on."""
+        going = {"producing": "a video of it is being made", "approved": "a video of it is approved",
+                 "scheduled": "a video of it is booked", "pending_approval": "a video of it is in review",
+                 "timeout": "a video of it is in review"}
+        with self._conn() as conn:
+            row = conn.execute("SELECT status, times_published FROM topics WHERE id = ?", (topic_id,)).fetchone()
+            runs = {r["status"] for r in conn.execute("SELECT status FROM runs WHERE topic_id = ?", (topic_id,))}
+            posted = conn.execute("SELECT 1 FROM publications WHERE topic_id = ? "
+                                  "AND status IN ('published', 'unknown') LIMIT 1", (topic_id,)).fetchone()
+            booked = conn.execute("SELECT 1 FROM scheduled_posts s JOIN runs r ON r.run_id = s.run_id "
+                                  "WHERE r.topic_id = ? AND s.status IN ('pending', 'waiting', ?) LIMIT 1",
+                                  (topic_id, self.GALLERY_BOOKED)).fetchone()
+        if row is None:
+            return "it is not in the queue"
+        if posted or row["times_published"] or "published" in {row["status"], *runs}:
+            return "it was posted already"
+        if self.unanswered_upload(topic_id):
+            return "it is not known whether a post of it went out"
+        if booked:
+            return "a post of it is booked"
+        if held := next((said for status, said in going.items() if status in runs), ""):
+            return held
+        if self.outage_hold(topic_id):
+            return "a stopped video of it can still go on"
+        return "" if row["status"] == "queued" else "it does not wait in the queue"
+
     def get_next_topic(self) -> Dict[str, Any]:
         return self.ranked_topics()[0]
 

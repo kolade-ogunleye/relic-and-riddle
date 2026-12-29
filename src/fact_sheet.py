@@ -39,6 +39,7 @@ from urllib.parse import urlparse
 
 from .config import DATA_DIR
 from . import fact_descriptions, fact_quantities, free_llm, prompt_fence, topic_subject
+from .topic_store import STAMP
 from .llm import research_with_evidence, structured_call, task as llm_task
 from .models import FactSheetDraft, Source
 
@@ -288,7 +289,7 @@ def needs_research(topic: dict[str, Any], deep: bool = False) -> bool:
         return True
     try:
         saved = load(topic["id"], deep=True) if deep else load(topic["id"])
-        return not (saved and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS
+        return not (saved and not outdated(saved, topic) and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS
                     and topic_subject.trimmed(saved, topic, MIN_VERIFIED_FACTS) is not None)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         log.warning("Fact sheet %s could not be read (%s).", topic.get("id"), e)
@@ -368,6 +369,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
     documentary's sheet (doc-S2), from more evidence, saved to its own file (path_for(deep=True)). `least`: an idea's
     sheet is kept from idea_pool.SHORT_FACTS on (rc93); no run is ever made from one under MIN_VERIFIED_FACTS."""
     from . import free_evidence
+    from .topic_updates import traps_note
     loc = topic.get("location", {})
     max_quotes = DEEP_MAX_QUOTES if deep else MAX_QUOTES
     if free_llm.enabled():
@@ -411,7 +413,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
     topic_focus = (f"Topic Title: {topic.get('title', '')}\n"
                    + (f"Place (may be wrong; state only what the quotes say): {place}\n" if place else "")
                    + f"Hook: {topic.get('hook', '')}\n"
-                   + _key_fact_lines(topic, quotes, key_facts))
+                   + _key_fact_lines(topic, quotes, key_facts) + traps_note(topic))
     listing = "\n".join(f"Q{i}: [{_host(q['url'])}, tier {quote_tier(q)}] {q['quote'][:600]}" for i, q in enumerate(quotes, 1))
     # Quoted web text is fenced with a mark made for this call, its tags escaped (QF-41).
     mark = prompt_fence.new_token()
@@ -474,6 +476,8 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
              "dropped": [{"id": i, "reason": r} for i, r in dropped], "sources": sources}
     if deep:
         sheet["depth"] = DEEP
+    if topic.get(STAMP):
+        sheet[STAMP] = topic[STAMP]
     from . import claude_first
     if claude_first.on() and wrote:   # who wrote its card fields, so that nobody checks its own
         sheet["written_by"] = list(dict.fromkeys(wrote))
@@ -758,10 +762,13 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
         if kept is not None:
             rechecked = _rechecked_cards(topic["id"], True) if deep else _rechecked_cards(topic["id"])
             return on_subject(rechecked or cached, topic) or kept
-        log.warning("Fact sheet %s is not about its subject (%s); researching it again, subject first.",
-                    topic["id"], topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS))
+        changed = outdated(cached, topic)
+        if not changed:
+            log.warning("Fact sheet %s is not about its subject (%s); researching it again, subject first.",
+                        topic["id"], topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS))
         if report:
-            report("Researching the facts again, subject first (the saved sheet is about something else)")
+            report("Researching the facts again (the topic was changed)" if changed else
+                   "Researching the facts again, subject first (the saved sheet is about something else)")
     from .commons import RateLimited
     from .free_evidence import SearchUnanswered
     if held := research_hold():
@@ -776,10 +783,20 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
         raise
 
 
+def outdated(sheet: dict[str, Any], topic: dict[str, Any]) -> bool:
+    """rc103: whether a sheet was built from another version of the topic's record than it has now: a file changed it,
+    or its Undo put it back (src/topic_updates.py)."""
+    return sheet.get(STAMP) != topic.get(STAMP)
+
+
 def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] | None:
     """A cached sheet as build would keep it (topic_subject.trimmed): the facts resting only on pages about something
     else left out for this run, the file unchanged (its library script and fact records stay bound to it); None when
-    what remains is not about the subject, and the topic is researched again."""
+    what remains is not about the subject or the topic's record was changed since (outdated), and the topic is
+    researched again."""
+    if outdated(sheet, topic):
+        log.info("Fact sheet %s was built from another version of the topic's record.", topic.get("id"))
+        return None
     out = topic_subject.trimmed(sheet, topic, MIN_VERIFIED_FACTS)
     if out is not None and len(out["facts"]) < len(sheet.get("facts") or []):
         log.info("Fact sheet %s: %d facts left out for this run (%s).", topic.get("id"),
@@ -864,6 +881,12 @@ def note_rebuild_refused(topic_id: str, why: str, days: int = FACT_SHEET_MAX_AGE
     from . import host_state
     host_state.write_json(_rebuild_refused_path(topic_id), {
         "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500], "days": days}, indent=1)
+
+
+def forget_rebuild_refused(topic_id: str) -> None:
+    """The topic's record was changed: a research that failed with the old one says nothing about it."""
+    from . import host_state
+    host_state.host_copy(_rebuild_refused_path(topic_id)).unlink(missing_ok=True)
 
 
 def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> bool:

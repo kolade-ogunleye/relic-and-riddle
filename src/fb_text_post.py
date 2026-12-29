@@ -43,9 +43,11 @@ import re
 import secrets
 import threading
 import time as _clock
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from pydantic import BaseModel
@@ -544,16 +546,23 @@ def _story(fresh: list[dict[str, Any]], sheet: dict[str, Any]) -> list[dict[str,
     return None
 
 
+def fresh_facts(db: Any, topic_id: str, sheet: dict[str, Any], used: set[str], named: bool = True
+                ) -> list[dict[str, Any]]:
+    """The sheet's facts a post may still tell: none the content ledger has on Facebook, none of `used`, each with a
+    source to name. What `select` chooses from, and what the test drafts count when a day has nothing (`named` False:
+    those without a source to name too)."""
+    from .content_ledger import unused_facts
+    return [f for f in unused_facts(db, topic_id, PLATFORM, sheet=sheet, include_disputed=True)
+            if f.get("id") not in used and (not named or source_names(f, sheet))]
+
+
 def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], fmt: Format, used: set[str] | None = None
            ) -> Selection | None:
     """The facts a text post of `fmt` states, or None when the sheet has none that fit. `used`: the facts that were told
     already (fb_text_supply.used_ids; without it those the run's own Reel and carousel state). Sheet order decides:
     deterministic, topic-agnostic."""
-    from .content_ledger import unused_facts
     topic_id = run.get("topic_id") or (run.get("script_payload") or {}).get("topic_id") or ""
-    used = run_used(run, sheet) if used is None else used
-    fresh = [f for f in unused_facts(db, topic_id, PLATFORM, sheet=sheet, include_disputed=True)
-             if f.get("id") not in used and source_names(f, sheet)]
+    fresh = fresh_facts(db, topic_id, sheet, run_used(run, sheet) if used is None else used)
     spare = [f for f in fresh if not f.get("disputed")]
 
     def made(lead: dict[str, Any], support: list[dict[str, Any]]) -> Selection:
@@ -1226,12 +1235,31 @@ def second_read(body: str, trace: list[dict[str, Any]], sel: Selection, wrote: l
     """(why the second reader does not pass the draft, its scores)."""
     from . import feed_reader
     free = [t["sentence"] for t in trace if not t.get("fact_ids")]
+    by: list[str] = []
     report = feed_reader.read(body, sel.facts, free, sel.format.name, sel.care,
-                              (sel.entry or {}).get("wording") or [], wrote or [])
-    return feed_reader.problems(report, free, sel.care), feed_reader.record(report)
+                              (sel.entry or {}).get("wording") or [], wrote or [], by)
+    scores = feed_reader.record(report)
+    if by:   # which model read it, and whether it also wrote it (a test draft's card says both: fb_text_trial)
+        from .llm import same_model
+        scores.update(by=by[-1], own=same_model(wrote or [], by))
+    return feed_reader.problems(report, free, sel.care), scores
 
 
 Checked = tuple[list[str], str, list[dict[str, Any]]]   # (problems, body, trace)
+# Called before the writer is asked and before the second reader is: nothing for a post, a cancel's ear for the test
+# drafts' job (heard_between). Outside the checks' own `try`, so what it raises is never taken for an outage.
+_between: ContextVar[Callable[[], None]] = ContextVar("fb_text_post_between", default=lambda: None)
+
+
+@contextmanager
+def heard_between(listen: Callable[[], None]) -> Iterator[None]:
+    """Inside it, and in this thread alone, `listen` is called between the steps of a draft (`written`): it may raise
+    to stop the writing there. For the test drafts' job (src/fb_text_trial.py); no post is written inside it."""
+    token = _between.set(listen)
+    try:
+        yield
+    finally:
+        _between.reset(token)
 
 
 def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[Any, set[str]], Checked],
@@ -1251,20 +1279,27 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
     done: set[str] = set(held.get("done") or [])
     wrote = [] if wrote is None else wrote
     wrote[:] = held.get("writers") or []
+
+    def kept(e: Exception) -> Unfinished:
+        return Unfinished(e, {"draft": draft.model_dump(), "done": sorted(done), "left": left, "writers": list(wrote)})
     while True:
         if draft is None:
+            _between.get()()
             with watch_served() as served:
                 draft, done = ask(problems), set()
             wrote[:] = served
         by = "rules"
         try:
             problems, body, trace = check(draft, done)
-            if not problems:
-                by = "reader"
-                problems, scores = second_read(body, trace, sel, wrote)
         except Exception as e:
-            raise Unfinished(e, {"draft": draft.model_dump(), "done": sorted(done), "left": left,
-                                 "writers": list(wrote)}) from e
+            raise kept(e) from e
+        if not problems:
+            by = "reader"
+            _between.get()()
+            try:
+                problems, scores = second_read(body, trace, sel, wrote)
+            except Exception as e:
+                raise kept(e) from e
         if not problems:
             return draft, trace, [], scores
         if not left[by]:

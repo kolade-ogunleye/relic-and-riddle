@@ -89,12 +89,13 @@ def prompt(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, ca
 
 
 def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care: list[str],
-         wording: list[str] | None = None, writers: list[str] | None = None) -> ReaderReport:
+         wording: list[str] | None = None, writers: list[str] | None = None, by_model: list[str] | None = None
+         ) -> ReaderReport:
     """The report on a draft. `writers`: the models that wrote it. Another one reads it wherever one can be asked: none
     of them is offered as the reader, and one that answered all the same (the free checker when it wrote) is asked over
-    again on Claude."""
+    again on Claude. `by_model`: filled with the model whose report this is, where it is known."""
     from . import config, free_llm
-    from .llm import LLMError, base_model, second_check_pool, structured_call, task, watch_served
+    from .llm import LLMError, base_model, pass_on, second_check_pool, structured_call, task, watch_served
     wrote = {base_model(m) for m in writers or []}
     others = second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": list(writers or [])}})
     asked = prompt(body, facts, free, fmt, care, wording or [])
@@ -105,10 +106,15 @@ def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care
                                        models=others or None, openai_ok=config.OPENAI_MODEL not in wrote)
             if by and base_model(by[-1]) in wrote:
                 if others and free_llm.claude_fallback_ready():
-                    report = structured_call(SYSTEM, asked, ReaderReport, effort="medium", max_tokens=2000,
-                                             models=others)
+                    with watch_served() as again:
+                        report = structured_call(SYSTEM, asked, ReaderReport, effort="medium", max_tokens=2000,
+                                                 models=others)
+                    pass_on(again)   # a watch around this read sees it, as before
+                    by = again or by
                 else:
                     log.warning("The second reader is the writer (%s): no other model can be asked.", by[-1])
+            if by_model is not None and by:
+                by_model[:] = by[-1:]
     except (LLMError, OSError, ValidationError) as e:
         raise ReaderUnavailable(f"the second reader could not run ({e})") from e
     return report
@@ -134,7 +140,27 @@ def problems(report: ReaderReport, free: list[str], care: list[str]) -> list[str
 
 def record(report: ReaderReport) -> dict[str, Any]:
     return {**{name: getattr(report, name) for name in ASPECTS}, "humour": report.humour,
-            "weakest": report.weakest[:200]}
+            "holds_back": report.holds_back, "settled": report.pretends_an_answer, "weakest": report.weakest[:200]}
+
+
+FLAGS = {"humour": "humour", "holds_back": "holds something back", "settled": "calls an open question settled"}
+
+
+def flag_words(kept: dict[str, Any] | None) -> str:
+    """The reader's three answers as it gave them, for the test drafts' card: only those the record has."""
+    said = [f"{words} {'yes' if kept[name] else 'no'}" for name, words in FLAGS.items() if name in (kept or {})]
+    return "The second reader also says: " + "; ".join(said) + "." if said else ""
+
+
+def model_words(kept: dict[str, Any] | None) -> str:
+    """Which model read the draft and whether it also wrote it (fb_text_post.second_read keeps both), for the test
+    drafts' card; said as not known for a record without them."""
+    kept = kept or {}
+    if not kept.get("by"):
+        return "The second reader's model was not recorded."
+    own = "the writer's own model, as no other could be asked." if kept.get("own") else (
+        "another model than the writer's.")
+    return f"The second reader was {kept['by']}: {own}"
 
 
 def words(kept: dict[str, Any] | None) -> str:

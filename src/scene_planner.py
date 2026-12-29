@@ -1764,8 +1764,13 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the archive
     title (an archive's long description says what the object is, not how it was photographed): open country (a
     landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
-    plan or scale model, then one described inside. Nothing: unknown."""
+    plan or scale model, then one described inside. Nothing: unknown.
+    rc103: a look that was asked for the view alone goes before all of it, and the likeness of the person the topic is
+    about is, where the words say nothing, a general view of that person (src/photo_views.py)."""
+    from . import photo_views
     from .photo_pool import shot_class
+    if view := photo_views.known(entry):
+        return view
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
     seen = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked")))
     title = str(entry.get("title") or "")
@@ -1785,7 +1790,25 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
             return "plan"
         if inside:
             return "interior"
-    return "unknown"
+    return "exterior" if photo_views.likeness(entry) else "unknown"
+
+
+def only_a_thing_word(entry: dict[str, Any]) -> bool:
+    """Whether a photo is a detail only because its record says a thing's word ("statue"): the whole statue may be what
+    it shows."""
+    from .photo_pool import shot_class
+    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    text = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked"), entry.get("title"),
+                                           entry.get("description")))
+    return _stand_in_view(entry) == "detail" and shot_class(entry) != "detail" and not _CLOSE_VIEW.search(text)
+
+
+def added_text(entry: dict[str, Any], about: str) -> bool:
+    """Whether a photo's record speaks of text in it that is not the thing's own (an old map's place names are its own
+    where maps are the subject): a stand-in gets no look, so it is never one."""
+    from . import own_lettering
+    said = _record_text(entry) + " " + str(entry.get("description") or "")
+    return bool(_TEXT_IN_PICTURE.search(said)) and (own_lettering.added(said) or not own_lettering.own(entry, about))
 
 
 def _same_word(a: str, b: str) -> bool:
@@ -1957,7 +1980,9 @@ def _names_a_feature(entry: dict[str, Any], line: str, subject: str, places: str
     if _other_front(entry, line, subject):
         return True
     seen = str(v.get("reason") or entry.get("looked") or "")
-    if _stand_in_view(entry) == "exterior" and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title)):
+    from . import photo_views
+    if (_stand_in_view(entry) == "exterior" and not photo_views.known(entry) and not photo_views.likeness(entry)
+            and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title))):
         return True   # (c) a recorded wide class alone: "frontal view of the southern Colossus" is one of two
     return bool(_title_names(entry, f"{subject} {places}"))
 
@@ -2276,7 +2301,6 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     A topic that is one room (_is_one_room) takes a view of the whole room as a site takes its exterior, and no
     exterior of a building while its line names another one. One in `doubtful`
     (flagged under another line, or a crop of it was refused as off topic) stands in only after every other."""
-    from . import own_lettering
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
@@ -2312,9 +2336,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if source in never:
             refused(entry, "flagged")
             continue
-        said = _record_text(entry) + " " + str(entry.get("description") or "")
-        if _TEXT_IN_PICTURE.search(said) and (own_lettering.added(said) or not own_lettering.own(
-                entry, f"{subject} {line}")):   # an old map's place names are its own where maps are the subject
+        if added_text(entry, f"{subject} {line}"):
             refused(entry, "text")
             continue
         if view not in allowed:

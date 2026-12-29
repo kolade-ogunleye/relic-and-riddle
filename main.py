@@ -4845,6 +4845,11 @@ class PipelineCoordinator:
         if not ensure_pool(topic, ASSETS_DIR, beats=[{}] * expected) and not pool_ready(tid, ASSETS_DIR):
             self.db.update_run(run_id, "producing", script_payload=payload)
             raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {not_ready_reason(tid, ASSETS_DIR)}")
+        from src import photo_views
+        photo_views.look(topic, ASSETS_DIR / tid)
+        if why := photo_views.short(topic, ASSETS_DIR / tid):   # rc103: the plan gate would end it, its voice paid for
+            self.db.update_run(run_id, "producing", script_payload=payload)
+            raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {why}")
 
     def _speech_speed(self, script: str, voice_inputs: dict[str, Any]) -> float:
         """A narration a little over the limit is spoken slightly faster (the script stage accepted it so); a voiceover
@@ -5764,6 +5769,8 @@ class PipelineCoordinator:
             run_dir = OUTPUT_DIR / run_id
             # The reserve photos, offered where the previous shot would otherwise be held over a second line.
             reserve = [Path(r) for r in getattr(self, "_fit_reserve", None) or []]
+            from src import photo_views
+            photo_views.look(topic, ASSETS_DIR / topic["id"])   # rc103: also of a run that goes on with its voice
             fitted, report = fit_to_lines(beats, scenes, candidates, title, durations=durations, line_beat=line_beat,
                                           cancel=lambda: self._check_cancel(run_id),
                                           topic=topic, work_dir=run_dir, kept=kept, demoted=demoted,

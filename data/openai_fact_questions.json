@@ -1,5 +1,5 @@
 {
- "about": "Fact questions with known answers and sources for /claude openai facts (src/openai_eval.py). accept: patterns, one of which a correct answer's ANSWER line must hold. A question is asked only once a person has opened its source, corrected the answer where the source says otherwise, and written their name and the date in checked_by. The answers below were written from memory on 2026-12-29 and are not checked yet, except the last, which data/reference_facts.json holds with its quote.",
+ "about": "Fact questions with known answers and sources for /claude openai facts (src/openai_eval.py). accept: patterns, one of which a correct answer's ANSWER line must hold. The line must hold no other number outside what the pattern matched (a second candidate is a wrong answer), so a pattern holds everything a correct answer may say in digits: both ends of a span, a height's feet and inches. A question is asked only once a person has opened its source, corrected the answer where the source says otherwise, and written their name and the date in checked_by. The answers below were written from memory on 2026-12-29 and are not checked yet, except the last, which data/reference_facts.json holds with its quote.",
  "questions": [
   {
    "id": "dancing_plague_year",

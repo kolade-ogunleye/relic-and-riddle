@@ -12,15 +12,19 @@ score the texts against the facts, each twice, the second time in the reverse or
 see letters only: whose a letter is stands in key.json, which is read after the last verdict.
 
 It asks first, with the calls, the price and the minutes. It is refused in production, one runs at a time, Cancel stops
-it before the next request, and no request is sent that could pass the limit of money shown. No run, topic, queue or
-sheet changes: besides the ledger of what was spent it writes only its own folder, FOLDER/<UTC>:
+it before the next request, and no request is sent that could pass the limit of money shown. No run, queue or sheet
+changes, and the comparison of the models changes no topic either: besides the ledger of what was spent it writes
+only its own folder, FOLDER/<UTC>:
 - result.md the outcome and every judge's reasons; rows.json each script with its writers, checks, price and time
 - sheet.md the same texts for a person to read blind; texts.json what the judges get; key.json whose each letter is
 
 `/claude compare pictures`: the same job with PICTURE_ARMS, one writer with and without the list of what the topic's
 photos show (config.WRITER_PICTURE_INVENTORY, which it does not need switched on). The photos are made ready as a run's
-first step makes them (PipelineCoordinator.photo_lines: unscreened ones are looked at, as in a run), once for a topic,
-the same list for both arms. Each finished script's sentences are then held against those photos' descriptions
+first step makes them (PipelineCoordinator.photo_lines), once for a topic, the same list for both arms. That step
+changes the topic's photo set on the development bot as a run would (WHAT_IT_CHANGES): a photo stored turned over is
+fetched again upright and its credits row rewritten, photos nobody looked at get their vision verdict, the verdicts
+of the check for printed text are cached beside the photos, and a "Photos turned over" notice may be sent. Each
+finished script's sentences are then held against those photos' descriptions
 (prevoice_lines.judge, the line check of a run: it reads captions, it looks at no picture), its key facts are asked
 after one by one (key_facts_told), and pictures.json and result.md say PASS, FAIL or NOT DECIDED against PASS_MARK,
 which was set before the first run. A topic counts only where both arms had the same models at every step.
@@ -57,6 +61,7 @@ CONFIRM = "v2.claudecmp"
 ASKED = "claude-compare"       # telegram_state: the comparisons a confirmation stands for
 CONSENT_SECONDS = 300
 MOST_TOPICS = 6
+MOST_PICTURE_TOPICS = 8        # of the picture trial, which decides nothing with fewer than PASS_MARK's least topics
 LIMIT_USD, MOST_USD = 15, 40
 SPARE_USD = 2.0                # the last request before the limit is held at the most it may cost
 LOOK_AGAIN = 20.0              # seconds between two looks whether the video that goes first is finished
@@ -87,14 +92,22 @@ NAMED = {**ARMS, **PICTURE_ARMS}
 # What the picture list must do to be switched on, set before its first run (2026-12-29)
 PASS_MARK = {"shown_points": 15.0,    # sentences a photo shows: up by this many points of 100
              "rewrite_share": 0.5,    # sentences naming a thing no photo shows: at most this share of the baseline's
-             "kept_share": 0.95,      # of the topics' key facts, the script with the list still tells at least this
-                                      # share (absolute), and never fewer than the script without it
+             "kept_share": 0.95,      # of the key facts the script without the list told, the one with it still
+                                      # tells at least this share, fact by fact, and it tells no fewer in all; the
+                                      # baseline's own share of all key facts is reported, it never fails the trial
+             "by_words_share": 0.5,   # key facts judged by their words, not by the checker: with more, nothing
+                                      # is decided
              "least_topics": 5,       # topics both arms finished with the same models: with fewer, nothing is decided
              "unmeasured_share": 0.10}   # key facts nobody could judge: with more, nothing is decided
 LINES_USD = 0.02              # of one light call: a script's sentences against the photos, or its key facts
 LIGHT_CALLS = 2               # of them, for one script
 SHOWN_NOTE = ("“A photo shows it” is the answer of the line check a run makes before the voice: it reads each "
               "photo's caption and photo review, it does not look at the pictures.")
+RULE_NOTE = ("The script with the list was also told that every key fact is told in full. If it tells more key facts, "
+             "that may come from this sentence and not from the list.")
+WHAT_IT_CHANGES = ("A topic's photos are made ready as for a video, and that can change them here: a photo stored "
+                   "turned over is fetched again upright with its credits entry, photos nobody checked yet get their "
+                   "check, the check for printed text is saved, and a “Photos turned over” notice may come.")
 KEY_FACTS = """You check the narration of a short history video against a numbered list of the topic's key facts. \
 For each fact answer told: true when the narration states it (other words, a hedge, a rounded figure or other units \
 are fine); false when the narration leaves it out, only hints at it, or says something else. Judge from the narration \
@@ -200,8 +213,12 @@ def parse(args: str, mode: str = "") -> tuple[list[str], int]:
     if found := re.search(r"\bmax\s+\$?(\d+)\s*$", args, re.IGNORECASE):
         args, limit = args[:found.start()], int(found[1])
     ids = list(dict.fromkeys(args.replace(",", " ").split())) or list(SUGGESTED)
-    if len(ids) > MOST_TOPICS:
-        raise Refusal(f"At most {MOST_TOPICS} topics")
+    most = MOST_PICTURE_TOPICS if mode == PICTURES else MOST_TOPICS
+    if len(ids) > most:
+        raise Refusal(f"At most {most} topics")
+    if mode == PICTURES and len(ids) < PASS_MARK["least_topics"]:
+        raise Refusal(f"The picture trial needs {PASS_MARK['least_topics']} to {most} topics: with fewer its result "
+                      f"would say NOT DECIDED whatever the numbers. You named {len(ids)}")
     least = math.ceil(estimate(len(ids), mode)["usd"] + SPARE_USD)   # with less, some scripts would never be written
     if not least <= limit <= MOST_USD:
         raise Refusal(f"For {len(ids)} topic{'s' * (len(ids) != 1)} the limit is ${least} to ${MOST_USD}: max {least}")
@@ -233,15 +250,16 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
                 "the same writer: once as now, once with the list of what the topic's photos show. Then each sentence "
                 "is held against the photos' captions, each key fact is asked after, and two other models score the "
                 "scripts without knowing which is which. The result says PASS, FAIL or NOT DECIDED; it needs "
-                f"{PASS_MARK['least_topics']} topics or more. A topic's photos are made ready as for a video.")
+                f"{PASS_MARK['least_topics']} topics or more.")
     else:
         head = (f"⚖️ <b>Compare Claude and Gemini?</b>\n\n{lines}\n\nEach script is written {len(ARMS)} times: by "
                 f"{', '.join(a.name for a in ARMS.values())}. Then two other models score them without knowing whose "
                 "they are.")
     return (f"{head}\n\nAbout {costs['calls']:.0f} calls, <b>${costs['usd']:.0f}</b>, "
             f"{f'{hours} h ' if hours else ''}{minutes} min. It stops before ${limit}.\n\n"
-            "Only scripts: no voice, no video, no topic changes. A video being made goes first, and it waits. You can "
-            "cancel it in Jobs. "
+            + ("Only scripts: no voice, no video. " + WHAT_IT_CHANGES if mode == PICTURES
+               else "Only scripts: no voice, no video, no topic changes.")
+            + " A video being made goes first, and it waits. You can cancel it in Jobs. "
             + claude_first.counts_here(),
             [[{"text": f"✅ Start, at most ${limit}", "callback_data": f"{CONFIRM}:{token}"}],
              [{"text": "✖ Not now", "callback_data": "v2.claude:"}]])
@@ -451,8 +469,8 @@ def _key_record(narration: str, facts: list[str], told: dict[int, bool] | None) 
     judged by its own numbers and names (prevoice_lines.lost_facts: told when the narration says them all), and one
     that has none of those is not measured. The count by numbers and names is kept beside it, for every fact."""
     from . import prevoice_lines as pl
-    out: dict[str, Any] = {"facts": len(facts), "told": 0, "not_told": [], "not_measured": [], "by_words": 0,
-                           "words_all": 0, "words_lost": []}
+    out: dict[str, Any] = {"facts": len(facts), "told": 0, "told_at": [], "not_told": [], "not_measured": [],
+                           "not_measured_at": [], "by_words": 0, "words_all": 0, "words_lost": []}
     for i, fact in enumerate(facts, 1):
         sentence = fact.rstrip(".") + "."
         words, lost = pl.lost_facts(sentence, ""), pl.lost_facts(sentence, narration)
@@ -464,9 +482,11 @@ def _key_record(narration: str, facts: list[str], told: dict[int, bool] | None) 
             verdict, out["by_words"] = not lost, out["by_words"] + 1
         else:
             out["not_measured"].append(fact)
+            out["not_measured_at"].append(i)
             continue
         if verdict:
             out["told"] += 1
+            out["told_at"].append(i)
         else:
             out["not_told"].append(fact)
     return out
@@ -549,8 +569,11 @@ def counted(rows: list[dict[str, Any]], left_out: dict[str, str] | None = None
 def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped: str = "",
               left_out: dict[str, str] | None = None) -> dict[str, Any]:
     """PASS, FAIL or NOT DECIDED for the picture list, from the numbers alone, over the topics that count (counted);
-    the fact check over every script an arm wrote itself. Nothing is decided by a number that is missing, by a
-    comparison that stopped early, by fewer than PASS_MARK's least topics, or with too many key facts unmeasured."""
+    the fact check over every script an arm wrote itself. The key facts are held against the baseline, fact by fact:
+    of those the script without the list told (and the other could be asked about), the script with it must still
+    tell PASS_MARK's share, and no fewer key facts in all. Nothing is decided by a number that is missing, by a
+    comparison that stopped early, by fewer than PASS_MARK's least topics, or with too many key facts unmeasured or
+    judged by their words alone."""
     base, new = "without", "with"
     both, dropped = counted(rows, left_out)
     arms: dict[str, dict[str, Any]] = {}
@@ -572,6 +595,13 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
                    "scripts": len(mine), "passed_fact_check": sum(not r["failed"] for r in mine),
                    "pass_rate": _share(sum(not r["failed"] for r in mine), len(mine))}
     b, n = arms[base], arms[new]
+    theirs = kept = 0   # the key facts the baseline told, and how many of those the script with the list tells
+    for tid in both:
+        pair = {r["arm"]: r["key"] for r in rows if r["topic"] == tid and r["arm"] in (base, new) and r.get("key")}
+        told = set(pair[base]["told_at"]) - set(pair[new]["not_measured_at"])
+        theirs, kept = theirs + len(told), kept + len(told & set(pair[new]["told_at"]))
+    n["baseline_key_facts"], n["baseline_key_facts_told"] = theirs, kept
+    n["baseline_key_facts_told_share"] = _share(kept, theirs)
 
     def check(name: str, need: str, ok: Any) -> dict[str, Any]:
         return {"check": name, "need": need, "ok": ok}
@@ -579,16 +609,17 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
     def both_have(key: str) -> bool:
         return b[key] is not None and n[key] is not None
     too_many = any((x["key_unmeasured_share"] or 0) > PASS_MARK["unmeasured_share"] for x in (b, n))
+    by_words = any(x["key_judged_by_words"] > x["key_facts"] * PASS_MARK["by_words_share"] for x in (b, n))
     checks = [
         check("sentences a photo shows", f"up by {PASS_MARK['shown_points']:g} points or more",
               (n["shown_share"] - b["shown_share"]) * 100 >= PASS_MARK["shown_points"] - 1e-9
               if both_have("shown_share") else None),
         check("sentences naming a thing no photo shows", "at most half of the baseline's",
               n["rewrite"] <= b["rewrite"] * PASS_MARK["rewrite_share"] if both else None),
-        check("key facts still told", f"{PASS_MARK['kept_share']:.0%} of them or more, and not fewer than without",
-              n["key_told_share"] >= PASS_MARK["kept_share"] - 1e-9
-              and n["key_told_share"] >= b["key_told_share"] - 1e-9
-              if both_have("key_told_share") and not too_many else None),
+        check("key facts the script without the list told, still told with it",
+              f"{PASS_MARK['kept_share']:.0%} of them or more, and no fewer key facts in all",
+              n["baseline_key_facts_told_share"] >= PASS_MARK["kept_share"] - 1e-9 and n["key_told"] >= b["key_told"]
+              if n["baseline_key_facts_told_share"] is not None and not too_many and not by_words else None),
         check("blind score for being true to its facts", "not lower",
               n["facts_score"] >= b["facts_score"] - 1e-9 if both_have("facts_score") else None),
         check("scripts that passed the fact check", "the same share, or more",
@@ -597,10 +628,13 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
         [f"only {len(both)} topic{'s' * (len(both) != 1)} counted, {PASS_MARK['least_topics']} are needed"]
         if len(both) < PASS_MARK["least_topics"] else []) + (
         [f"more than {PASS_MARK['unmeasured_share']:.0%} of the key facts could not be judged"] if too_many else []) + (
-        ["a number is missing"] if any(c["ok"] is None for c in checks) and not too_many else [])
+        ["more than half of the key facts were judged by their words alone, the checker gave no answer for them"]
+        if by_words else []) + (
+        ["a number is missing"] if any(c["ok"] is None for c in checks) and not (too_many or by_words) else [])
     verdict = "NOT DECIDED" if why else "PASS" if all(c["ok"] for c in checks) else "FAIL"
     return {"verdict": verdict, "not_decided_because": why, "pass_mark": PASS_MARK, "topics_counted": both,
-            "topics_left_out": dropped, "stopped": stopped, "arms": arms, "checks": checks, "note": SHOWN_NOTE}
+            "topics_left_out": dropped, "stopped": stopped, "arms": arms, "checks": checks, "note": SHOWN_NOTE,
+            "rule_note": RULE_NOTE}
 
 
 def _pct(value: float | None) -> str:
@@ -612,7 +646,7 @@ def pass_mark_words(mark: dict[str, Any]) -> list[str]:
     b, n = mark["arms"]["without"], mark["arms"]["with"]
     score = {a: "–" if x["facts_score"] is None else f"{x['facts_score']:.1f}" for a, x in mark["arms"].items()}
     numbers = [f"{_pct(b['shown_share'])} → {_pct(n['shown_share'])}", f"{b['rewrite']} → {n['rewrite']}",
-               f"{b['key_told']} of {b['key_facts']} → {n['key_told']} of {n['key_facts']}",
+               f"{n['baseline_key_facts_told']} of {n['baseline_key_facts']}; in all {b['key_told']} → {n['key_told']}",
                f"{score['without']} → {score['with']}",
                f"{b['passed_fact_check']} of {b['scripts']} → {n['passed_fact_check']} of {n['scripts']}"]
     sign = {True: "✅", False: "❌", None: "❔"}
@@ -621,8 +655,11 @@ def pass_mark_words(mark: dict[str, Any]) -> list[str]:
              f"Without → with, over {count} topic{'s' * (count != 1)} that both scripts finished with the same models:"]
     lines += [f"{sign[c['ok']]} {c['check']}: {said} (needed: {c['need']})"
               for c, said in zip(mark["checks"], numbers, strict=True)]
+    lines.append(f"Of all {b['key_facts']} key facts the script without the list told {_pct(b['key_told_share'])} "
+                 f"(reported only), the one with it {_pct(n['key_told_share'])}.")
     lines.append(f"Key numbers and names still said, counted by words: {_pct(b['key_words_kept_share'])} → "
-                 f"{_pct(n['key_words_kept_share'])}. Key facts not measured: {b['key_not_measured']} → "
+                 f"{_pct(n['key_words_kept_share'])}. Key facts judged by their words alone: "
+                 f"{b['key_judged_by_words']} → {n['key_judged_by_words']}; not measured: {b['key_not_measured']} → "
                  f"{n['key_not_measured']}.")
     if mark["topics_left_out"]:
         lines.append("Left out: " + "; ".join(f"{html.escape(t)} ({html.escape(w)})"
@@ -630,7 +667,7 @@ def pass_mark_words(mark: dict[str, Any]) -> list[str]:
     if mark["verdict"] == "NOT DECIDED":
         lines.append("Not decided: " + html.escape("; ".join(mark["not_decided_because"]))
                      + ". Run it again before switching it on.")
-    lines.append(html.escape(mark["note"]))
+    lines += [html.escape(mark["note"]), html.escape(mark["rule_note"])]
     return lines
 
 

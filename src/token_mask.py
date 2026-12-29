@@ -26,8 +26,20 @@ WORDS = {190: "Meta does not accept the token any more", 283: "a permission is m
          **dict.fromkeys(range(200, 300), "a permission is missing")}
 
 
-def meta_tokens(text: str) -> str:
+def meta_tokens(text: Any) -> str:
+    """`text` with every Meta token masked. What is no string (an error, bytes, None) is read as its words first: the
+    mask stands in log filters and error paths, where a raise of its own would lose the line it was to make safe."""
+    if not isinstance(text, str):
+        text = text.decode("utf-8", "replace") if isinstance(text, (bytes, bytearray)) else str(text)
     return META_TOKEN.sub("***", text) if "EAA" in text else text
+
+
+def bearer(token: str) -> dict[str, str]:
+    """The header a Graph request carries its token in. As a parameter (access_token=...) the token is part of the
+    address, and an HTTP library repeats the whole address in its errors; a header it does not repeat. Only a token
+    that is itself the thing asked about stays a parameter (debug_token's input_token: src/graph_watch.py,
+    src/meta_token.py)."""
+    return {"Authorization": f"Bearer {token}"}
 
 
 def number(value: Any) -> int | None:

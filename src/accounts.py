@@ -30,7 +30,7 @@ from urllib.parse import quote
 
 from . import config
 from .config import is_configured
-from .token_mask import refusal
+from .token_mask import bearer, refusal
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def _meta() -> Dict[str, Any]:
         return {"configured": False}
     try:
         r = requests.get(f"https://graph.facebook.com/{config.META_GRAPH_VERSION}/{config.META_IG_ACCOUNT_ID}",
-                         params={"fields": "username", "access_token": config.META_ACCESS_TOKEN}, timeout=30)
+                         params={"fields": "username"}, headers=bearer(config.META_ACCESS_TOKEN), timeout=30)
         status = getattr(r, "status_code", None)
         if isinstance(status, int) and (status == 429 or status >= 500):   # Meta's outage, no verdict on the token
             return {"configured": True, "valid": None, "error": f"HTTP {status}", "transient": True,

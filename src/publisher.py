@@ -915,6 +915,14 @@ def _status_reason(body: dict[str, Any]) -> str:
     return ("; ".join(said) or platform_words(body) or "no reason given")[:300]
 
 
+def _bearer(token: str) -> dict[str, str]:
+    """A read's token goes in a header, never in the address (token_mask.bearer says why). The posts below keep it
+    in their form body as Meta's publishing pages show it: a body is in no address and in no error of the HTTP
+    library, and the upload steps carry their own "OAuth" header."""
+    from .token_mask import bearer
+    return bearer(token)
+
+
 def _graph_failed(method: str, url: str, status: int, body: Any) -> PublishFailed:
     """A Graph refusal by its numbers alone: Meta's own words may repeat the token (src/token_mask.py)."""
     from .token_mask import meta_tokens, refusal
@@ -1009,7 +1017,7 @@ class InstagramGraphPublisher:
         deadline = time.monotonic() + self.poll_timeout
         while time.monotonic() < deadline:
             status = self._call("GET", f"{self.graph}/{container_id}",
-                                params={"fields": "status_code,status", "access_token": self.token})
+                                params={"fields": "status_code,status"}, headers=_bearer(self.token))
             code = status.get("status_code")
             if code == "FINISHED":
                 return
@@ -1161,7 +1169,7 @@ class FacebookPageReelsPublisher:
         deadline = time.monotonic() + self.poll_timeout
         while time.monotonic() < deadline:
             status = self._call("GET", f"{self.graph}/{video_id}",
-                                params={"fields": "status", "access_token": self.token}).get("status", {})
+                                params={"fields": "status"}, headers=_bearer(self.token)).get("status", {})
             processed = (status.get("uploading_phase", {}).get("status") == "complete"
                          and status.get("processing_phase", {}).get("status") == "complete")
             if status.get("video_status") == "ready" or processed:

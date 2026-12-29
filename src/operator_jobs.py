@@ -23,6 +23,11 @@ class JobCancelled(Exception):
     pass
 
 
+class Spent(Exception):
+    """A job's own limit of money is reached (src/claude_compare.Purse, asked before every request): what was
+    finished is judged and kept. It ends the job's work, so no provider's fallback may swallow it (free_llm)."""
+
+
 NOT_SAID = "Something went wrong inside the bot. Its log has the details."
 # Folders of the checkout whose files are installed packages, never this program's own code (refusal_of)
 INSTALLED_PARTS = frozenset({"site-packages", "dist-packages", ".venv", "venv"})

@@ -630,7 +630,10 @@ def _note_out() -> None:
 
 
 def has_pictures(prompt: Any) -> bool:
-    return isinstance(prompt, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in prompt)
+    """Whether `prompt` holds a picture block: in a list, a tuple or any other sequence of blocks."""
+    if isinstance(prompt, str | bytes) or not isinstance(prompt, Sequence):
+        return False
+    return any(isinstance(b, dict) and b.get("type") == "image" for b in prompt)
 
 
 def closed(task: str, task_class: str = "heavy", pictures: bool = False, kind: str = "") -> str:

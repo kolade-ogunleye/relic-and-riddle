@@ -1294,7 +1294,10 @@ def test_a_dropped_idea_takes_its_pictures_with_it_and_never_a_topics(prover):
     pool.remove_pictures(prover.db, "../assets")
     assert (prover.assets / "01_topic").is_dir() and (prover.assets / "brass_lantern").is_dir()
     tp.skip(prover.db, "brass_lantern")
-    assert not (prover.assets / "brass_lantern").exists()
+    assert (prover.assets / "brass_lantern").is_dir()         # rc103: kept for its Undo, until the next one goes
+    prover.passed("Copper Sundial")
+    tp.skip(prover.db, "copper_sundial")
+    assert not (prover.assets / "brass_lantern").exists() and (prover.assets / "copper_sundial").is_dir()
 
 
 def test_a_ready_idea_that_loses_a_picture_is_on_the_page_and_only_its_pictures_are_done_again(prover):

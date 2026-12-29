@@ -74,6 +74,32 @@ Measured over 60 development and 34 production episodes, 17 topic fetches and 77
 - **OpenAlex** (scholarly abstracts, no key): a refusal for load is logged and its wait respected
   (`src/free_evidence.py`).
 
+## US National Archives catalogue (rc104, off by default)
+https://catalog.archives.gov/ (`src/national_archives.py`, source name `nara`, setting `NATIONAL_ARCHIVES_ENABLED`)
+
+- Built from answers saved by hand on 2026-12-28 (285 searches, 3,376 records read); no request was made while it was built.
+  **Before it is switched on anywhere, run the live checks in `docs/reviews/rc104-national-archives-2026-12-29/README.md`** and
+  read the Archives' own pages on reuse and on automated access: neither was opened for this build.
+- Search: `GET /proxy/records/search` with `q`, `levelOfDescription=item`,
+  `typeOfMaterials=Photographs and other Graphic Materials`, `availableOnline=true`, `limit=20`. No key. One request
+  a search: the answer carries each record whole.
+- Each record states a use restriction. In the saved answers: Unrestricted 2,830, Restricted - Possibly 433,
+  Undetermined 69, Restricted - Fully 35, Restricted - Partly 8, none stated 1. Every unrestricted record stated the
+  status and nothing else.
+- **Taken:** a single photograph (an item) whose use and access are both "Unrestricted", that belongs to a federal
+  record group, whose own text names nobody else's claim, with a JPEG or TIFF on catalog.archives.gov.
+- **Refused:** every other status, a record with no statement, a file unit, a text record, a GIF or PDF, and a donated
+  or presidential-library collection even when it is marked unrestricted (the catalogue does not say there who made the
+  picture). That last rule leaves out about a quarter of the saved records, the White House Photo Office among them.
+- **Credit and rights record:** the record's page (`https://catalog.archives.gov/id/<identifier>`), the identifier in
+  the title, the photographer or else the agency, licence `PD-USGov`, and the basis "US federal work, 17 U.S.C. 105".
+- **Manners:** the client's name and purpose, no contact (the contact goes only where a policy asks for it); two
+  seconds between searches; answers over 8 MB are not read; pictures pass the same download guards and size cap as
+  every picture. A 429 stops the source at once and holds it (`commons.STOP_AT_429`): nothing is waited out or asked
+  another way.
+- A plain title search fills few topics that are not American (2 of 40 measured on 2026-12-28): it is asked only for
+  what Commons leaves short, and only the keywords that name the subject admit a picture, as for The Met.
+
 ## ElevenLabs
 https://elevenlabs.io/pricing
 - **Free:** 10k credits, Voice Design and music, but **no commercial licence** and no music commercial use.

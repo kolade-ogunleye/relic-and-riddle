@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import re
 
+from . import sentence_ends
+
 INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK = "instagram", "facebook", "youtube_short", "tiktok"
 PLATFORMS = (INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK)
 NAMES = {INSTAGRAM: "Instagram", FACEBOOK: "Facebook", YOUTUBE_SHORT: "YouTube Short", TIKTOK: "TikTok"}
@@ -151,15 +153,15 @@ def _hook_split(body: list[str]) -> tuple[str, list[list[str]]] | None:
     hook, first_rest = paragraphs[0][0], paragraphs[0][1:]
     rest = ([first_rest] if first_rest else []) + paragraphs[1:]
     if not rest:
-        cut = _FIRST_SENTENCE.match(hook)
+        cut = next(iter(sentence_ends.breaks(hook, _SENTENCE_BREAK)), None)
         if cut is None:
             return None
-        hook, rest = cut.group(1).strip(), [[hook[cut.end():].strip()]]
+        hook, rest = hook[:cut.start()].strip(), [[hook[cut.end():].strip()]]
     return hook, rest
 
 
 # The first sentence of a line that has more after it: ends after . ! ? (a closing quote and decorating emoji kept)
-_FIRST_SENTENCE = re.compile(r"(.+?[.!?][\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)\s+(?=\S)")
+_SENTENCE_BREAK = re.compile(r"(?<=\S)(?<=[.!?])[\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*\s+(?=\S)")
 
 
 def _body_first(body: list[str], tail: str, title: str) -> str | None:

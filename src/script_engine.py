@@ -28,7 +28,7 @@ from pydantic import BaseModel, ValidationError, create_model
 from .config import (CURATED_SCRIPTS_DIR, HARD_DURATION_CEILING, SECOND_CHECK_ENABLED, TARGET_DURATION_MAX,
                      TARGET_DURATION_MIN, TARGET_WORD_COUNT_MIN, TARGET_WORD_COUNT_MAX,
                      WORD_COUNT_CEILING, WORD_COUNT_FLOOR)
-from . import audio_engine, config
+from . import audio_engine, config, sentence_ends
 from .fact_checker import ClaimFactChecker
 from . import claude_first, free_llm
 from .llm import LLMError, claude_available, format_sources, research, structured_call, task as llm_task
@@ -880,7 +880,7 @@ _PHRASE_STOPWORDS = {"the", "a", "an", "of", "to", "in", "and", "was", "were", "
 def _phrase_runs(text: str, n: int = 3) -> Tuple[List[str], List[str]]:
     """The narration's sentence openings (first n words) and its runs of n words that the repeat rule counts, in
     order: within a sentence, not only small words, and holding no name or number."""
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text or "") if x.strip()]
+    sentences = [x.strip() for x in sentence_ends.split(text or "") if x.strip()]
     openings: List[str] = []
     for sent in sentences:
         words = re.findall(r"[A-Za-z']+", sent.lower())
@@ -1027,7 +1027,7 @@ _BACK_REFERENCE = re.compile(r"^\W*(?:this|that|these|those|it|its|they|their|su
 
 
 def _split_sentences(text: str) -> List[str]:
-    return [x for x in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if x.strip()]
+    return [x for x in sentence_ends.split((text or "").strip()) if x.strip()]
 
 
 # words that go with a figure, and so are shared by any two sentences that give one
@@ -1560,7 +1560,7 @@ def share_repeats_narration(line: str, narration: str) -> bool:
     """Whether the narration's last sentence already makes the share ask the card would repeat (the same ask
     twice in three seconds)."""
     from .end_card import card_text
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", (narration or "").strip()) if s]
+    sentences = [s for s in sentence_ends.split((narration or "").strip()) if s]
     if not sentences or not _SHARE_VERBS.search(sentences[-1]):
         return False
     content = lambda text: {w for w in re.findall(r"[a-z']+", text.lower()) if w not in _STOCK_SHARE_WORDS}
@@ -1795,7 +1795,7 @@ _DEFINITION_LABEL = re.compile(r"^(?!(?:Inside|Outside|Beneath|Below|Under|Under
 
 
 def _first_sentence(narration: str) -> str:
-    parts = [s for s in _SENTENCE_END.split((narration or "").strip()) if s.strip()]
+    parts = [s for s in sentence_ends.split((narration or "").strip(), _SENTENCE_END) if s.strip()]
     return parts[0].strip() if parts else ""
 
 
@@ -1943,10 +1943,13 @@ _NAME_RUN = re.compile(r"[A-Z][\w'’.\-]*(?:[ \t]+[A-Z][\w'’.\-]*)*")
 _NOT_NAMES = {"i", "bc", "bce", "ad", "ce", "b c", "a d", "b c e", "c e"}
 
 
+_LINE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
 def _draft_names(text: str) -> list[str]:
     out: list[str] = []
     text = re.sub(r"#\w+", " ", text or "")   # hashtags are tags, not claims
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for sentence in sentence_ends.split(text, _LINE_BREAK):
         lead = re.match(r"^\W*", sentence).end()   # the sentence's own first word (after a quote mark or an emoji)
         for m in _NAME_RUN.finditer(sentence):
             words = m.group().split()
@@ -2562,11 +2565,12 @@ def caption_tokens(narration: str) -> List[str]:
 def nominal_caption_words(narration: str) -> List[Dict[str, Any]]:
     """The narration's caption words ({"word", "start", "dur"}) at the narrator's nominal pace."""
     out, t = [], 0.0
-    for token in caption_tokens(narration):
+    tokens = caption_tokens(narration)
+    for k, token in enumerate(tokens):
         span = _NOMINAL_PER_CHAR_S * len(re.sub(r"\W", "", token)) + _NOMINAL_BASE_S
         out.append({"word": token, "start": round(t, 3), "dur": round(span * 0.85, 3)})
         t += span
-        if re.search(r"[.!?][\"'”’)]*$", token):
+        if re.search(r"[.!?][\"'”’)]*$", token) and not sentence_ends.inner_at(tokens, k):
             t += _NOMINAL_SENTENCE_PAUSE_S
         elif re.search(r"[,;:—–][\"'”’)]*$", token):
             t += _NOMINAL_CLAUSE_PAUSE_S
@@ -2580,8 +2584,8 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
     the never-end word, "shown": the burst as drawn ("|" a burst end, " / " a line break), "at": the word index}.
     `words` defaults to the nominal timing (nominal_caption_words); real timed words give the composer's record."""
     from .video_composer import (
-        TERMINAL_PUNCT,
         caption_phrases,
+        ends_sentence_at,
         layout_resolved_end,
         never_end_end,
         planning_as_writer,
@@ -2592,17 +2596,19 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
     if not words:
         return []
     sentences, current = [], []
-    for w in words:
+    raw = [str(w["word"]) for w in words]
+    ends = [ends_sentence_at(raw, k) for k in range(len(raw))]
+    for w, end in zip(words, ends, strict=True):
         current.append(w["word"])
-        if TERMINAL_PUNCT.search(w["word"]):
+        if end:
             sentences.append(" ".join(current))
             current = []
     if current:
         sentences.append(" ".join(current))
     sentence_at, sid = [], 0
-    for w in words:
+    for end in ends:
         sentence_at.append(sid)
-        sid += bool(TERMINAL_PUNCT.search(w["word"]))
+        sid += end
     with planning_as_writer():   # lander ruling 4: the captions' own closed words are the layout's, never an edit
         phrases = caption_phrases(words, emphasis)
         found = _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end,
@@ -2971,7 +2977,7 @@ def engagement_bait(text: str) -> List[str]:
 def _bait_fields(pkg: ScriptPackage) -> List[Tuple[str, str]]:
     """(field, text) for every public text a viewer reads: the asks live there. The narration is fact-checked
     speech, not an ask, and checking it risked rejecting a verified script over "Type 1 diabetes..." (rc68 review 4)."""
-    closing = re.split(r"(?<=[.!?])\s+", (pkg.narration_script or "").strip())[-1:] or [""]
+    closing = sentence_ends.split((pkg.narration_script or "").strip())[-1:] or [""]
     fields = [("title", pkg.title), ("narration's closing sentence", closing[0]), ("caption", pkg.caption),
               ("carousel_caption", pkg.carousel_caption or ""), ("first_comment", pkg.first_comment),
               ("share_line", pkg.share_line or ""), ("poll", pkg.poll.question)]
@@ -3288,7 +3294,7 @@ def split_caption_first_line(caption: str) -> str:
         return caption
     line = lines[first].strip()
     end = None
-    for m in _CAPTION_SENTENCE_END.finditer(line):   # greedy: the last sentence end that still fits
+    for m in sentence_ends.breaks(line, _CAPTION_SENTENCE_END):   # greedy: the last sentence end that still fits
         if len(line[:m.end()].strip()) > CAPTION_FIRST_LINE_MAX:
             break
         end = m.end()
@@ -3437,7 +3443,7 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
         improve.note("script.ending_closed", f"closed as \"{script_edits.sentences(whole)[-1][:200]}\"", "repair")
         update["narration_script"] = whole
         pkg = pkg.model_copy(update={"narration_script": whole})
-    sentences = [s for s in _SENTENCE_END.split(pkg.narration_script.strip()) if s.strip()]
+    sentences = [s for s in sentence_ends.split(pkg.narration_script.strip(), _SENTENCE_END) if s.strip()]
     if sentences and not pkg.narration_script.strip().endswith(pkg.closing_sentence.strip()):
         update["closing_sentence"] = sentences[-1].strip()
     for key in ("title", "carousel_caption", "first_comment", "share_line"):
@@ -4305,7 +4311,7 @@ class ScriptEngine:
                             if isinstance(v, str):
                                 norm_v = " ".join(re.sub(r"[^\w\s]", " ", v).lower().split())
                                 if core in norm_v:
-                                    sentences = re.split(r"(?<=[.!?])\s+", v)
+                                    sentences = sentence_ends.split(v)
                                     new_sentences = []
                                     for s in sentences:
                                         norm_s = " ".join(re.sub(r"[^\w\s]", " ", s).lower().split())
@@ -4323,7 +4329,7 @@ class ScriptEngine:
                                             if isinstance(sub_v, str):
                                                 norm_sub = " ".join(re.sub(r"[^\w\s]", " ", sub_v).lower().split())
                                                 if core in norm_sub:
-                                                    sentences = re.split(r"(?<=[.!?])\s+", sub_v)
+                                                    sentences = sentence_ends.split(sub_v)
                                                     new_sentences = []
                                                     for s in sentences:
                                                         norm_s = " ".join(re.sub(r"[^\w\s]", " ", s).lower().split())

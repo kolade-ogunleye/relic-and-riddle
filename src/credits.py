@@ -24,7 +24,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import hold_advice
+from . import hold_advice, sentence_ends
 
 CREDITS_FILE = "credits.json"
 CONTACT_SHEET = "contact_sheet.jpg"
@@ -138,7 +138,7 @@ def _stated_author(record) -> str:
             return name
         stated = stated or bool(found)
     from .commons import _NOT_AUTHOR, _NOTICE   # one list of re-user notices and placeholders (Commons fetch)
-    kept = [s for s in _SENTENCE_END.split(text) if s.strip() and not _NOTICE.match(s.strip())]
+    kept = [s for s in sentence_ends.split(text, _SENTENCE_END) if s.strip() and not _NOTICE.match(s.strip())]
     if not stated and kept == [text] and text == plain and len(text) <= AUTHOR_MAX and not _NOT_AUTHOR.match(text):
         return text                             # a plain name: printed exactly as before
     if len(kept) == 1 and not stated and not _NOT_AUTHOR.match(kept[0]):

@@ -92,21 +92,54 @@ def _country_key(states: str) -> str:
 _HEAD = re.compile(r"\s*(?::|\(|\s[-\u2013\u2014]\s)")   # where a title's name ends and what it tells of it begins
 
 
+# Words that join a name's words and name nothing themselves. "st" and "saint" are not among them, nor is any number:
+# "St Louis" is not Saint-Louis, and "Apollo 11" is no temple of Apollo.
+SMALL_WORDS = frozenset({
+    "the", "a", "an", "of", "and", "in", "at", "on", "to", "de", "du", "des", "la", "le", "les", "el", "al", "di",
+    "del", "della", "da", "do", "dos", "das", "von", "van", "der", "den", "y",
+})
+
+
+def _tokens(text: str) -> set:
+    """Every word and number of a name, however short, but the small joining words."""
+    return set(re.findall(r"[a-z0-9]+", _fold(text))) - SMALL_WORDS
+
+
 def _words(text: str) -> set:
-    """Every word of a name that counts, the kinds of place among them: a name that says "steel" or "treaty" beside
-    a city is not the city's."""
-    return {w for w in re.findall(r"[a-z0-9]+", _fold(text)) if len(w) > 3}
+    """Every longer word of a name, the kinds of place among them: those a name can be known by."""
+    return {w for w in _tokens(text) if len(w) > 3}
 
 
-def _named(words: set, site: "UNESCOSite") -> set:
-    """The distinctive words by which a name (`words`: _words of it) names `site`; none when it says anything the
-    site's own name does not, or only the site's country while the site is called more than that ("Cuba" names no
-    landscape in Cuba, "Great Zimbabwe" is Great Zimbabwe)."""
-    own = _words(site.site)
-    if not words <= own:
-        return set()
+def _phrase(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", _fold(text)))
+
+
+def _named(name: str, site: "UNESCOSite", whole: bool = False) -> set:
+    """The distinctive words by which `name` names `site`; none when it does not. A name names a site when every word
+    and number of it, the small joining words aside, is a word of the site's own name ("Apollo 11" says "11", "London
+    Eye" says "eye", "St Louis" says "st": none of them is the site), and one of them is distinctive. It does not
+    when it says only the site's country while the site is called more than that ("Cuba" names no landscape in Cuba,
+    "Great Zimbabwe" is Great Zimbabwe).
+
+    A name that says more than the site's name still names it when it holds every word of the site's name and the
+    List's own description of the site says the name word for word: a part of the site that the List itself calls
+    so ("Angkor Wat" of Angkor; no "Angkor Beer", and no "Warsaw Uprising" of the Historic Centre of Warsaw).
+
+    `whole`: the name is where a topic is, not what it is called. Then it must say every word of the site's name:
+    a city or a region inside a longer name ("London" in "Tower of London", "Warsaw" in "Historic Centre of Warsaw",
+    "Western Australia" in "Shark Bay, Western Australia") is where the site is, and the topic is only in the same
+    place."""
+    said, own = _tokens(name), _tokens(site.site)
+    words, known = _words(name), {w for w in own if len(w) > 3} - GENERIC_WORDS
     hits = words - GENERIC_WORDS
-    if hits <= _words(site.states) and not (own - GENERIC_WORDS) <= words:
+    if not hits:
+        return set()
+    if not said <= own:
+        part = not whole and known and own <= said and f" {_phrase(name)} " in f" {_phrase(site.short_description)} "
+        return known if part else set()
+    if whole and not own <= said:
+        return set()
+    if hits <= _words(site.states) and not known <= words:
         return set()
     return hits
 
@@ -137,10 +170,76 @@ class UNESCOSite(BaseModel):
     url: str = ""
 
 
+def _read(path: Path) -> dict[int, "UNESCOSite"]:
+    """The sites a list file names, by their number; none when it does not parse."""
+    sites: dict[int, UNESCOSite] = {}
+    try:
+        tree = ET.parse(str(path))
+        root = tree.getroot()
+        for row in root.findall(".//row"):
+            id_elem = row.find("id_number")
+            if id_elem is None or not id_elem.text or not id_elem.text.strip().isdigit():
+                continue
+            site_id = int(id_elem.text.strip())
+
+            def _text(elem_name: str) -> str:
+                el = row.find(elem_name)
+                if el is not None and el.text:
+                    # Clean html tags if present
+                    txt = re.sub(r"<[^>]+>", "", el.text).strip()
+                    return txt
+                return ""
+
+            def _float(elem_name: str) -> Optional[float]:
+                t = _text(elem_name)
+                try:
+                    return float(t) if t else None
+                except ValueError:
+                    return None
+
+            def _int(elem_name: str) -> Optional[int]:
+                t = _text(elem_name)
+                try:
+                    return int(t) if t else None
+                except ValueError:
+                    return None
+
+            site = UNESCOSite(
+                id_number=site_id,
+                site=_text("site"),
+                states=_text("states"),
+                latitude=_float("latitude"),
+                longitude=_float("longitude"),
+                criteria_txt=_text("criteria_txt"),
+                category=_text("category"),
+                date_inscribed=_int("date_inscribed"),
+                short_description=_text("short_description"),
+                justification=_text("justification"),
+                url=f"https://whc.unesco.org/en/list/{site_id}",
+            )
+            sites[site_id] = site
+    except Exception as e:
+        log.warning("Failed parsing UNESCO XML cache (%s).", e)
+
+    return sites
+
+
+def held_sites(path: Path | None = None) -> dict[int, "UNESCOSite"] | None:
+    """The sites of the list this computer holds now (the cache by default), read once and without asking the
+    network; None when it holds none. For a check over many records: has_dataset and an engine each read the
+    whole file again."""
+    path = path or CACHE_FILE
+    try:
+        return (_read(path) or None) if path.is_file() else None
+    except OSError:
+        return None
+
+
 class UNESCOEngine:
-    def __init__(self, cache_file: Optional[Path] = None):
+    def __init__(self, cache_file: Optional[Path] = None, sites: dict[int, UNESCOSite] | None = None):
+        """`sites`: a list read already (held_sites); the engine then reads no file and asks no network."""
         self.cache_file = cache_file or CACHE_FILE   # read at call time: the tests point it at a scratch folder
-        self._sites: Optional[Dict[int, UNESCOSite]] = None
+        self._sites: Optional[Dict[int, UNESCOSite]] = sites
 
     def _ensure_cache(self) -> Optional[Path]:
         """The cached UNESCO dataset, downloaded when missing, invalid or older than CACHE_TTL_DAYS; a stale one when the
@@ -186,55 +285,7 @@ class UNESCOEngine:
         path = self._ensure_cache()
         if path is None:
             return {}
-        sites: Dict[int, UNESCOSite] = {}
-        try:
-            tree = ET.parse(str(path))
-            root = tree.getroot()
-            for row in root.findall(".//row"):
-                id_elem = row.find("id_number")
-                if id_elem is None or not id_elem.text or not id_elem.text.strip().isdigit():
-                    continue
-                site_id = int(id_elem.text.strip())
-
-                def _text(elem_name: str) -> str:
-                    el = row.find(elem_name)
-                    if el is not None and el.text:
-                        # Clean html tags if present
-                        txt = re.sub(r"<[^>]+>", "", el.text).strip()
-                        return txt
-                    return ""
-
-                def _float(elem_name: str) -> Optional[float]:
-                    t = _text(elem_name)
-                    try:
-                        return float(t) if t else None
-                    except ValueError:
-                        return None
-
-                def _int(elem_name: str) -> Optional[int]:
-                    t = _text(elem_name)
-                    try:
-                        return int(t) if t else None
-                    except ValueError:
-                        return None
-
-                site = UNESCOSite(
-                    id_number=site_id,
-                    site=_text("site"),
-                    states=_text("states"),
-                    latitude=_float("latitude"),
-                    longitude=_float("longitude"),
-                    criteria_txt=_text("criteria_txt"),
-                    category=_text("category"),
-                    date_inscribed=_int("date_inscribed"),
-                    short_description=_text("short_description"),
-                    justification=_text("justification"),
-                    url=f"https://whc.unesco.org/en/list/{site_id}",
-                )
-                sites[site_id] = site
-        except Exception as e:
-            log.warning("Failed parsing UNESCO XML cache (%s).", e)
-
+        sites = _read(path)
         self._sites = sites
         return sites
 
@@ -254,14 +305,17 @@ class UNESCOEngine:
 
     def match_topic(self, topic: Dict[str, Any]) -> Optional[UNESCOSite]:
         """The inscribed site a topic is actually about, or None. Evidence from the wrong site is worse than none, so
-        the topic has to NAME the site: its title, the title's head before a colon or a dash, or (with real
-        coordinates only: a location name without them can be a whole province) its location name or a part of it
-        between commas must be made of the site's own words alone, one of them distinctive. One shared word is no
-        evidence (rc104: "Spirit of St. Louis", the aircraft, took the Island of Saint-Louis in Senegal for "Louis",
-        and "The U-2 Photographs of Cuba, 1962" a coffee landscape for "Cuba"): a title that says more than the site's
-        name is about something at, from or named after the place. Cities and regions never match on their own: they
-        find the site's surroundings, not the site. A topic whose title tells a story about a site pins the answer with
-        location.unesco_id (a number, or null for "none")."""
+        the topic has to NAME the site (_named): its title, or the title's head before a colon or a dash, must be made
+        of the site's own words alone, every short word and number counted, one of them distinctive. One shared word
+        is no evidence (rc104: "Spirit of St. Louis", the aircraft, took the Island of Saint-Louis in Senegal for
+        "Louis", and "The U-2 Photographs of Cuba, 1962" a coffee landscape for "Cuba"): a title that says more than
+        the site's name is about something at, from or named after the place.
+
+        Where the topic is names a site too, with real coordinates only (a location name without them can be a whole
+        province): its location name, or a part of it between commas, when that says the site's whole name ("Kailasa
+        Temple, Ellora Caves"). A city or a region never does: "London" is where the Great Stink was, not the Tower.
+        A topic whose title tells a story about a site pins the answer with location.unesco_id (a number, or null for
+        "none"), as every topic added in Telegram does at its add."""
         loc = topic.get("location") or {}
         if "unesco_id" in loc:
             return self.get_site_by_id(int(loc["unesco_id"])) if loc["unesco_id"] is not None else None
@@ -269,10 +323,10 @@ class UNESCOEngine:
         lat, lon = loc.get("latitude", loc.get("lat")), loc.get("longitude", loc.get("lon"))
         located = lat is not None and lon is not None and (abs(float(lat)) > 1e-6 or abs(float(lon)) > 1e-6)
         title = topic.get("title", "")
-        names = [title, _HEAD.split(title, maxsplit=1)[0]]
+        names = [(title, False), (_HEAD.split(title, maxsplit=1)[0], False)]
         if located:
-            names += [loc.get("name") or "", *(loc.get("name") or "").split(",")]
-        given = [words for words in map(_words, names) if words - GENERIC_WORDS]
+            names += [(part, True) for part in (loc.get("name") or "", *(loc.get("name") or "").split(","))]
+        given = [(name, whole) for name, whole in names if _words(name) - GENERIC_WORDS]
         if not given:
             return None
         best, best_key = None, None
@@ -281,7 +335,7 @@ class UNESCOEngine:
                 continue
             # Exact words only: a one-letter difference can be a transliteration (Nazca/Nasca)
             # or a different place (Zhang/Chang'an); such topics pin location.unesco_id instead.
-            hits = max((_named(words, site) for words in given), key=len)
+            hits = max((_named(name, site, whole) for name, whole in given), key=len)
             if not hits:
                 continue
             key = (len(hits), difflib.SequenceMatcher(None, _fold(title), _fold(site.site)).ratio())

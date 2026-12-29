@@ -425,6 +425,17 @@ def bank_topic(record: dict[str, Any], via: str = "") -> dict[str, Any]:
     }
 
 
+def site_pinned(topic: dict[str, Any], engine: Any) -> dict[str, Any]:
+    """`topic` with its World Heritage site decided as it joins the bank (location.unesco_id: the number, or None for
+    none), as /add decides it: research reads the answer and never guesses another later, under whatever rule a later
+    release has (unesco.match_topic), and a file can correct it. Left open while this computer holds no list to ask
+    (`engine` is None): the network is not asked for one here."""
+    if engine is None:
+        return topic
+    site = engine.match_topic(topic)
+    return {**topic, "location": {**(topic.get("location") or {}), "unesco_id": site.id_number if site else None}}
+
+
 def photo_spec(record: dict[str, Any]) -> dict[str, Any]:
     """A proposal's photo search spec (photo_queries.new_topic_spec: it asks Wikidata for the subject's names)."""
     from .photo_queries import new_topic_spec
@@ -471,10 +482,12 @@ def add_many(db: PipelineDatabase, slugs: list[str], via: str = "", allow: tuple
         if why := "; ".join(intake_problems(store[slug])) or gate(db, store[slug], allow, known):
             raise ValueError(f"{store[slug]['title']}: {why}. Nothing was added")
         known.near.append(store[slug]["title"])
+    from .unesco import UNESCOEngine, held_sites
+    engine = UNESCOEngine(sites=held) if take and (held := held_sites()) else None
     for slug in take:
         if slug not in queries:
             queries[slug] = photo_spec(store[slug])
-        bank["topics"].append(bank_topic(store[slug], via))
+        bank["topics"].append(site_pinned(bank_topic(store[slug], via), engine))
     if take:
         bank["total"] = len(bank["topics"])
         commit(BANK, QUERIES, bank, queries)

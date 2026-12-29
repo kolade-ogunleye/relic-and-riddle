@@ -976,8 +976,8 @@ def near_square(src, end):
 
     Nothing of the picture is ever lost at its top, where a head may be (review, 2026-12-28: salience does not see one):
     only its own straight black border goes (photo_fitness' content box), and what is plain there (plain_top) runs up
-    over the profile grid's top. The foot gives the rest, under the fade, where the rules of an unreviewed full-width crop
-    find the subject kept (photo_fitness); else the photograph stays whole."""
+    over the profile grid's top. The foot gives the rest, under the fade, where the rules of an unreviewed full-width
+    crop find the subject kept (photo_fitness); else the photograph stays whole."""
     from . import photo_fitness as pf
     sw, sh = src.size
     zone, h = end - UPRIGHT_TOP, 1080 / sw * sh

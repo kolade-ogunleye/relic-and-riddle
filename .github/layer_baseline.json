@@ -1,0 +1,404 @@
+{
+ "total": 376,
+ "upward": {
+  "accounts": {
+   "notifications": 1
+  },
+  "archive_film": {
+   "control": 1,
+   "telegram_bot": 1,
+   "telegram_images": 1
+  },
+  "asset_pipeline": {
+   "documentary_length": 2,
+   "notifications": 1,
+   "ops": 1
+  },
+  "audience": {
+   "improve": 1
+  },
+  "audio_qa": {
+   "hold_advice": 1
+  },
+  "backup_health": {
+   "notifications": 2
+  },
+  "beat_images": {
+   "scene_planner": 1
+  },
+  "best_pass": {
+   "operator_jobs": 1
+  },
+  "card_fields": {
+   "design_cards": 3
+  },
+  "carousel_lazy": {
+   "ai_label": 3
+  },
+  "check_call": {
+   "operator_jobs": 2
+  },
+  "checkpoints": {
+   "credits": 1
+  },
+  "claude_compare": {
+   "operator_jobs": 1,
+   "telegram_state": 2
+  },
+  "claude_first": {
+   "autopilot": 1
+  },
+  "clips": {
+   "encoding": 1
+  },
+  "colour_balance": {
+   "typography": 1
+  },
+  "cost_ledger": {
+   "claude_first": 1
+  },
+  "cover_selector": {
+   "learning": 1
+  },
+  "credits": {
+   "font_engine": 1,
+   "hold_advice": 1,
+   "music": 1,
+   "publishable": 1,
+   "publisher": 1,
+   "telegram_images": 2,
+   "typography": 1
+  },
+  "credits_page": {
+   "notifications": 1
+  },
+  "db": {
+   "anniversaries": 1,
+   "autopilot": 1,
+   "credits": 1,
+   "history_dates": 2,
+   "notifications": 1,
+   "operator_jobs": 1,
+   "recovery": 1,
+   "stock": 1,
+   "topic_names": 1,
+   "topic_policy": 9,
+   "topic_store": 1
+  },
+  "fact_checker": {
+   "graphics": 1
+  },
+  "fact_evidence": {
+   "operator_jobs": 2,
+   "story_retired": 1,
+   "telegram_bot": 1
+  },
+  "fb_caption_check": {
+   "notifications": 1
+  },
+  "fb_gallery": {
+   "ai_label": 1,
+   "cadence": 1,
+   "content_ledger": 3,
+   "main": 1,
+   "notifications": 1,
+   "post_schedule": 1,
+   "posting_view": 5,
+   "publishable": 1,
+   "publisher": 2
+  },
+  "fb_photo_card": {
+   "ai_label": 2,
+   "content_ledger": 6,
+   "feed_switch": 1,
+   "post_schedule": 1,
+   "telegram_pages": 1,
+   "telegram_ui": 1
+  },
+  "fb_post_report": {
+   "notifications": 1
+  },
+  "fb_text_post": {
+   "cadence": 1,
+   "content_ledger": 8,
+   "control": 1,
+   "fb_text_week": 2,
+   "feed_switch": 1,
+   "notifications": 6,
+   "post_schedule": 1,
+   "posting_view": 3,
+   "telegram_state": 2,
+   "telegram_ui": 3
+  },
+  "fb_text_supply": {
+   "content_ledger": 2,
+   "post_schedule": 1,
+   "publishable": 1
+  },
+  "feed_budget": {
+   "ops": 1,
+   "post_schedule": 1
+  },
+  "feed_faults": {
+   "notifications": 1
+  },
+  "footage": {
+   "brand": 1,
+   "encoding": 1,
+   "graphic_match": 1,
+   "picture_qa": 1
+  },
+  "free_llm": {
+   "claude_first": 1,
+   "ops": 1,
+   "slowdown": 1
+  },
+  "gemini": {
+   "operator_jobs": 1
+  },
+  "graph_watch": {
+   "notifications": 2
+  },
+  "groq": {
+   "operator_jobs": 1
+  },
+  "hero_photo": {
+   "cover_design": 4,
+   "typography": 1,
+   "visual_engine": 1
+  },
+  "idea_pool": {
+   "cadence": 5,
+   "control": 1,
+   "ideas": 10,
+   "notifications": 2,
+   "operator_jobs": 4
+  },
+  "image_gen": {
+   "scene_planner": 1,
+   "substrate_compositor": 1
+  },
+  "image_presentation": {
+   "typography": 1
+  },
+  "image_quarantine": {
+   "substrate_compositor": 1
+  },
+  "image_review": {
+   "ai_label": 1,
+   "retention": 1
+  },
+  "label_frames": {
+   "ai_label": 1
+  },
+  "line_rewording": {
+   "prevoice_lines": 4,
+   "scene_planner": 1
+  },
+  "llm": {
+   "claude_first": 6,
+   "operator_jobs": 1,
+   "ops": 2
+  },
+  "meta_token": {
+   "notifications": 1
+  },
+  "multi_format": {
+   "ai_label": 2,
+   "platform_copy": 1,
+   "publishable": 1
+  },
+  "music": {
+   "notifications": 2
+  },
+  "openai_llm": {
+   "ops": 1
+  },
+  "opening_shot": {
+   "parallax": 1,
+   "scene_planner": 1
+  },
+  "operator_copy": {
+   "slide_words": 1
+  },
+  "own_lettering": {
+   "scene_planner": 1
+  },
+  "own_quotes": {
+   "operator_jobs": 1
+  },
+  "own_time": {
+   "cadence": 3,
+   "control": 5,
+   "posting_page": 1,
+   "posting_view": 9,
+   "review_panel": 1
+  },
+  "parallax": {
+   "improve": 1
+  },
+  "photo_focus": {
+   "graphic_match": 2,
+   "scene_planner": 1
+  },
+  "photo_grade": {
+   "typography": 1,
+   "video_composer": 2
+  },
+  "photo_subject": {
+   "cover_design": 1
+  },
+  "picture_coverage": {
+   "callouts": 1,
+   "parallax": 2,
+   "prevoice_lines": 2,
+   "scene_planner": 2
+  },
+  "picture_qa": {
+   "hold_advice": 1
+  },
+  "picture_set": {
+   "telegram_images": 3
+  },
+  "post_schedule": {
+   "feed_switch": 1
+  },
+  "provider_status": {
+   "claude_first": 3
+  },
+  "provider_watch": {
+   "notifications": 2
+  },
+  "publishable": {
+   "cadence": 1,
+   "telegram_state": 5
+  },
+  "publisher": {
+   "rehearsal": 1,
+   "telegram_pages": 1
+  },
+  "reference_facts": {
+   "figures": 1
+  },
+  "release": {
+   "ai_label": 2,
+   "hold_advice": 1,
+   "publishable": 4,
+   "rehearsal": 1,
+   "telegram_state": 1
+  },
+  "scene_planner": {
+   "ai_label": 1,
+   "improve": 1,
+   "operator_jobs": 1
+  },
+  "script_engine": {
+   "audio_engine": 1,
+   "caption_construct": 2,
+   "cover_fit": 1,
+   "credits_page": 1,
+   "delivery_profiles": 1,
+   "documentary_length": 4,
+   "end_card": 3,
+   "engagement_learning": 1,
+   "figure_gate": 1,
+   "figures": 2,
+   "graphics": 1,
+   "hook_learning": 1,
+   "improve": 1,
+   "platform_copy": 2,
+   "typography": 1,
+   "video_composer": 2,
+   "visual_engine": 7,
+   "youtube_thumbnail": 1
+  },
+  "script_library": {
+   "audio_provenance": 1
+  },
+  "second_check": {
+   "operator_jobs": 1
+  },
+  "short_cover": {
+   "main": 1,
+   "post_schedule": 1,
+   "publisher": 5,
+   "short_upload": 2
+  },
+  "short_upload": {
+   "control": 1
+  },
+  "slide_fix": {
+   "cadence": 1,
+   "control": 2,
+   "main": 2,
+   "notifications": 1,
+   "operator_jobs": 2,
+   "own_time": 1,
+   "post_schedule": 2,
+   "posting_view": 4,
+   "publishable": 1
+  },
+  "source_eval": {
+   "operator_jobs": 1,
+   "telegram_state": 2
+  },
+  "source_warn": {
+   "operator_jobs": 1
+  },
+  "stage_timer": {
+   "improve": 1
+  },
+  "story_retired": {
+   "notifications": 1
+  },
+  "topic_intake": {
+   "notifications": 1
+  },
+  "topic_names": {
+   "ideas": 1
+  },
+  "topic_policy": {
+   "cadence": 2,
+   "post_schedule": 4,
+   "publishable": 2
+  },
+  "topic_proposer": {
+   "ideas": 4,
+   "operator_jobs": 2,
+   "shot_archetypes": 1,
+   "telegram_bot": 1
+  },
+  "topic_updates": {
+   "control": 1,
+   "operator_jobs": 1,
+   "telegram_state": 5
+  },
+  "trace_check": {
+   "figure_gate": 1,
+   "figures": 1
+  },
+  "unit_trace": {
+   "figures": 1
+  },
+  "upscale": {
+   "typography": 1
+  },
+  "video_composer": {
+   "ai_label": 4,
+   "telegram_state": 1
+  },
+  "video_qa": {
+   "hold_advice": 1
+  },
+  "visual_critic": {
+   "ai_label": 1
+  },
+  "visual_engine": {
+   "ai_label": 2
+  },
+  "voice_licence": {
+   "improve": 2,
+   "provider_watch": 1
+  }
+ }
+}

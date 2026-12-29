@@ -11201,9 +11201,9 @@ REHEARSING = "The bot is checking the posts booked for the next days, one at a t
 
 def _script_comparison(coordinator, bot) -> Callable[[list[dict[str, Any]], int], None]:
     """/claude compare, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
-    def start(topics: list[dict[str, Any]], limit: int) -> None:
+    def start(topics: list[dict[str, Any]], limit: int, mode: str = "") -> None:
         from src import claude_compare
-        bot.start_operator_job("Comparing scripts", lambda: claude_compare.job(coordinator, topics, limit),
+        bot.start_operator_job("Comparing scripts", lambda: claude_compare.job(coordinator, topics, limit, mode),
                                resource=claude_compare.RESOURCE, late=True,
                                subject=f"{len(topics)} topic{'s' * (len(topics) != 1)}, at most ${limit}")
     return start

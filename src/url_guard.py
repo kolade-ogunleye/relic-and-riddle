@@ -11,17 +11,27 @@ Redirects are never followed by the HTTP library; follow() takes each Location b
 A host name is resolved and refused when any of its addresses is not public (an internal name, or a public name
 pointed at 127.0.0.1). The library resolves again when it connects, so a name may change its answer between the
 two lookups. follow() therefore looks at the answer's own connection (peer_address) before handing it on: an answer
-that came from an address that is not public is closed unread and refused.
+whose peer is known and is not a public address is closed unread and refused.
 
 What that does and does not close (audit of rc103, security-6):
-- nothing of a non-public host's answer is read or returned: not its status, its headers or its body;
+- of an answer whose peer is known and not public, nothing is read or returned: not its status, its headers or
+  its body;
 - the request line itself has been sent by then (a GET or HEAD without a body, with the caller's headers). The
   connection is HTTPS with certificate checks, so it got that far only if the host at that address holds a valid
   certificate for the public name;
-- the peer is known only while the answer still holds its connection: always for a streamed request, which is how
-  every body is fetched here (free_evidence.page_text, the image downloads); a HEAD that the library has already
-  let go of is not judged, and the streamed GET after it is;
-- through a proxy the peer is the proxy, so nothing is judged there.
+- the peer is read from the answer's connection while the library still holds it (an HTTP/1.1 answer that keeps
+  its connection), and otherwise from the socket the answer's unread body still comes through (an answer with
+  "Connection: close", an HTTP/1.0 answer: the library has let the connection go by then, the body's socket
+  stays). Measured on loopback against the pinned requests and urllib3, plain and over TLS, in
+  tests/test_rc104_url_guard_peer.py. That covers every answer that is handed on with a body to read, which is
+  how every body is fetched here (a streamed GET: free_evidence.page_text, the image downloads, the credits page);
+- NOT judged: a redirect's own answer (any 3xx) and an answer that was not streamed (the HEAD before a cited
+  page). The library has read those to their end and let go of the socket before follow() sees them, so their
+  peer cannot be known. Of a redirect only the Location is used, and only as the next hop: that hop is checked
+  before it is asked, and its answer is judged like any other. The HEAD's Content-Type only decides whether the
+  streamed GET is made, and that GET is judged;
+- NOT judged: anything through a proxy (HTTP, CONNECT or SOCKS). The peer is the proxy there, so it says nothing;
+- a peer that cannot be known is "not known" (None), never a refusal: the answer is handed on as before rc104.
 Connecting to the checked address itself (an adapter that pins it and keeps the name for the certificate) would
 also keep the request line back; it was left because it reaches into the HTTP library's connection pool for every
 caller's own request function, and cannot be proven here without a live rebinding name.
@@ -83,14 +93,41 @@ def public_host(host: str, resolve: bool = True) -> bool:
     return True
 
 
+def _body_socket(raw: object) -> object | None:
+    """The socket an answer's unread body still comes through, by the names the HTTP library keeps it under
+    (urllib3's answer, http.client's answer, its buffered reader, the reader's SocketIO, the socket). None when
+    any of them is missing: the body was read to its end, or the library changed."""
+    found = raw
+    for name in ("_fp", "fp", "raw", "_sock"):
+        found = getattr(found, name, None)
+        if found is None:
+            return None
+    return found
+
+
+def _socks(conn: object, pool: object) -> bool:
+    kw = getattr(pool, "conn_kw", None)
+    return bool(getattr(conn, "_socks_options", None) or (isinstance(kw, dict) and kw.get("_socks_options")))
+
+
 def peer_address(resp: object) -> ipaddress._BaseAddress | None:
-    """The address the answer's connection really reached; None when it cannot be known (the connection was already
-    let go, a proxy stands between, or this is no answer of the HTTP library). Never raises."""
+    """The address the answer's connection really reached; None when it cannot be known (the answer was read to its
+    end and its socket let go, a proxy stands between, or this is no answer of the HTTP library). Never raises.
+
+    Read from the connection the answer still holds; when the library has already let that go ("Connection: close",
+    HTTP/1.0), from the socket its unread body comes through. The second way has no connection to ask about a
+    proxy, so it is taken only when the answer's pool is there and says that it has none."""
     try:
         raw = getattr(resp, "raw", None)
         conn = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
+        pool = getattr(raw, "_pool", None)
+        if (getattr(conn, "proxy", None) is not None or getattr(conn, "_tunnel_host", None)
+                or getattr(pool, "proxy", None) is not None or _socks(conn, pool)):
+            return None
         sock = getattr(conn, "sock", None)
-        if sock is None or getattr(conn, "proxy", None) is not None or getattr(conn, "_tunnel_host", None):
+        if sock is None and pool is not None:
+            sock = _body_socket(raw)
+        if sock is None:
             return None
         peer = sock.getpeername()
         return _address(peer[0]) if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None

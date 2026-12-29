@@ -847,6 +847,11 @@ def slow_server(page_on, monkeypatch):
         here = isinstance(address, tuple) and address[0] == "127.0.0.1"
         return (_socket.socket.connect if here else guarded)(self, address)
     monkeypatch.setattr(socket.socket, "connect", connect)
+    # rc104: the stand-in answers the page's public name from 127.0.0.1, which is what src/url_guard.py now refuses
+    # (an answer whose peer is not public). These tests are about time; the guard's own are in
+    # tests/test_rc104_url_guard_peer.py. Here the peer is "not known", so the answer is read as before.
+    from src import url_guard
+    monkeypatch.setattr(url_guard, "peer_address", lambda resp: None)
     page = b"<p>whole</p>"
 
     def serve(listener, mode):

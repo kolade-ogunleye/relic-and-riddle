@@ -104,7 +104,9 @@ def test_audience_rates_use_the_measured_length():
     d = audience.derived({"views": 1000, "reach": 800, "ig_reels_avg_watch_time": 21000, "shares": 8, "saved": 4,
                           "reels_skip_rate": 35.0}, 42.0)
     assert d == {"views": 1000.0, "reach": 800.0, "watch_ratio": 0.5, "skip_rate": 35.0,
-                 "share_rate": 0.01, "save_rate": 0.005, "likes": None, "comments": None}
+                 "share_rate": 0.01, "save_rate": 0.005, "likes": None, "comments": None,
+                 # per view, beside the rates per account (rc103: Facebook's Reels report no reach)
+                 "rate_views": 1000.0, "angry": None, "like_rate": None, "view_share_rate": 0.008}
 
 
 def test_rules_need_separate_runs_and_a_fixed_report_counts_no_more(db, monkeypatch, tmp_path):

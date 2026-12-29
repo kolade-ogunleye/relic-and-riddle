@@ -166,3 +166,11 @@ def test_the_default_file_is_in_the_home_folder_not_in_the_checkout(auth):
     source = (ROOT / "scripts" / "youtube_analytics_auth.py").read_text(encoding="utf-8")
     assert "default=Path.home() / OUT_NAME" in source and auth.OUT_NAME == "youtube_analytics_auth.env"
     assert "print(f\"YOUTUBE_ANALYTICS" not in source
+
+
+def test_the_script_inventory_says_what_the_script_does_now():
+    """Review of rc104: the inventory's last column still said the refresh token is printed and nothing written."""
+    readme = (ROOT / "scripts" / "README.md").read_text(encoding="utf-8")
+    (row,) = [line for line in readme.splitlines() if line.startswith("| `youtube_analytics_auth.py`")]
+    assert "prints a refresh token" not in row and "writes nothing" not in row and "printed values" not in row
+    assert "shows no secret and no token" in row and "youtube_analytics_auth.env" in row

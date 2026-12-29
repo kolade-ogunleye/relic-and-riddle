@@ -365,6 +365,17 @@ def propose(db: PipelineDatabase, n: int = 3, field: str = "") -> list[TopicProp
     return fresh
 
 
+SITE_THEME = "World Heritage Sites"   # the theme of a topic added with its inscribed site; none is claimed without
+
+
+def added_hashtags(slug: str, site: bool) -> list[str]:
+    """The hashtags a topic added by its title starts with: its name and the channel's, and the World Heritage ones
+    when it was added with its inscribed site. Nothing else is known of it then (rc104: every added topic said
+    #ancienthistory and #archaeology, a 1962 spy flight among them)."""
+    return [f"#{slug[:20].replace('_', '')}", *(["#worldheritage", "#unesco"] if site else ["#history"]),
+            "#relicandriddle"]
+
+
 def added_record(by: str, via: str) -> dict[str, str]:
     """Where a topic came from, kept with it in the bank (shown on its review card)."""
     from datetime import datetime, timezone

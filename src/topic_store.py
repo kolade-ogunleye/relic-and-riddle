@@ -240,6 +240,40 @@ def commit(bank, queries, bank_value, query_value):
     recover(bank)
 
 
+@contextmanager
+def all_or_none(bank, queries):
+    """Inside a transaction: when the block fails, this host's bank, its searches and its changed records stand
+    again byte for byte as they stood before it, and a journal the block left is taken away. rc104: a write that
+    failed half way (the searches written, the bank refused; the bank written, the changed records refused) left a
+    topic on disk that the answer called not added, or a journal whose recovery added it at the next start.
+
+    A process that is stopped in the block (KeyboardInterrupt, SystemExit) is no failure of a write: nothing is put
+    back, and the next start finishes what was begun, as after a power cut (recover; the database is synced from
+    the files at every start)."""
+    paths = [host_state.host_copy(Path(p)) for p in (bank, queries, Path(bank).with_name(UPDATES_FILE))]
+    marks = [p.with_name(p.name + host_state.SHIPPED_SUFFIX) for p in paths]
+    held = [p.read_bytes() if p.is_file() else None for p in paths]
+    marked = [m.is_file() for m in marks]
+    try:
+        yield
+    except Exception:
+        try:   # first: a journal that stays would finish, at the next start, what was refused
+            _journal(bank).unlink(missing_ok=True)
+        except OSError as e:
+            log.error("The journal of a refused topic change could not be taken away: %s", e)
+        for path, mark, was, had_mark in zip(paths, marks, held, marked, strict=True):
+            try:
+                if was is None:
+                    path.unlink(missing_ok=True)
+                    if not had_mark:
+                        mark.unlink(missing_ok=True)
+                elif not path.is_file() or path.read_bytes() != was:
+                    host_state.write_bytes(path, was)
+            except OSError as e:
+                log.error("%s could not be put back as it stood before a refused topic change: %s", path.name, e)
+        raise
+
+
 def serialized(function):
     @wraps(function)
     def call(*args, **kwargs):

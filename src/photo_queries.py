@@ -3,6 +3,9 @@
 import json
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -447,6 +450,21 @@ def town_words(city: str, places: tuple = ()) -> frozenset:
     return setting_words(city) - setting_words(*others)
 
 
+NAMES_WAIT = 60   # seconds a refusal of Wikidata's (HTTP 429 or 503, maxlag) is waited out for one subject's names
+_names_wait: ContextVar[int] = ContextVar("names_wait", default=NAMES_WAIT)
+
+
+@contextmanager
+def no_waiting() -> Iterator[None]:
+    """While it holds, subject_names asks once and waits out nothing: a refusal is its answer at once ("unchecked"),
+    and a 429 holds the host as ever (commons._get). For a batch, which then stops asking (topic_updates)."""
+    token = _names_wait.set(0)
+    try:
+        yield
+    finally:
+        _names_wait.reset(token)
+
+
 def subject_names(title: str) -> dict:
     """The subject an English Wikipedia page is about, from Wikidata: {"qid", "label": its English label, "native":
     [(name, language)] from its native label (P1705) and official name (P1448), "parts": the English labels of its
@@ -459,7 +477,7 @@ def subject_names(title: str) -> dict:
     if not params:
         return {}
     try:
-        answer = commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=60).json()
+        answer = commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=_names_wait.get()).json()
         entities = answer.get("entities", {})
     except Exception as exc:   # noqa: BLE001 - a name lookup never blocks adding a topic: its page title still names it
         reason = f"Wikidata did not answer for {title!r} ({type(exc).__name__}: {str(exc)[:160]})"
@@ -493,7 +511,8 @@ def subject_names(title: str) -> dict:
         try:
             answer = commons._get(WIKIDATA_API, params={
                 "action": "wbgetentities", "format": "json", "props": "labels", "languages": "en",
-                "maxlag": commons.MAXLAG, "ids": "|".join(ids[:PARTS_MAX])}, timeout=30, max_wait=60).json()
+                "maxlag": commons.MAXLAG, "ids": "|".join(ids[:PARTS_MAX])}, timeout=30,
+                max_wait=_names_wait.get()).json()
         except Exception as exc:   # noqa: BLE001 - the subject's own names stand without its parts
             log.warning("Photo search part names not checked for %r (%s: %s)", title, type(exc).__name__,
                         str(exc)[:160])
@@ -592,7 +611,7 @@ def _named_spec(spec: dict, page: str, found: dict, places: tuple, city: str) ->
 
 
 def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), city: str = "",
-                   candidates=()) -> dict:
+                   candidates=(), unasked: str = "") -> dict:
     """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
     subject's bare name and its native and official names (subject_names), then the searches proposed; its title
     keywords are subject_keywords of those names in its `places` (city, region, country), its own town `city`
@@ -604,8 +623,13 @@ def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), ci
     first of `candidates` that is an exact page (subject_page; an approved proposal's cited pages and its own
     searches, rc87). When none is, nothing is taken for the page: the spec says so ("subject_unresolved") and the
     fetch is held until the operator names the page (/photos N subject). When Wikidata did not answer, the candidate
-    asked is the page, verified when the photos are fetched (require_identity)."""
+    asked is the page, verified when the photos are fetched (require_identity).
+
+    `unasked`: why Wikidata is not asked at all (a batch that stopped asking after a refusal, or ran out of time). The
+    spec is then the one an unanswered lookup gives: the page, or the first candidate, with "names_unchecked"."""
     page = _title(wikipedia_title)
+    if unasked and (first := page or next((t for c in candidates if (t := _title(c))), "")):
+        return _named_spec(spec, first, {"unchecked": unasked}, places, city)
     if page:
         return _named_spec(spec, page, subject_names(page), places, city)
     page, found = subject_page(candidates)

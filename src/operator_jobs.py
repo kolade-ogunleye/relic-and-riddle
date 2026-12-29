@@ -188,6 +188,13 @@ def checkpoint():
         raise JobCancelled("Cancelled by operator")
 
 
+def cancel_asked() -> bool:
+    """Whether the job this work runs in was asked to stop, for work that has to end a step first (checkpoint raises
+    at once)."""
+    event = _CANCEL.get()
+    return event is not None and event.is_set()
+
+
 @contextmanager
 def cancellable(event):
     token = _CANCEL.set(event)

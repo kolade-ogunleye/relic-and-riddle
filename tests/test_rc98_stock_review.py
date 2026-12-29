@@ -79,6 +79,7 @@ def test_a_renewal_that_blocks_ends_the_rest_of_production_and_says_what_it_need
                                                                                     clean_chat):
     db.set_setting(autopilot.LIVE, "1")
     bot, chat = make_bot(db, monkeypatch)
+    db.set_setting(stock.TARGET, "3")   # five since rc104
     for i in range(3):
         root, payload = a_review(db, tmp_path, monkeypatch, f"r{i}")
         deliver(bot, db, root, payload, f"r{i}", open_=False)

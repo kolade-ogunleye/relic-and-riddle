@@ -284,7 +284,7 @@ def page(
         lines += ["", f"⏳ <b>{html.escape(name(making, 40))}</b> is being made"]
         end_expired_batch(db)
         if left := batch_remaining(db):
-            lines.append(f"{left} more start{'s' if left == 1 else ''} after it, each after your decision")
+            lines.append(f"{left} more start{'s' if left == 1 else ''} after it")
     if held := batch_waits(db):   # rc102
         lines += ["", held]
     lines += [""] if shown else []

@@ -36,6 +36,7 @@ AGAIN, PARKED, BACK, OVER = "again", "parked", "back", "over"
 PROVIDER_WAITS, PROVIDER_MOST = (timedelta(hours=1), timedelta(hours=6), timedelta(days=1)), 7
 FACTS_AGAIN, FACTS_MOST = timedelta(days=7), 2
 PICTURES_MOST, SCRIPT_MOST, RELEASES_MOST = 3, 3, 2
+CRASH_REST = timedelta(hours=12)
 OLD_DAYS = 30   # a failure older than this, from before this version, stays set aside
 
 
@@ -421,6 +422,17 @@ def resting(db: Any, now: datetime | None = None) -> set[str]:
     now = now or datetime.now(UTC)
     return {tid for tid, row in records(db).items()
             if row.get("state") in (AGAIN, BACK) and (due := _at(row.get("due"))) and due > now}
+
+
+def just_crashed(db: Any, now: datetime | None = None) -> set[str]:
+    """The queued topics whose last run crashed or ran out of time within CRASH_REST: where the bot does not work by
+    itself nothing is noted (`resting`), and the next video was the same topic again."""
+    from .telegram_bot import INTERRUPTED_ERROR
+    with db._conn() as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT t.id FROM topics t JOIN runs r ON r.run_id = t.last_run_id WHERE t.status = 'queued' AND "
+            "r.updated_at >= ? AND (r.status = 'timed_out' OR (r.status = 'failed' AND r.error = ?))",
+            (((now or datetime.now(UTC)) - CRASH_REST).isoformat(), INTERRUPTED_ERROR))}
 
 
 def words(db: Any, topic_id: str, row: dict[str, Any] | None = None) -> str:

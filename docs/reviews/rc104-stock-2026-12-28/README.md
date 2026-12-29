@@ -105,3 +105,28 @@ question. No model. Words alone are weak where a topic has no theme: against the
 Inside each group of the queue (ready, facts to prove, waiting) no two of one category follow each other and any five
 hold three, from the last four episodes on, as far as the group allows. Your "move to front" is untouched. An
 anniversary may slip a place or two behind a topic of another category.
+
+## 13. Finished videos ahead
+
+A stock existed (rc98): three ahead, or one a day. It is now 5 unless you tapped a number before, with taps for one a
+day, 3, 5 and 8. The bot starts the next video while reviews are open until that many can be approved or are booked. The
+brakes stay: Pause, the daily run first, 3 starts a day, the day's money, the voice plan, no run that would end after
+midnight, two videos rejected in a day, two crashes or five failures in a row.
+
+**Why /produce waited for each decision.** First because the review held the one run slot; that ended on 9 December
+2026. After that your decision was the only brake on the money, on a fault that only you see, and on a pile of reviews.
+Now the next video starts once the last one is with you, and each of the three has its own brake: the day's money and
+voice plan, two rejections today, and as many finished videos as are to be kept ahead (5 where none are). Where one
+holds, the batch waits for your decision as before, and is asked again every ten minutes.
+
+**A crashed topic** goes last until the next day; the crash is now noted before the next run chooses (a batch could
+choose first), and for 12 hours also where the bot does not work by itself.
+
+Nothing here approves, books or posts: every video waits for your yes.
+
+**What counts as ahead** is a review that can be approved and a booked Reel. A review the checks block, or one that
+closed, is no video ahead and holds nothing back.
+
+**When nothing passes.** Where the checks blocked both of the newest two finished Reels, no further one is made on top
+of the daily run, by the bot or by /produce, and Status says why. A Reel that passes, or your decision on a blocked one,
+ends it. A review that needs only a step of yours passed.

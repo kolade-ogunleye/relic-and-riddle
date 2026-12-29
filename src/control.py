@@ -5269,7 +5269,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 n = None
             if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
-                        "many queued topics back to back, each to review. Nothing was started.")
+                        "many queued topics one after the other, each to review. Nothing was started.")
             if is_paused(db):   # rc102: its first video was made, and the next ones waited without a word
                 from .notifications import Outcome
                 return (Outcome("⏸ <b>Production is paused, so nothing was started.</b>\n\nWhile paused, only a single "

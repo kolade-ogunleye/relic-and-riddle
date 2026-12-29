@@ -1,0 +1,157 @@
+"""rc104, item 13: finished videos are made ahead also while reviews are open. No network, no model."""
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+import main
+from src import autopilot, recovery, stock
+from src.telegram_bot import INTERRUPTED_ERROR
+
+
+def test_five_are_kept_ahead_and_a_tap_changes_it(db):
+    db.set_setting(autopilot.LIVE, "1")
+    assert stock.target(db) == 5 and stock.TARGETS == (0, 3, 5, 8)
+    _, rows = autopilot.screen(db)
+    taps = [b for row in rows for b in row if b["callback_data"].startswith("v2.selfstock:")]
+    assert [b["text"] for b in taps] == ["One a day", "3 ahead", "✅ 5 ahead", "8 ahead"]
+    stock.set_target(db, "8")
+    assert stock.target(db) == 8
+    stock.set_target(db, "7")
+    assert stock.target(db) == 8
+
+
+def test_a_video_starts_by_itself_beside_open_reviews_until_five_are_ahead(db, monkeypatch):
+    from src import today
+    db.set_setting(autopilot.LIVE, "1")
+    now = datetime.now(UTC).replace(hour=18, minute=0)
+    monkeypatch.setattr(today, "due_time", lambda db, at: now - timedelta(hours=4))
+    monkeypatch.setattr(autopilot.recovery, "tomorrow", lambda n: now + timedelta(hours=9))
+    for name, answer in {"made": True, "_disk_short": False, "provider_waits": "", "ready": True, "money": ""}.items():
+        monkeypatch.setattr(autopilot, name, lambda *a, _answer=answer, **k: _answer)
+    monkeypatch.setattr(stock, "hold", lambda db, run: "")
+    topics = [t["id"] for t in db.ranked_topics()] * 5
+    for i, t in enumerate(topics[:5]):
+        assert autopilot.next_start(db, now, lambda: None)[0] == {"what": "again"}, i
+        db.create_run(f"run_{i}", t)
+        db.update_run(f"run_{i}", "pending_approval")
+        db.record_approval(f"run_{i}", t)
+    assert stock.count(db) == 5 and autopilot.next_start(db, now, lambda: None) == (
+        None, "enough finished videos are ahead")
+    monkeypatch.setattr(stock, "count", lambda db: 2)
+    monkeypatch.setattr(autopilot, "money", lambda *a, **k: "today's limit is used")
+    assert autopilot.next_start(db, now, lambda: None) == (None, "today's limit is used")
+
+
+@pytest.fixture
+def batch(db, monkeypatch):
+    """/produce 3, its first video in review."""
+    topic = db.ranked_topics()[0]["id"]
+    db.set_setting("produce_remaining", "2")
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    db.create_run("run_a", topic)
+    db.update_run("run_a", "pending_approval")
+    db.record_approval("run_a", topic)
+    main.note_batch_episode(db, "run_a")
+    monkeypatch.setattr(autopilot, "money", lambda *a, **k: "")
+    said = []
+
+    def go():
+        return main.batch_goes_on(db, lambda text, **k: said.append(text), lambda: None)
+    return SimpleNamespace(db=db, go=go, said=said, queued=lambda: json.loads(db.get_setting(
+        main.MANUAL_QUEUE_KEY) or "[]"))
+
+
+def test_produce_goes_on_while_its_last_video_waits_for_you(batch):
+    assert batch.go() and [q["batch"] for q in batch.queued()] == [True]
+    assert batch.db.get_setting("produce_remaining") == "1"
+    assert not batch.go()   # once
+    assert not main.batch_step(batch.db, "approved", lambda *a, **k: None, run_id="run_a")   # nor at your decision
+    assert len(batch.queued()) == 1
+    approval = batch.db.get_approval("run_a")
+    assert approval["decision"] == "pending" and batch.db.get_run("run_a")["status"] == "pending_approval"
+
+
+@pytest.mark.parametrize("brake", ["paused", "money", "rejected", "ahead"])
+def test_what_your_decision_protected_still_holds_the_batch(batch, monkeypatch, brake):
+    if brake == "paused":
+        monkeypatch.setattr(main, "is_paused", lambda db: True)
+    elif brake == "money":
+        monkeypatch.setattr(autopilot, "money", lambda *a, **k: "today's limit is used")
+    elif brake == "rejected":
+        monkeypatch.setattr(autopilot, "rejected", lambda *a: 2)
+    else:
+        monkeypatch.setattr(stock, "ahead", lambda db, checked=True: (["r1", "r2", "r3"], ["r4", "r5"]))
+    assert not batch.go() and not batch.queued()
+    monkeypatch.setattr(main, "is_paused", lambda db: False)
+    assert main.batch_step(batch.db, "approved", lambda *a, **k: None, run_id="run_a")   # then as before: your decision
+    assert len(batch.queued()) == 1
+
+
+def finished(db, name, ways, way):
+    """A finished Reel in review, `way`: where its review stands (review_state)."""
+    with db._conn() as conn:
+        topic = conn.execute("SELECT id FROM topics ORDER BY id").fetchone()[0]
+    db.create_run(name, topic)
+    db.update_run(name, "pending_approval")
+    db.record_approval(name, topic)
+    ways[name] = way
+
+
+@pytest.fixture
+def ways(monkeypatch):
+    from src import review_state as rs
+    said = {}
+    monkeypatch.setattr(rs, "state", lambda db, run: rs.State(said.get(run, rs.READY)))
+    monkeypatch.setattr(stock, "hold", lambda db, run: "" if said.get(run, rs.READY) == rs.READY else "Blocked")
+    return said
+
+
+def test_blocked_reviews_are_no_videos_ahead(batch, ways):
+    """28 December 2026: every finished video stood blocked, and /produce took them for enough."""
+    for i in range(5):
+        finished(batch.db, f"run_b{i}", ways, "new")
+    finished(batch.db, "run_good", ways, "ready")
+    assert stock.count(batch.db) == 2 and not stock.batch_ahead(batch.db)   # run_a and run_good
+    assert batch.go()
+
+
+@pytest.mark.parametrize("newest, stops", [
+    (["new", "new"], True), (["ready", "new", "new"], True), (["new", "new", "ready"], False), (["new"], False),
+    (["new", "text"], False)])   # oldest first; "text": approvable after a step of yours
+def test_no_more_are_made_when_the_last_ones_were_all_blocked(db, ways, newest, stops):
+    for i, way in enumerate(newest):
+        finished(db, f"run_{i}", ways, way)
+    assert bool(stock.none_passes(db)) is stops
+
+
+def test_what_the_last_blocked_ones_stop_is_said_on_status_and_your_decision_ends_it(batch, ways, monkeypatch):
+    db, now = batch.db, datetime.now(UTC)
+    for i in range(2):
+        finished(db, f"run_{i}", ways, "new")
+    assert not batch.go() and not batch.queued()
+    db.set_setting(autopilot.LIVE, "1")
+    autopilot.looked(db, now, stock.none_passes(db))
+    assert "the checks blocked each of the last 2 videos" in autopilot.line(db, now)
+    db.update_approval_decision("run_1", "rejected")
+    db.update_run("run_1", "rejected")
+    assert stock.none_passes(db) == ""
+
+
+@pytest.mark.parametrize("by_itself", [True, False])
+def test_a_topic_that_crashed_is_not_made_again_at_once(db, by_itself):
+    if by_itself:
+        db.set_setting(autopilot.LIVE, "1")
+    first = db.ranked_topics()[0]["id"]
+    db.create_run("run_x", first)
+    db.update_run("run_x", "failed", error=INTERRUPTED_ERROR)
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET status = 'queued', last_run_id = 'run_x' WHERE id = ?", (first,))
+    if by_itself:
+        recovery.sweep(db)   # the launcher does so before the next run chooses (main.production_run)
+    ranked = db.ranked_topics()
+    assert ranked[-1]["id"] == first and ranked[-1]["resting"]
+    if not by_itself:
+        db.bump_topic(first)
+        assert db.ranked_topics()[0]["id"] == first

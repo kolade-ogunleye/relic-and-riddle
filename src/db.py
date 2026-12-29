@@ -627,7 +627,8 @@ class PipelineDatabase:
         # Score and rank candidates
         try:   # rc98: a topic whose run has just stopped goes last until its next try
             from . import autopilot, recovery
-            rest = recovery.resting(self, now) if autopilot.active(self) else set()
+            rest = recovery.resting(self, now) if autopilot.active(self) else recovery.just_crashed(self, now) - {
+                t["id"] for t in candidates if (t.get("priority") or 0) > 0}
         except Exception as e:  # noqa: BLE001 - the queue is ranked as before
             log.warning("The topics that wait for another try could not be read: %s", e)
             rest = set()

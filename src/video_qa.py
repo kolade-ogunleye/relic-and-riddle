@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageStat
 
-from . import free_llm, hold_advice
+from . import free_llm, hold_advice, prompt_fence
 from .credits import sha256_file, text_sha256s
 from .config import TARGET_LUFS, TARGET_TRUE_PEAK, VIDEO_WIDTH, VIDEO_HEIGHT
 from .graphics import LayoutConstraintSolver
@@ -112,10 +112,22 @@ def own_object(asset: Any, about: str) -> str:
     return "" if is_video(original) else own_lettering.own(_photo_record(original), about)
 
 
-def beat_tag(asset: Any, about: str = "") -> str:
+def _source_words(label: str, text: Any, limit: int, mark: str) -> str:
+    """A source's own words about a picture (an archive's caption, a film's title), as the vision check is given
+    them: cut to `limit`, their markup and every sentence that addresses a model left out, `<` and `>` escaped
+    (prompt_fence.plain_caption), and with a call's fence `mark` between that call's tags instead of quotation
+    marks. "" when nothing descriptive is left. An archive's caption is whatever its uploader wrote."""
+    words = prompt_fence.plain_caption(_clip(text, limit), limit + 1)
+    if not words:
+        return ""
+    return prompt_fence.fence_inline(label, words, mark) if mark else f'"{words}"'
+
+
+def beat_tag(asset: Any, about: str = "", mark: str = "") -> str:
     """How a beat's picture was made, for the vision check, from what the pipeline already recorded: the
     graphic's name, the footage clip's credit record, and the scene's lineage (AI motion, the original
-    photo's archive caption). Our own treatments were reported as defects. Empty when nothing is known."""
+    photo's archive caption). Our own treatments were reported as defects. Empty when nothing is known.
+    `mark`: the call's fence mark (prompt_fence), put around the words that come from a source."""
     if not asset:
         return ""
     path = Path(str(asset))
@@ -133,7 +145,7 @@ def beat_tag(asset: Any, about: str = "") -> str:
         except (OSError, ValueError):
             info = {}
         info = info if isinstance(info, dict) else {}
-        named = " ".join(p for p in (f"\"{_clip(info.get('title'), 70)}\"" if info.get("title") else "",
+        named = " ".join(p for p in (_source_words("film_title", info.get("title"), 70, mark),
                                       f"({info['year']})" if info.get("year") else "") if p)
         from . import footage
         what = ("real archive film" if footage.shows(info) == footage.REAL else
@@ -158,8 +170,9 @@ def beat_tag(asset: Any, about: str = "") -> str:
         caption = record.get("description") or str(record.get("title") or "").removeprefix("File:").rsplit(".", 1)[0]
         # The source's own label, never drawn on screen, and sometimes wrong: Commons filed the Hands geoglyph as the
         # "Condor" and the check blocked a dev release over the label (Nazca, 2026-10-29).
+        quoted = _source_words("archive_caption", caption, 110, mark)
         parts.insert(0, "real archive picture" + (f", its archive caption (the source's label, not shown on screen, "
-                                                  f"may be wrong): \"{_clip(caption)}\"" if caption else ""))
+                                                  f"may be wrong): {quoted}" if quoted else ""))
     own = own_object(asset, about)
     if own:
         parts.append(f"it is {own}, the object spoken of: its own lettering belongs to it")
@@ -314,7 +327,9 @@ def review_scale_still(still: Path, line: str, label: str = "") -> ScaleStillRep
     call fails."""
     if not Path(still).is_file() or not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
-    content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still])}, image_block(still, 768)]
+    mark = prompt_fence.new_token()   # a source's words in the beat's tag are quoted inside this call's fence
+    content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still], mark=mark)},
+                           image_block(still, 768)]
     if label:
         name = plain_label(label)
         content.append({"type": "text", "text":
@@ -322,10 +337,12 @@ def review_scale_still(still: Path, line: str, label: str = "") -> ScaleStillRep
                         f"whether a viewer would recognise that drawing as {name} if it had no label; in "
                         "comparison_reads_as, say in a few words what it reads as."})
     content.append({"type": "text", "text": "Report issues by beat number."})
+    content = fenced_content(content, mark)
     try:
         report = (free_llm.call(SYSTEM, content, ScaleStillReport, role="checker", effort="low", max_tokens=1500)
                   if free_llm.enabled() else
                   structured_call(SYSTEM, content, ScaleStillReport, effort="low", max_tokens=1500))
+        prompt_fence.check_reply(report, mark)   # FenceEchoed is an LLMError: the early check did not run
         if not isinstance(report, ScaleStillReport):
             return None
         kept = drop_source_label_findings(drop_designed_backdrops(report, [still]))
@@ -590,11 +607,21 @@ STAND_IN_TAG = (" [a declared stand-in: a general view of the documentary's own 
                 "photo shows what this line names; the review card says so]")
 
 
+def fenced_content(content: list[dict], mark: str) -> list[dict]:
+    """`content` for the model: when any of its words carries the call's fence mark (a source's caption or title
+    stands in a beat's tag), the line that says what the mark means goes first. Without one there is no fence to
+    explain, and the content is as it was."""
+    if not any(c.get("type") == "text" and mark in str(c.get("text")) for c in content):
+        return content
+    return [{"type": "text", "text": prompt_fence.fence_note(mark)}, *content]
+
+
 def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None,
-                stand_ins: set[int] | None = None, about: str = "") -> str:
+                stand_ins: set[int] | None = None, about: str = "", mark: str = "") -> str:
     """The words that go with beat i's frame: how its picture was made (a declared stand-in said as one; an object
-    with lettering of its own that the topic, `about`, or this line speaks of), and the narration spoken."""
-    tag = beat_tag(assets[i - 1], f"{about} {beat.get('text') or ''}") if assets and i <= len(assets) else ""
+    with lettering of its own that the topic, `about`, or this line speaks of), and the narration spoken. `mark`:
+    the call's fence mark, for a source's own words in the tag (beat_tag)."""
+    tag = beat_tag(assets[i - 1], f"{about} {beat.get('text') or ''}", mark) if assets and i <= len(assets) else ""
     if stand_ins and i in stand_ins:
         tag += STAND_IN_TAG
     return f"Beat {i}{tag} narration: \"{beat['text']}\""
@@ -616,8 +643,9 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         times = [sample_time(b["start"], b["end"]) for b in beats]
         frames = extract_frames(video, times, work_dir / "qa_frames")
         content: List[dict] = []
+        mark = prompt_fence.new_token()   # archive captions and film titles are quoted inside this call's fence
         for i, (frame, beat) in enumerate(zip(frames, beats), 1):
-            said = beat_prompt(i, beat, assets, stand_ins, about)
+            said = beat_prompt(i, beat, assets, stand_ins, about, mark)
             content += [{"type": "text", "text": said}, image_block(frame, 768)]
         manifest_path = video.with_suffix(".composition.json")
         if manifest_path.is_file():
@@ -636,8 +664,10 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
                     image_block(opening_frame, 768)]
         content += [{"type": "text", "text": "Cover image (thumbnail):"}, image_block(cover, 768),
                     {"type": "text", "text": "Report issues by beat number (use 0 for the cover)."}]
+        content = fenced_content(content, mark)
         report = (free_llm.call(SYSTEM, content, QAReport, role="checker", effort="low", max_tokens=4000)
                   if free_llm.enabled() else structured_call(SYSTEM, content, QAReport, effort="low", max_tokens=4000))
+        prompt_fence.check_reply(report, mark)   # FenceEchoed is an LLMError: the check did not run, said as such
         report = drop_designed_backdrops(drop_reconstruction_aesthetic_findings(report, assets), assets)
         return drop_source_label_findings(report)
     except (LLMError, subprocess.SubprocessError, OSError, ValueError) as e:

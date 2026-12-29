@@ -1103,6 +1103,22 @@ _JSON_PAIR = re.compile(r'"(\w+)"\s*:\s*("(?:[^"\\]|\\.)*("?)|-?\d+(?:\.\d+)?|tr
 _JSON_SYNTAX = re.compile(r'[\s,{}\[\]":]+')
 
 
+def shown_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    """`draft` as a writer is shown it again (the reviser's <draft>, <previous_draft>, the other writer's
+    <best_draft>): the same package, its sources' titles as plain words. A draft is the writer's own text except
+    those titles, which are whatever a page's author wrote; they stand outside the call's fence here, so they are
+    made harmless as a kept caption is (prompt_fence.plain_caption: markup and sentences that address a model left
+    out, `<` and `>` escaped). An ordinary title is shown as it was. The draft itself is not changed."""
+    sources = draft.get("sources")
+    if not isinstance(sources, list):
+        return draft
+    return {**draft, "sources": [{**s, "title": prompt_fence.plain_caption(s.get("title"), SOURCE_TITLE_CHARS)}
+                                 if isinstance(s, dict) else s for s in sources]}
+
+
+SOURCE_TITLE_CHARS = 300   # of a shown source's title; a page's title is far shorter
+
+
 def graphic_paths(draft: Dict[str, Any]) -> List[str]:
     """Each graphic field of `draft` as 'path: value' ("stat_cards[1].value: 280 ft"), entries numbered from 1:
     what the surgical reviser targets."""
@@ -3863,7 +3879,8 @@ class ScriptEngine:
             if revision_notes and previous:
                 draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
                 base_feedback = (
-                    "\n\n<previous_draft>\n" + json.dumps(draft, ensure_ascii=False, indent=1) + "\n</previous_draft>\n"
+                    "\n\n<previous_draft>\n" + json.dumps(shown_draft(draft), ensure_ascii=False, indent=1)
+                    + "\n</previous_draft>\n"
                     "This draft failed fact-checking. Revise it, changing only what the findings below require. For "
                     "each finding: if disputed, hedge it with the range or wording the finding gives; if unsupported "
                     "or false, delete that sentence or replace it with a fact stated in the research notes. Do NOT "
@@ -4044,7 +4061,7 @@ class ScriptEngine:
         self._other_asks = self.__dict__.get("_other_asks", 0) + 1
         pkg, problems = best
         core = {k: v for k, v in pkg.model_dump().items() if k in ScriptCore.model_fields}
-        feedback = (base_feedback + "\n\n<best_draft>\n" + json.dumps(core, ensure_ascii=False, indent=1)
+        feedback = (base_feedback + "\n\n<best_draft>\n" + json.dumps(shown_draft(core), ensure_ascii=False, indent=1)
                     + "\n</best_draft>\nAnother writer's draft, refused only for the problems below. Return the whole "
                     "package with these fixed and everything that is sound kept as it is; add no fact the verified "
                     "facts do not state.\n<problems>\n" + "\n".join(f"- {p}" for p in problems) + "\n</problems>")
@@ -4199,7 +4216,7 @@ class ScriptEngine:
         result = _structured(
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
-            f"<draft>\n{json.dumps(draft, ensure_ascii=False, indent=1)}\n</draft>\n\n"
+            f"<draft>\n{json.dumps(shown_draft(draft), ensure_ascii=False, indent=1)}\n</draft>\n\n"
             + "<narration_sentences>\n" + script_edits.numbered(draft.get("narration_script") or "")
             + "\n</narration_sentences>\n\n"
             + (f"<graphics>\n" + "\n".join(graphic_paths(draft)) + "\n</graphics>\n\n" if graphic_paths(draft) else "")

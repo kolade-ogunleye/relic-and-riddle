@@ -6,6 +6,7 @@ Quoted material (web evidence, research notes, archive captions) reaches a model
   new_token()       a per-call random fence mark
   escape()          `<` and `>` in quoted text become `&lt;` and `&gt;`: a quote cannot close or open a tag
   fence()           the block, escaped, between tags carrying the call's fence mark
+  fence_inline()    a short quote on one line between the same tags, for a caption inside a sentence
   fence_note()      the one line telling the model what the fence mark means
   safe_caption()    an archive caption as a short JSON string, its markup and command-like sentences removed
   plain_caption()   the same as plain words, for a description that is kept and said in several prompts
@@ -41,6 +42,12 @@ def escape(text: Any) -> str:
 
 def fence(label: str, body: Any, token: str) -> str:
     return f'<{label} fence="{token}">\n{escape(body)}\n</{label} fence="{token}">'
+
+
+def fence_inline(label: str, escaped: str, token: str) -> str:
+    """A short quote inside a line, between tags carrying the call's fence mark. `escaped`: text whose `<` and `>`
+    are escaped already (plain_caption's)."""
+    return f'<{label} fence="{token}">{escaped}</{label} fence="{token}">'
 
 
 def fence_note(token: str) -> str:

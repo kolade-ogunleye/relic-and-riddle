@@ -2743,6 +2743,12 @@ POST_ICON = {"pending": "🗓", "waiting": "🕒", "published": "✅", "failed":
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
              "fb_photo": "Facebook photo card", "fb_gallery": "Facebook gallery",
              "tiktok": "TikTok"}
+# A photo booking's word inside a sentence ("its carousel upload has begun"): posting_view.NOT_CANCELLED_PHOTOS'
+# {name}, the same on the Cancel page and in the answer to the cancel itself, and the recovery notice's
+UPLOAD_NAME = {"carousel": "carousel", "fb_text": "Facebook text post",
+               "fb_photo": "Facebook photo card",
+               "fb_gallery": "Facebook gallery",
+               "tiktok": "TikTok cross-post"}
 
 
 def _channel_kind(channel: str) -> str:

@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import post_schedule
-from .control import (POST_ICON, POST_NAME, _episode_bookings, _post_links, _when, clip_words, is_paused)
+from .control import (POST_ICON, POST_NAME, UPLOAD_NAME, _episode_bookings, _post_links, _when, clip_words,
+                      is_paused)
 from .hold_advice import BOOKED, for_surface
 from .notifications import QUOTE_LIMIT
 
@@ -46,7 +47,7 @@ CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not po
 # A cancel (or the clean chat's Undo of a booked Approve) refused because the Reel began to post (QF-69, wording
 # approved 2026-11-16); the review panel keeps its Approved item when a cancel answers this
 NOT_CANCELLED = "⏹ Not cancelled: the Reel has started posting or has posted. Posting shows what happened."
-# The same for a carousel or card booking whose upload has begun or ended (QF-69b): {name} is POST_NAME's word
+# The same for a carousel or card booking whose upload has begun or ended (QF-69b): {name} is UPLOAD_NAME's word
 NOT_CANCELLED_PHOTOS = "⏹ Not cancelled: its {name} upload has begun or has ended. Posting shows what happened."
 BLOCKED_NEXT = ("Trying again won't change this. Make a new version (you review it first), or cancel. Once its cause "
                 "is put right, Book again takes the next free time.")
@@ -2304,7 +2305,7 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     if post is None:
         return "⏹ That booking is no longer pending.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] == "posting":   # QF-69b: its upload has begun, so it can no longer be cancelled
-        return (NOT_CANCELLED_PHOTOS.format(name=POST_NAME.get(post["kind"], post["kind"])),
+        return (NOT_CANCELLED_PHOTOS.format(name=UPLOAD_NAME.get(post["kind"], post["kind"])),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"

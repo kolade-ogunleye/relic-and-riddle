@@ -64,6 +64,7 @@ from src.video_qa import QualityAuditor, audit_scene_feedback, audit_scene_findi
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.control import UPLOAD_NAME
 from src.recovery import failure_signature as failure_signature
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
 from src.control import REGENERATIONS_PREFIX, new_version_short, regeneration_limit_reached, regenerations_of
@@ -151,11 +152,8 @@ REEL_FOLLOWERS = ("carousel", "tiktok")
 CANCELLED_WITH_REEL = "cancelled with its Reel"
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a carousel or card booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
-# NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
-PHOTO_UPLOAD_NAME = {"carousel": "carousel", "fb_text": "Facebook text post",
-                     "fb_photo": "Facebook photo card",
-                     "fb_gallery": "Facebook gallery",
-                     "tiktok": "TikTok cross-post"}
+# NOT_CANCELLED_PHOTOS' {name}, the recovery notice's: control's, which the Cancel page reads too
+PHOTO_UPLOAD_NAME = UPLOAD_NAME
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)

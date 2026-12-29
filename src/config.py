@@ -173,19 +173,25 @@ def photo_load_memo_bytes() -> int:
 # draft of a script when two of Gemini's were refused for their form (script_engine._other_writer).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
 CLAUDE_BUDGET_MODEL = (os.getenv("CLAUDE_BUDGET_MODEL") or "").strip()
-# OpenAI, the last model tier (rc-openai, operator 2026-12-08; src/openai_llm.py): it takes a structured call when
-# the tiers before it (free Gemini, billed Gemini, the Claude fallback) failed on a timeout, an outage or a reached
-# cap, so one provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
+# OpenAI (rc-openai, operator 2026-12-08; second in line since rc104, operator 2026-12-29; src/openai_llm.py and
+# src/openai_tier.py). With Claude first on it takes a text task when Claude is out of credit, capped, rate-limited or
+# unavailable, before free and billed Gemini; otherwise it is the last tier, behind Gemini and the Claude fallback. So
+# one provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
 # OPENAI_MONTHLY_BUDGET_USD is above zero: 0 means never call it (unlike Claude's cap, never "no cap"), and every
-# call's estimated cost (src/openai_llm.PRICES) counts against that cap only, never against Claude's. The key is read
-# from the environment (.env) only, never logged (src/ops.SecretMasker).
-# OPENAI_MODEL: GPT-6.2 Astra, the flagship the official model list names for complex reasoning (where to start
-# "if you're not sure"; structured outputs, text and image input; developers.openai.com/api/docs/models and
-# /api/docs/models/gpt-6.2-astra, read 2026-12-08). An empty value leaves the tier off.
+# call's cost (src/openai_llm.PRICES) counts against that cap only, never against Claude's. The key is read from the
+# environment (.env) only, never logged (src/ops.SecretMasker).
+# OPENAI_MODEL writes and checks facts, OPENAI_LIGHT_MODEL takes the small tasks, OPENAI_MID_MODEL the ones between
+# and the comparison's second arm (openai_tier.TASK_MODELS says which task gets which). Each must be a model
+# src/openai_llm.PRICES has a price for: a name it does not know keeps the tier off, since its cost could not be
+# counted. The names are the platform's model list as read on 2026-12-29. An empty OPENAI_MODEL leaves the tier off.
+# OPENAI_DAILY_BRAKE_USD: the most a day may cost, before the bot's own setting (/openai brake N).
 OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
-OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6.2-astra").strip()
+OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6.3-astra").strip()
+OPENAI_MID_MODEL = (os.getenv("OPENAI_MID_MODEL") or "gpt-6.2-sol").strip()
+OPENAI_LIGHT_MODEL = (os.getenv("OPENAI_LIGHT_MODEL") or "gpt-6.1-terra").strip()
 OPENAI_FALLBACK = os.getenv("OPENAI_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
 OPENAI_MONTHLY_BUDGET_USD = float(os.getenv("OPENAI_MONTHLY_BUDGET_USD") or 0)
+OPENAI_DAILY_BRAKE_USD = float(os.getenv("OPENAI_DAILY_BRAKE_USD") or 5)
 
 # Second, independent fact check (runs after the first passes). Claude models in order of
 # ability; Gemini (free tier with a key from aistudio.google.com) is the last fallback.

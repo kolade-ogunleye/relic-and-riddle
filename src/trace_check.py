@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Literal, Tuple
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import claude_first, free_llm, number_words, prompt_fence, unit_trace
+from . import claude_first, free_llm, number_words, openai_llm, prompt_fence, unit_trace
 from .llm import task as llm_task
 from .topic_updates import traps_check
 
@@ -1331,7 +1331,7 @@ def _evidence_on_claude(prompt: str, payload: dict[str, Any], why: Exception):
 def _openai_may_check(payload: dict[str, Any]) -> bool:
     """rc-openai: the OpenAI tier may take the second check: ready, and not the model that wrote this draft (L-2)."""
     from .llm import writer_models
-    return free_llm.openai_fallback_ready() and free_llm.config.OPENAI_MODEL not in writer_models(payload)
+    return free_llm.openai_fallback_ready() and not openai_llm.wrote(writer_models(payload))
 
 
 def _evidence_on_openai(prompt: str, failed: list):
@@ -1339,7 +1339,8 @@ def _evidence_on_openai(prompt: str, failed: list):
     model that answered); OpenAI unavailable too is an outage of every tier asked (free_llm._openai_takes)."""
     report = free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", failed,
                                     {"effort": "medium", "max_tokens": 8000})
-    return report, free_llm.config.OPENAI_MODEL
+    from . import openai_tier
+    return report, openai_tier.model_for("evidence_check")
 
 
 # Whether the check under way may, as its last resort, be given by a Claude model when Claude wrote: an episode's may
@@ -1423,7 +1424,6 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
 
     def openai() -> EvidenceReport:
         if _until.get():
-            from . import openai_llm
             return openai_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
                                          max_tokens=8000, request_timeout=ONE_REQUEST)
         return free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", [],
@@ -1481,6 +1481,23 @@ def _not_the_writer(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceRepor
     return None
 
 
+# rc104: who gives the evidence check inside checked_by, in place of the order above: (prompt) -> (report, model)
+_checked_by: contextvars.ContextVar[Callable[[str], tuple[Any, str]] | None] = contextvars.ContextVar(
+    "trace_check_checked_by", default=None)
+
+
+@contextmanager
+def checked_by(ask: Callable[[str], tuple[Any, str]]) -> Iterator[None]:
+    """The evidence checks inside are given by `ask`, and judged as any other: for a measurement that puts another
+    checker beside the real one on the same script (src/openai_eval.py). It stores nothing and changes no verdict:
+    evidence_check only returns what it found."""
+    token = _checked_by.set(ask)
+    try:
+        yield
+    finally:
+        _checked_by.reset(token)
+
+
 @llm_task("evidence_check")
 def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list[tuple[str, str]] | None = None,
                    alone: bool = False) -> tuple[str, float, list[dict[str, Any]], str]:
@@ -1515,7 +1532,10 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
-        if claude_first.on():
+        if (named := _checked_by.get()) is not None:   # rc104: a dry look beside the real check (src/openai_eval.py)
+            report, model = named(prompt)
+            name = f"evidence re-check ({model})"
+        elif claude_first.on():
             report, model = _second_check(prompt, payload)
             name = f"evidence re-check ({model}{_by_itself(payload, model)})"
         elif gemini_checker_available() and (other := _not_the_writer(prompt, payload)) is not None:
@@ -1546,7 +1566,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
             models = _independent_claude(payload)
             report = free_llm.call(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
                                    max_tokens=8000, models=models,
-                                   openai_ok=free_llm.config.OPENAI_MODEL not in writer_models(payload))
+                                   openai_ok=not openai_llm.wrote(writer_models(payload)))
     except free_llm.FreeQuotaUnavailable as e:
         if isinstance(e, ProviderUnavailable):
             # RC-LLMFAIL S2: a Gemini outage (GeminiQuotaOutage) with no Claude ready is an outage, said as one at

@@ -9,7 +9,8 @@ restart. Before anything is chosen: SCRIPT_ENGINE=claude-first means on, CLAUDE_
 (DEFAULT_CAP when it is 0) and the cycle is the calendar month. Chosen or not, it stays off without FACT_RECORD_KEY
 (`without_key`): the bot runs on as with SCRIPT_ENGINE=free, and says which key is missing.
 
-The order of one call: Claude, free Gemini, billed Gemini (its own caps), OpenAI if it is set up. The evidence, the
+The order of one call: Claude, free Gemini, billed Gemini (its own caps), OpenAI if it is set up; with OpenAI switched
+on (src/openai_tier.py, rc104) a text call that Claude is out for goes to OpenAI before Gemini. The evidence, the
 prompts and the records are the free engine's whoever answers (Wikipedia and its cited pages, quoted in the prompt, no
 paid web search), so a run may change provider between two calls, and a resume or a cache never notices.
 
@@ -616,6 +617,18 @@ def asked() -> bool:
     return bool((_call.get() or {}).get("asked"))
 
 
+def was_out() -> bool:
+    """Whether Claude did not take this call because it is out: resting after a failure, too slow in this run, or
+    failed just now on credit, a cap, a rate limit or an outage. Never for a task that is not Claude's, a picture, or
+    the part of the cap kept for writing: those are Gemini's by choice, and stay Gemini's (free_llm.call)."""
+    return bool((_call.get() or {}).get("out"))
+
+
+def _note_out() -> None:
+    if (call := _call.get()) is not None:
+        call["out"] = True
+
+
 def has_pictures(prompt: Any) -> bool:
     return isinstance(prompt, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in prompt)
 
@@ -739,6 +752,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
         why = f"its ledger cannot be read ({e})"
     if why:
         log.debug("Claude first: %s goes to Gemini (%s).", task, why)
+        if why.startswith(("Claude is out", "Claude was too slow")):
+            _note_out()
         return None
     if (call := _call.get()) is not None:
         call["asked"] = True
@@ -770,6 +785,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
         return None
     except (LLMError, anthropic.AnthropicError) as e:
         cause = _quietly(note_failure, e, kind) or ""
+        if _cause(e) or isinstance(e, DoesNotFit):
+            _note_out()
         log.warning("Claude could not take %s (%s); Gemini takes it.%s", task, e,
                     f" Claude rests: {cause}." if cause else "")
         return None
@@ -920,6 +937,12 @@ def screen(db: Any, note: str = "", now: datetime | None = None) -> tuple[str, l
     if day != config.CLAUDE_CREDIT_DAY:
         rows.insert(1, [{"text": f"📅 From day {config.CLAUDE_CREDIT_DAY}, as your credit",
                          "callback_data": f"v2.claudeset:day {config.CLAUDE_CREDIT_DAY}"}])
+    from . import openai_tier   # rc104: who takes the text work when Claude is out, and what it spent
+    try:
+        lines += ["", "🤖 <b>OpenAI</b>, next in line for text when Claude is out", *openai_tier.lines(db, now)]
+    except sqlite3.Error as e:   # its figures never cost Claude's page
+        log.warning("OpenAI's figures could not be read (%s).", e)
+    rows.append([{"text": "🤖 OpenAI", "callback_data": "v2.openai:"}])
     return "\n".join(lines), rows
 
 

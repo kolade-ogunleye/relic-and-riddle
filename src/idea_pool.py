@@ -348,7 +348,7 @@ def second_models(writers: Iterable[str] = ()) -> list[tuple[str, list[str]]]:
     """Who may give the second check of what `writers` wrote, in the order they are asked: [(provider, its models)].
     None of them wrote: the names are those recorded when the idea was looked up and its facts were built, so Gemini
     checks what Claude wrote and Claude what Gemini wrote. [] when nobody else is there."""
-    from . import claude_first, free_llm, trace_check
+    from . import claude_first, free_llm, openai_llm, openai_tier, trace_check
     from .llm import BudgetExceeded, base_model, model_chain, task
     wrote, free = {base_model(m) for m in writers}, free_llm.enabled()
 
@@ -367,7 +367,10 @@ def second_models(writers: Iterable[str] = ()) -> list[tuple[str, list[str]]]:
             return []
     checker = config.FREE_CHECKER_MODEL
     gemini = [checker] if clean(checker) and (free or trace_check.gemini_checker_available()) else []
-    openai = [config.OPENAI_MODEL] if free_llm.openai_fallback_ready() and clean(config.OPENAI_MODEL) else []
+    with task(TASK):   # rc104: the model its row names (openai_tier.TASK_MODELS), and only a task OpenAI may take
+        model = openai_tier.model_for(TASK)
+        openai = ([model] if free_llm.openai_fallback_ready() and clean(model)
+                  and not any(openai_llm.is_openai_model(m) for m in wrote) else [])
     first, then = (("gemini", gemini), ("claude", claude())) if free else (("claude", claude()), ("gemini", gemini))
     return [c for c in (first, then, ("openai", openai)) if c[1]]
 

@@ -93,7 +93,7 @@ def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care
     """The report on a draft. `writers`: the models that wrote it. Another one reads it wherever one can be asked: none
     of them is offered as the reader, and one that answered all the same (the free checker when it wrote) is asked over
     again on Claude."""
-    from . import config, free_llm
+    from . import config, free_llm, openai_llm
     from .llm import LLMError, base_model, second_check_pool, structured_call, task, watch_served
     wrote = {base_model(m) for m in writers or []}
     others = second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": list(writers or [])}})
@@ -102,7 +102,7 @@ def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care
         with task("feed_reader"):
             with watch_served() as by:
                 report = free_llm.call(SYSTEM, asked, ReaderReport, role="checker", effort="medium", max_tokens=2000,
-                                       models=others or None, openai_ok=config.OPENAI_MODEL not in wrote)
+                                       models=others or None, openai_ok=not openai_llm.wrote(writers or []))
             if by and base_model(by[-1]) in wrote:
                 if others and free_llm.claude_fallback_ready():
                     report = structured_call(SYSTEM, asked, ReaderReport, effort="medium", max_tokens=2000,

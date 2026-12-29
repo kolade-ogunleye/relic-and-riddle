@@ -376,10 +376,16 @@ def test_a_failed_call_is_recorded_with_its_outcome(tiers, monkeypatch, tmp_path
     assert line["outcome"] == "OpenAIUnavailable" and line["attempts"][0]["status"] == "timeout"
 
 
-def test_an_unknown_model_is_priced_as_the_dearest_listed():
+def test_an_unknown_model_has_no_price_and_a_listed_one_has_its_own():
+    """Until rc104 a model not listed was priced as the dearest listed. The operator's ruling of 2026-12-29: an
+    unknown name fails closed with a clear message, never a silent price that may be wrong
+    (tests/test_rc104_openai_tier.py has the tier's side of it)."""
     short, long = _usage(100_000, 0), _usage(300_000, 0)     # input under and over LONG_CONTEXT_TOKENS
-    assert openai_llm.call_cost("gpt-unlisted", short) == pytest.approx(0.1 * 8.00)
-    assert openai_llm.call_cost("gpt-unlisted", long) == pytest.approx(0.3 * 16.00)
+    for usage in (short, long):
+        with pytest.raises(openai_llm.UnknownModel, match="No price is known for the OpenAI model 'gpt-unlisted'"):
+            openai_llm.call_cost("gpt-unlisted", usage)
+    assert openai_llm.call_cost("gpt-6.2-astra", short) == pytest.approx(0.1 * 8.00)
+    assert openai_llm.call_cost("gpt-6.2-astra", long) == pytest.approx(0.3 * 16.00)
     assert openai_llm.call_cost("gpt-6-luna", short) == pytest.approx(0.1 * 0.10)
 
 

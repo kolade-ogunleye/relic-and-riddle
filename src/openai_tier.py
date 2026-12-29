@@ -1,0 +1,488 @@
+"""
+src/openai_tier.py
+==================
+What stands around every OpenAI call (rc104, operator 2026-12-29): which tasks OpenAI may take, which model answers
+which task, what it may spend, and when nobody waits for it. The requests themselves are src/openai_llm.py's.
+
+Off at install, and nothing here turns it on: OPENAI_FALLBACK in the settings allows it, and the bot's switch
+(/openai on, off) can only take it away again. With both on and Claude first on, the order of one text call is Claude,
+OpenAI, free Gemini, billed Gemini: OpenAI takes a call when Claude is out of credit, capped, rate-limited or
+unavailable (src/free_llm.call). With Claude first off it stays the last tier, as rc-openai built it.
+
+- ALLOWED says which tasks OpenAI may take: text only. A prompt with a picture in it, a task whose limits were set on
+  Gemini's answers (claude_first.THRESHOLDS_ON_GEMINI) and a task that searches the web never go to it, in either
+  position (`refused`). A task enters PICTURES_MEASURED only after /openai pictures passed for it; the web-search tasks
+  have no OpenAI call in the pipeline at all.
+- TASK_MODELS says which model answers which task: the top one writes and checks facts, a cheaper one takes the small
+  tasks. A name the price table does not know keeps the tier off (`unknown_models`): its cost could not be counted.
+- The money, as Claude's: `hold` reserves the most a request may cost before it is sent, in one transaction with what
+  every other process holds, and the real cost takes its place. Two limits: the cap of the calendar month
+  (OPENAI_MONTHLY_BUDGET_USD, 0 = never call) and the brake of the day. A request whose process died is booked at the
+  most it may have cost. The measurements (src/openai_eval.py, /openai compare) each have a limit of their own, so the
+  day's brake does not count them; the month's cap does.
+- After a clear sign that OpenAI is out nobody waits for it for a while (`note_failure`): small and large calls rest
+  apart, longer each time, and it is asked again by itself. A call somebody waits for starts no rest.
+"""
+from __future__ import annotations
+
+import contextvars
+import html
+import json
+import logging
+import sqlite3
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from . import config
+from .llm import BudgetExceeded, LLMError
+
+log = logging.getLogger(__name__)
+
+SWITCH, BRAKE, STATE, HOLD = "openai:switch", "openai:brake_usd", "openai:state", "openai:hold:"
+BRAKE_RANGE = (1, 50)                 # dollars a day; a script by the top model does not fit under less
+HOLD_MINUTES = 25                     # a hold outlives any request; one older belongs to a process that died
+USED_UP = 0.25                        # dollars: with less than this left, a limit counts as reached
+LIGHT_TIMEOUT, HEAVY_TIMEOUT, WAITED_TIMEOUT = 90.0, 300.0, 45.0   # seconds before Gemini is asked, as Claude's
+OF_THE_DAY = "brake for the day"
+LIGHT, HEAVY, WAITED_FOR = "light", "heavy", "interactive"
+# The first rest of a class, doubled each time it fails again without an answer between, at most LONGEST_REST
+_FIRST_REST = {"outage": timedelta(minutes=10), "busy": timedelta(minutes=2)}
+LONGEST_REST = timedelta(hours=1)
+# The same for every model and every size of call, so they rest together
+_FOR_ALL = {"credit": timedelta(hours=1), "limit": timedelta(hours=1), "key": timedelta(hours=1),
+            "model": timedelta(hours=1)}
+ERROR_CHARS = 160                     # of the last error, as the screen shows it
+
+# ------------------------------------------------------------------ which model answers which task
+TOP, MID, SMALL = "top", "mid", "small"
+# task: (its large calls, its small calls). Writing and every fact check are the top model's. What is not here is the
+# top model's too: a task gets a cheaper one only by a row of its own.
+TASK_MODELS: dict[str, tuple[str, str]] = {
+    "script_writing": (TOP, SMALL),          # the drafts; its small calls are the copy edit and the shortening
+    "fact_sheet": (TOP, TOP),
+    "trace_check": (TOP, TOP),
+    "trace_check_act": (TOP, TOP),
+    "evidence_check": (TOP, TOP),
+    "second_check": (TOP, TOP),
+    "own_quotes": (TOP, TOP),
+    "idea_check": (MID, SMALL),
+    "feed_reader": (MID, SMALL),
+    "prevoice_lines": (SMALL, SMALL),
+    "sound_plan": (SMALL, SMALL),
+    "music_mood": (SMALL, SMALL),
+    "chapter_retitle": (SMALL, SMALL),
+    "beat_queries": (SMALL, SMALL),
+    "beat_gap_queries": (SMALL, SMALL),
+}
+
+
+def _names() -> dict[str, str]:
+    return {TOP: config.OPENAI_MODEL, MID: config.OPENAI_MID_MODEL or config.OPENAI_MODEL,
+            SMALL: config.OPENAI_LIGHT_MODEL or config.OPENAI_MODEL}
+
+
+def model_for(task: str = "", task_class: str = "heavy") -> str:
+    """The model that answers `task`'s call of this size."""
+    large, small = TASK_MODELS.get(task, (TOP, TOP))
+    return _names()[small if task_class == "light" else large]
+
+
+def unknown_models() -> list[str]:
+    """The configured models the price table has no price for. Any of them keeps the tier off."""
+    from .openai_llm import PRICES
+    return [m for m in dict.fromkeys(_names().values()) if m and m not in PRICES]
+
+
+# ------------------------------------------------------------------ which task may go to OpenAI
+# Text tasks. UNNAMED is a call nobody gave a name (an /issue's sorting, a topic's subjects; the records call it
+# "other"): as text it may go, with a picture in it it is refused like any other.
+UNNAMED = ("", "other")
+ALLOWED = frozenset({*UNNAMED, "script_writing", "fact_sheet", "trace_check", "trace_check_act", "evidence_check",
+                     "second_check", "own_quotes", "idea_check", "feed_reader", "prevoice_lines", "sound_plan",
+                     "music_mood", "chapter_retitle", "beat_queries", "beat_gap_queries"})
+# Their evidence is what a search brought, with its own price and limit, set for Gemini's Google Search
+WEB_SEARCH = frozenset({"topic_proposals", "policy_watch", "fact_check", "idea_search"})
+# A picture task enters here, and leaves claude_first.THRESHOLDS_ON_GEMINI, only after both providers were measured on
+# the same pictures against answers a person fixed (/openai pictures) and the pass mark held
+PICTURES_MEASURED: frozenset[str] = frozenset()
+
+
+def refused(task: str, pictures: bool = False) -> str:
+    """Why OpenAI does not take this call in the pipeline, "" when it may."""
+    from .claude_first import THRESHOLDS_ON_GEMINI
+    if task in WEB_SEARCH:
+        return "tasks that search the web stay with Gemini until OpenAI's search was measured"
+    if task in PICTURES_MEASURED:
+        return ""
+    if pictures:
+        return "pictures stay with Gemini until both were measured"
+    if task in THRESHOLDS_ON_GEMINI and task not in UNNAMED:   # an unnamed look at a picture was refused above
+        return "its limits were set on Gemini's answers"
+    if task not in ALLOWED:
+        return "it is not one of the text tasks OpenAI may take"
+    return ""
+
+
+# ------------------------------------------------------------------ a measurement, and a comparison's writer
+_measuring: contextvars.ContextVar[bool] = contextvars.ContextVar("openai_measuring", default=False)
+_writer: contextvars.ContextVar[str] = contextvars.ContextVar("openai_writer", default="")
+
+
+@contextmanager
+def measuring(writer: str = "") -> Iterator[None]:
+    """The calls inside belong to a measurement with a limit of its own: OpenAI may be asked while it is switched off
+    (nothing goes live before it was measured), the day's brake and a rest do not count, the month's cap does.
+    `writer`: the OpenAI model that writes the scripts inside, alone (src/claude_compare.py)."""
+    token, wrote = _measuring.set(True), _writer.set(writer)
+    try:
+        yield
+    finally:
+        _measuring.reset(token)
+        _writer.reset(wrote)
+
+
+def measured_now() -> bool:
+    return _measuring.get()
+
+
+def writer() -> str:
+    """The OpenAI model that writes this thread's scripts in a comparison, else ""."""
+    return _writer.get()
+
+
+# ------------------------------------------------------------------ what was chosen
+def _db() -> Any:
+    from . import openai_llm
+    return openai_llm._db()
+
+
+def allowed() -> bool:
+    """The settings allow it: OPENAI_FALLBACK, a key, a top model and a cap above zero."""
+    from .openai_llm import available
+    return bool(config.OPENAI_FALLBACK and config.OPENAI_MONTHLY_BUDGET_USD > 0 and config.OPENAI_MODEL
+                and available())
+
+
+def on(db: Any = None) -> bool:
+    """Allowed in the settings and not switched off in the bot."""
+    return allowed() and (db or _db()).get_setting(SWITCH) != "off"
+
+
+def cap() -> float:
+    return float(config.OPENAI_MONTHLY_BUDGET_USD)
+
+
+def brake(db: Any = None) -> float:
+    start = min(max(float(config.OPENAI_DAILY_BRAKE_USD), BRAKE_RANGE[0]), BRAKE_RANGE[1])
+    try:
+        return float((db or _db()).get_setting(BRAKE) or 0) or start
+    except ValueError:
+        return start
+
+
+# ------------------------------------------------------------------ the money
+def _month(now: datetime) -> str:
+    return now.astimezone(UTC).strftime("%Y-%m")
+
+
+def _spent_month(conn: sqlite3.Connection, now: datetime) -> float:
+    from .openai_llm import TASK_PREFIX
+    return float(conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_usage WHERE task LIKE ? AND "
+                              "substr(created_at, 1, 7) = ?", (f"{TASK_PREFIX}:%", _month(now))).fetchone()[0])
+
+
+def _spent_today(conn: sqlite3.Connection, now: datetime) -> float:
+    """Since your midnight, without the measurements: each had a limit of its own."""
+    from .claude_first import _today
+    from .openai_llm import TASK_PREFIX
+    return float(conn.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_usage WHERE task LIKE ? AND created_at >= ? AND "
+        "COALESCE(run_id, '') NOT LIKE 'compare_%' AND COALESCE(run_id, '') NOT LIKE 'eval_%'",
+        (f"{TASK_PREFIX}:%", _today(now).isoformat())).fetchone()[0])
+
+
+def spent(db: Any = None, now: datetime | None = None) -> tuple[float, float]:
+    """(this calendar month's OpenAI cost, today's without the measurements), as this database has seen them."""
+    with (db or _db())._conn() as conn:
+        return _spent_month(conn, now or datetime.now(UTC)), _spent_today(conn, now or datetime.now(UTC))
+
+
+def _held(conn: sqlite3.Connection, now: datetime) -> float:
+    """What the requests now under way may cost. One whose process died is booked at the most it may have cost."""
+    from .cost_ledger import account
+    from .openai_llm import TASK_PREFIX
+    total = 0.0
+    for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
+        usd, _, until = str(value).partition("|")
+        if until > now.isoformat():
+            total += float(usd)
+            continue
+        conn.execute("INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, "
+                     "task, account) VALUES ('gpt (OpenAI, never told its cost)', 0, 0, 0, ?, ?, ?, ?)",
+                     (float(usd), now.isoformat(), f"{TASK_PREFIX}:heavy", account("gpt")))
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    return total
+
+
+class OpenAIBudgetExceeded(BudgetExceeded):
+    """OpenAI's cap of the month or brake of the day is reached: the next tier takes the call."""
+
+
+class DoesNotFit(LLMError):
+    """What is left covers not the most this one request may cost: the next tier takes this call, OpenAI the next."""
+
+
+def _full(used: float, limit: float, of: str) -> Exception:
+    if used < limit - min(USED_UP, limit / 10):   # a large request beside others under way: the next one may fit
+        return DoesNotFit(f"This request might pass OpenAI's {of} (${used:.2f} of ${limit:.2f}).")
+    return OpenAIBudgetExceeded(f"OpenAI's {of} is reached (${used:.2f} of ${limit:.2f}).")
+
+
+def hold(usd: float) -> str:
+    """Reserves `usd` for one request, or raises when it might not fit any more (OpenAIBudgetExceeded, DoesNotFit).
+    Decided in one transaction with what every other process holds, so calls side by side cannot pass the cap
+    together. 0: only asks."""
+    db, now = _db(), datetime.now(UTC)
+    limit, day_limit, key = cap(), brake(db), HOLD + uuid.uuid4().hex
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        under_way = _held(conn, now)   # before the sums: it may book one
+        used, today = _spent_month(conn, now), _spent_today(conn, now)
+        fits = used + under_way + usd <= limit and used < limit
+        braked = not _measuring.get() and (today + under_way + usd > day_limit or today >= day_limit)
+        if fits and not braked and usd:
+            conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         (key, f"{usd:.6f}|{(now + timedelta(minutes=HOLD_MINUTES)).isoformat()}", now.isoformat()))
+    if not fits:   # raised after the commit, so what was booked stays booked
+        raise _full(used, limit, "cap for this month")
+    if braked:
+        raise _full(today, day_limit, OF_THE_DAY)
+    return key
+
+
+def release(key: str) -> None:
+    """Ends a hold: its request was recorded, or was never served. Never raises: a lost hold ends by itself."""
+    try:
+        with _db()._conn() as conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    except sqlite3.Error as e:
+        log.debug("OpenAI: a hold stays until it runs out (%s).", e)
+
+
+def most(model: str, tokens_in: int, tokens_out: int, searches: int = 0) -> float:
+    """The most one request may cost: its input and all the output it may use at the list price, and its searches."""
+    from .openai_llm import WEB_SEARCH_PRICE, _prices
+    price = _prices(model, tokens_in)
+    return (tokens_in * price[0] + tokens_out * price[2]) / 1e6 + searches * WEB_SEARCH_PRICE
+
+
+# ------------------------------------------------------------------ out, and back
+def _cause(e: BaseException) -> str:
+    """Why OpenAI did not answer, as it matters for the next call; "" for a matter of this one request."""
+    from .llm import CreditExhausted, LLMRefusal, ProviderUnavailable
+    from .openai_llm import UnknownModel
+    if isinstance(e, BudgetExceeded):
+        return "day" if OF_THE_DAY in str(e) else "cap"
+    if isinstance(e, CreditExhausted):
+        return "limit" if "limit" in str(e) else "credit"
+    if isinstance(e, LLMRefusal) and "OPENAI_API_KEY" in str(e):
+        return "key"
+    if isinstance(e, UnknownModel) or "has no model" in str(e):
+        return "model"
+    if isinstance(e, ProviderUnavailable):
+        return "busy" if "HTTP 429" in str(e) else "outage"
+    return ""
+
+
+def _state(db: Any = None) -> dict[str, Any]:
+    try:
+        got = json.loads((db or _db()).get_setting(STATE) or "{}")
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+@contextmanager
+def _changing(db: Any) -> Iterator[dict[str, Any]]:
+    """The state, changed by one process at a time."""
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (STATE,)).fetchone()
+        try:
+            state = json.loads(row[0]) if row else {}
+        except ValueError:
+            state = {}
+        state = state if isinstance(state, dict) else {}
+        yield state
+        conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE "
+                     "SET value = excluded.value, updated_at = excluded.updated_at",
+                     (STATE, json.dumps(state), datetime.now(UTC).isoformat()))
+
+
+def resting(kind: str = HEAVY, db: Any = None, now: datetime | None = None) -> str:
+    """The cause while calls of this kind do not ask OpenAI at all, else ""."""
+    state, at = _state(db), (now or datetime.now(UTC)).isoformat()
+    for part in ("all", kind):
+        rest = state.get(part) or {}
+        if rest.get("cause") and rest.get("until", "") > at:
+            return str(rest["cause"])
+    return ""
+
+
+def note_failure(e: BaseException, kind: str = HEAVY) -> str:
+    """Keeps why OpenAI is out, so the next calls of this kind do not wait for it, and its words for the screen. A call
+    somebody waits for starts no rest: it had the shortest patience. Never raises."""
+    from .ops import SecretMasker
+    cause = _cause(e)
+    try:
+        now = datetime.now(UTC)
+        with _changing(_db()) as state:
+            state["last"] = {"at": now.isoformat(), "cause": cause,
+                             "words": SecretMasker().mask(str(e))[:ERROR_CHARS] or type(e).__name__}
+            if cause in _FIRST_REST and kind != WAITED_FOR:
+                times = int((state.get(kind) or {}).get("times") or 0)
+                rest = min(_FIRST_REST[cause] * 2 ** min(times, 6), LONGEST_REST)
+                state[kind] = {"cause": cause, "until": (now + rest).isoformat(), "at": time.time(),
+                               "times": times + 1}
+            elif cause in _FOR_ALL:
+                state["all"] = {"cause": cause, "until": (now + _FOR_ALL[cause]).isoformat(), "at": time.time()}
+    except (sqlite3.Error, ValueError) as error:
+        log.warning("OpenAI: its failure could not be noted (%s).", error)
+    return cause
+
+
+def note_success(started: float, kind: str = HEAVY) -> None:
+    """OpenAI answered a request sent at `started`: a rest noted before that is over. Never raises."""
+    try:
+        seen = _state()
+        over = [k for k in ("all", kind) if seen.get(k) and float((seen[k] or {}).get("at") or 0) <= started]
+        if not over:   # an answer to a request from before the outage proves nothing
+            return
+        with _changing(_db()) as state:
+            for k in over:
+                state.pop(k, None)
+    except (sqlite3.Error, ValueError) as error:
+        log.warning("OpenAI: its answer could not be noted (%s).", error)
+
+
+def not_now(kind: str = HEAVY, db: Any = None) -> str:
+    """Why OpenAI takes no call of this kind at the moment although the settings allow it, "" when it may: switched
+    off in the bot, a model without a price, the cap, the brake, a rest. A measurement asks only for the model and the
+    cap. A ledger that cannot be read keeps it shut."""
+    measured = _measuring.get()
+    try:
+        db = db or _db()
+        if not measured and db.get_setting(SWITCH) == "off":
+            return "switched off in the bot"
+        if unknown := unknown_models():
+            return (f"no price is known for {', '.join(unknown)} (OPENAI_MODEL, OPENAI_MID_MODEL, OPENAI_LIGHT_MODEL): "
+                    "its cost could not be counted")
+        month, today = spent(db)
+        if month >= cap():
+            from . import provider_status
+            provider_status.note_capped("openai", f"the ${cap():.2f} monthly cap is spent (${month:.2f})",
+                                        until=provider_status.next_month())
+            return f"the ${cap():.2f} monthly cap is spent"
+        if measured:
+            return ""
+        if today >= brake(db):
+            return f"today's brake of ${brake(db):.2f} is reached"
+        if cause := resting(kind, db):
+            return f"OpenAI is out ({cause})"
+    except Exception as e:  # noqa: BLE001 - an unreadable ledger keeps the paid tier shut
+        log.warning("OpenAI spend could not be read (%s); the OpenAI tier stays off.", type(e).__name__)
+        return "its ledger cannot be read"
+    return ""
+
+
+# ------------------------------------------------------------------ the screen
+def _ago(at: str, now: datetime) -> str:
+    try:
+        minutes = int((now - datetime.fromisoformat(at)).total_seconds() // 60)
+    except ValueError:
+        return ""
+    return (f"{minutes} min ago" if minutes < 90 else f"{minutes // 60} h ago" if minutes < 2880
+            else f"{minutes // 1440} days ago")
+
+
+def lines(db: Any, now: datetime | None = None) -> list[str]:
+    """OpenAI's state in four lines, for its own screen and for Claude's: on or off, the month, the day, the last
+    error."""
+    now = now or datetime.now(UTC)
+    month, today = spent(db, now)
+    is_on = on(db)
+    if is_on:
+        why = not_now(db=db)
+        state = "on" + (f", but not asked now: {html.escape(why, quote=False)}" if why else "")
+    elif not config.OPENAI_FALLBACK:
+        state = "off (OPENAI_FALLBACK is false in the settings)"
+    elif not allowed():
+        state = "off (no key, no model or a cap of 0 in the settings)"
+    else:
+        state = "off (switched off here)"
+    last = _state(db).get("last") or {}
+    said = (f"Last error, {_ago(str(last.get('at') or ''), now)}: "
+            f"{html.escape(str(last.get('words') or ''), quote=False)}" if last.get("words") else "Last error: none")
+    return [f"Now: <b>{state}</b>", f"💵 This month: ${month:.2f} of ${cap():.2f}",
+            f"Today: ${today:.2f} of ${brake(db):.2f}", said]
+
+
+def screen(db: Any, note: str = "") -> tuple[str, list[list[dict[str, str]]]]:
+    stop, is_on = brake(db), on(db)
+    names = _names()
+    text = ["🤖 <b>OpenAI</b>", *(["", note] if note else []), "", *lines(db), "",
+            "When Claude first is on and Claude is out of credit, capped, busy or not answering, OpenAI takes the "
+            "text work before Gemini does. Looks at pictures and web searches stay with Gemini.",
+            "", f"Writing and fact checks: {html.escape(names[TOP])}", f"Small tasks: {html.escape(names[SMALL])}",
+            "", "<i>The cap is OPENAI_MONTHLY_BUDGET_USD in the settings, a calendar month. This counts "
+                f"{'production' if config.RELIC_ENVIRONMENT == 'production' else 'development'} only.</i>"]
+    rows = [[{"text": "⏹ Turn OpenAI off", "callback_data": "v2.openaiset:off"} if is_on else
+             {"text": "▶️ Turn OpenAI on", "callback_data": "v2.openaiset:on"}],
+            [{"text": f"{'➖' if n < stop else '➕'} ${n} a day", "callback_data": f"v2.openaiset:brake {n}"}
+             for n in (int(stop) - 1, int(stop) + 1) if BRAKE_RANGE[0] <= n <= BRAKE_RANGE[1]],
+            [{"text": "🧠 Claude first", "callback_data": "v2.claude:"}]]
+    return "\n".join(text), rows
+
+
+def _set(db: Any, key: str, value: str, words: str) -> None:
+    db.set_setting(key, value)
+    with _changing(db) as state:   # a new switch or amount: OpenAI is asked again at once
+        for old in ("all", LIGHT, HEAVY):
+            state.pop(old, None)
+    from . import provider_status
+    provider_status.clear("openai")
+    db.record_audit_event("", username="", action="setting", payload=f"OpenAI: {words}")   # shown as "operator"
+    log.info("OpenAI: %s.", words)
+
+
+def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
+    """The screen and its settings (control.make_command_handler): /openai · /openai on · off · brake N."""
+    what, _, number = args.strip().lower().partition(" ")
+    if command != "v2.openaiset" or not what:
+        return screen(db)
+    if what == "off":
+        if db.get_setting(SWITCH) == "off":
+            return screen(db, "Already off.")
+        _set(db, SWITCH, "off", "off")
+        return screen(db, "⏹ Turned off. No call goes to OpenAI from now on.")
+    if what == "on":
+        if not allowed():
+            return screen(db, "⚠️ Not turned on. The settings do not allow it: OPENAI_FALLBACK must be true, with "
+                              "OPENAI_API_KEY and OPENAI_MONTHLY_BUDGET_USD above 0. Then restart.")
+        if unknown := unknown_models():
+            return screen(db, f"⚠️ Not turned on. No price is known for {html.escape(', '.join(unknown))}.")
+        if on(db):
+            return screen(db, "Already on. Nothing changed.")
+        _set(db, SWITCH, "on", "on")
+        return screen(db, "✅ Turned on. It takes text work when Claude is out.")
+    if what == "brake":
+        low, high = BRAKE_RANGE
+        if not (number.strip().isdecimal() and low <= int(number) <= high):
+            return screen(db, f"⚠️ Not changed: the brake is a whole number from {low} to {high}.")
+        _set(db, BRAKE, str(int(number)), f"at most ${int(number)} a day")
+        return screen(db, f"✅ Set: at most ${int(number)} a day.")
+    return screen(db, "⚠️ Not understood. /openai on, /openai off or /openai brake 5.")

@@ -1,10 +1,13 @@
 """
 src/openai_llm.py
 =================
-OpenAI, the last model tier (rc-openai, operator 2026-12-08): free Gemini, billed Gemini and Claude are tried first
-(src/free_llm.call), and a call they all failed on a timeout, an outage or a reached cap comes here, so one
+OpenAI's requests (rc-openai, operator 2026-12-08; second in line since rc104, operator 2026-12-29). With Claude first
+on, a text call Claude could not take comes here before Gemini; otherwise free Gemini, billed Gemini and Claude are
+tried first and a call they all failed on a timeout, an outage or a reached cap comes here (src/free_llm.call). So one
 provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
-OPENAI_MONTHLY_BUDGET_USD is above zero and not yet spent this month (ready()).
+OPENAI_MONTHLY_BUDGET_USD is above zero and not yet spent this month (ready()). Which task may come, which model
+answers it, the cap, the day's brake and the rest after a failure are src/openai_tier.py's; every request here is sent
+inside a hold of the most it may cost.
 
 The official SDK (`openai`, pinned in requirements.txt) and its Responses API: one request per call
 (max_retries=0: the tier answers or the call fails at once, as rc-failover moves every tier on after its first
@@ -19,7 +22,8 @@ and, when OpenAI billed it, a row in llm_usage with its estimated cost (task "op
 counts against OPENAI_MONTHLY_BUDGET_USD only (db.claude_cap_spend leaves it out of Claude's cap). The key is
 never logged: it is in src/ops.SecretMasker's list, and a rejected key's error is not chained into the traceback.
 Web-search research stays on Gemini and Claude: its evidence is each citation's quoted source passage, which the
-Responses web-search tool's url_citation annotations (an index into the answer) do not carry.
+Responses web-search tool's url_citation annotations (an index into the answer) do not carry. `searched` asks with
+that tool all the same, for a measurement only (src/openai_eval.py): whether its answers hold is what gets measured.
 """
 
 import logging
@@ -39,17 +43,22 @@ TASK_PREFIX = "openai-fallback"   # llm_usage task "openai-fallback:light" / ":h
 # Standard-tier prices, USD per million tokens: (input, cached input, output, 30-minute cache write, 12-hour cache
 # write), short context (at most LONG_CONTEXT_TOKENS input tokens) and long context. From
 # developers.openai.com/api/docs/pricing, the "Standard pricing data" table, read 2026-12-08. Reasoning tokens are
-# billed as output tokens (developers.openai.com/api/docs/guides/reasoning). A model not listed is priced as the
-# dearest one listed, so an estimate never runs under the cap's real spend.
+# billed as output tokens (developers.openai.com/api/docs/guides/reasoning). gpt-6.3-astra: the same page, read
+# 2026-12-29. A model not listed has no price: it is never asked (UnknownModel), since a guessed price would let the
+# cap count wrongly without anybody noticing.
 PRICES = {
+    "gpt-6.3-astra": ((8.00, 0.40, 40.00, 10.00, 20.00), (16.00, 0.80, 60.00, 20.00, 40.00)),
     "gpt-6.2-astra": ((8.00, 0.40, 40.00, 10.00, 20.00), (16.00, 0.80, 60.00, 20.00, 40.00)),
     "gpt-6.2-sol": ((2.00, 0.10, 10.00, 2.50, 5.00), (4.00, 0.20, 15.00, 5.00, 10.00)),
     "gpt-6.1-terra": ((1.00, 0.05, 5.00, 1.25, 2.50), (2.00, 0.10, 7.50, 2.50, 5.00)),
     "gpt-6-luna": ((0.10, 0.01, 0.50, 0.125, 0.25), (0.20, 0.02, 0.75, 0.25, 0.50)),
 }
 # The names the model list gives them (developers.openai.com/api/docs/models, 2026-12-08), for the approval card
-DISPLAY_NAMES = {"gpt-6.2-astra": "GPT-6.2 Astra", "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-6.1-terra": "GPT-6.1 Terra",
-                 "gpt-6-luna": "GPT-6 Luna"}
+DISPLAY_NAMES = {"gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-astra": "GPT-6.2 Astra", "gpt-6.2-sol": "GPT-6.2 Sol",
+                 "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6-luna": "GPT-6 Luna"}
+# One web search call, beside the tokens of what it brought (developers.openai.com/api/docs/guides/tools-web-search,
+# read 2026-12-29: $10 per 1,000 calls). A request with the tool is held as MOST_SEARCHES of them, SEARCH_TOKENS each.
+WEB_SEARCH_PRICE, MOST_SEARCHES, SEARCH_TOKENS = 0.01, 5, 15_000
 # The billing, spend and quota codes of a 429 (developers.openai.com/api/docs/guides/error-codes, read 2026-12-08:
 # "For billing-related errors, inspect error.code ... The broader error.type can still be insufficient_quota", and
 # "Retrying billing, spend, or quota errors won't restore API access"). Not an outage: a cap the operator lifts.
@@ -75,6 +84,10 @@ class OpenAIUnavailable(ProviderUnavailable):
 
     def __init__(self, *args, providers=("OpenAI",)):
         super().__init__(*args, providers=providers)
+
+
+class UnknownModel(LLMError):
+    """A model the price table does not know: it is not asked, since what it costs could not be counted."""
 
 
 class OpenAICreditExhausted(CreditExhausted):
@@ -103,32 +116,40 @@ def month_spend(month: str | None = None) -> float:
     return float(row[0])
 
 
-def ready() -> bool:
-    """OpenAI may take a call: OPENAI_FALLBACK on, a key, a model, a monthly cap above zero and this month's spend
-    under it. A spent cap is said on the dashboard (provider_status) until next month. Never raises."""
+_said_why: set[str] = set()   # a reason the tier stays shut is a warning once in a process, then a debug line
+
+
+def ready(kind: str = "heavy") -> bool:
+    """OpenAI may take a call of this kind: OPENAI_FALLBACK on (or a measurement under way), a key, a model, a monthly
+    cap above zero, and nothing that keeps it shut now (openai_tier.not_now: the bot's switch, a model without a price,
+    the cap, the day's brake, a rest after a failure). A spent cap is said on the dashboard (provider_status) until
+    next month. Never raises."""
+    from . import openai_tier
     cap = config.OPENAI_MONTHLY_BUDGET_USD
-    if not (config.OPENAI_FALLBACK and cap > 0 and config.OPENAI_MODEL and available()):
+    if not ((config.OPENAI_FALLBACK or openai_tier.measured_now()) and cap > 0 and config.OPENAI_MODEL
+            and available()):
         return False
     import importlib.util
     if importlib.util.find_spec("openai") is None:   # a host that has not installed requirements.lock yet
         log.warning("OPENAI_FALLBACK is on but the openai package is not installed; the OpenAI tier stays off.")
         return False
-    try:
-        spent = month_spend()
-    except Exception as e:  # noqa: BLE001 - an unreadable ledger keeps the paid tier shut
-        log.warning("OpenAI spend could not be read (%s); the OpenAI tier stays off.", type(e).__name__)
-        return False
-    if spent >= cap:
-        from . import provider_status
-        provider_status.note_capped("openai", f"the ${cap:.2f} monthly cap is spent (${spent:.2f})",
-                                    until=provider_status.next_month())
+    if why := openai_tier.not_now(kind):
+        log.log(logging.DEBUG if why in _said_why else logging.WARNING, "OpenAI is not asked: %s.", why)
+        _said_why.add(why)
         return False
     return True
 
 
 def is_openai_model(model) -> bool:
     """`model` (a served-model name, llm.note_served) is an OpenAI model this tier uses."""
-    return str(model) in DISPLAY_NAMES or (bool(config.OPENAI_MODEL) and str(model) == config.OPENAI_MODEL)
+    return str(model) in DISPLAY_NAMES or (bool(model) and str(model) in (
+        config.OPENAI_MODEL, config.OPENAI_MID_MODEL, config.OPENAI_LIGHT_MODEL))
+
+
+def wrote(models) -> bool:
+    """Whether any of `models` (a script's writers) is OpenAI's: then no OpenAI model checks it, whichever one the
+    task's row names."""
+    return any(is_openai_model(m) for m in models or [])
 
 
 def label(model) -> str:
@@ -137,7 +158,11 @@ def label(model) -> str:
 
 
 def _prices(model: str, tokens_in: int) -> tuple:
-    tiers = PRICES.get(model) or max(PRICES.values(), key=lambda t: t[0][2])
+    tiers = PRICES.get(model)
+    if tiers is None:
+        raise UnknownModel(f"No price is known for the OpenAI model {model!r}, so it is not asked. Known: "
+                           f"{', '.join(PRICES)}. Name one of them (OPENAI_MODEL, OPENAI_MID_MODEL, "
+                           "OPENAI_LIGHT_MODEL) or add its price to src/openai_llm.PRICES.")
     return tiers[1] if tokens_in > LONG_CONTEXT_TOKENS else tiers[0]
 
 
@@ -303,12 +328,13 @@ def _answer(response, schema: type[T]) -> T:
         raise LLMError(f"OpenAI's structured answer did not validate: {str(e)[:200]}") from e
 
 
-def _record_spend(model: str, usage, task_class: str) -> None:
+def _record_spend(model: str, usage, task_class: str, searches: int = 0) -> None:
     if usage is None:
         return
     try:
+        cost = call_cost(model, usage) + searches * WEB_SEARCH_PRICE
         _db().record_llm_usage(f"{model} (OpenAI fallback)", int(getattr(usage, "input_tokens", 0) or 0),
-                               int(getattr(usage, "output_tokens", 0) or 0), 0, round(call_cost(model, usage), 6),
+                               int(getattr(usage, "output_tokens", 0) or 0), searches, round(cost, 6),
                                task=f"{TASK_PREFIX}:{task_class}")
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record OpenAI usage: %s", type(e).__name__)
@@ -324,21 +350,47 @@ def _record_estimate(model: str, tokens_in: int, task_class: str) -> None:
         log.warning("Could not record OpenAI usage: %s", type(e).__name__)
 
 
-def structured(system: str, prompt, schema: type[T], *, role: str = "writer", task_class: str = "heavy",
-               effort: str | None = "high", max_tokens: int = 16000, request_timeout: float | None = None) -> T:
-    """One request on OPENAI_MODEL whose answer must validate against `schema`. Raises OpenAIUnavailable (an
-    outage: 429, 5xx, timeout, unreachable), OpenAICreditExhausted, or LLMError. The caller checks ready() first."""
+def _searches(response) -> int:
+    return sum(getattr(item, "type", None) == "web_search_call" for item in getattr(response, "output", None) or [])
+
+
+def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: str, kind: str | None = None,
+             searches: int = 0):
+    """One request and what stands around it: the most it may cost is held against the cap and the day's brake before
+    it is sent (openai_tier.hold; a job with a limit of its own is asked first, llm.before_request), its real cost takes
+    the hold's place, and a failure is noted so that the next calls do not wait for OpenAI (openai_tier.note_failure).
+    Returns `read(response)`. Raises OpenAIUnavailable (an outage: 429, 5xx, timeout, unreachable),
+    OpenAICreditExhausted, openai_tier.OpenAIBudgetExceeded or another LLMError."""
+    import sqlite3
+
+    from . import openai_tier
+    from .llm import before_request
     from .ops import record_llm_call
-    model = config.OPENAI_MODEL
-    kwargs = {"model": model, "instructions": system, "input": [{"role": "user", "content": _content(prompt)}],
-              "text": text_format(schema), "max_output_tokens": int(max_tokens) + REASONING_RESERVE_TOKENS,
-              "timeout": request_timeout or REQUEST_TIMEOUT_SECONDS,
-              "store": False}   # not kept on OpenAI's side (the default keeps a response at least 30 days)
-    if effort in EFFORTS:
-        kwargs["reasoning"] = {"effort": effort}
-    started = time.perf_counter()
-    response, status = None, "ok"
+    model, room = kwargs["model"], int(kwargs["max_output_tokens"])
+    kind = kind or (openai_tier.LIGHT if task_class == "light" else openai_tier.HEAVY)
+    started, sent_at = time.perf_counter(), time.time()
+    response, status, held = None, "ok", ""
+
+    def recorded(outcome: str = "ok") -> None:
+        usage = getattr(response, "usage", None)
+        record_llm_call(current_task(), model, time.perf_counter() - started, role=role,
+                        **({} if outcome == "ok" else {"outcome": outcome}),
+                        tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
+                        tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
+                        attempts=[{"key": "openai", "status": status,
+                                   "seconds": round(time.perf_counter() - started, 2)}])
     try:
+        try:
+            tokens_in = estimated_input_tokens(system, prompt) + searches * SEARCH_TOKENS
+            cost = openai_tier.most(model, tokens_in, room, searches)   # UnknownModel: nothing is sent
+            if (before := before_request.get()) is not None:
+                before(cost)
+            held = openai_tier.hold(cost)
+        except sqlite3.Error as e:
+            raise LLMError(f"OpenAI is not asked: its ledger cannot be written ({type(e).__name__}).") from e
+        except LLMError:
+            status = "not sent"
+            raise
         try:
             response = _client().responses.create(**kwargs)
         except Exception as e:  # noqa: BLE001 - the SDK's errors become the pipeline's (_translate)
@@ -350,23 +402,76 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
                 raise translated from e
             raise translated from None   # a rejected key's message is not chained into the traceback
         usage = getattr(response, "usage", None)
-        _record_spend(model, usage, task_class)
-        result = _answer(response, schema)
-    except Exception as e:
+        if usage is None:   # an answer that told no usage was billed all the same: its input, as a timeout's
+            _record_estimate(model, estimated_input_tokens(system, prompt), task_class)
+        _record_spend(model, usage, task_class, _searches(response))
+        result = read(response)
+    except LLMError as e:
         status = status if status != "ok" else type(e).__name__
-        usage = getattr(response, "usage", None)
-        record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
-                        tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
-                        tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
-                        attempts=[{"key": "openai", "status": status,
-                                   "seconds": round(time.perf_counter() - started, 2)}])
+        recorded(type(e).__name__)
+        # an answer that came and could not be read is this request's own matter, never a sign that OpenAI is out
+        if response is None and not isinstance(e, openai_tier.DoesNotFit):
+            openai_tier.note_failure(e, kind)
         raise
-    usage = getattr(response, "usage", None)
-    record_llm_call(current_task(), model, time.perf_counter() - started, role=role,
-                    tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
-                    tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
-                    attempts=[{"key": "openai", "status": "ok", "seconds": round(time.perf_counter() - started, 2)}])
+    finally:
+        if held:
+            openai_tier.release(held)
+    recorded()
+    openai_tier.note_success(sent_at, kind)
     from . import provider_status
     provider_status.clear("openai")
     note_served(model)
     return result
+
+
+def structured(system: str, prompt, schema: type[T], *, role: str = "writer", task_class: str = "heavy",
+               effort: str | None = "high", max_tokens: int = 16000, request_timeout: float | None = None,
+               model: str | None = None, kind: str | None = None) -> T:
+    """One request whose answer must validate against `schema`, on `model` or the one the task's row names
+    (openai_tier.TASK_MODELS). `kind`: whose rest a failure starts (openai_tier.LIGHT, HEAVY, WAITED_FOR); as the task
+    class when not said. Raises as _request. The caller checks ready() first."""
+    from . import openai_tier
+    model = model or openai_tier.model_for(current_task(), task_class)
+    kwargs = {"model": model, "instructions": system, "input": [{"role": "user", "content": _content(prompt)}],
+              "text": text_format(schema), "max_output_tokens": int(max_tokens) + REASONING_RESERVE_TOKENS,
+              "timeout": request_timeout or REQUEST_TIMEOUT_SECONDS,
+              "store": False}   # not kept on OpenAI's side (the default keeps a response at least 30 days)
+    if effort in EFFORTS:
+        kwargs["reasoning"] = {"effort": effort}
+    return _request(kwargs, lambda response: _answer(response, schema), system=system, prompt=prompt, role=role,
+                    task_class=task_class, kind=kind)
+
+
+def _cited(response) -> tuple[str, list[str]]:
+    """(the answer's words, the pages it cites) of a response made with the web search tool."""
+    if getattr(response, "error", None):
+        raise LLMError(f"OpenAI returned an error: {response.error}")
+    urls: list[str] = []
+    for item in getattr(response, "output", None) or []:
+        for part in getattr(item, "content", None) or []:
+            for note in getattr(part, "annotations", None) or []:
+                if getattr(note, "type", None) == "url_citation" and getattr(note, "url", None):
+                    urls.append(str(note.url))
+    text = (getattr(response, "output_text", "") or "").strip()
+    if not text:
+        raise LLMError("OpenAI returned no answer.")
+    return text, list(dict.fromkeys(urls))
+
+
+def searched(system: str, prompt: str, *, model: str | None = None, effort: str | None = "medium",
+             max_tokens: int = 2000, request_timeout: float | None = None) -> tuple[str, list[str]]:
+    """One request that may search the web (the Responses web search tool): (the answer, the pages it cites). For a
+    measurement only (openai_tier.measuring): no task of the pipeline searches through OpenAI. Each search is booked at
+    WEB_SEARCH_PRICE beside the tokens."""
+    from . import openai_tier
+    if not openai_tier.measured_now():
+        raise LLMError("OpenAI's web search is asked in a measurement only.")
+    model = model or config.OPENAI_MODEL
+    kwargs = {"model": model, "instructions": system, "input": [{"role": "user", "content": _content(prompt)}],
+              "tools": [{"type": "web_search"}], "include": ["web_search_call.action.sources"],
+              "max_output_tokens": int(max_tokens) + REASONING_RESERVE_TOKENS,
+              "timeout": request_timeout or REQUEST_TIMEOUT_SECONDS, "store": False}
+    if effort in EFFORTS:
+        kwargs["reasoning"] = {"effort": effort}
+    return _request(kwargs, _cited, system=system, prompt=prompt, role="checker", task_class="light",
+                    searches=MOST_SEARCHES)

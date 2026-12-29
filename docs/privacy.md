@@ -60,7 +60,12 @@ these keys in this order ("the model chain" below):
    (`PAID_FALLBACK_LIGHT_MONTHLY_USD`, `PAID_FALLBACK_HEAVY_MONTHLY_USD`) is above zero and unspent (`:267`).
 4. Anthropic Claude, only with `CLAUDE_FALLBACK=true` and `CLAUDE_MONTHLY_BUDGET_USD` above zero (off by default,
    `:697-703`), then OpenAI, only with `OPENAI_FALLBACK=true`, a key and a cap (off by default, `:666-672`), for
-   the calls marked "full chain" below. Pictures in such a call go with it (`src/openai_llm.py:205-222`).
+   the calls marked "full chain" below. A picture in such a call goes to Claude with it; to OpenAI no picture
+   goes, and no task that looks at pictures or searches the web: OpenAI takes text tasks only
+   (`src/openai_tier.py`, `refused`; since rc104). With Claude first on and OpenAI switched on, a text call that
+   Claude is out for goes to OpenAI before Gemini (`src/free_llm.py`, `call`). The one exception to "no pictures"
+   is a measurement the operator starts on the development bot (`/claude openai pictures`, `src/openai_eval.py`),
+   which sends the pictures of the run folders named in the command to OpenAI and to Gemini.
 
 With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Claude first instead of Gemini.
 

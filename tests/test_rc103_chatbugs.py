@@ -915,6 +915,7 @@ def test_not_for_us_on_decide_can_be_taken_back(db, monkeypatch):
     gone = []
     monkeypatch.setattr(idea_pool, "remove_pictures", lambda db, slug: gone.append(slug))
     monkeypatch.setattr(topic_proposer, "keep_spec", lambda slug, spec: None)
+    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # the store's lock lies beside the bank it guards
     monkeypatch.setattr(idea_pool, "undecided", topic_proposer.pending)
     monkeypatch.setattr(ideas, "decide_screen", lambda db, args="", said="", undo="": (said, undo))
     waiting = {s: {"title": s.upper(), "stage": "decide"} for s in ("a", "b")}

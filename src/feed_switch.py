@@ -20,6 +20,7 @@ photo cards' days stay in the settings (FB_PHOTO_CARD_DAYS).
 from __future__ import annotations
 
 import html
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -137,6 +138,43 @@ def choose(db: Any, kind: str, value: bool) -> bool:
     return True
 
 
+# ------------------------------------------------------------------ whether anything writes the drafts
+PLANNED = STATE + "planned:"    # and the lane's kind: {"at", "why"} of its last planning pass (fb_text_post.note_pass)
+ALIVE = timedelta(hours=24)
+NO_PLANNER = ("Drafts are written by the daemon, and none has run on this bot in the last day: nothing is being "
+              "drafted.")
+_here = False                   # whether this process plans the drafts itself (the daemon: planner_starts)
+
+
+def planner_starts() -> None:
+    """Called where the planning jobs are registered: from then on this process writes the drafts."""
+    global _here
+    _here = True
+
+
+def beat(db: Any, kind: str, now: datetime, why: str = "") -> None:
+    """Keeps the time of this kind's planning pass, and `why` it looked at no day at all. Never stops a pass."""
+    try:
+        db.set_setting(PLANNED + _lane(kind).kind, json.dumps({"at": now.astimezone(UTC).isoformat(), "why": why}))
+    except Exception as e:  # noqa: BLE001 - the pass goes on without its time
+        log.debug("The planning pass's time was not kept: %s", e)
+
+
+def last_pass(db: Any, kind: str) -> tuple[datetime | None, str]:
+    """(when this kind's last planning pass ran, why it looked at no day or "")."""
+    try:
+        held = json.loads(db.get_setting(PLANNED + _lane(kind).kind) or "{}")
+        return datetime.fromisoformat(held["at"]), str(held.get("why") or "")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None, ""
+
+
+def planner_runs(db: Any, now: datetime | None = None) -> bool:
+    """Whether anything writes drafts for this bot: this process plans them, or a planning pass ran within ALIVE."""
+    now = now or datetime.now(UTC)
+    return _here or any(at is not None and now - at < ALIVE for at, _ in (last_pass(db, k) for k in KINDS))
+
+
 # ------------------------------------------------------------------ the screen
 def slot_buttons(db: Any) -> list[dict[str, str]]:
     """The two switches as 🗓 The week shows them, each with its state."""
@@ -152,7 +190,7 @@ def _when(db: Any, kind: str) -> str:
     if kind == TEXT:
         days, slot = fb_text_post.slot_days(db), _next_slot(db)
         said = ", ".join(f"{_DAYS[d]} “{fb_text_post.FORMATS[days[d]].name}”" for d in config.WEEKDAYS if d in days)
-        return f"{said}\nThe next one: {post_schedule.fmt(slot)}" if slot else said
+        return f"{said}\nThe next one: {post_schedule.fmt(slot)}" if slot and planner_runs(db) else said
     return f"{_days(free)}, at that day's other Reel time"
 
 
@@ -211,6 +249,8 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
             lines.append("Drafts come to you for review. Nothing posts without your approval.")
         rows.append([{"text": f"⏹ Turn {NAMES[k].lower()} off", "callback_data": f"v2.feedoff:{k}"} if is_on else
                      {"text": f"▶️ Turn {NAMES[k].lower()} on", "callback_data": f"v2.feedask:{k}"}])
+    if any(on(db, k) for k in KINDS) and not planner_runs(db):
+        lines += ["", f"⚠️ {NO_PLANNER}"]
     if kind != PHOTO:
         held = plan(db)
         said = PLAN_NAMES[held].lower() if held else "as in the settings"
@@ -227,6 +267,8 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
 
 def _starts(db: Any) -> str:
     from .control import is_paused
+    if not planner_runs(db):
+        return NO_PLANNER
     when = "after you resume the bot, which is paused" if is_paused(db) else "within half an hour"
     return f"The drafts for the rest of this week are written {when}, and each Sunday those of the next week."
 
@@ -257,4 +299,4 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
                 [[{"text": f"✅ Yes, turn {name} on", "callback_data": f"v2.feedon:{kind}"}],
                  [{"text": "✖ Not now", "callback_data": f"v2.feed:{kind}"}]])
     choose(db, kind, True)
-    return screen(db, kind, f"✅ Turned on. {_starts(db)}")
+    return screen(db, kind, "✅ Turned on." + (f" {_starts(db)}" if planner_runs(db) else ""))   # else the page says

@@ -5026,8 +5026,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return text, buttons + [[HOME]]
         if command.startswith("v2.week"):   # rc100: next week's text posts and photo cards, approved together
             from .fb_text_week import answer as week_answer
-            text, buttons = week_answer(db, command, args)
-            return text, buttons + [[HOME]]
+            said = week_answer(db, command, args, start=(run_actions or {}).get("v2.weektestgo"))
+            return said and (said[0], said[1] + [[HOME]])   # None: the test drafts' job draws its own screen
         if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock"):   # rc98: work by itself
             from . import autopilot
             if command == "v2.selfset" and args.strip() in ("on", "off"):

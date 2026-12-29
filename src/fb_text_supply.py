@@ -24,6 +24,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -59,14 +62,31 @@ class Told:
     detail: dict[str, Any]
 
 
+_TOLD_FROM: ContextVar[tuple[str, ...]] = ContextVar("fb_text_supply_told_from", default=("published",))
+
+
+@contextmanager
+def dry_runs_count() -> Iterator[None]:
+    """Inside it, and in this thread alone, a finished dry run counts as a published episode. For the test drafts of a
+    bot whose runs are dry runs (src/fb_text_trial.py), which keeps what it writes out of scheduled_posts; no planner
+    and nothing that books or posts ever asks inside it."""
+    token = _TOLD_FROM.set(("published", "simulated"))
+    try:
+        yield
+    finally:
+        _TOLD_FROM.reset(token)
+
+
 def episodes(db: Any) -> list[Episode]:
     """The published episodes, one a topic, the newest first (a documentary is not one)."""
+    statuses = _TOLD_FROM.get()
     with db._conn() as conn:
         rows = conn.execute(
             "SELECT r.run_id, r.topic_id, COALESCE(MIN(p.created_at), r.updated_at) AS posted FROM runs r LEFT JOIN "
-            "publications p ON p.run_id = r.run_id AND p.status = 'published' WHERE r.status = 'published' AND "
+            "publications p ON p.run_id = r.run_id AND p.status = 'published' WHERE r.status IN "
+            f"({', '.join('?' * len(statuses))}) AND "
             "COALESCE(r.content_format, 'reel') = 'reel' GROUP BY r.run_id ORDER BY posted DESC, "
-            "r.rowid DESC").fetchall()
+            "r.rowid DESC", statuses).fetchall()
     out: dict[str, Episode] = {}
     for r in rows:
         try:

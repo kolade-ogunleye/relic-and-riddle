@@ -149,13 +149,41 @@ def screen(db: Any, now: datetime | None = None, note: str = "") -> tuple[str, l
     empty = _empty_words(db, now)
     if empty:
         lines += ["", html.escape(empty)]
-    if not found and not any(feed_switch.on(db, k) for k in feed_switch.KINDS):
-        lines += ["", "Text posts and photo cards are off."]
+    if not found and (why := why_empty(db, now, bool(empty))):
+        lines += ["", html.escape(why)]
     if found:
         lines += ["", "Nothing is posted without your approval."]
+    from . import fb_text_trial
+    if fb_text_trial.allowed(db):   # never on a bot that posts
+        rows.append([fb_text_trial.BUTTON])
     rows.append([{"text": "📊 How they do", "callback_data": "v2.weekrep:"},
                  {"text": "📘 On or off", "callback_data": "v2.feed:"}])
     return "\n".join(lines), rows
+
+
+def why_empty(db: Any, now: datetime, days_said: bool = False) -> str:
+    """Why no post waits for you, in a sentence: what holds every draft back now, else (unless the days say why
+    themselves, `days_said`) what the last planning pass found. "" when nothing is known."""
+    from . import fb_text_supply
+    from .control import is_paused
+    kinds = [k for k in feed_switch.KINDS if feed_switch.on(db, k)]
+    if not kinds:
+        return "Text posts and photo cards are off."
+    if not feed_switch.planner_runs(db, now):
+        return feed_switch.NO_PLANNER
+    if is_paused(db):
+        return "The bot is paused: drafts are written again once you resume it."
+    if held := feed_budget.braked(db, now):
+        return f"Held by the weekly cost brake: {held}."
+    if days_said:
+        return ""
+    if not fb_text_supply.episodes(db):
+        return "No episode is published yet, so no post can be written from one."
+    passes = {k: feed_switch.last_pass(db, k) for k in kinds}
+    said = [f"{feed_switch.NAMES[k]}: {why}." for k, (_, why) in passes.items() if why]
+    if not said and not all(at for at, _ in passes.values()):
+        said = ["The first drafts are written at the next planning pass, within half an hour."]
+    return "\n".join(said)
 
 
 # ------------------------------------------------------------------ the days without a post
@@ -436,9 +464,14 @@ def _write_swaps(db: Any, say: Any, now: datetime) -> list[int]:
 
 
 # ------------------------------------------------------------------ the buttons
-def answer(db: Any, command: str, args: str, now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
+def answer(db: Any, command: str, args: str, now: datetime | None = None, start: Any = None
+           ) -> tuple[str, list[list[dict[str, str]]]] | None:
+    """`start`: what begins the test drafts' job (fb_text_trial); None once it draws its own screen."""
     from .posting_view import POSTS_ONLY_PROMOTED_KEY
     now = now or datetime.now(UTC)
+    if command.startswith("v2.weektest"):
+        from . import fb_text_trial
+        return fb_text_trial.answer(db, command, args, start, now)
     dry_run = db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true"
     if command == "v2.weekask":
         return ask(db, now, dry_run, args.strip())

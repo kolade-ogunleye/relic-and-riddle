@@ -26,6 +26,7 @@ def desk(db, monkeypatch):
     monkeypatch.setattr(config, "FB_PHOTO_CARD_DAYS", ["sat", "sun"])
     monkeypatch.setattr(config, "CAROUSEL_DAYS", list(config.WEEKDAYS))
     monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["tue", "wed", "thu"])
+    monkeypatch.setattr(feed_switch, "_here", True)   # the daemon's own bot: it writes the drafts (rc104)
     db.handle = control.make_command_handler(db, lambda: None, lambda *a: "")
     return db
 

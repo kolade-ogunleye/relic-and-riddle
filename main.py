@@ -11180,6 +11180,16 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     return (lease.get("review") or None) if isinstance(lease, dict) else None
 
 
+def _fb_test_drafts(db, bot) -> Callable[[], None]:
+    """🧪 Draft now (test) on Facebook week, once confirmed (a bot whose runs are dry runs; src/fb_text_trial.py
+    refuses on any other): an operator job, shown in Jobs with its Cancel."""
+    def start() -> None:
+        from src import fb_text_trial
+        bot.start_operator_job("Writing test drafts", lambda: fb_text_trial.job(db), resource=fb_text_trial.RESOURCE,
+                               late=True, subject=f"up to {fb_text_trial.MOST} Facebook text posts")
+    return start
+
+
 def _source_checks(db, bot) -> Callable[[Any], None]:
     """/sources check, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
     def start(asked: Any) -> None:
@@ -12906,6 +12916,7 @@ def main(argv=None) -> int:
                          "pubno": coordinator.confirm_not_posted,
                          "resend": resend_for_review,
                          "v2.srccheck": _source_checks(db, bot),
+                         "v2.weektestgo": _fb_test_drafts(db, bot),
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "v2.claudecmp": _script_comparison(coordinator, bot),
@@ -13621,10 +13632,14 @@ def main(argv=None) -> int:
 
             scheduler.add_job(slide_fixes, "interval", minutes=1, max_instances=1, coalesce=True)
 
+            from src import feed_switch as _feed
+            _feed.planner_starts()   # its screens say whether anything writes the drafts on this bot
+
             def plan_fb_text_posts():
                 # QF-151: each coming Facebook text post slot's draft, on its review card, while they are on
-                from src import feed_switch
+                from src import fb_text_post, feed_switch
                 if not feed_switch.on(coordinator.db, feed_switch.TEXT) or is_paused(coordinator.db):
+                    fb_text_post.not_planned(coordinator.db, fb_text_post.TEXT_LANE)   # a line in the log, its time
                     return
                 try:
                     coordinator.plan_fb_text_posts()
@@ -13645,8 +13660,9 @@ def main(argv=None) -> int:
 
             def plan_fb_photo_cards():
                 # QF-151 P1: each coming Facebook photo card slot's draft, on its review card, while they are on
-                from src import feed_switch
+                from src import fb_text_post, feed_switch
                 if not feed_switch.on(coordinator.db, feed_switch.PHOTO) or is_paused(coordinator.db):
+                    fb_text_post.not_planned(coordinator.db, fb_text_post.PHOTO_LANE)
                     return
                 try:
                     coordinator.plan_fb_photo_cards()
@@ -13978,6 +13994,7 @@ def main(argv=None) -> int:
                                                     "resend": resend_for_review,
                                                     "edit": getattr(coordinator, "edit_copy", None),
                                                     "simpub": coordinator.simulate_publish,
+                                                    "v2.weektestgo": _fb_test_drafts(coordinator.db, bot),
                                                     "rerender": rerender_run,
                                                     "promote": getattr(coordinator, "promote_run", None),
                                                     "postnow": getattr(coordinator, "post_now", None),

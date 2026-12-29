@@ -22,6 +22,7 @@ KINDS = {
     "claude-compare": GIVEN,   # the topics compared (rc102)
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
     "source-check": GIVEN,   # the list that is checked (rc102)
+    "fb-test-drafts": GIVEN,   # how many test drafts (src/fb_text_trial.py)
     "add": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
     # its starter knows: the idea's name or the field, the topic of a picture you send
     "topic-research": GIVEN, "guided-image": GIVEN, "telegram-upload": GIVEN,

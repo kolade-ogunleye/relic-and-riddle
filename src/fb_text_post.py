@@ -1273,6 +1273,14 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
         draft = None
 
 
+# What write_copy holds a draft to, in its order, as the test drafts name it (src/fb_text_trial.py): a check added to
+# write_copy is named here. A date's facts were checked against two sites before (history_dates): no EVIDENCE check.
+EVIDENCE = "the evidence check against its sources' quotes"
+CHECKS = ("the rules of its format, the bait check, the truth rules and originality", "no link in the posted text",
+          "no fact or caption another post has", "the fact check against its fact sheet", EVIDENCE,
+          "the second reader")
+
+
 def write_copy(db: Any, sel: Selection, sheet: dict[str, Any], run: dict[str, Any], post_key: str,
                held: dict[str, Any] | None = None
                ) -> tuple[str | None, list[dict[str, Any]], list[str], dict[str, Any]]:
@@ -1507,15 +1515,19 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     now = now or datetime.now(UTC)
     week.expire(db, now)
     if not h.enabled(db):
+        note_pass(db, lane, now, f"{lane.noun}s are off")
         return []
     made: list[int] = []
+    why: dict[datetime, str] = {}   # each slot this pass leaves without a draft, and the reason (note_pass)
     with _planning:
         drop_unwritten(db)
+        held = ""
         try:
-            planned = [] if may_write(db, lane, now) else list(h.offers(db, now, week.week_end(now)))
+            held = may_write(db, lane, now)
+            planned = [] if held else list(h.offers(db, now, week.week_end(now)))
         except Exception as e:   # noqa: BLE001 - what is written is still put before you, and the next pass plans again
             feed_faults.note("the plan of the week", e)
-            planned = []
+            planned, held = [], BROKEN
             for slot in _slots_of(h, db, now, week.week_end(now)):
                 week.note_empty(db, slot, BROKEN)
         for n, (slot, offer) in enumerate(planned):
@@ -1523,13 +1535,16 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
             for _ in range(TRIES):
                 held_up = may_write(db, lane, now)
                 if held_up:   # switched off, paused, or the week's limit reached while this pass was writing
+                    why[slot] = held_up
                     if feed_budget.braked(db, now):
                         week.note_empty(db, slot, held_up, keep=True)
                     break
                 if offer is None:
+                    why.setdefault(slot, "nothing left fits")
                     week.note_empty(db, slot, "nothing left fits", keep=True)
                     break
                 if feed_budget.waits(db, name, now):
+                    why[slot] = f"{NOT_YET} lately, and it is asked again later"
                     break
                 try:
                     with feed_budget.metered(db, now):
@@ -1537,25 +1552,59 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
                 except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon: a later pass
                     log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
                     feed_budget.failed(db, name, now)
-                    week.note_empty(db, slot, why_not_written(e))
+                    why[slot] = why_not_written(e)
+                    week.note_empty(db, slot, why[slot])
                     break
                 if post is None:
+                    why.setdefault(slot, "its day was closed meanwhile")
                     break
                 made.append(post["id"])
                 if post["status"] == DRAFT:
+                    why.pop(slot, None)
                     week.clear_empty(db, slot)
                     break
-                week.note_empty(db, slot, str(post["detail"].get("reason") or "it could not be written"))
+                why[slot] = str(post["detail"].get("reason") or "it could not be written")
+                week.note_empty(db, slot, why[slot])
                 try:
                     offer = h.another(db, slot, offer, [supply.virtual(o, s) for s, o in planned[n + 1:] if o])
                 except Exception as e:   # noqa: BLE001 - this day waits for the next pass, the others go on
                     feed_faults.note("another topic for a day", e)
+                    why[slot] = BROKEN
                     week.note_empty(db, slot, BROKEN)
                     break
         if say:
             week.offer(db, say, now, made)
         feed_faults.tell(db, say, now)
+        note_pass(db, lane, now, held, len(planned), why)
     return made
+
+
+NO_DAY = "no day left this week is free for one"
+
+
+def note_pass(db: Any, lane: Lane, now: datetime, held: str = "", looked: int = 0,
+              why: dict[datetime, str] | None = None) -> None:
+    """A planning pass's one line in the log (the slots looked at, the drafts written, why each other slot has none)
+    and its time for the screens (feed_switch.beat). `held`: why it looked at no slot at all. Never stops a pass."""
+    try:
+        why, held = why or {}, held or ("" if looked else NO_DAY)
+        zone = post_schedule.tz()
+        left = "; ".join(f"{s.astimezone(zone).date().isoformat()}: {w}" for s, w in sorted(why.items()))
+        log.info("Facebook %s plan: %s slot(s) looked at, %s draft(s) written%s.", lane.noun, looked,
+                 looked - len(why), f". No draft for {left}" if left else f", because {held}" if held else "")
+        feed_switch.beat(db, feed_switch.TEXT if lane is TEXT_LANE else feed_switch.PHOTO, now,
+                         held if held in (NO_DAY, BROKEN) else "")
+    except Exception as e:  # noqa: BLE001 - a line in the log
+        log.debug("The planning pass was not noted: %s", e)
+
+
+def not_planned(db: Any, lane: Lane, now: datetime | None = None) -> None:
+    """A pass the daemon does not begin (the kind is off, the bot is paused) says so in the log and keeps its time."""
+    try:
+        now = now or datetime.now(UTC)
+        note_pass(db, lane, now, may_write(db, lane, now) or "it was held back a moment ago")
+    except Exception as e:  # noqa: BLE001 - a line in the log
+        log.debug("The planning pass was not noted: %s", e)
 
 
 def _slots_of(h: Any, db: Any, now: datetime, end: datetime) -> list[datetime]:

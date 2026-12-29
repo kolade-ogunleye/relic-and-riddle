@@ -44,6 +44,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.week": ("📝", "Facebook week", "cposts:"), "v2.weekask": ("📝", "Approve all?", "v2.week:"),   # rc100
     "v2.weekgo": ("📝", "Approve all Facebook posts", "cposts:"), "v2.weekskip": ("📝", "Skip a post", "cposts:"),
     "v2.weekswap": ("📝", "Swap a post", "cposts:"), "v2.weekrep": ("📊", "How they do", "v2.week:"),
+    "v2.weektest": ("🧪", "Test drafts", "v2.week:"), "v2.weektestgo": ("🧪", "Write test drafts", "v2.week:"),
     "v2.sources": ("🔎", "Sources", "cstat:"), "v2.srcset": ("🔎", "Sources", "cstat:"),   # rc102
     "v2.srccheck": ("🔎", "Sources", "v2.sources:"),
     "v2.feed": ("📘", "Facebook posts", "cslots:"), "v2.feedask": ("📘", "Turn on?", "v2.feed:"),   # rc100
@@ -181,6 +182,7 @@ STARTS = frozenset({
     "v2.claudeon", "v2.claudecmp",   # paid work, and each stands where its question was
     "v2.feedon", "v2.feedoff",   # each stands where the other, or its question, was
     "v2.weekgo",   # it stands where Approve all was
+    "v2.weektestgo",   # paid work, and it stands where its question was
     "v2.done", "v2.undone",   # the reports are numbered anew: the second half of a double tap closed the next one
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
 # rc102: ... and every button that decides or answers something, by the same rule: its place is taken by the next
@@ -221,7 +223,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
                   "v2.srcset", "v2.srccheck", "v2.factsok", "v2.factsundo",
                   "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
-                  "v2.weekswap",
+                  "v2.weekswap", "v2.weektest", "v2.weektestgo",
                   "v2.slidetype", "v2.slideset", "v2.slidedraw", "v2.slidedeck", "v2.slideuse", "v2.slidekeep",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
@@ -239,7 +241,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
               "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask",
-              "v2.slidetype", "v2.slidedeck"}
+              "v2.weektest", "v2.slidetype", "v2.slidedeck"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
 # open until the question is answered.

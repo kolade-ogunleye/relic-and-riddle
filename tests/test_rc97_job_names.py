@@ -155,7 +155,7 @@ def test_failed_refused_and_moved_on(named, monkeypatch):
 
 def test_a_page_that_takes_a_moment_and_one_that_failed_name_their_run(named, monkeypatch):
     later = _Later()
-    monkeypatch.setattr(named.bot, "_background", lambda: later)
+    monkeypatch.setattr(named.bot, "_pages", lambda: later)   # rc103: a page that takes a moment has its own workers
     drawn = []
     monkeypatch.setattr(named.bot, "update_navigation_target", lambda to, text, *a, **k: drawn.append(text) or True)
     dash = _page(named)[0]
@@ -227,7 +227,7 @@ def test_a_fetch_that_was_cut_short_says_what_the_set_has(named, monkeypatch, tm
 
 def test_a_job_about_nobody_keeps_its_title_on_its_cancel_button(named, monkeypatch):
     later = _Later()
-    monkeypatch.setattr(named.bot, "_background", lambda: later)
+    monkeypatch.setattr(named.bot, "_pages", lambda: later)   # rc103: Accounts is a page, and waits with the pages
     named.say("/accounts")
     named.say("/jobs")
     assert "✖ Cancel Checking accounts" in _buttons(named)

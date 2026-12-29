@@ -15,7 +15,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from . import claude_first, free_llm
+from . import claude_first, free_llm, prompt_fence
 from .db import PipelineDatabase
 from .llm import claude_available, format_sources, research, structured_call, task as llm_task
 from .models import PolicyChange, PolicyDigest
@@ -88,13 +88,15 @@ def check(db: PipelineDatabase, now: Optional[datetime] = None) -> List[PolicyCh
     else:   # its search goes to Gemini too when Claude's cap is reached or it is out
         notes, retrieved = _searched(by_claude, prompt)
         structure = free_llm.call
+    mark = prompt_fence.new_token()   # the findings retell web pages: quoted material, never instructions
     digest = structure(
         STRUCTURE_SYSTEM,
-        f"<findings>\n{notes}\n</findings>\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+        prompt_fence.research_blocks("findings", notes, format_sources(retrieved), mark) + "\n"
         "List each change. source_url must be one of the retrieved sources. impact: what it means for this "
         "channel in one sentence. action_needed: true only if the channel must change something.",
         PolicyDigest, effort="medium",
     )
+    prompt_fence.check_reply(digest, mark)
     retrieved_urls = {s.url for s in retrieved}
     seen = set(json.loads(db.get_setting(SEEN_KEY, "[]")))
     fresh = []

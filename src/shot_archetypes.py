@@ -86,12 +86,20 @@ def decompose_topic_visuals(
         "Avoid generic tourist phrases. Use authentic archaeological site designations, excavator surnames, "
         "museum names, and specific architectural chamber terminology."
     )
+    # The registry's record and the facts are text from outside (a web page's words): quoted material inside this
+    # call's fence, and an answer that repeats the fence mark is not used (src/prompt_fence.py)
+    from . import prompt_fence
+    mark = prompt_fence.new_token()
     context_str = ""
     if unesco_context:
-        context_str += f"\nOfficial UNESCO World Heritage Record:\n{unesco_context}\n"
+        context_str += ("\nOfficial UNESCO World Heritage Record:\n"
+                        + prompt_fence.fence("unesco_record", unesco_context, mark) + "\n")
     if context_facts:
         facts_preview = "\n".join(f"- {f}" for f in context_facts[:4])
-        context_str += f"\nVetted Historical/Archaeological Facts:\n{facts_preview}\n"
+        context_str += ("\nVetted Historical/Archaeological Facts:\n"
+                        + prompt_fence.fence("facts", facts_preview, mark) + "\n")
+    if context_str:
+        context_str = "\n" + prompt_fence.fence_note(mark) + context_str
 
     user_prompt = (
         f"Topic Title: {title}\n"
@@ -111,6 +119,7 @@ def decompose_topic_visuals(
             from . import free_llm
             res = free_llm.direct(system_prompt, user_prompt, ShotDecomposition, "picture searches", key=gemini_key,
                                   thinking="low")   # the effort the Claude path asks for (QF-99)
+            prompt_fence.check_reply(res, mark)
             queries = [
                 res.landscape_query.strip(),
                 res.interior_query.strip(),
@@ -136,6 +145,7 @@ def decompose_topic_visuals(
         try:
             from . import llm
             res = llm.structured_call(system_prompt, user_prompt, ShotDecomposition, effort="low", max_tokens=800)
+            prompt_fence.check_reply(res, mark)
             queries = [
                 res.landscape_query.strip(),
                 res.interior_query.strip(),

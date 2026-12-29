@@ -124,7 +124,7 @@ def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]
             continue
         seen.add(rec["file"])
         reason = verdict_reason((rec.get("vision_review") or {}).get("reason"))  # a stored stray note too
-        text = commons.caption(rec, 200) + (f" (the photo review: {reason})" if reason else "")
+        text = _archive_words(rec) + (f" (the photo review: {reason})" if reason else "")
         out.append({"file": rec["file"], "text": text})
     return out[:POOL_MAX]
 
@@ -563,7 +563,15 @@ def found_description(cred: Dict[str, Any]) -> Dict[str, str]:
     from .llm import verdict_reason
     looked = verdict_reason(cred.get("looked"))
     return {"file": Path(str(cred.get("file") or "")).name,
-            "text": commons.caption(cred, 200) + (f" (the photo review: {looked})" if looked else "")}
+            "text": _archive_words(cred) + (f" (the photo review: {looked})" if looked else "")}
+
+
+def _archive_words(photo: dict[str, Any]) -> str:
+    """The archive's caption of a photo as it may stand in a prompt: its title and description are whatever the
+    uploader wrote, and this text goes to the line check and into the writer's notes (note_for,
+    line_rewording.brief). Markup and sentences that address a model are left out (src/prompt_fence.py)."""
+    from . import prompt_fence
+    return prompt_fence.plain_caption(commons.caption(photo, 200), 200)
 
 
 def load_side(run_dir: Path) -> Dict[str, Any]:

@@ -20,7 +20,7 @@ from collections import Counter
 from functools import lru_cache
 from typing import Any, Optional
 
-from . import config
+from . import config, prompt_fence
 from .config import TOPICS_DIR
 from .topic_store import serialized
 from .db import PipelineDatabase
@@ -254,8 +254,11 @@ def _research(prompt: str, returns: str, schema: Any) -> tuple[Any, list[Source]
                                    requests=free_llm.SEARCH_REQUESTS)
     if not retrieved:   # rc93: a page the model names from memory proves nothing (it was taken before)
         raise NotChecked("the search named no pages")
+    # The notes retell web pages and the sources carry the pages' own titles: quoted material, inside this call's
+    # fence, and an answer that repeats the mark is not used (src/prompt_fence.py; audit of rc103, security-1)
+    mark = prompt_fence.new_token()
     struct_prompt = (
-        f"<research>\n{notes}\n</research>\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+        prompt_fence.research_blocks("research", notes, format_sources(retrieved), mark) + "\n"
         f"{returns}"
         f"key_facts: {MIN_VERIFIED_FACTS} to 8 different facts (fewer when no more are proven), only what the research "
         "proves, hedged where sources "
@@ -288,7 +291,7 @@ def _research(prompt: str, returns: str, schema: Any) -> tuple[Any, list[Source]
         answered = _billed(lambda: gemini.structured(STRUCTURE_SYSTEM, struct_prompt, schema,
                                                      thinking="medium"))   # the effort the Claude path asks for
     checkpoint()
-    return answered, retrieved
+    return prompt_fence.check_reply(answered, mark), retrieved
 
 
 def _tidy(p: TopicProposal, retrieved: list[Source]) -> None:

@@ -4857,11 +4857,13 @@ class ScriptEngine:
         """The finished script with its planned graphics (optional: a failure leaves them out) and only
         sources the research retrieved."""
         prompt, schema = _graphics_request()
+        mark = prompt_fence.new_token()   # the notes may retell web pages (the way without a fact sheet): quoted
         try:
-            extras = _structured(
+            extras = prompt_fence.check_reply(_structured(
                 GRAPHICS_SYSTEM,
-                f"<narration>\n{core.narration_script}\n</narration>\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + prompt + feedback, schema, effort="medium")  # revision notes and hedges cover graphics too
+                f"<narration>\n{core.narration_script}\n</narration>\n\n" + prompt_fence.fence_note(mark) + "\n"
+                + prompt_fence.fence("research_notes", notes, mark) + "\n\n"
+                + prompt + feedback, schema, effort="medium"), mark)  # revision notes and hedges cover graphics too
         except LLMError as e:
             log.warning("Graphics planning failed (%s); this script has no planned graphics.", e)
             extras = GraphicsPlan()
@@ -4903,17 +4905,15 @@ class ScriptEngine:
                         evidence_listing.append(f"- \"{q_text[:400]}\"")
             evidence_block = "\n".join(evidence_listing[:35])
             mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
-            raw_evidence_str = (
-                "\n\n" + prompt_fence.fence_note(mark) + "\n"
-                + prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n"
-                if evidence_block else ""
-            )
+            # the note stands also without quotes: the sources' titles below are the pages' own words
+            raw_evidence_str = "\n\n" + prompt_fence.fence_note(mark) + "\n" + (
+                prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n" if evidence_block else "")
 
             prompt = (
                 caption_rules(VERIFIED_USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>"
                 + raw_evidence_str
-                + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+                + "\n" + prompt_fence.fence("retrieved_sources", format_sources(retrieved), mark) + "\n"
                 + FACTS_ONLY_RULES + fact_sheet.best_facts_note(sheet) + mandatory_hedges_note(sheet)
                 + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}"
                 + traps_note(topic) + improve.learned_rules() + feedback
@@ -4927,10 +4927,10 @@ class ScriptEngine:
                     raise LLMError("Research cited no sources; refusing to write an ungrounded script.")
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
+            mark = prompt_fence.new_token()   # the notes retell web pages: quoted, inside this call's fence
             prompt = (
-                caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
-                + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + f"<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+                caption_rules(USER_PROMPT_TEMPLATE).format(**fields) + "\n\n"
+                + prompt_fence.research_blocks("research_notes", notes, format_sources(retrieved), mark) + "\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."
                 + traps_note(topic) + feedback
             )
@@ -4938,8 +4938,7 @@ class ScriptEngine:
         from .hook_learning import steer_note
         steers = steer_note(topic.get("hook_form")) + engagement_steer(topic.get("engagement_forms"))
         core = (ask or _structured)(SYSTEM_PROMPT, prompt + steers + length_target_note(), ScriptCore, effort="high")
-        if sheet is not None:
-            prompt_fence.check_reply(core, mark)
+        prompt_fence.check_reply(core, mark)   # both ways of writing fence their quoted material
         if spoken_length_problems(ScriptPackage(**core.model_dump())):
             # This draft will be sent back for its length: graphics are planned only for one that can be kept.
             return ScriptPackage(**core.model_dump())

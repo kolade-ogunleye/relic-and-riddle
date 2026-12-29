@@ -1,0 +1,679 @@
+"""
+src/openai_eval.py
+==================
+The measurements that decide what OpenAI may take (rc104, operator 2026-12-29): nothing of it goes live before one of
+these has passed. Jobs of the development bot, one command each, typed after /claude openai:
+
+- compare    the blind writer comparison with OpenAI's top and middle model beside Claude and Gemini (the job is
+             src/claude_compare.py's, with openai_arms and its PASS_MARK).
+- pictures   short hard picture questions on OpenAI and on Gemini, against answers a person fixed beforehand. The
+             pictures come from the folders of real past runs named in the command; the cases and their answers stand
+             in SET (a file a person writes; `pictures draft FOLDER` lists a folder's pictures as empty cases).
+- facts      fact questions with known answers and sources (QUESTIONS), through OpenAI's and Gemini's search: correct,
+             wrong, unsupported. Only questions a person has checked against the opened source are asked.
+- checker    OpenAI as a third fact checker, dry: on stored scripts it gives the evidence check beside the checker in
+             use and the differences are listed. Nothing is stored in a run and no verdict changes.
+
+Each asks first, with what it costs at most, and stops before that limit (claude_compare.Purse, asked before every
+request). The pass mark of each is a constant here, written into the result's folder before the first request
+(pass_mark.md) and again into result.md. They run while OpenAI is switched off (openai_tier.measuring), inside its
+monthly cap. Results: data/evals/openai_<kind>/<UTC>/ with result.md, rows.json and summary.html.
+"""
+from __future__ import annotations
+
+import contextvars
+import html
+import json
+import logging
+import re
+import secrets
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from . import claude_compare, config, openai_tier
+from .operator_jobs import JobCancelled, Refusal
+
+log = logging.getLogger(__name__)
+
+RESOURCE = claude_compare.RESOURCE   # one measurement at a time, the comparison included
+CONFIRM = "v2.openaigo"
+ASKED = "openai-eval"                # telegram_state: the measurements a confirmation stands for
+CONSENT_SECONDS = 300
+KINDS = ("compare", "pictures", "facts", "checker", "result")
+TITLES = {"compare": "Comparing scripts", "pictures": "Measuring picture answers",
+          "facts": "Measuring search answers", "checker": "OpenAI as a third checker"}
+IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
+MIN_CASES = 10                       # of a task or a question set: with fewer, nothing is decided
+PASS_SHARE = 0.90
+
+PICTURES_MARK = (
+    f"A picture task passes for an OpenAI model when, on at least {MIN_CASES} cases with a fixed answer, the model "
+    f"agrees with the fixed answers at least as often as Gemini does on the same cases, and in at least "
+    f"{PASS_SHARE:.0%} of them. A case a model gave no answer to counts against that model. With fewer than "
+    f"{MIN_CASES} cases the outcome is 'not decided', never a pass. A pass is per task: it moves no other task.")
+FACTS_MARK = (
+    f"OpenAI's search passes when, on at least {MIN_CASES} checked questions, it has at least as many correct answers "
+    f"as Gemini's search, no more wrong answers than Gemini's, and at least {PASS_SHARE:.0%} correct. Correct: the "
+    "answer holds the known answer and cites at least one page. Unsupported: it holds the known answer and cites "
+    "nothing. Wrong: anything else, no answer included. With fewer questions the outcome is 'not decided'.")
+CHECKER_MARK = (
+    "This decides nothing by itself: it lists where OpenAI's evidence check and the checker in use differ on the "
+    "same scripts and the same quotes. What to look for: a script the checker in use fails and OpenAI passes "
+    "(a miss), and one OpenAI fails and the checker in use passes (to be read by a person: a real catch or a false "
+    "alarm).")
+
+# ------------------------------------------------------------------ the picture questions
+# label and viewpoint are asked in the pipeline's own words and answered in its own classes (fb_photo_card's subject
+# check, then_now's viewpoint check); describe and sheet have their words here, since the pipeline asks them inside
+# larger requests (image_review's pool, the contact sheets).
+DESCRIBE_SYSTEM = ("You look at one picture for a fact-checked history documentary and say what it shows. Say only "
+                   "what is visible; do not guess a name the picture does not show.")
+SHEET_SYSTEM = ("You judge a contact sheet of numbered candidate pictures for a fact-checked history documentary. "
+                "Answer with the numbers printed on the sheet, and only those the question is true for.")
+
+
+class Described(BaseModel):
+    shows: str = Field(description="one sentence: what the picture shows")
+    kind: Literal["photograph", "drawing or painting", "map or plan", "text or document", "other"]
+
+
+class Picked(BaseModel):
+    picks: list[int] = Field(description="the numbers on the sheet the question is true for; [] for none")
+    reason: str
+
+
+PICTURE_TASKS = {"label": "does this picture show its label", "describe": "what does it show",
+                 "viewpoint": "is this the same viewpoint", "sheet": "contact-sheet judging"}
+# What the picture questions cost, a guess until the first run: a picture and its question are about 2,500 tokens in,
+# the answer with its thinking about 2,500 out
+PICTURE_TOKENS = (2_500, 2_500)
+SEARCH_TOKENS, SEARCHES = (20_000, 4_000), 3   # of one searched answer, a guess: three searches and their pages
+GEMINI_SEARCH_USD = 0.03
+CHECK_TOKENS = (14_000, 12_000)      # of one evidence check, from the size of its prompt in the development runs
+MOST_SCRIPTS, SCRIPTS = 12, 5
+FACT_SYSTEM = ("You answer one factual question about history. Search the web, then answer. The first line is "
+               "'ANSWER: ' and the answer in a few words (a year as digits, a number as digits with its unit). Then "
+               "one sentence naming the page it comes from. If the pages you found do not settle it, the first line "
+               "is 'ANSWER: unknown'.")
+
+
+def folder(kind: str) -> Path:
+    return config.DATA_DIR / "evals" / f"openai_{kind}"
+
+
+SET = "set.json"                     # in folder("pictures"): the cases and the answers a person fixed
+
+
+def questions_file() -> Path:
+    return config.DATA_DIR / "openai_fact_questions.json"
+
+
+def _write(path: Path, value: Any) -> None:
+    text = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+# ------------------------------------------------------------------ may it run, and what it costs
+def asked_for(args: str) -> bool:
+    """Whether what was typed after /claude openai names a measurement."""
+    return (args.split() or [""])[0].lower() in KINDS
+
+
+def _dev_only() -> None:
+    from .bot_identity import DEVELOPMENT_BOT_ID, bot_id
+    from .openai_llm import available
+    if config.RELIC_ENVIRONMENT != "development" or bot_id(config.TELEGRAM_BOT_TOKEN) != DEVELOPMENT_BOT_ID:
+        raise Refusal("The measurements run in the development bot only")
+    if not (available() and config.OPENAI_MONTHLY_BUDGET_USD > 0):
+        raise Refusal("OpenAI needs OPENAI_API_KEY and OPENAI_MONTHLY_BUDGET_USD above 0 in the settings")
+    with openai_tier.measuring():
+        if why := openai_tier.not_now():
+            raise Refusal(f"OpenAI cannot be asked: {why}")
+
+
+def _room(db: Any, usd: float) -> None:
+    left = openai_tier.cap() - openai_tier.spent(db)[0]
+    if left < usd:
+        raise Refusal(f"OpenAI's cap leaves ${max(0.0, left):.2f} this month, less than the ${usd:.2f} this may "
+                      "take. Name fewer, set a lower max, or raise OPENAI_MONTHLY_BUDGET_USD")
+
+
+def models() -> list[str]:
+    """The OpenAI models a picture or search measurement asks: the top one and the one for small tasks."""
+    return list(dict.fromkeys(m for m in (config.OPENAI_MODEL, config.OPENAI_LIGHT_MODEL) if m))
+
+
+def _limit(args: str) -> tuple[str, float | None]:
+    """(the arguments without it, the limit in dollars or None): `max N` at the end of what was typed."""
+    if found := re.search(r"(?:^|\s)max\s+\$?(\d+(?:\.\d+)?)\s*$", args, re.IGNORECASE):
+        return args[:found.start()].strip(), float(found[1])
+    return args.strip(), None
+
+
+def _or_half_more(limit: float | None, estimate: float) -> float:
+    """The limit typed, else the estimate and a half, at least one dollar."""
+    return limit if limit is not None else max(1.0, round(estimate * 1.5, 2))
+
+
+def _picture_usd(cases: int) -> float:
+    tokens_in, tokens_out = PICTURE_TOKENS
+    return cases * sum(openai_tier.most(m, tokens_in, tokens_out) for m in models())
+
+
+# ------------------------------------------------------------------ pictures: the set
+def _folders(words: list[str]) -> list[Path]:
+    found = [Path(w) for w in words]
+    if missing := [str(p) for p in found if not p.is_dir()]:
+        raise Refusal("No such folder: " + ", ".join(missing))
+    return found
+
+
+def _resolve(name: str, folders: list[Path]) -> Path | None:
+    """The picture a case names as "<folder's name>/<path inside it>", in the folders given."""
+    head, _, rest = name.replace("\\", "/").partition("/")
+    for root in folders:
+        if root.name == head and rest and (root / rest).is_file():
+            return root / rest
+    return None
+
+
+def load_set(folders: list[Path], path: Path | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """(the cases that can be asked, why each other one is left out). A case needs a task, its pictures in the folders
+    given, and the answer a person fixed: none is ever filled in here."""
+    path = path or folder("pictures") / SET
+    if not path.is_file():
+        raise Refusal(f"There is no set of picture cases yet ({path.name} in data/evals/openai_pictures). "
+                      "/claude openai pictures draft FOLDER lists a run's pictures as empty cases to fill in")
+    try:
+        cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise Refusal(f"{path.name} cannot be read: {e}") from e
+    good, left = [], []
+    for n, case in enumerate(cases, 1):
+        name = str(case.get("id") or n)
+        task, expected = case.get("task"), case.get("expected")
+        found = [_resolve(str(p), folders) for p in case.get("pictures") or []]
+        need = 2 if task == "viewpoint" else 1
+        if task not in PICTURE_TASKS:
+            left.append(f"{name}: no such task ({task})")
+        elif len(found) != need or not all(found):
+            left.append(f"{name}: its picture is in none of the folders given")
+        elif expected is None or expected == "" or (task == "describe" and not expected):
+            left.append(f"{name}: no fixed answer")
+        elif not _well_formed(task, expected):
+            left.append(f"{name}: its answer is not one this task can give")
+        else:
+            good.append({**case, "id": name, "paths": found})
+    return good, left
+
+
+def _well_formed(task: str, expected: Any) -> bool:
+    if task == "label":
+        return expected in ("yes", "no", "uncertain")
+    if task == "viewpoint":
+        return isinstance(expected, bool)
+    if task == "sheet":
+        return isinstance(expected, list) and all(isinstance(n, int) for n in expected)
+    return isinstance(expected, list) and all(isinstance(w, str) and w.strip() for w in expected)
+
+
+def draft(folders: list[Path], most: int = 40) -> Path:
+    """A file of empty cases, one for each picture in the folders (at most `most` of each folder): a person chooses
+    the task, writes what it needs and fixes the answer, then saves it as SET. No model is asked."""
+    cases = []
+    for root in folders:
+        pictures = sorted(p for p in root.rglob("*") if p.suffix.lower() in IMAGE_TYPES)[:most]
+        cases += [{"id": f"{root.name}-{n}", "task": "label", "label": "", "caption": "", "expected": None,
+                   "pictures": [f"{root.name}/{p.relative_to(root).as_posix()}"]} for n, p in enumerate(pictures, 1)]
+    where = folder("pictures")
+    where.mkdir(parents=True, exist_ok=True)
+    _write(where / "set.draft.json", {
+        "how": {"label": "label: what the picture is said to show (a fact's subject), caption: the archive's line; "
+                         "expected: yes, no or uncertain",
+                "describe": "expected: a list of words, one of which a true description must hold",
+                "viewpoint": "pictures: the old one, then the recent one; place: its name; expected: true or false",
+                "sheet": "pictures: one contact sheet; question: what to pick; expected: the numbers, e.g. [2, 5]"},
+        "cases": cases})
+    return where / "set.draft.json"
+
+
+# ------------------------------------------------------------------ pictures: the questions
+def picture_request(case: dict[str, Any]) -> tuple[str, list[Any], type[BaseModel]]:
+    """(system, content, the answer's class) of one case, the same for every model."""
+    from . import prompt_fence
+    from .llm import image_block
+    task, paths = case["task"], case["paths"]
+    if task == "label":
+        from .fb_photo_card import SUBJECT_SYSTEM, SubjectVerdict
+        mark = prompt_fence.new_token()
+        caption = prompt_fence.safe_caption(str(case.get("caption") or ""))
+        return SUBJECT_SYSTEM, [
+            {"type": "text", "text": f"Fact: {case.get('label', '')}\n\n{prompt_fence.fence_note(mark)}\n\n"
+                                     f'Photo: <caption fence="{mark}">{caption}</caption fence="{mark}">'},
+            image_block(paths[0], 768),
+            {"type": "text", "text": "Return one verdict: does this photograph visibly show the subject of the fact?"},
+        ], SubjectVerdict
+    if task == "viewpoint":
+        from .then_now import ViewpointCheck
+        return "You verify 'then and now' photo pairs for a history documentary.", [
+            {"type": "text", "text": "OLD photo:"}, image_block(paths[0], 768),
+            {"type": "text", "text": "RECENT photo:"}, image_block(paths[1], 768),
+            {"type": "text", "text": (
+                f"Named place: {case.get('place', '')}. Do both photos show the same structure (the same building, "
+                "room or feature, not just the same site)? Were they taken from a similar camera position, looking "
+                "the same way, so a wipe from one to the other shows the same thing in the same place? Be strict.")},
+        ], ViewpointCheck
+    if task == "sheet":
+        return SHEET_SYSTEM, [image_block(paths[0], 1024),
+                              {"type": "text", "text": str(case.get("question") or "")}], Picked
+    return DESCRIBE_SYSTEM, [image_block(paths[0], 768), {"type": "text", "text": "What does this picture show?"}], \
+        Described
+
+
+def agrees(case: dict[str, Any], answer: Any) -> bool:
+    """Whether a model's answer is the one a person fixed, read as the pipeline reads it."""
+    task, expected = case["task"], case["expected"]
+    if answer is None:
+        return False
+    if task == "label":
+        return answer.shows == expected
+    if task == "viewpoint":   # then_now.shares_viewpoint's own rule
+        return (answer.same_structure and answer.similar_camera_position and answer.confidence == "high") is expected
+    if task == "sheet":
+        return sorted(set(answer.picks)) == sorted(set(expected))
+    return any(re.search(rf"\b{re.escape(w.strip().lower())}", answer.shows.lower()) for w in expected)
+
+
+def _ask_gemini(system: str, content: Any, schema: type[BaseModel]) -> Any:
+    from . import claude_first, free_llm
+    with claude_first.forced(False):   # Gemini's own answer, whatever is switched on
+        return free_llm.structured(system, content, schema, role="checker", task_class="light", thinking="medium")
+
+
+def _ask_openai(model: str, system: str, content: Any, schema: type[BaseModel], max_tokens: int = 800) -> Any:
+    from . import openai_llm
+    with openai_tier.measuring():
+        return openai_llm.structured(system, content, schema, role="checker", task_class="light", effort="medium",
+                                     max_tokens=max_tokens, model=model)
+
+
+def decide(agreed: int, cases: int, gemini_agreed: int) -> str:
+    """PICTURES_MARK for one task and one model."""
+    if cases < MIN_CASES:
+        return "not decided"
+    return "pass" if agreed >= gemini_agreed and agreed / cases >= PASS_SHARE else "fail"
+
+
+def picture_outcome(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{task: {"cases", "gemini", and for each OpenAI model its agreement and verdict}} from the rows of a run."""
+    out: dict[str, dict[str, Any]] = {}
+    for task in PICTURE_TASKS:
+        mine = [r for r in rows if r["task"] == task]
+        if not mine:
+            continue
+        gemini = sum(r["agree"].get("gemini", False) for r in mine)
+        out[task] = {"cases": len(mine), "gemini": gemini, "models": {
+            m: {"agreed": (n := sum(r["agree"].get(m, False) for r in mine)), "verdict": decide(n, len(mine), gemini)}
+            for m in dict.fromkeys(m for r in mine for m in r["agree"] if m != "gemini")}}
+    return out
+
+
+def run_pictures(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where: Path) -> str:
+    from .llm import LLMError
+    folders = [Path(p) for p in asked["folders"]]
+    cases, left = load_set(folders)
+    rows: list[dict[str, Any]] = []
+    stopped = ""
+    try:
+        for case in cases:
+            purse.between()
+            system, content, schema = picture_request(case)
+            row = {"id": case["id"], "task": case["task"], "expected": case["expected"], "answers": {}, "agree": {}}
+            for who in ("gemini", *asked["models"]):
+                try:
+                    got = (_ask_gemini(system, content, schema) if who == "gemini"
+                           else _ask_openai(who, system, content, schema))
+                except LLMError as e:
+                    log.warning("%s gave no answer on picture case %s (%s).", who, case["id"], e)
+                    got, row["answers"][who] = None, f"no answer: {str(e)[:160]}"
+                else:
+                    row["answers"][who] = got.model_dump()
+                row["agree"][who] = agrees(case, got)
+            rows.append(row)
+            _write(where / "rows.json", rows)
+    except claude_compare.Spent as e:
+        stopped = str(e)
+    outcome = picture_outcome(rows)
+    lines = ["🖼 <b>Picture answers: OpenAI and Gemini against the fixed answers</b>"]
+    for task, got in outcome.items():
+        lines += ["", f"<b>{PICTURE_TASKS[task]}</b> · {got['cases']} cases",
+                  f"Gemini agrees in {got['gemini']}",
+                  *(f"{html.escape(m)} agrees in {v['agreed']}: <b>{v['verdict'].upper()}</b>"
+                    for m, v in got["models"].items())]
+    if not outcome:
+        lines += ["", "No case was asked."]
+    if left:
+        lines += ["", f"Left out, {len(left)}: " + html.escape("; ".join(left[:6])) + (" …" if len(left) > 6 else "")]
+    return _finish(where, lines, PICTURES_MARK, rows, {"outcome": outcome, "left_out": left}, stopped)
+
+
+# ------------------------------------------------------------------ facts: search-backed answers
+def load_questions(path: Path | None = None) -> tuple[list[dict[str, Any]], int]:
+    """(the questions a person checked against the opened source, how many wait for that)."""
+    path = path or questions_file()
+    try:
+        every = json.loads(path.read_text(encoding="utf-8"))["questions"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Refusal(f"The fact questions cannot be read ({path.name}): {e}") from e
+    checked = [q for q in every if str(q.get("checked_by") or "").strip() and q.get("accept") and q.get("source")]
+    return checked, len(every) - len(checked)
+
+
+def grade(question: dict[str, Any], text: str | None, cited: list[str]) -> str:
+    """correct, unsupported or wrong (FACTS_MARK), from the answer's first ANSWER line, or all of it without one."""
+    if not text:
+        return "wrong"
+    said = next((line.partition(":")[2] for line in text.splitlines() if line.strip().upper().startswith("ANSWER")),
+                text)
+    if not any(re.search(pattern, said, re.IGNORECASE) for pattern in question["accept"]):
+        return "wrong"
+    return "correct" if cited else "unsupported"
+
+
+def fact_outcome(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{who: counts and, for an OpenAI model, its verdict against FACTS_MARK}."""
+    counts = {who: {g: sum(r["grade"].get(who) == g for r in rows) for g in ("correct", "wrong", "unsupported")}
+              for who in dict.fromkeys(w for r in rows for w in r["grade"])}
+    base = counts.get("gemini", {"correct": 0, "wrong": 0})
+    for who, got in counts.items():
+        if who == "gemini":
+            continue
+        if len(rows) < MIN_CASES:
+            got["verdict"] = "not decided"
+        else:
+            got["verdict"] = "pass" if (got["correct"] >= base["correct"] and got["wrong"] <= base["wrong"]
+                                        and got["correct"] / len(rows) >= PASS_SHARE) else "fail"
+    return counts
+
+
+def run_facts(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where: Path) -> str:
+    from . import free_llm, gemini, openai_llm
+    from .llm import LLMError
+    questions, waiting = load_questions()
+    rows: list[dict[str, Any]] = []
+    stopped = ""
+
+    def by_gemini(q: str) -> tuple[str, list[str]]:
+        text, sources = free_llm.billed(lambda: gemini.research(FACT_SYSTEM, q), "the fact questions", "light")
+        return text, [s.url for s in sources]
+
+    def by_openai(q: str, model: str) -> tuple[str, list[str]]:
+        with openai_tier.measuring():
+            return openai_llm.searched(FACT_SYSTEM, q, model=model)
+    try:
+        for question in questions:
+            purse.between()
+            row = {"id": question["id"], "question": question["question"], "source": question["source"],
+                   "answers": {}, "cited": {}, "grade": {}}
+            for who in ("gemini", *asked["models"]):
+                try:
+                    text, cited = (by_gemini(question["question"]) if who == "gemini" else
+                                   by_openai(question["question"], who))
+                except (LLMError, gemini.GeminiError) as e:
+                    log.warning("%s gave no answer to fact question %s (%s).", who, question["id"], e)
+                    text, cited = None, []
+                    row["answers"][who] = f"no answer: {str(e)[:160]}"
+                else:
+                    row["answers"][who] = text[:600]
+                row["cited"][who], row["grade"][who] = cited[:8], grade(question, text, cited)
+            rows.append(row)
+            _write(where / "rows.json", rows)
+    except claude_compare.Spent as e:
+        stopped = str(e)
+    outcome = fact_outcome(rows)
+    lines = [f"🔎 <b>Search answers: {len(rows)} questions with known answers</b>"]
+    for who, got in outcome.items():
+        lines += ["", f"<b>{html.escape('Gemini (Google Search)' if who == 'gemini' else who)}</b>: "
+                      f"{got['correct']} correct, {got['wrong']} wrong, {got['unsupported']} unsupported"
+                      + (f": <b>{got['verdict'].upper()}</b>" if "verdict" in got else "")]
+    if waiting:
+        lines += ["", f"{waiting} question{'s' * (waiting != 1)} not asked: no person has checked "
+                      f"{'them' if waiting != 1 else 'it'} against the source yet (checked_by)."]
+    return _finish(where, lines, FACTS_MARK, rows, {"outcome": outcome, "not_checked": waiting}, stopped)
+
+
+# ------------------------------------------------------------------ checker: a third look, dry
+def stored_scripts(words: list[str], most: int) -> list[Path]:
+    """The run folders whose script is checked: those named, else the newest in the output folder."""
+    if words:
+        found = _folders(words)
+    else:
+        found = sorted((p for p in config.OUTPUT_DIR.glob("run_*") if p.is_dir()), reverse=True)
+    return [p for p in found if (p / "script_metadata.json").is_file()][:most]
+
+
+def _blocking(audits: list[dict[str, Any]]) -> list[str]:
+    return [f"{a.get('claim')} ({a.get('verdict')}: {a.get('note')})" for a in audits
+            if a.get("verdict") in ("contradicted", "unsupported")]
+
+
+def run_checker(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where: Path) -> str:
+    from . import fact_sheet, openai_llm, trace_check
+    from .llm import LLMError
+    model = asked["models"][0]
+    rows: list[dict[str, Any]] = []
+    stopped = ""
+
+    def by_openai(prompt: str) -> tuple[Any, str]:
+        with openai_tier.measuring():
+            return openai_llm.structured(trace_check.EVIDENCE_SYSTEM, prompt, trace_check.EvidenceReport,
+                                         role="checker", effort="medium", max_tokens=8000, model=model), model
+    try:
+        for run in (Path(p) for p in asked["runs"]):
+            purse.between()
+            payload = json.loads((run / "script_metadata.json").read_text(encoding="utf-8"))
+            sheet = fact_sheet.load(str(payload.get("topic_id") or ""))
+            row: dict[str, Any] = {"run": run.name, "topic": payload.get("topic_id")}
+            if not sheet:
+                rows.append({**row, "left_out": "its fact sheet is not here any more"})
+                continue
+            for who in ("in use", model):
+                try:   # the same function, the same quotes, the same reading of the answer: only who answers differs
+                    if who == "in use":
+                        status, _, audits, summary = trace_check.evidence_check(payload, sheet)
+                    else:
+                        with trace_check.checked_by(by_openai):
+                            status, _, audits, summary = trace_check.evidence_check(payload, sheet)
+                except LLMError as e:
+                    log.warning("The evidence check (%s) gave no verdict on %s (%s).", who, run.name, e)
+                    row[who] = {"status": "no verdict", "why": str(e)[:200], "blocking": []}
+                else:
+                    row[who] = {"status": status, "by": str(summary)[:80].partition("]")[0].lstrip("["),
+                                "blocking": _blocking(audits), "claims": len(audits)}
+            row["same"] = row["in use"]["status"] == row[model]["status"]
+            rows.append(row)
+            _write(where / "rows.json", rows)
+    except claude_compare.Spent as e:
+        stopped = str(e)
+    read = [r for r in rows if "same" in r]
+    differ = [r for r in read if not r["same"]]
+    missed = [r for r in differ if r["in use"]["status"] == "fail" and r[model]["status"] == "pass"]
+    extra = [r for r in differ if r["in use"]["status"] == "pass" and r[model]["status"] == "fail"]
+    lines = [f"🧪 <b>{html.escape(model)} as a third checker, dry</b>", "",
+             f"{len(read)} stored script{'s' * (len(read) != 1)}: the same verdict on {len(read) - len(differ)}, "
+             f"a different one on {len(differ)}.",
+             f"Failed by the checker in use and passed by OpenAI: {len(missed)}",
+             f"Passed by the checker in use and failed by OpenAI: {len(extra)}"]
+    for r in differ[:8]:
+        lines += ["", f"<b>{html.escape(r['run'])}</b>: in use {r['in use']['status']}, OpenAI {r[model]['status']}",
+                  *(f"• {html.escape(c[:200])}" for c in (r[model]["blocking"] or r["in use"]["blocking"])[:3])]
+    lines += ["", "No verdict of any run was changed: this only reads."]
+    return _finish(where, lines, CHECKER_MARK, rows, {"differ": [r["run"] for r in differ]}, stopped)
+
+
+# ------------------------------------------------------------------ the folder
+def _finish(where: Path, lines: list[str], mark: str, rows: list[dict[str, Any]], more: dict[str, Any],
+            stopped: str) -> str:
+    lines = [*lines, "", "<b>The pass mark, fixed before the run</b>", html.escape(mark, quote=False)]
+    if stopped:
+        lines.append(f"⏹ It stopped early: {html.escape(stopped)}. This is what was finished.")
+    said = "\n".join(lines)
+    _write(where / "rows.json", rows)
+    _write(where / "outcome.json", {"rule": mark, **more})
+    _write(where / "summary.html", said)
+    _write(where / "result.md", html.unescape(re.sub(r"</?b>", "**", said)) + "\n")
+    return said
+
+
+def latest(kind: str) -> str:
+    if kind == "compare":
+        with claude_compare.with_arms(claude_compare.openai_arms()):
+            return claude_compare.latest()
+    found = sorted(p for p in folder(kind).glob("*") if (p / "summary.html").is_file())
+    if not found:
+        return f"No such measurement was finished here yet. <code>/claude openai {kind}</code> starts one."
+    return f"{(found[-1] / 'summary.html').read_text(encoding='utf-8')}\n\n<i>{found[-1].name}</i>"
+
+
+# ------------------------------------------------------------------ the question, and the job
+def _question(db: Any, kind: str, asked: dict[str, Any], limit: float, what: str, mark: str, usd: float
+              ) -> tuple[str, list[list[dict[str, str]]]]:
+    from .telegram_state import initialize, put
+    _room(db, min(limit, usd))
+    token = secrets.token_urlsafe(6)
+    initialize(db)
+    put(db, ASKED, token, {"kind": kind, "asked": asked, "limit": limit, "until": time.time() + CONSENT_SECONDS})
+    return (f"⚖️ <b>{TITLES[kind]}?</b>\n\n{what}\n\nAbout <b>${usd:.2f}</b>, a guess until it has run once. It stops "
+            f"before ${limit:.2f}, and OpenAI's monthly cap holds every request.\n\n<b>The pass mark, fixed now:</b> "
+            f"{html.escape(mark, quote=False)}\n\nNothing is switched on by it, and no run, topic or verdict changes. "
+            "You can cancel it in Jobs.",
+            [[{"text": f"✅ Start, at most ${limit:.2f}", "callback_data": f"{CONFIRM}:{kind}.{token}"}],
+             [{"text": "✖ Not now", "callback_data": "v2.openai:"}]])
+
+
+def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
+    """What a measurement would ask and cost. No model is asked before its button."""
+    kind, _, rest = args.strip().partition(" ")
+    kind = kind.lower()
+    if kind == "result":
+        return latest(rest.strip().lower() or "compare"), []
+    if kind == "compare":
+        with claude_compare.with_arms(claude_compare.openai_arms()):
+            return claude_compare.screen(db, rest)
+    if kind == "pictures" and rest.strip().lower().startswith("draft"):
+        if config.RELIC_ENVIRONMENT != "development":
+            raise Refusal("The measurements run in the development bot only")
+        made = draft(_folders(rest.split()[1:]))
+        cases = len(json.loads(made.read_text(encoding="utf-8"))["cases"])
+        return (f"📝 {cases} empty cases are in data/evals/openai_pictures/{made.name}. Choose each one's task, fix "
+                f"its answer, and save the file as {SET}. No model was asked."), []
+    _dev_only()
+    if kind == "pictures":
+        rest, typed = _limit(rest)
+        folders = _folders(rest.split())
+        if not folders:
+            raise Refusal("Name the folders of the runs the pictures are from: /claude openai pictures FOLDER FOLDER")
+        cases, left = load_set(folders)
+        if not cases:
+            raise Refusal("No case can be asked: " + "; ".join(left[:4]))
+        usd = _picture_usd(len(cases))
+        limit = _or_half_more(typed, usd)
+        by_task = ", ".join(f"{sum(c['task'] == t for c in cases)} × {words}" for t, words in PICTURE_TASKS.items()
+                            if any(c["task"] == t for c in cases))
+        what = (f"{len(cases)} picture cases with a fixed answer ({by_task}), each asked of Gemini and of "
+                f"{' and '.join(models())}." + (f" {len(left)} left out." if left else ""))
+        return _question(db, kind, {"folders": [str(p) for p in folders], "models": models()}, limit, what,
+                         PICTURES_MARK, usd)
+    if kind == "facts":
+        questions, waiting = load_questions()
+        if not questions:
+            raise Refusal(f"None of the {waiting} fact questions was checked against its source by a person yet: "
+                          "open each source, correct the answer if needed, and write your name in checked_by "
+                          f"({questions_file().name})")
+        usd = len(questions) * (GEMINI_SEARCH_USD + sum(
+            openai_tier.most(m, *SEARCH_TOKENS, SEARCHES) for m in models()))
+        limit = _or_half_more(_limit(rest)[1], usd)
+        what = (f"{len(questions)} fact questions with known answers, each through Gemini's Google Search and "
+                f"through the web search of {' and '.join(models())}."
+                + (f" {waiting} not checked yet." * bool(waiting)))
+        return _question(db, kind, {"models": models()}, limit, what, FACTS_MARK, usd)
+    if kind == "checker":
+        words = rest.split()
+        count = int(words.pop(0)) if words and words[0].isdecimal() else SCRIPTS
+        rest, typed = _limit(" ".join(words))
+        runs = stored_scripts(rest.split(), min(max(count, 1), MOST_SCRIPTS))
+        if not runs:
+            raise Refusal("No stored script was found (a run folder with script_metadata.json)")
+        usd = len(runs) * openai_tier.most(config.OPENAI_MODEL, *CHECK_TOKENS)
+        limit = _or_half_more(typed, usd)
+        what = (f"The evidence check of {len(runs)} stored script{'s' * (len(runs) != 1)}, given once by the checker "
+                f"in use and once by {config.OPENAI_MODEL}: " + ", ".join(p.name for p in runs[:6])
+                + (" …" if len(runs) > 6 else ""))
+        return _question(db, kind, {"runs": [str(p) for p in runs], "models": [config.OPENAI_MODEL]}, limit, what,
+                         CHECKER_MARK, usd)
+    raise Refusal("Not understood. After /claude openai: compare, pictures, facts, checker or result")
+
+
+def answer(db: Any, command: str, args: str, start: Callable[..., Any] | None
+           ) -> tuple[str, list[list[dict[str, str]]]] | None:
+    """/claude openai <measurement>, its confirmation and its result. None: the job draws its own screen."""
+    from .telegram_state import initialize, take
+    if command != CONFIRM:
+        return screen(db, args)
+    if start is None:
+        raise Refusal("The measurements run in the development bot only")
+    kind, dot, token = args.strip().partition(".")
+    if not dot:   # the comparison's own confirmation (claude_compare.screen)
+        with claude_compare.with_arms(claude_compare.openai_arms()):
+            topics, limit = claude_compare.confirmed(db, args.strip())
+        start("compare", {"topics": topics}, limit)
+        return None
+    _dev_only()
+    initialize(db)
+    asked = take(db, ASKED, token) if token else None
+    if not isinstance(asked, dict) or asked.get("kind") != kind or time.time() >= float(asked.get("until") or 0):
+        raise Refusal(f"This confirmation was used or ran out; send /claude openai {kind} again")
+    _room(db, 0.01)
+    start(kind, asked["asked"], float(asked["limit"]))
+    return None
+
+
+def job(coordinator: Any, db: Any, kind: str, asked: dict[str, Any], limit: float
+        ) -> tuple[str, list[list[dict[str, str]]]]:
+    """A measurement, on the job's own thread and in a context of its own."""
+    if kind == "compare":
+        return claude_compare.job(coordinator, asked["topics"], limit, claude_compare.openai_arms())
+    return contextvars.copy_context().run(_job, db, kind, asked, limit)
+
+
+class _Purse(claude_compare.Purse):
+    """What one measurement has spent: the rows of its own run."""
+
+    def __init__(self, db: Any, stamp: str, limit: float):
+        super().__init__(db, stamp, limit)
+        self.like = f"eval_{stamp}_%"
+
+
+def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
+    from .run_cost import run_context
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    where = folder(kind) / stamp
+    where.mkdir(parents=True)
+    mark = {"pictures": PICTURES_MARK, "facts": FACTS_MARK, "checker": CHECKER_MARK}[kind]
+    _write(where / "pass_mark.md", f"# The pass mark, fixed before the run ({stamp})\n\n{mark}\n\n"
+           f"Models: {', '.join(asked.get('models') or [])}\n")   # before the first request
+    purse = _Purse(db, stamp, limit)
+    run = {"pictures": run_pictures, "facts": run_facts, "checker": run_checker}[kind]
+    try:
+        # only OpenAI's own requests are a measurement's (openai_tier.measuring, where each is asked): the checker
+        # in use and Gemini answer as they do in a run
+        with run_context(f"eval_{stamp}_{kind}"), purse.watched():
+            return run(db, asked, purse, where), []
+    except JobCancelled:
+        (where / "cancelled.txt").write_text("cancelled by the operator\n", encoding="utf-8", newline="\n")
+        raise

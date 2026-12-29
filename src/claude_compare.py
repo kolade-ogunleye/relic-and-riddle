@@ -16,9 +16,15 @@ it before the next request, and no request is sent that could pass the limit of 
 sheet changes: besides the ledger of what was spent it writes only its own folder, FOLDER/<UTC>:
 - result.md the outcome and every judge's reasons; rows.json each script with its writers, checks, price and time
 - sheet.md the same texts for a person to read blind; texts.json what the judges get; key.json whose each letter is
+
+rc104, `/claude openai compare`: the same job with OpenAI's arms (openai_arms: Gemini, the Claude writer, OpenAI's top
+and middle model), before OpenAI is switched on behind Claude. Its pass mark (PASS_MARK) is written into the folder
+before the first request (pass_mark.md) and into result.md with each OpenAI model's outcome: nothing of it is chosen
+after the scores are known. It runs while OpenAI is switched off (openai_tier.measuring), inside OpenAI's monthly cap.
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import copy
 import html
@@ -55,7 +61,7 @@ LOOK_AGAIN = 20.0              # seconds between two looks whether the video tha
 # place, an object, engineering, a mystery, science.
 SUGGESTED = tuple(json.loads((config.DATA_DIR / "claude_compare_topics.json").read_text(encoding="utf-8")))
 SCORES = {"facts": "true to its facts", "first_line": "first line", "end": "end", "pull": "pull through"}
-LETTERS = "ABC"
+LETTERS = "ABCDE"
 
 
 @dataclass(frozen=True)
@@ -64,12 +70,45 @@ class Arm:
     claude: bool
     writer: str = ""      # the model that must have written; "" for Gemini's
     usd: float = 0.0      # of one script, from the tokens of 18 development runs (December 2026), at the billed prices
+    openai: bool = False  # an OpenAI model writes, alone (openai_tier.measuring); its checks are Gemini's
 
 
 ARMS = {"gemini": Arm("Gemini", False, usd=0.27),
         "opus-5-5": Arm("Claude Opus 5.5", True, "claude-opus-5-5", 0.60),
         "opus-5-6": Arm("Claude Opus 5.6", True, "claude-opus-5-6", 0.60)}
 CALLS, MINUTES = 17, 11       # of one script, from the same runs
+# rc104: an OpenAI script's price is a guess until this job has measured it: Opus 5.6's tokens at OpenAI's list prices
+# (twice and half Opus's), and half as much again for the thinking it bills as output
+OPENAI_TOP_USD, OPENAI_MID_USD = 1.80, 0.45
+PASS_MARK = (
+    "An OpenAI model passes when both hold. (1) On the topics where its script and Gemini's were both read, the mean "
+    "of its judged score (the four scales added, over every reading) is above Gemini's. (2) On every topic where "
+    "Gemini's script passed its fact checks, its own passed them too. A script that was set aside (a provider was "
+    "out, or another model had a hand in it) decides nothing: with one on a topic Gemini passed, or with no topic "
+    "both were read on, the outcome is 'not decided', never a pass.")
+_set: contextvars.ContextVar[dict[str, Arm] | None] = contextvars.ContextVar("compare_arms", default=None)
+
+
+def openai_arms() -> dict[str, Arm]:
+    """Gemini (what stands behind OpenAI), the Claude model that writes today, and OpenAI's top and middle model."""
+    claude, top, mid = config.CLAUDE_FIRST_WRITER[0], config.OPENAI_MODEL, config.OPENAI_MID_MODEL
+    return {"gemini": ARMS["gemini"], "claude": Arm(f"Claude ({claude})", True, claude, 0.60),
+            "openai-top": Arm(f"OpenAI ({top})", False, top, OPENAI_TOP_USD, openai=True),
+            "openai-mid": Arm(f"OpenAI ({mid})", False, mid, OPENAI_MID_USD, openai=True)}
+
+
+def arms() -> dict[str, Arm]:
+    """The arms of the comparison under way: ARMS, or OpenAI's (with_arms)."""
+    return _set.get() or ARMS
+
+
+@contextmanager
+def with_arms(chosen: dict[str, Arm] | None):
+    token = _set.set(chosen)
+    try:
+        yield
+    finally:
+        _set.reset(token)
 CLAUDE_JUDGE = "claude-fable-5-2"
 # Of one topic: two judges, twice each; the other one is config.FREE_CHECKER_MODEL, where it wrote none (judges_for)
 JUDGING_USD, JUDGES = 0.45, 4
@@ -97,7 +136,11 @@ class Verdict(BaseModel):
 
 
 def folder() -> Path:
-    return config.DATA_DIR / "evals" / "claude_compare"
+    return config.DATA_DIR / "evals" / ("openai_compare" if _measures_openai() else "claude_compare")
+
+
+def _measures_openai() -> bool:
+    return any(a.openai for a in arms().values())
 
 
 # ------------------------------------------------------------------ may it run
@@ -109,6 +152,13 @@ def _allowed() -> None:
         raise Refusal("The comparison needs SCRIPT_ENGINE=free in the settings")
     if why := claude_first.missing():
         raise Refusal(why)
+    if any(a.openai for a in arms().values()):
+        from . import openai_llm, openai_tier
+        if not (openai_llm.available() and config.OPENAI_MONTHLY_BUDGET_USD > 0):
+            raise Refusal("OpenAI needs OPENAI_API_KEY and OPENAI_MONTHLY_BUDGET_USD above 0 in the settings")
+        with openai_tier.measuring():
+            if why := openai_tier.not_now():
+                raise Refusal(f"OpenAI cannot be asked: {why}")
 
 
 def _ready(db: Any, ids: list[str], limit: float) -> list[dict[str, Any]]:
@@ -124,26 +174,40 @@ def _ready(db: Any, ids: list[str], limit: float) -> list[dict[str, Any]]:
     if room < limit:
         raise Refusal(f"Claude's cap leaves ${max(0.0, room):.2f}, less than the ${limit:.0f} this may take. "
                       f"Raise the cap (/claude cap 40) or lower the limit (max 5). {claude_first.counts_here()}")
+    if any(a.openai for a in arms().values()):
+        from . import openai_tier
+        theirs = len(ids) * sum(a.usd for a in arms().values() if a.openai)
+        left = openai_tier.cap() - openai_tier.spent(db)[0]
+        if left < theirs:
+            raise Refusal(f"OpenAI's cap leaves ${max(0.0, left):.2f} this month, less than the ${theirs:.0f} its "
+                          "scripts may take. Name fewer topics or raise OPENAI_MONTHLY_BUDGET_USD")
     return topics
 
 
 def parse(args: str) -> tuple[list[str], int]:
     """(topic ids, the limit in dollars) of what was typed after /claude compare."""
-    limit = LIMIT_USD
+    limit = None
     if found := re.search(r"\bmax\s+\$?(\d+)\s*$", args, re.IGNORECASE):
         args, limit = args[:found.start()], int(found[1])
     ids = list(dict.fromkeys(args.replace(",", " ").split())) or list(SUGGESTED)
     if len(ids) > MOST_TOPICS:
         raise Refusal(f"At most {MOST_TOPICS} topics")
     least = math.ceil(estimate(len(ids))["usd"] + SPARE_USD)   # with less, some scripts would never be written
+    limit = limit if limit is not None else max(LIMIT_USD, least) if _set.get() else LIMIT_USD
     if not least <= limit <= MOST_USD:
         raise Refusal(f"For {len(ids)} topic{'s' * (len(ids) != 1)} the limit is ${least} to ${MOST_USD}: max {least}")
     return ids, limit
 
 
 def estimate(topics: int) -> dict[str, float]:
-    return {"calls": topics * (len(ARMS) * CALLS + JUDGES), "minutes": topics * (len(ARMS) * MINUTES + JUDGES),
-            "usd": topics * (sum(a.usd for a in ARMS.values()) + JUDGING_USD)}
+    chosen = arms()
+    return {"calls": topics * (len(chosen) * CALLS + JUDGES), "minutes": topics * (len(chosen) * MINUTES + JUDGES),
+            "usd": topics * (sum(a.usd for a in chosen.values()) + _judging_usd())}
+
+
+def _judging_usd() -> float:
+    """Of one topic: JUDGING_USD was measured with three scripts in each reading."""
+    return JUDGING_USD * max(1.0, len(arms()) / 3)
 
 
 def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
@@ -157,15 +221,22 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     put(db, ASKED, token, {"topics": ids, "limit": limit, "until": time.time() + CONSENT_SECONDS})
     hours, minutes = divmod(round(costs["minutes"] / 10) * 10, 60)
     lines = "\n".join(f"• {html.escape(str(t['title']))}" for t in topics)
-    return (f"⚖️ <b>Compare Claude and Gemini?</b>\n\n{lines}\n\nEach script is written {len(ARMS)} times: by "
-            f"{', '.join(a.name for a in ARMS.values())}. Then two other models score them without knowing whose they "
+    chosen = arms()
+    theirs = len(ids) * sum(a.usd for a in chosen.values() if a.openai)
+    mark = (f"\n\nOf it about <b>${theirs:.0f}</b> is OpenAI's, a guess until this has measured it; its monthly cap "
+            "holds every request.\n\n<b>The pass mark, fixed now:</b> "
+            f"{html.escape(PASS_MARK, quote=False)}" if theirs else "")
+    return (f"⚖️ <b>Compare {'OpenAI, ' if theirs else ''}Claude and Gemini?</b>\n\n{lines}\n\n"
+            f"Each script is written {len(chosen)} times: by {', '.join(a.name for a in chosen.values())}. "
+            "Then two other models score them without knowing whose they "
             f"are.\n\nAbout {costs['calls']:.0f} calls, <b>${costs['usd']:.0f}</b>, "
-            f"{f'{hours} h ' if hours else ''}{minutes} min. It stops before ${limit}.\n\n"
+            f"{f'{hours} h ' if hours else ''}{minutes} min. It stops before ${limit}.{mark}\n\n"
             "Only scripts: no voice, no video, no topic changes. A video being made goes first, and it waits. You can "
             "cancel it in Jobs. "
             + claude_first.counts_here(),
-            [[{"text": f"✅ Start, at most ${limit}", "callback_data": f"{CONFIRM}:{token}"}],
-             [{"text": "✖ Not now", "callback_data": "v2.claude:"}]])
+            [[{"text": f"✅ Start, at most ${limit}",
+               "callback_data": f"{'v2.openaigo' if theirs else CONFIRM}:{token}"}],
+             [{"text": "✖ Not now", "callback_data": "v2.openai:" if theirs else "v2.claude:"}]])
 
 
 def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int]:
@@ -284,7 +355,8 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     from .fact_sheet import load, on_subject
     from .run_cost import run_context
     from .script_engine import ScriptEngine
-    arm = ARMS[name]
+    from . import openai_tier
+    arm = arms()[name]
     run_dir = where / "scripts" / f"{topic['id']}_{name}"
     run_dir.mkdir(parents=True)
     worker = copy.copy(coordinator)   # its own writer, stop and database: nothing of the bot's is touched
@@ -293,7 +365,9 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     worker.script_engine._sheets[topic["id"]] = on_subject(load(topic["id"]) or {}, topic)   # the same for every arm
     run_id = f"compare_{where.name}_{name}_{topic['id']}"
     began, waited, failed, out = time.perf_counter(), purse.waited, "", False
-    with claude_first.forced(arm.claude, arm.writer), run_context(run_id), purse.watched():
+    alone = openai_tier.measuring(arm.writer) if arm.openai else contextlib.nullcontext()
+    with claude_first.forced(arm.claude, "" if arm.openai else arm.writer), alone, run_context(run_id), \
+            purse.watched():
         try:   # the same seed for every arm: the hook's form is drawn from it
             worker._write_and_check_script(topic, f"compare_{topic['id']}", run_dir, True)
         except Exception as e:  # noqa: BLE001 - said in its row
@@ -308,7 +382,8 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
         failed = "its drafts failed; the hand-made script stood in"
     mixed = ""
     if payload and payload.get("origin") != "curated":
-        theirs = {claude_first.provider(m) for m in writers} != {"claude" if arm.claude else "gemini"}
+        theirs = {claude_first.provider(m) for m in writers} != {
+            "openai" if arm.openai else "claude" if arm.claude else "gemini"}
         if theirs or (arm.writer and arm.writer not in writers):
             mixed = f"not written by {arm.name} alone: {', '.join(writers) or 'nobody recorded who'}"
     elif not payload:
@@ -411,7 +486,7 @@ def _mean(values: list[float]) -> str:
 def _wins(rows: list[dict[str, Any]], scored: list[dict[str, Any]]) -> tuple[dict[str, float], int]:
     """(the readings each arm came first in, how many there were). A tie is shared. An arm whose script failed its
     checks lost every reading of its topic; where only one passed it won them all, unread."""
-    firsts = dict.fromkeys(ARMS, 0.0)
+    firsts = dict.fromkeys(arms(), 0.0)
     count = 0
     for tid in dict.fromkeys(r["topic"] for r in rows):
         mine = [v for v in scored if v["topic"] == tid]
@@ -432,8 +507,9 @@ def _wins(rows: list[dict[str, Any]], scored: list[dict[str, Any]]) -> tuple[dic
 def summary(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped: str = "") -> str:
     """The outcome in a few lines (HTML), an arm at a time. `scored`: the verdicts with the arm of each letter."""
     firsts, count = _wins(rows, scored)
-    lines = ["⚖️ <b>Claude and Gemini compared</b>"]
-    for name, arm in ARMS.items():
+    measured = any(a.openai for a in arms().values())
+    lines = [f"⚖️ <b>{'OpenAI, ' if measured else ''}Claude and Gemini compared</b>"]
+    for name, arm in arms().items():
         mine, points = [r for r in rows if r["arm"] == name], [v for v in scored if v["arm"] == name]
         if not mine:
             continue
@@ -453,9 +529,50 @@ def summary(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped: s
     lines += ["", f"Scores from 1 to 10 by {' and '.join(judges)}, who wrote none of them and read each topic twice, "
               "in both orders." if judges else "No judge gave a verdict.",
               "The price counts free Gemini calls as if they were billed."]
+    if measured:
+        lines += ["", "<b>The pass mark, fixed before the run</b>", html.escape(PASS_MARK, quote=False), ""]
+        lines += [f"{html.escape(arms()[name].name)}: <b>{got['verdict'].upper()}</b>. {html.escape(got['why'])}"
+                  for name, got in pass_mark(rows, scored).items()]
     if stopped:
         lines.append(f"⏹ It stopped early: {html.escape(stopped)}. This is what was finished.")
     return "\n".join(lines)
+
+
+def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each OpenAI arm against PASS_MARK: {arm: {"verdict": "pass", "fail" or "not decided", "why", and the figures}}.
+    `scored`: the verdicts with the arm of each letter."""
+    def passed(row: dict[str, Any] | None) -> bool:
+        return bool(row) and not row["failed"] and not row["mixed"]
+
+    def mean(arm: str, topics: set[str]) -> float:
+        totals = [sum(v[k] for k in SCORES) for v in scored if v["arm"] == arm and v["topic"] in topics]
+        return sum(totals) / len(totals) if totals else 0.0
+    by = {(r["topic"], r["arm"]): r for r in rows}
+    topics = list(dict.fromkeys(r["topic"] for r in rows))
+    out = {}
+    for name, arm in arms().items():
+        if not arm.openai:
+            continue
+        held = [t for t in topics if passed(by.get((t, "gemini")))]
+        lost = [t for t in held if (mine := by.get((t, name))) and mine["failed"] and not mine["mixed"]]
+        open_ = [t for t in held if not by.get((t, name)) or by[(t, name)]["mixed"]]
+        read = {t for t in topics if any(v["arm"] == name and v["topic"] == t for v in scored)
+                and any(v["arm"] == "gemini" and v["topic"] == t for v in scored)}
+        mine, theirs = mean(name, read), mean("gemini", read)
+        said = (f"Judged score {mine:.1f} against Gemini's {theirs:.1f} of 40 on {len(read)} topic"
+                f"{'s' * (len(read) != 1)}" if read else "No topic was read for both")
+        if lost:
+            verdict, said = "fail", f"{said}. It lost a fact check that Gemini passed: {', '.join(lost)}"
+        elif read and mine <= theirs:
+            verdict, said = "fail", f"{said}: not above Gemini's"
+        elif open_ or not read:
+            verdict = "not decided"
+            said += f". Set aside or not written where Gemini passed: {', '.join(open_)}" if open_ else ""
+        else:
+            verdict, said = "pass", f"{said}, and it lost no fact check that Gemini passed"
+        out[name] = {"verdict": verdict, "why": said + ".", "score": round(mine, 2), "gemini": round(theirs, 2),
+                     "topics_read": sorted(read), "lost": lost, "not_decided": open_}
+    return out
 
 
 def finish(where: Path, rows: list[dict[str, Any]], verdicts: list[dict[str, Any]], stopped: str = "") -> str:
@@ -466,12 +583,14 @@ def finish(where: Path, rows: list[dict[str, Any]], verdicts: list[dict[str, Any
     _write(where / "rows.json", rows)
     _write(where / "judged.json", scored + [v for v in verdicts if "text" not in v])
     _write(where / "summary.html", said)
+    if any(a.openai for a in arms().values()):
+        _write(where / "pass_mark.json", {"rule": PASS_MARK, "outcome": pass_mark(rows, scored)})
     lines = [re.sub(r"</?b>", "**", said), "", "## Why"]
     for v in [*scored, *(v for v in verdicts if "left_out" in v)]:
         lines.append(f"- {v['topic']}, {v['judge']}, order {v['order']}: " + (v.get("left_out") or (
-            f"{ARMS[v['arm']].name} ({v['text']}) " + ", ".join(f"{k} {v[k]}" for k in SCORES) + f". {v['why']}")))
+            f"{arms()[v['arm']].name} ({v['text']}) " + ", ".join(f"{k} {v[k]}" for k in SCORES) + f". {v['why']}")))
     lines += ["", "## Not read"]
-    lines += [f"- {r['topic']}, {ARMS[r['arm']].name}: {r['mixed'] or r['failed']}" for r in rows
+    lines += [f"- {r['topic']}, {arms()[r['arm']].name}: {r['mixed'] or r['failed']}" for r in rows
               if r["mixed"] or r["failed"]]
     _write(where / "result.md", html.unescape("\n".join(lines)) + "\n")
     return said
@@ -480,14 +599,20 @@ def finish(where: Path, rows: list[dict[str, Any]], verdicts: list[dict[str, Any
 def latest() -> str:
     found = sorted(p for p in folder().glob("*") if (p / "summary.html").is_file())
     if not found:
-        return "⚖️ No comparison was finished here yet. <code>/claude compare</code> starts one."
+        return ("⚖️ No comparison was finished here yet. "
+                f"<code>/claude {'openai ' if _set.get() else ''}compare</code> starts one.")
     return f"{(found[-1] / 'summary.html').read_text(encoding='utf-8')}\n\n<i>{found[-1].name}</i>"
 
 
 # ------------------------------------------------------------------ the job
-def job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
-    """All of it, on the job's own thread and in a context of its own. What was finished is kept whatever stops it."""
-    return contextvars.copy_context().run(_job, coordinator, topics, limit)
+def job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
+        chosen: dict[str, Arm] | None = None) -> tuple[str, list[list[dict[str, str]]]]:
+    """All of it, on the job's own thread and in a context of its own. What was finished is kept whatever stops it.
+    `chosen`: other arms than ARMS (openai_arms)."""
+    def run() -> tuple[str, list[list[dict[str, str]]]]:
+        with with_arms(chosen):
+            return _job(coordinator, topics, limit)
+    return contextvars.copy_context().run(run)
 
 
 def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
@@ -496,10 +621,13 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
     rows: list[dict[str, Any]] = []
     verdicts: list[dict[str, Any]] = []
     where.mkdir(parents=True)
-    purse = Purse(db, stamp, limit - JUDGING_USD * len(topics))   # the judges' part is kept for them
+    if any(a.openai for a in arms().values()):   # before the first request: nothing of it is chosen afterwards
+        _write(where / "pass_mark.md", f"# The pass mark, fixed before the run ({stamp})\n\n{PASS_MARK}\n\n"
+               + "\n".join(f"- {name}: {a.name}" for name, a in arms().items()) + "\n")
+    purse = Purse(db, stamp, limit - _judging_usd() * len(topics))   # the judges' part is kept for them
     try:
         for topic in topics:
-            for name in random.sample(list(ARMS), len(ARMS)):   # no arm is always first, when a provider is freshest
+            for name in random.sample(list(arms()), len(arms())):   # no arm is always first, when a provider is fresh
                 purse.between()
                 rows.append(write_one(coordinator, topic, name, where, purse))
                 _write(where / "rows.json", rows)

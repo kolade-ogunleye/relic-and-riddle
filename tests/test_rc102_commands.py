@@ -143,7 +143,7 @@ def test_a_claude_limit_is_never_text_to_copy(monkeypatch):
     shown = {f"{command} {args}" for command, args in _forms() if command == "claude"}
     assert not [f for f in shown if re.search(r"cap|day|brake", f)]
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "production")
-    assert [args for command, args in _forms() if command == "claude"] == ["off"]
+    assert [args for command, args in _forms() if command == "claude"] == ["off", "openai"]   # rc104: OpenAI's page
 
 
 # ------------------------------------------------------------------ the retired commands

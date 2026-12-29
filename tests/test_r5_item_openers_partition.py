@@ -38,6 +38,7 @@ ACTS = {
     "v2.weekswap",
     "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
     "v2.claudeon", "v2.done", "v2.undone", "v2.claudeset", "v2.claudecmp",
+    "v2.openaiset", "v2.openaigo",   # rc104: OpenAI's switch and brake, and the start of a measurement
     "v2.factsok", "v2.factsundo",   # rc103: a file with checked topic records, and its Undo
     # the queue and the run slot
     "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",

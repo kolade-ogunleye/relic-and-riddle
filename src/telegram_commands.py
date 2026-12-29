@@ -45,9 +45,11 @@ GROUPS = {
         ("analytics", "How your videos did on every platform · ig · fb · yt · ytlong · carousels · videos · 3 · "
                       "chart · [3: the number on videos]"),
         ("digest", "The week: what went wrong, your reports, the results"),
-        ("claude", "Claude first or Gemini: turn on or off, spending limits · off · [off acts at once; turning on is a "
-                   "button and asks first. The limits have buttons too. Typed, each acts at once: cap N, dollars a "
-                   "billing cycle; brake N, dollars a day; day N, the day the cycle starts]"),
+        ("claude", "Claude first or Gemini: turn on or off, spending limits · off · openai · [off acts at once; "
+                   "turning on is a button and asks first. The limits have buttons too. Typed, each acts at once: "
+                   "cap N, dollars a billing cycle; brake N, dollars a day; day N, the day the cycle starts. openai: "
+                   "the model that takes text work when Claude is out, with what it spent; after it, on, off, and "
+                   "its own dollars a day act at once]"),
         ("sources", "Compares an episode's sentences with their sources; it warns · on · off · [Both act at once. "
                     "What may say more than its source stands on the review; no text changes. At most $1 a video. "
                     "Button: Status, Sources]"),
@@ -83,7 +85,9 @@ GROUPS = {
 }
 FIRST_LINE = {TYPED_ONLY: "These are not in the menu. Type them, or use the button named."}
 # They refuse anywhere else
-DEVELOPMENT_FORMS = {"claude": ("compare", "compare result"), "sources": ("check dev opus",)}
+DEVELOPMENT_FORMS = {"claude": ("compare", "compare result", "openai compare", "openai pictures",
+                                "openai facts", "openai checker", "openai result"),
+                     "sources": ("check dev opus",)}
 
 # Telegram's own first command (sent when the chat is opened) is the Dashboard. The others are the names the pages
 # carry (2026-12-26: /posting was unknown although the page is called Posting): a test types each page's own name.
@@ -91,7 +95,7 @@ ALIASES = {"start": "dashboard", "home": "dashboard", "pictures": "photos", "pos
            "slides": "posts slides",
            "reels": "posts reels", "facebook": "posts facebook", "history": "reviews history", "audience": "analytics",
            "reports": "digest", "storage": "v2.storage", "figures": "v2.figures", "happened": "alerts",
-           "aside": "v2.aside", "autopilot": "v2.self"}
+           "aside": "v2.aside", "autopilot": "v2.self", "openai": "claude openai"}
 # Commands that ended (operator, 2026-12-28), and the one line each is answered with. None may promise what it did.
 RETIRED = {"ask": "See /status or /posts.", "improve": "See /digest.", "improvements": "See /digest.",
            "covers": "The cover is on the review: /reviews."}
@@ -108,11 +112,14 @@ RENDER_VERBS = ("fresh", "reuse")
 REVIEW_VERBS = {"history": "history"}
 MUSIC_VERBS = ("find", "library")
 CLAUDE_VERBS = ("cap", "brake", "day", "off")
+OPENAI_PAGE = ("openai",)                # /claude openai: OpenAI's own page (src/openai_tier.py)
+OPENAI_VERBS = ("on", "off", "brake")    # after it; anything else is the page, or a measurement on the test bot
 SOURCES_VERBS = ("on", "off")
 # Every word a command takes, those the handler reads itself included ("N": a number)
 WORDS = {
     "queue": (*QUEUE_VERBS, "N", "all", "full"), "footage": ("N", *FILM_VERBS), "render": ("N", *RENDER_VERBS),
-    "reviews": ("N", *REVIEW_VERBS), "posts": ("N", *POSTS_VERBS, *POSTS_PAGES), "claude": (*CLAUDE_VERBS, "compare"),
+    "reviews": ("N", *REVIEW_VERBS), "posts": ("N", *POSTS_VERBS, *POSTS_PAGES),
+    "claude": (*CLAUDE_VERBS, "compare", *OPENAI_PAGE),
     "sources": (*SOURCES_VERBS, "check"),
     "photos": ("N", *PHOTO_VERBS), "ideas": tuple(IDEA_VERBS), "music": (*MUSIC_VERBS, "review", "N"),
     "analytics": ("ig", "fb", "yt", "ytlong", "carousels", "videos", "chart", "run", "N"),
@@ -231,6 +238,9 @@ def normalise_command(command, args):
         return ("v2.reelset" if rest else "v2.reels"), rest   # /posts reels · /posts reels 1
     elif command == "posts" and first in POSTS_VERBS and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
+    elif command == "claude" and first in OPENAI_PAGE:   # /claude openai · /claude openai off · openai brake 5
+        second = words[1].lower() if len(words) > 1 else ""
+        return ("v2.openaiset" if second in OPENAI_VERBS else "v2.openai"), rest
     elif command == "claude":   # /claude · /claude cap 160 · /claude compare
         return ("v2.claudeset" if first in CLAUDE_VERBS else "v2.claude"), args
     elif command == "photos":

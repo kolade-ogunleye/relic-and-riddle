@@ -11203,6 +11203,16 @@ def _script_comparison(coordinator, bot) -> Callable[[list[dict[str, Any]], int]
     return start
 
 
+def _openai_measurement(coordinator, db, bot) -> Callable[[str, dict[str, Any], float], None]:
+    """/claude openai compare, pictures, facts or checker, once confirmed (development's bot): an operator job, shown
+    in Jobs with its Cancel."""
+    def start(kind: str, asked: dict[str, Any], limit: float) -> None:
+        from src import openai_eval
+        bot.start_operator_job(openai_eval.TITLES[kind], lambda: openai_eval.job(coordinator, db, kind, asked, limit),
+                               resource=openai_eval.RESOURCE, late=True, subject=f"at most ${limit:.2f}")
+    return start
+
+
 def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
     """/produce (or Render) refused because the production slot is taken (batch 2026-12-09): a worker waiting on a
     review holds it as a run being made does, and the bare "already in progress" sent the operator looking for a
@@ -12909,6 +12919,7 @@ def main(argv=None) -> int:
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "v2.claudecmp": _script_comparison(coordinator, bot),
+                         "v2.openaigo": _openai_measurement(coordinator, db, bot),
                          "rerender": rerender_in_bot,
                          "promote": getattr(coordinator, "promote_run", None),
                          "postnow": getattr(coordinator, "post_now", None),

@@ -1,0 +1,149 @@
+{
+ "about": "Fact questions with known answers and sources for /claude openai facts (src/openai_eval.py). accept: patterns, one of which a correct answer's ANSWER line must hold. A question is asked only once a person has opened its source, corrected the answer where the source says otherwise, and written their name and the date in checked_by. The answers below were written from memory on 2026-12-29 and are not checked yet, except the last, which data/reference_facts.json holds with its quote.",
+ "questions": [
+  {
+   "id": "dancing_plague_year",
+   "question": "In what year did the dancing plague of Strasbourg begin?",
+   "accept": [
+    "\\b1518\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Dancing_plague_of_1518",
+   "checked_by": ""
+  },
+  {
+   "id": "antikythera_recovered",
+   "question": "In what year was the Antikythera mechanism retrieved from the shipwreck?",
+   "accept": [
+    "\\b1901\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Antikythera_mechanism",
+   "checked_by": ""
+  },
+  {
+   "id": "dyatlov_dead",
+   "question": "How many hikers died in the Dyatlov Pass incident?",
+   "accept": [
+    "\\b(9|nine)\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Dyatlov_Pass_incident",
+   "checked_by": ""
+  },
+  {
+   "id": "piri_reis_year",
+   "question": "In what year did Piri Reis draw his first world map?",
+   "accept": [
+    "\\b1513\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Piri_Reis_map",
+   "checked_by": ""
+  },
+  {
+   "id": "rosetta_found",
+   "question": "In what year was the Rosetta Stone found?",
+   "accept": [
+    "\\b1799\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Rosetta_Stone",
+   "checked_by": ""
+  },
+  {
+   "id": "derinkuyu_depth",
+   "question": "To about what depth in metres does the Derinkuyu underground city extend?",
+   "accept": [
+    "\\b85\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+   "checked_by": ""
+  },
+  {
+   "id": "gobekli_digging",
+   "question": "In what year did Klaus Schmidt's excavations at Göbekli Tepe begin?",
+   "accept": [
+    "\\b1995\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/G%C3%B6bekli_Tepe",
+   "checked_by": ""
+  },
+  {
+   "id": "voynich_vellum",
+   "question": "To which span of years was the vellum of the Voynich manuscript carbon-dated?",
+   "accept": [
+    "\\b1404\\b.*\\b1438\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Voynich_manuscript",
+   "checked_by": ""
+  },
+  {
+   "id": "tunguska_year",
+   "question": "In what year did the Tunguska event happen?",
+   "accept": [
+    "\\b1908\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Tunguska_event",
+   "checked_by": ""
+  },
+  {
+   "id": "machu_picchu_bingham",
+   "question": "In what year did Hiram Bingham bring Machu Picchu to international attention?",
+   "accept": [
+    "\\b1911\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Machu_Picchu",
+   "checked_by": ""
+  },
+  {
+   "id": "gorgan_wall_length",
+   "question": "About how long in kilometres is the Great Wall of Gorgan?",
+   "accept": [
+    "\\b195\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Great_Wall_of_Gorgan",
+   "checked_by": ""
+  },
+  {
+   "id": "mary_celeste_year",
+   "question": "In what year was the Mary Celeste found adrift?",
+   "accept": [
+    "\\b1872\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Mary_Celeste",
+   "checked_by": ""
+  },
+  {
+   "id": "tutankhamun_tomb_year",
+   "question": "In what year did Howard Carter find the tomb of Tutankhamun?",
+   "accept": [
+    "\\b1922\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Tutankhamun",
+   "checked_by": ""
+  },
+  {
+   "id": "zhang_heng_seismoscope",
+   "question": "In what year did Zhang Heng present his seismoscope?",
+   "accept": [
+    "\\b132\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Zhang_Heng",
+   "checked_by": ""
+  },
+  {
+   "id": "heracleion_found",
+   "question": "In what year did Franck Goddio's team find the sunken city of Thonis-Heracleion?",
+   "accept": [
+    "\\b2000\\b"
+   ],
+   "source": "https://en.wikipedia.org/wiki/Heracleion",
+   "checked_by": ""
+  },
+  {
+   "id": "statue_of_liberty_height",
+   "question": "How tall in feet is the Statue of Liberty from the ground to the tip of the torch?",
+   "accept": [
+    "\\b305\\b"
+   ],
+   "source": "https://home.nps.gov/stli/learn/historyculture/statue-statistics.htm",
+   "checked_by": ""
+  }
+ ]
+}

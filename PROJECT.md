@@ -222,7 +222,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/notifications.py` | The pinned notifications panel's items (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §6.1, §8, §9). |
 | `src/onedrive_backup.py` | Personal OneDrive transport: delegated MSAL auth, resumable uploads, read-back verification. |
 | `src/onnx_session.py` | DirectML adapter selection for the ONNX image models. |
-| `src/openai_llm.py` | OpenAI, the last model tier (rc-openai): takes a structured call the Gemini and Claude tiers could not, within its own monthly cap (off by default). |
+| `src/openai_eval.py` | The measurements before OpenAI takes anything (rc104, development bot): picture answers against fixed answers, search answers to known facts, a dry third fact checker, and the blind writer comparison's OpenAI arms; each with a cost limit and a pass mark fixed beforehand. |
+| `src/openai_llm.py` | OpenAI's requests (rc-openai; second in line behind Claude for text since rc104): a structured call inside a hold of the most it may cost, priced from its own table; a model without a price is never asked (off by default). |
+| `src/openai_tier.py` | What stands around every OpenAI call (rc104): the text tasks it may take, the model for each task, the monthly cap and the day's brake, the rest after a failure, and its page in the bot. |
 | `src/operator_jobs.py` | Cooperative operator jobs. |
 | `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
 | `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |

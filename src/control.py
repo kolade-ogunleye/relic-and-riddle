@@ -792,6 +792,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.claude": "Claude first", "v2.claudeask": "Turn Claude first on?",
                "v2.claudeon": "Turn Claude first on", "v2.claudeset": "Claude first",
                "v2.claudecmp": "Compare Claude and Gemini",
+               "v2.openai": "OpenAI", "v2.openaiset": "OpenAI", "v2.openaigo": "Start an OpenAI measurement",
                "v2.facts": "New facts for topics", "v2.factsok": "Change the topics' facts",
                "v2.factsundo": "Undo the new facts",
                "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
@@ -5046,6 +5047,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             typed = args if command == "v2.claudecmp" else args[len("compare"):]
             said = claude_compare.answer(db, command, typed, (run_actions or {}).get("v2.claudecmp"))
             return said and (said[0], said[1] + [[HOME]])
+        if command in ("v2.openai", "v2.openaiset", "v2.openaigo"):   # rc104: OpenAI, and its measurements
+            from . import openai_eval, openai_tier
+            if command == "v2.openaigo" or (command == "v2.openai" and openai_eval.asked_for(args)):
+                said = openai_eval.answer(db, command, args, (run_actions or {}).get("v2.openaigo"))
+                return said and (said[0], said[1] + [[HOME]])
+            text, buttons = openai_tier.answer(db, command, args)
+            return text, buttons + [[HOME]]
         if command in ("v2.claude", "v2.claudeask", "v2.claudeon", "v2.claudeset"):   # rc102: Claude first
             from .claude_first import answer as claude_answer
             text, buttons = claude_answer(db, command, args)

@@ -9,11 +9,18 @@ the same id as one this host added is the release's.
 from contextlib import contextmanager
 from functools import wraps
 import json
+import logging
 from pathlib import Path
 import threading
 
 from . import host_state
 from .publication_lock import publication_lock
+
+log = logging.getLogger(__name__)
+
+UPDATES_FILE = "topic_updates.json"   # beside the bank: records a file sent to the bot changed (topic_updates.py)
+STAMP = "record_stamp"                # which version of its record a changed topic has (fact_sheet.outdated)
+RESEARCHED = ("title", "hook", "key_facts", "sources", "traps")   # the fields its fact sheet is built from
 
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
@@ -66,8 +73,61 @@ def _assessed(topic: dict, by: dict | None) -> dict:
     return {**topic, **take}
 
 
-def read_bank(bank) -> dict:
-    """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship)."""
+class UpdatesUnreadable(ValueError):
+    """The changed records cannot be read, so none is written over them."""
+
+
+def updates(bank, strict: bool = False) -> dict:
+    """The topics' records changed on this host: {topic id: {"old", "new", "stamp"}}. An unreadable file is an error
+    where it would be written over (`strict`); else the bank is read without it, and the log says so."""
+    try:
+        held = json.loads(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)).read_text(encoding="utf-8"))
+        if not isinstance(held, dict):
+            raise ValueError("not an object")
+        return held
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        if strict:
+            raise UpdatesUnreadable("the changed records on this computer cannot be read") from e
+        log.error("The changed topic records cannot be read (%s); the bank's own are used.", e)
+        return {}
+
+
+def write_updates(bank, entries: dict) -> None:
+    host_state.write_json(Path(bank).with_name(UPDATES_FILE), entries)
+
+
+def _updated(topic: dict, entry: dict | None) -> dict:
+    """`topic` with its changed record. A field that no longer has the value the change was made to was changed by a
+    release since: the release's stands."""
+    if not entry:
+        return topic
+    new = {f: v for f, v in entry["new"].items() if topic.get(f) == entry["old"].get(f)}
+    return {**topic, **new, **({STAMP: entry["stamp"]} if set(new) & set(RESEARCHED) else {})}
+
+
+def _as_in_bank(topic: dict, entry: dict | None) -> dict:
+    """_updated taken back: what was read over the bank is never written into this host's own topics."""
+    if not entry:
+        return topic
+    changed = {f for f, v in entry["new"].items() if topic.get(f) == v}
+    return {**{f: v for f, v in topic.items() if f not in changed and f != STAMP},
+            **{f: entry["old"][f] for f in changed if f in entry["old"]}}
+
+
+def _with(value: dict, entries: dict, change) -> dict:
+    return dict(value, topics=[change(t, entries.get(t.get("id"))) if isinstance(t, dict) else t
+                               for t in value.get("topics") or []]) if entries else value
+
+
+def read_bank(bank, updated: bool = True) -> dict:
+    """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship), each with
+    the record a file changed on this host (`updated`)."""
+    return _with(_merged(bank), updates(bank) if updated else {}, _updated)
+
+
+def _merged(bank) -> dict:
     shipped = _shipped(bank)
     if not isinstance(shipped, dict):
         shipped = _own(bank) if isinstance(_own(bank), dict) else None
@@ -141,7 +201,8 @@ def commit(bank, queries, bank_value, query_value):
     """Writes the bank and searches as read_bank/read_queries returned them plus the caller's change: this host's
     part of each (QF-111), through a journal in this host's copies so an interrupted commit finishes on recovery."""
     host_state.write_json(_journal(bank), [{"path": str(Path(queries).resolve()), "value": query_value},
-                                           {"path": str(Path(bank).resolve()), "value": bank_value}])
+                                           {"path": str(Path(bank).resolve()),
+                                            "value": _with(bank_value, updates(bank, strict=True), _as_in_bank)}])
     recover(bank)
 
 

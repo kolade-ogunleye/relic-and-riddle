@@ -206,8 +206,8 @@ AUTHORITY, WIKIPEDIA_ONLY = "Backed by an authority", "Wikipedia only"
 
 def sheet_on_file(topic: dict[str, Any]) -> dict[str, Any] | None:
     """The topic's fact sheet as it stands on this host, whatever its age or the rules it was built under (every fact
-    in it was kept with its quote), with the facts about something else left out. None: no sheet, or an unreadable
-    one."""
+    in it was kept with its quote), with the facts about something else left out. None: no sheet, an unreadable
+    one, or one of another version of the topic's record."""
     from . import fact_sheet, topic_subject
     from .script_library import SHEET_FILE, entry_dir
     try:
@@ -216,7 +216,8 @@ def sheet_on_file(topic: dict[str, Any]) -> dict[str, Any] | None:
             path = entry_dir(topic["id"]) / SHEET_FILE
         if not path.is_file():
             return None
-        return topic_subject.left_in(json.loads(path.read_text(encoding="utf-8")), topic)
+        sheet = json.loads(path.read_text(encoding="utf-8"))
+        return None if fact_sheet.outdated(sheet, topic) else topic_subject.left_in(sheet, topic)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         log.warning("The fact sheet of %s cannot be read: %s", topic.get("id"), e)
         return None

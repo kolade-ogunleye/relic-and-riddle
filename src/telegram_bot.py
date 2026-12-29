@@ -5934,7 +5934,7 @@ class TelegramApprovalBot:
                                                 lambda tap=cq: self._notifications_tap(tap, command_handler))
                     continue
                 media_upload = msg.get("caption") and any(msg.get(k) for k in ("photo","document","video","audio","voice"))
-                if media_upload or action in {"cov", "covlock"}:
+                if media_upload or self._facts_file(msg) or action in {"cov", "covlock"}:
                     if cq:
                         self._answer_callback(cq["id"], "Working")
                     self._submit_update(update, command_handler)
@@ -6432,6 +6432,9 @@ class TelegramApprovalBot:
             self._audit_typed(msg, f"{kind}:{self.db.run_key(prompt['run'])}{decided}")
             if self._typed_kept != msg.get('message_id'):   # rc92: words the review could not use stay in the chat
                 self._delete_soon(msg.get('message_id'))
+            return
+        if command_handler is not None and self._facts_file(msg):
+            self._take_facts_file(msg)
             return
         chat, user = (msg['chat']['id'], msg['from']['id'])
         wizard = self.image_wizard()
@@ -6934,6 +6937,29 @@ class TelegramApprovalBot:
     PHOTO_FOR_TEXT = "That was a photo; type the text instead."
     MEDIA_FOR_TEXT = "That wasn't text; type it instead."
 
+    @staticmethod
+    def _facts_file(msg: dict[str, Any]) -> bool:
+        """rc103: whether a message is a .json file for the topics (src/topic_updates.py); one whose caption is a
+        command (/issue with a file) is that command's."""
+        name = str((msg.get("document") or {}).get("file_name") or "")
+        return name.lower().endswith(".json") and not str(msg.get("caption") or "").lstrip().startswith("/")
+
+    def _take_facts_file(self, msg: dict[str, Any]) -> None:
+        """Shows what the file would change; only the page's button changes it (v2.factsok)."""
+        from . import topic_updates
+        self._audit_typed(msg, "v2.facts:")
+        try:
+            if (msg["document"].get("file_size") or 0) > topic_updates.MAX_BYTES:
+                raise ValueError(f"The file is larger than {topic_updates.MAX_BYTES // 1024} KB")
+            data = bytes(self.download_image(msg["document"]))
+            text, buttons = topic_updates.screen(self.db, topic_updates.receive(self.db, data))
+        except Exception as e:  # noqa: BLE001 - every outcome is said
+            log.warning("A topic file was not used: %s", _MASKER.mask(str(e)))
+            self._upload_reply(msg, f"⛔ <b>The file was not used</b>\n{html.escape(failure_words(e)[:300])}\n"
+                                    "Nothing has changed.", buttons=[[DONE_BUTTON]])
+            return
+        self._upload_reply(msg, text, buttons=buttons)
+
     def _upload_reply(self, msg: dict[str, Any], text: str, **notify: Any) -> None:
         """The answer to an upload (/photos caption, /footage): the clean chat (UI-01d, design §6.6, §10.1) draws
         it in the dashboard, under the upload, which leaves once it was taken. A refused one stays: it is a picture
@@ -6943,7 +6969,7 @@ class TelegramApprovalBot:
             group = notify.pop("group", "studio")
             self.notify(text, group=group, **notify)
             return
-        taken = text.startswith(("🖼 Image saved", "✅", "ℹ️"))
+        taken = text.startswith(("🖼 Image saved", "✅", "ℹ️", "📄"))
         if not taken:
             self.keep_words(msg.get("message_id"))
         if not taken or "⚠️" in text:

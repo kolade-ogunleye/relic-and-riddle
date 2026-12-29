@@ -118,3 +118,43 @@ def test_the_type_top_is_the_eyebrows_cap_line():
     from src.typography import get_font
     font = get_font(brand.TEXT_FONT, cd.EYEBROW_PX, weight=800, role="kicker")
     assert cd.COVER_TYPE_TOP == cd.COVER_EYEBROW_BASE - cd.cap_h_of(font)
+
+
+def _composition(photo, focus=None):
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
+    im = cd.render_cover(Image.new("RGBA", (1080, 1920)), TWO, "badge", lay=lay, source=photo, focus=focus)
+    return im.convert("RGB"), lay.meta["composition"], lay
+
+
+@pytest.mark.parametrize("width", [1060, 1090, 1130])
+def test_a_nearly_square_photograph_fills_the_width_down_to_the_common_line(width):
+    _, comp, lay = _composition(_photo((2 * width, 2000)))
+    assert comp["image_box"] == [0, cd.UPRIGHT_TOP, 1080, cd.COVER_TYPE_TOP - cd.COVER_INK_CLEAR]
+    x0, y0, x1, y1 = comp["source_box"]
+    assert x1 - x0 >= 2 * width - 2 and y0 <= cd.UPRIGHT_CROP * 2000 + 2
+    assert (y1 - y0) / 2000 >= 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP - 0.002 and lay.problems() == []
+
+
+def test_no_other_shape_is_cropped():
+    for size in ((2000, 2000), (2080, 2000), (1500, 2000)):
+        _, comp, _ = _composition(_photo(size))
+        assert comp["source_box"] == [0, 0, *size] and comp["image_box"][2] < 1080
+
+
+def test_a_crop_the_subject_rules_refuse_leaves_the_photograph_whole(monkeypatch):
+    from src import photo_fitness as pf
+    place = pf.place
+    monkeypatch.setattr(pf, "place", lambda *a, **k: {**place(*a, **k), "fit": False})
+    _, comp, _ = _composition(_photo((2120, 2000)))
+    assert comp["source_box"] == [0, 0, 2120, 2000] and comp["image_box"][3] == cd.COVER_TYPE_TOP - cd.UPRIGHT_GAP
+
+
+def test_a_nearly_square_photographs_black_border_is_cut_away():
+    photo = _photo((2120, 2000))
+    bordered = Image.new("RGBA", photo.size, (0, 0, 0, 255))
+    bordered.paste(photo.crop((24, 24, 2096, 1976)), (24, 24))
+    im, comp, _ = _composition(bordered)
+    assert (comp["image_box"][0], comp["image_box"][2]) == (0, 1080)
+    x0, y0, x1, _y1 = comp["source_box"]
+    assert x0 >= 16 and x1 <= 2104 and y0 >= 16
+    assert np.asarray(im.crop((0, cd.UPRIGHT_TOP + 2, 6, cd.UPRIGHT_TOP + 600))).max(axis=-1).mean() > 40

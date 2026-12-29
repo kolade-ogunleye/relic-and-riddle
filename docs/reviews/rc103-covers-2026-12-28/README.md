@@ -40,11 +40,27 @@ Hung from the eyebrow, a row in the grid lines up in the eyebrow and the first h
 on the tagline, a three-row headline lifts the eyebrow and cuts 105 px off the photograph beside its neighbours. With the
 smaller size nearly every headline has two rows, so the foot lines up too.
 
+## Nearly square photographs
+
+With the type 66 px higher, a photograph between about 1.05 and 1.13 in shape was too high for `edge_to_edge` and would
+have stood in a frame of ink; the blind raters of rc92 preferred it edge to edge. `near_square` lets it run the full width
+from y 240 to the fade's end at 1118 and takes the missing height off its top (up to 6.5 %) and its foot (under the
+fade). The crop is judged by the rules an unreviewed wide photograph's has (`photo_fitness`): the subject kept, half the
+salience in view, the central half inside, none of its own frame showing. None passes, or a reviewed box is there: as
+before. No other shape is cropped. `near-square.jpg`: six photographs of the pools, before this change, without
+`near_square` and with it.
+
+- The Amber Room autochrome's black rounded corners are gone but for a sliver about 35 px wide at the upper edges:
+  `photo_fitness` finds its frame (`matte`) and moves the crop off it until 0.2 % of the crop at most is frame
+  (`MATTE_MAX`). To lose the sliver too, the crop would have to be cut inside the content box it already measures: about
+  3 % closer on each side. Not built.
+- Salience is not a subject: a thing that ends low in the picture (the trepanation drill's crown) runs into the fade, as
+  it does on wide photographs. A reviewed subject box settles that.
+
 ## Cost
 
-An upright photograph's zone is 66 px lower (848 px, was about 914): 7 % smaller. One between 1.05 and 1.13 in shape
-that ran edge to edge may now stand framed. The hero pick judges the same window as the drawing (`COVER_TYPE_TOP`, was
-1180), so a photograph's fit is not judged in a window 52 px taller than the drawn one.
+An upright photograph's zone is 66 px lower (848 px, was about 914): 7 % smaller. The hero pick judges the same window as
+the drawing (`COVER_TYPE_TOP`, was 1180), so a photograph's fit is not judged in a window 52 px taller than the drawn one.
 
 ## Covers already made
 

@@ -197,7 +197,8 @@ def test_a_subject_as_bright_as_its_sky_ends_the_plain_top(sky, dome, blur):
     assert cd.plain_top(im.filter(ImageFilter.GaussianBlur(blur)) if blur else im) <= 300 / 2000
 
 
-@pytest.mark.parametrize("size, full", [((1900, 1600), True), ((1840, 1600), True), ((1600, 1600), False)])
+@pytest.mark.parametrize("size, full", [((1900, 1600), True), ((1800, 1600), True),
+                                        ((1700, 1600), True), ((1600, 1600), False)])
 def test_a_nearly_square_photograph_runs_edge_to_edge_where_it_fits(tmp_path, size, full):
     """Blind raters, 2026-12-25: better than a frame of ink wherever the grid tile still holds the picture."""
     cover, _, entry = _cover(tmp_path, size)
@@ -206,7 +207,7 @@ def test_a_nearly_square_photograph_runs_edge_to_edge_where_it_fits(tmp_path, si
     assert ((x0, x1) == (0, 1080)) is full and comp["mode"] == "upright" and entry["problems"] == []
     if full:
         assert y0 >= cd.UPRIGHT_TOP
-        assert (comp["source_box"][3] - comp["source_box"][1]) / size[1] >= 1 - cd.UPRIGHT_SPILL
+        assert (comp["source_box"][3] - comp["source_box"][1]) / size[1] >= 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP
         with Image.open(cover) as im:                                        # its foot fades out, as a wide one's does
             low = np.asarray(im.convert("RGB").crop((0, y1 - 8, 1080, y1))).astype(int)
         assert np.abs(low - np.array(cd.brand.INK)).mean() < 12

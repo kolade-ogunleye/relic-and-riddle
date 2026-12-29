@@ -885,6 +885,8 @@ UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CR
 UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
 UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
 UPRIGHT_SPILL = 0.08        # of its height: what a photograph run to both edges may lose under the type's soft edge
+UPRIGHT_CROP = 0.065        # of its height: what a nearly square one may lose in the grid besides, at its top or foot,
+                            # where the photo-fitness rules still find its subject (near_square)
 PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (256 px wide, any channel) is under it
 PLAIN_LAG, PLAIN_DRIFT = 12, 16   # and a softer one: this much (0-255, any channel) within this many rows
 PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
@@ -967,6 +969,30 @@ def edge_to_edge(size, end, room, ground):
     return 1080 / sw, 0, round(max(y, UPRIGHT_TOP - room * h))
 
 
+def near_square(src, end):
+    """The crop (picture px) of a nearly square photograph that fills the full width from the profile grid's top to
+    `end`, or None: for one edge_to_edge finds up to UPRIGHT_CROP too high. Raising the type by 66 px
+    (COVER_EYEBROW_BASE) had put these in a frame of INK; the blind raters preferred them edge to edge (2026-12-25).
+    The rules of a wide photograph's full-width crop decide (photo_fitness, hardly closer than the plain fit): the
+    subject kept, no frame or mount of its own showing; of five positions, the most of the picture's salience over the fade.
+    None passes: the photograph stays whole."""
+    from . import photo_fitness as pf
+    sw, sh = src.size
+    zone, h = end - UPRIGHT_TOP, 1080 / sw * sh
+    if h <= zone or h * (1 - UPRIGHT_SPILL - UPRIGHT_CROP) > zone:
+        return None
+    clear = (0, 0, 1080, zone - COVER_INK_FADE)
+    window = pf.Window((1080, zone), view=clear, hold=clear, shown_min=COVER_SHOWN_MIN, centre_half=True,
+                       zoom_max=1 + UPRIGHT_CROP, name="reel cover near square")
+    analysis = pf.analyse(src.convert("RGB"))
+    top_most = min(1.0, UPRIGHT_CROP * h / (h - zone))      # the rest of what is over goes under the fade at the foot
+    tried = [pf.place(None, window, (0.5, step / 4 * top_most), analysis=analysis, fixed=True) for step in range(5)]
+    fit = [rec for rec in tried if rec["fit"]]
+    rec = (max(fit, key=lambda rec: rec["subject"]) if fit
+           else pf.place(None, window, (0.5, top_most / 2), analysis=analysis))   # moved off its own frame
+    return tuple(round(v) for v in rec["box"]) if rec["fit"] else None
+
+
 def _upright(source, focus, foot, end, lay):
     """The upright photograph (or a wide one no full-width crop of which is fit) on INK, as upright_place sets it, and
     what a reviewed one runs on to under its subject fading out between `foot` and `end`, above the type."""
@@ -980,8 +1006,12 @@ def _upright(source, focus, foot, end, lay):
     room = 0.0 if box else plain_top(src)
     full = None if box or essential or not upright(src.size) else edge_to_edge(
         (sw, sh), end, room, plain_top(ImageOps.flip(src)))
-    s, x, y = full or upright_place((sw, sh), box, foot, room, enlarge=not essential)
-    photo = src.resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
+    cut = None if full or box or essential or not upright(src.size) else near_square(src, end)
+    if cut:
+        src, room = src.crop(cut), 0.0
+        full = 1080 / src.width, 0, UPRIGHT_TOP
+    s, x, y = full or upright_place(src.size, box, foot, room, enlarge=not essential)
+    photo = src.resize((max(1, round(src.width * s)), max(1, round(src.height * s))), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(photo, (x, y))
     shown = [max(0, x), max(0, y), min(1080, x + photo.width), min(end, y + photo.height)]
@@ -989,11 +1019,11 @@ def _upright(source, focus, foot, end, lay):
         im = _shade(im, end, 1920, strength=1.0, feather=COVER_INK_FADE if full else end - foot, colour=brand.INK)
     if lay is None:
         return im
-    mode = "upright" if upright(src.size) else "contain"
-    kx, ky = photo.width / sw, photo.height / sh
+    mode = "upright" if upright((sw, sh)) else "contain"
+    kx, ky, (cx, cy) = photo.width / src.width, photo.height / src.height, cut[:2] if cut else (0, 0)
     comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh], "image_box": shown,
-            "source_box": [round((shown[0] - x) / kx, 1), round((shown[1] - y) / ky, 1),
-                           round((shown[2] - x) / kx, 1), round((shown[3] - y) / ky, 1)],
+            "source_box": [round((shown[0] - x) / kx + cx, 1), round((shown[1] - y) / ky + cy, 1),
+                           round((shown[2] - x) / kx + cx, 1), round((shown[3] - y) / ky + cy, 1)],
             "zone": [UPRIGHT_SIDE, UPRIGHT_TOP, 1080 - UPRIGHT_SIDE, foot], "upscale": round(s, 3),
             "plain_top": round(room, 3)}
     if box:
@@ -1003,13 +1033,16 @@ def _upright(source, focus, foot, end, lay):
         comp.update({"focus_box": box, "protected_box": held, "reviewed": focus.get("reviewed", ""),
                      "source_sha256": focus.get("sha256", "")})
     else:
-        lay.protected.append({"name": "photograph", "box": shown})
+        # one that fades out is INK over its last rows: an accent on the eyebrow stands there, not on the photograph
+        lay.protected.append({"name": "photograph",
+                              "box": [*shown[:3], shown[3] - (COVER_INK_CLEAR if full else 0)]})
     lay.meta["composition"] = comp
     if lay.meta.get("photo_fit") is not None:
         return im               # a wide photograph: why no full-width crop of it is fit (_filled)
     share = pf.analyse(src.convert("RGB")).matte_share
     problems = ["matte"] if share > pf.MATTE_MAX else []
     why = (pf.reason({"problems": problems}, "the cover's whole photograph") if problems
+           else "a full-width crop of a nearly square photograph, its subject kept" if cut
            else "the photograph stands whole between the profile grid's top and the type")
     lay.meta["photo_fit"] = {"fit": not problems, "layout": mode, "tried": [], "matte": round(share, 4),
                              "problems": problems, "reason": why}

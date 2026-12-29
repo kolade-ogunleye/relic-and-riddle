@@ -29,7 +29,7 @@ import requests
 from .asset_names import operator_text
 from .local_time import show as show_time
 from .telegram_images import topic_ref as photo_topic_ref
-from . import config
+from . import config, sentence_ends
 from .review_evidence import read_gate, valid_gate
 from .config import (
     TELEGRAM_APPROVER_IDS,
@@ -733,6 +733,9 @@ def _changed_lines(shown: str, posted: str) -> str:
     return said if parts and len(said) < len(posted) else ""
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n")
+
+
 def _as_changes(caption: str, text: str) -> str:
     """How a platform's own text (platform_copy) differs from the caption the card shows: "reordered to open with
     “...”" when it holds the same lines (or sentences) in another order and opens on another, "reordered: the same
@@ -750,7 +753,7 @@ def _as_changes(caption: str, text: str) -> str:
         return moved(lines, shown)
 
     def split(t: str) -> list[str]:
-        return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip()]
+        return [s.strip() for s in sentence_ends.split(t, _SENTENCE_BREAK) if s.strip()]
     if lines and Counter(split(text)) == Counter(split(caption)):
         return moved(split(text), split(caption))
     changes = _changed_lines(caption, text)
@@ -3025,6 +3028,13 @@ class TelegramApprovalBot:
             master = (self.db.get_run(run_id) or {}).get("master_video_path")
             if master:
                 source_warn.look(self.db, script_payload, run_id, Path(master).parent)
+        from .review_state import being_recorded
+        with being_recorded(self.db, run_id):   # no notice names it before its files are on record
+            return self._record_review(video_path, thumbnail_path, script_payload, run_id, previous)
+
+    def _record_review(self, video_path: Path, thumbnail_path: Path, script_payload: dict[str, Any], run_id: str,
+                       previous: dict[str, Any] | None) -> bool | None:
+        """send_approval_request's record: the approval first, then what it binds."""
         delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True,
                                                     **self._review_window())
         if delivery_revision is None:

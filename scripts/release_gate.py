@@ -11,6 +11,10 @@ Busy means any of:
 - a YouTube Short is being uploaded or made public (src/short_upload.py): an install that rolls back by itself would
   leave it to a release that does not know it;
 - a scheduled post is due within the next hour, or is booked at a time that cannot be read;
+- a waiting carousel takes its slot within the next hour, or its slot is still open. The carousel plan gives that slot,
+  not the booking, so the daemon keeps the plan's next one in CAROUSEL_KEY at every posting pass, before it posts.
+  While no pass runs (paused, stopped, dead) no carousel posts either, so an old record holds no install once its slot
+  has closed. A daemon that has just started and has not looked yet is given FIRST_LOOK to do so;
 - a daemon job holds a busy lease (fact sheets, the improvement cycle, package updates); the production run's lease
   does not count while its worker only waits on a review that is still undecided;
 - the daily run starts within 15 minutes or began less than 15 minutes ago.
@@ -36,12 +40,15 @@ BUSY_RUN_STATUSES = ("producing", "approved", "publishing")
 PRODUCTION_LEASE = "the production run"   # main.busy_lease of the daemon's production worker
 POST_HORIZON = timedelta(hours=1)
 GALLERY_GRACE = timedelta(hours=3)     # a missed gallery moves to another day after this (posting_view.SLOT_GRACE)
+CAROUSEL_GRACE = timedelta(hours=3)    # how long after its time a carousel slot still posts (main.MISSED_SLOT_GRACE)
+FIRST_LOOK = timedelta(minutes=10)     # from the daemon's start to its first posting pass, with room
 # An install takes about 8 minutes end to end (2026-10-24: 3-7 min measured), so 15 minutes keeps a release
 # clear of the daily run; 45 held rc20 for half an hour before the run had even started.
 BEFORE_DAILY = timedelta(minutes=15)
 AFTER_DAILY = timedelta(minutes=15)
 LEASE_MAX_AGE = timedelta(hours=6)  # a lease older than this belongs to a process that died
 SCHEDULE_KEY = "daemon_schedule"
+CAROUSEL_KEY = "carousel_next_slot"  # {"at": the plan's next carousel slot or null, "looked": when} (main.py)
 LEASE_PREFIX = "busy:"
 
 
@@ -79,6 +86,26 @@ def _daily_reason(schedule: Optional[str], now: datetime) -> Optional[str]:
     return None
 
 
+def _carousel_reason(own_times: list[str | None], record: str | None, started: str | None,
+                     now: datetime) -> str | None:
+    """Why the waiting carousels keep production busy. `own_times`: each one's due_at (null: the plan gives its slot);
+    `started`: when the daemon last started."""
+    if not own_times:
+        return None
+    try:
+        plan = json.loads(record or "{}")
+        at, looked = _parse(plan.get("at")), _parse(plan.get("looked"))
+    except (AttributeError, TypeError, ValueError):
+        at = looked = None
+    for due in (at, *(_parse(t) if isinstance(t, str) else None for t in own_times)):
+        if due is not None and -CAROUSEL_GRACE < due - now <= POST_HORIZON:
+            return f"a carousel is due at {due.isoformat()}"
+    since = _parse(started)
+    if since and (looked is None or looked < since) and now - since < FIRST_LOOK:
+        return "the daemon has just started and has not planned the waiting carousels yet"
+    return None
+
+
 def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
     """The reasons production is busy (empty: idle)."""
     now = now or datetime.now(timezone.utc)
@@ -112,6 +139,8 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
             due = _parse(row["due_at"]) if isinstance(row["due_at"], str) else None
             if due is not None and -GALLERY_GRACE <= due - now <= POST_HORIZON:
                 reasons.append(f"a Facebook gallery is due at {row['due_at']}")
+        carousels = [row["due_at"] for row in db.execute(
+            "SELECT due_at FROM scheduled_posts WHERE status = 'waiting' AND kind = 'carousel'")]
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'short_uploads'").fetchone():
             for row in db.execute("SELECT state, created_at, detail_json FROM short_uploads "
                                   "WHERE state IN ('sending', 'releasing')"):
@@ -130,6 +159,12 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
                     continue   # its worker only waits on that undecided review (main.review_wait_lease)
                 if started and now - started < LEASE_MAX_AGE:
                     reasons.append(f"the daemon is running {key[len(LEASE_PREFIX):]}")
+        noted = {row["key"]: row for row in db.execute(
+            "SELECT key, value, updated_at FROM settings WHERE key IN (?, ?)", (CAROUSEL_KEY, SCHEDULE_KEY))}
+        carousel = _carousel_reason(carousels, noted[CAROUSEL_KEY]["value"] if CAROUSEL_KEY in noted else None,
+                                    noted[SCHEDULE_KEY]["updated_at"] if settings.get(SCHEDULE_KEY) else None, now)
+        if carousel:
+            reasons.append(carousel)
         daily = _daily_reason(settings.get(SCHEDULE_KEY), now)
         if daily:
             reasons.append(daily)

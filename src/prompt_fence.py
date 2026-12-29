@@ -20,6 +20,7 @@ import re
 import secrets
 from typing import Any
 
+from . import sentence_ends
 from .llm import LLMError
 
 CAPTION_MAX_CHARS = 120
@@ -61,11 +62,14 @@ def _is_command(sentence: str) -> bool:
     return bool(_COMMAND_START.search(sentence) or _ADDRESSES_MODEL.search(sentence))
 
 
+_PIECES = re.compile(r"((?<=[.!?;])\s+|\s+-\s+)")   # after a sentence, and around " - "
+
+
 def safe_caption(caption: Any, max_len: int = CAPTION_MAX_CHARS) -> str:
     """The caption's descriptive sentences, at most `max_len` characters, as a JSON string with `<`/`>` escaped."""
     text = re.sub(r"<[^>]*>", " ", str(caption or ""))   # markup describes no picture
     text = re.sub(r"\s+", " ", text).strip()
-    pieces = re.split(r"((?<=[.!?;])\s+|\s+-\s+)", text)   # sentences and " - " parts, each with its separator
+    pieces = sentence_ends.split(text, _PIECES)   # sentences and " - " parts, each with its separator
     kept = ""
     for i in range(0, len(pieces), 2):
         piece = pieces[i].strip()

@@ -552,10 +552,9 @@ class _WideRun(_Run):
 def sentence_spans(words: list[dict[str, Any]]) -> list[tuple[int, int]]:
     """(lo, hi) of each sentence: every new sentence starts a new burst."""
     vc = _vc()
-    out, lo = [], 0
-    for k, w in enumerate(words):
-        word = str(w.get("word", ""))
-        if vc.TERMINAL_PUNCT.search(word) and not vc._is_abbreviation(word):
+    out, lo, raw = [], 0, _raw(words)
+    for k in range(len(words)):
+        if vc.ends_sentence_at(raw, k):
             out.append((lo, k + 1))
             lo = k + 1
     if lo < len(words):

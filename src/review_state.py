@@ -13,6 +13,10 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +48,39 @@ class State:
     @property
     def words(self) -> str:
         return WORDS[self.way]
+
+
+RECORDING = "review-recording:"     # setting, by run: when its first delivery began to put its files on record
+RECORDS_WITHIN = 600.0              # seconds: about 25 on production; one that takes longer was cut off by a crash
+
+
+def recording(db: Any, run_id: str, now: float | None = None) -> bool:
+    """Whether this review is only now being put on record (telegram_bot.send_approval_request): its approval is
+    stored first, its files and posting copy some 25 seconds later, and until then it reads as one to open again.
+    False once it is on record, and once RECORDS_WITHIN is over: a crash left it unbound, and it says so."""
+    from .publishable import shown_record
+    try:
+        began = float(db.get_setting(RECORDING + run_id) or 0)
+        now = time.time() if now is None else now
+        return 0 <= now - began < RECORDS_WITHIN and not shown_record(db, run_id)
+    except (AttributeError, TypeError, ValueError, sqlite3.Error):
+        return False
+
+
+@contextmanager
+def being_recorded(db: Any, run_id: str) -> Iterator[None]:
+    """Marks the delivery of a review for `recording`. The mark goes when the delivery ends, however it ends; a mark
+    that cannot be written costs at most a wrong word in a notice, never the review."""
+    def mark(value: str) -> None:
+        try:
+            db.set_setting(RECORDING + run_id, value)
+        except (AttributeError, sqlite3.Error) as e:
+            log.debug("The recording of the review of %s could not be marked: %s", run_id, e)
+    mark(str(time.time()))
+    try:
+        yield
+    finally:
+        mark("")
 
 
 _seen: dict[tuple, State] = {}

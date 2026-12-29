@@ -30,6 +30,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import sentence_ends
+
 ASK, CLICKBAIT, SHOUTING = "ask", "clickbait", "shouting"
 
 _EMOJI = "☀-➿\U0001F300-\U0001FAFF"
@@ -190,7 +192,8 @@ def _sentences(text: str) -> list[tuple[int, int]]:
     out = []
     for m in _SENTENCE.finditer(text):
         if m.end() > m.start() and text[m.start():m.end()].strip():
-            out.append((m.start(), m.end()))
+            whole = out and "\n" not in text[out[-1][1]:m.start() + 1] and sentence_ends.is_inside(text, out[-1][1])
+            out.append((out.pop()[0] if whole else m.start(), m.end()))
     return out
 
 

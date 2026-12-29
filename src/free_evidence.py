@@ -26,7 +26,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-from . import commons, config, url_guard
+from . import commons, config, sentence_ends, url_guard
 from .commons import PLAIN_HEADERS
 
 log = logging.getLogger(__name__)
@@ -168,9 +168,12 @@ def _page_text(url: str, until: float) -> Optional[str]:
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
+_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
+
+
 def sentences(text: str) -> List[str]:
     text = re.sub(r"=+ [^=]+ =+", " ", text)  # Wikipedia section headings
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])", text) if 30 <= len(s.strip()) <= 500]
+    return [s.strip() for s in sentence_ends.split(text, _BREAK) if 30 <= len(s.strip()) <= 500]
 
 
 STOPWORDS = {"the", "and", "with", "from", "that", "this", "into", "over", "were", "what", "when", "which", "their"}
@@ -453,7 +456,7 @@ def _openalex_quotes(url: str, wanted: set, per_work: int) -> tuple[list[dict], 
             journal = w.get("type") in ("article", "review") and venue.get("type") == "journal"
             label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
                      else f"Scholarly work: {title}")
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
+            sents = [s.strip() for s in sentence_ends.split(abstract_text) if len(s.strip()) >= 30]
             for s in sents[:per_work]:
                 quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
                                "fetch": FETCH_OPENALEX})

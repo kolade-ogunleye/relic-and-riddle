@@ -1366,3 +1366,30 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     ready.clear()
     with pytest.raises(QueueEmpty, match="wait for pictures or proven facts"):
         coordinator.run_cycle(content_format="reel")
+
+
+def test_the_posting_pass_keeps_the_next_slot_for_the_gate_before_it_posts(carousel_week, monkeypatch):
+    """rc103: the next carousel slot is kept for scripts/release_gate.py, which can read no plan."""
+    import main
+    from scripts import release_gate
+    from src import post_schedule
+    coord, db = carousel_week, carousel_week.db
+    assert main.CAROUSEL_NEXT_KEY == release_gate.CAROUSEL_KEY
+    assert main.MISSED_SLOT_GRACE == release_gate.CAROUSEL_GRACE
+    slot = next(s for n in range(2, 9) if (s := post_schedule.carousel_time((coord.monday + timedelta(days=n)).date()))
+                and s >= coord.monday + post_schedule.carousel_gap())
+
+    def gate(at):
+        return [r for r in release_gate.check(str(db.db_path), at) if "carousel" in r]
+    before = slot - timedelta(minutes=30)
+    coord.slot_now = before
+    coord._post_carousel_if_due(before)
+    assert datetime.fromisoformat(json.loads(db.get_setting(main.CAROUSEL_NEXT_KEY))["at"]) == slot
+    assert gate(before) and not coord.posted
+    seen, send = [], coord._post_photos
+    monkeypatch.setattr(coord, "_post_photos", lambda *a: (seen.append(gate(coord.slot_now)), send(*a))[1])
+    coord.slot_now = slot + timedelta(minutes=1)
+    coord._post_carousel_if_due(coord.slot_now)
+    assert len(coord.posted) == 1 and seen[0]
+    coord._post_carousel_if_due(slot + 2 * timedelta(minutes=1))
+    assert gate(slot + 2 * timedelta(minutes=1)) == []           # the next one's slot is another day

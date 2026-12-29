@@ -8845,6 +8845,10 @@ class PipelineCoordinator:
             _notice(self, f"🖼 {html.escape(said)}.", section="info", key=f"carousel-moved:{post['id']}",
                     run=post["run_id"], replace=True, actions=self._episode_action(post["run_id"]))
         waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
+        # Before anything is posted: the release gate, which can read no plan, keeps an install clear of this slot
+        coming = carousel_outlook(self.db, now, may_post=self._may_post)["plan"].values() if waiting else ()
+        self.db.set_setting(CAROUSEL_NEXT_KEY, json.dumps({
+            "at": min(coming).astimezone(UTC).isoformat() if coming else None, "looked": now.isoformat()}))
         # rc93: one at your own time posts then, takes no slot and leaves no mark for the day (src/own_time.py)
         outlook = (carousel_outlook(self.db, now, may_post=self._may_post)
                    if any(post_schedule.own_at(p) for p in waiting) else {"own": set()})
@@ -11125,6 +11129,7 @@ def _lease_review(db: PipelineDatabase, run_id: str | None) -> bool:
 
 
 DAEMON_SCHEDULE_KEY = "daemon_schedule"   # the daily run's time, recorded by the daemon (release_gate reads it)
+CAROUSEL_NEXT_KEY = "carousel_next_slot"   # the carousel plan's next slot, kept at every posting pass (release_gate)
 DAILY_HAND_OFF = timedelta(minutes=15)   # the release gate's own margin before the daily run (BEFORE_DAILY)
 
 

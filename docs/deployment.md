@@ -93,6 +93,33 @@ production voices with ElevenLabs itself. Rules:
 
 ## Release notes
 
+- **OpenAI, second in line behind Claude (rc104).** Installing it changes nothing by itself. A host whose `.env`
+  already has `OPENAI_FALLBACK=true` (rc-openai's last tier) keeps exactly that: OpenAI is asked only when Gemini
+  and the Claude fallback both failed, and `OPENAI_MODEL` answers every such call. It stands second (Claude, OpenAI,
+  free Gemini, billed Gemini, for text tasks while Claude first is on and Claude is out) only after the operator
+  confirmed the question on its page: `/claude openai on`, which shows the models, their list prices, the cap and
+  the brake, then asks. That question is refused, with the reason on the page, until a writer comparison that
+  passed is recorded on the same machine for the models that would write
+  (`data/evals/openai_compare/<UTC>/pass_mark.json`, written by `/claude openai compare` on the development bot;
+  `data/evals/` is not in the repository, so for production the comparison's folder is copied there by hand, read
+  only: it is evidence, not a setting). `/claude openai off` stops every call of a run; `/claude openai last` goes
+  back to the last tier only. The settings, each in that host's own `.env` and read at the next start:
+
+  | Setting | Default | What it is |
+  | --- | --- | --- |
+  | `OPENAI_FALLBACK` | `false` | allows OpenAI at all; alone it gives the last tier only |
+  | `OPENAI_API_KEY` | none | the key; never logged |
+  | `OPENAI_MONTHLY_BUDGET_USD` | `0` | dollars a calendar month (UTC), counted at the list prices; 0 means never call |
+  | `OPENAI_DAILY_BRAKE_USD` | `5` | dollars a day; the bot's own setting (`/claude openai brake N`, 2 to 50) goes before it |
+  | `OPENAI_MODEL` | `gpt-6.2-astra` | writes and checks facts; the only model asked while OpenAI is not switched on |
+  | `OPENAI_MID_MODEL` | `gpt-6.2-sol` | ideas and the post reader, once switched on |
+  | `OPENAI_LIGHT_MODEL` | `gpt-6.1-terra` | small tasks, a script's copy edit and shortening, once switched on |
+
+  A model name `src/openai_llm.PRICES` has no price for keeps OpenAI off, and the page says which. Changing
+  `OPENAI_MODEL` or `OPENAI_LIGHT_MODEL` after it was switched on does not switch it off; a new comparison for the
+  new models is the operator's to run first. The measurements (`/claude openai compare`, `pictures`, `facts`,
+  `checker`) run on the development bot only; the price of an OpenAI web search in `facts` is unverified and its
+  question says so.
 - **Telegram review safety (TG G1).** A post is now checked against the posting
   copy its review card showed, by a digest recorded with that copy. At the first
   start after the upgrade, a one-time migration stamps the digest on approvals

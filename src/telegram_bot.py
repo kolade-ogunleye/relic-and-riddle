@@ -3025,6 +3025,13 @@ class TelegramApprovalBot:
             master = (self.db.get_run(run_id) or {}).get("master_video_path")
             if master:
                 source_warn.look(self.db, script_payload, run_id, Path(master).parent)
+        from .review_state import being_recorded
+        with being_recorded(self.db, run_id):   # no notice names it before its files are on record
+            return self._record_review(video_path, thumbnail_path, script_payload, run_id, previous)
+
+    def _record_review(self, video_path: Path, thumbnail_path: Path, script_payload: dict[str, Any], run_id: str,
+                       previous: dict[str, Any] | None) -> bool | None:
+        """send_approval_request's record: the approval first, then what it binds."""
         delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True,
                                                     **self._review_window())
         if delivery_revision is None:

@@ -86,7 +86,8 @@ def _reviews(db) -> list[dict[str, Any]]:
     from .local_time import show
     from .review_evidence import MADE_BEFORE_NOTE, made_before_release
     states = review_state.states(db)
-    everyone = review_order.reviews(db)   # by their numbers: the newest first
+    # by their numbers: the newest first. One that is only now being put on record is named, and rings, once it is
+    everyone = [w for w in review_order.reviews(db) if not review_state.recording(db, w.run_id)]
     out = [_blocked_item(db, w, states[w.run_id]) for w in everyone
            if w.run_id in states and not states[w.run_id].yours]
     waiting = [w for w in everyone if w.run_id not in states or states[w.run_id].yours]

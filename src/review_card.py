@@ -401,6 +401,15 @@ def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
             {"text": "🗓 Posting", "style": "primary", "callback_data": "cposts:"},
             way=ways.AGAIN,
         )
+    if ev.outdated:
+        return Verdict(
+            False,
+            "⛔ Its facts are outdated",
+            ["Why: its topic was given new facts since.", "What fixes it: a new version, which uses the new ones."],
+            "Why: its topic was given new facts since.",
+            {"text": "🔄 Choose a new version", "style": "primary", "callback_data": f"rvg:{key}"},
+            way=ways.NEW,
+        )
     if posted.get("error"):
         fix = (
             "“Open it again” writes the posts as this release does (no cost)."

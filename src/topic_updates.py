@@ -5,8 +5,9 @@ nothing in the chat could change them. A .json file does now: {"<topic id>": {"h
 "sources": [{"title": ..., "url": ...}], ...}}. The bot checks every record, shows what would change and changes
 nothing before the button.
 
-- Only a topic that waits in the queue and was never posted, booked or put in review (db.topic_untouched), asked again
-  under the lock a new run takes its topic with (main.run_cycle), so a run has the old record or the new one.
+- Only a topic of which nothing was posted, is approved or booked, or is being made (db.topic_untouched), asked again
+  under the lock a new run takes its topic with (main.run_cycle), so a run has the old record or the new one. The open
+  review of a video made from the old one cannot be approved any more (other_record); a new version has the new one.
 - A change is kept beside the bank (topic_store.UPDATES_FILE) and read over it: the shipped bank is synced into the
   database at every start and would undo a change made there. Where a release changes the same field, the release wins.
 - The record's stamp makes a fact sheet built from another version outdated (fact_sheet.outdated).
@@ -44,6 +45,7 @@ KEPT_SECONDS = 24 * 3600
 PAGE_CHARS = 3200
 GONE = "This file was used already or is older than a day. Send it again."
 BUSY = "it is being worked on just now; try again in a minute"
+REVIEW_ENDS = "its open review can then not be approved, only made again"
 RUN_RECORD = "record_stamp:"   # + the run: which version of its topic's record it was made from
 Entry = dict[str, Any]
 
@@ -201,6 +203,8 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         row["was"] = {f: topic.get(f) for f in row["now"]}
         if row["now"] and (busy := db.topic_untouched(topic_id)):
             row["why"] = [busy]
+        elif set(row["now"]) & set(topic_store.RESEARCHED) and db.reviews_of(topic_id):
+            row["note"] = REVIEW_ENDS
     return rows
 
 
@@ -212,6 +216,10 @@ def _entry(base: dict[str, Any], held: Entry | None, now: dict[str, Any]) -> Ent
         return None
     said = json.dumps(new, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {"old": {f: base[f] for f in new if f in base}, "new": new, "stamp": hashlib.sha256(said).hexdigest()[:16]}
+
+
+class Overtaken(OSError):
+    """One of the topics was approved while the records were written: all were put back."""
 
 
 Make = Callable[[Entry | None, dict[str, Any], dict[str, Any]], tuple[bool, Entry | None]]
@@ -272,6 +280,10 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             except BaseException:
                 topic_store.write_updates(bank, stored)
                 raise
+            if any(db.topic_untouched(topic_id) for topic_id in changes):   # a review approved in this very moment
+                topic_store.write_updates(bank, stored)
+                db._seed_topics_from_json()
+                raise Overtaken
     return left, changes
 
 
@@ -303,21 +315,38 @@ def as_claimed(topics: Any, topic: dict[str, Any]) -> dict[str, Any]:
     return {**kept, **{f: fresh[f] for f in ("title", "hook", "key_facts", *EDITORIAL_KEYS) if f in fresh}}
 
 
+def _version(topic: dict[str, Any]) -> str:
+    """The version of a topic's record: whether a file changed it, and what its researched fields say."""
+    said = json.dumps([topic.get(f) or None for f in topic_store.RESEARCHED], sort_keys=True, ensure_ascii=False)
+    return f"{topic.get(topic_store.STAMP) or ''}:{hashlib.sha256(said.encode('utf-8')).hexdigest()[:16]}"
+
+
 def kept_record(db: Any, run_id: str, topic: dict[str, Any]) -> None:
-    """Notes which version of its record a run is made from (`other_record`)."""
-    db.set_setting(RUN_RECORD + run_id, str(topic.get(topic_store.STAMP) or ""))
+    """Notes which version of its record a run's script was made from (`other_record`)."""
+    db.set_setting(RUN_RECORD + run_id, _version(topic))
 
 
 def other_record(db: Any, run_id: str) -> bool:
-    """Whether a run's topic has another record now than the run was made from, or its fact sheet has: its script is
-    not used again, since it tells the facts of before. A run made before rc103 had the bank's own."""
-    from . import fact_sheet
+    """Whether a file has changed the record of a run's topic since its script was made from it, or an Undo has: what
+    the video says is out of date, so it is not approved. Not when only a release changed the bank (as ever), nor when
+    the release has taken over the very record the run was made from. A run made before rc103 had the bank's own."""
     topic = db.get_topic_by_id(str((db.get_run(run_id) or {}).get("topic_id") or ""))
     if not topic:
         return False
-    if (db.get_setting(RUN_RECORD + run_id) or "") != (topic.get(topic_store.STAMP) or ""):
+    was, now = db.get_setting(RUN_RECORD + run_id) or "", _version(topic)
+    stamp = now.partition(":")[0]
+    return bool(stamp) if not was else (was.partition(":")[2] != now.partition(":")[2]
+                                        and bool(stamp or was.partition(":")[0]))
+
+
+def script_outdated(db: Any, run_id: str) -> bool:
+    """Whether a run's script may not be used again for a new version: its record is another now, or its topic's fact
+    sheet still is."""
+    from . import fact_sheet
+    if other_record(db, run_id):
         return True
-    sheet = fact_sheet.load(topic["id"], max_age_days=10 ** 5)
+    topic = db.get_topic_by_id(str((db.get_run(run_id) or {}).get("topic_id") or ""))
+    sheet = fact_sheet.load(topic["id"], max_age_days=10 ** 5) if topic else None
     return sheet is not None and fact_sheet.outdated(sheet, topic)
 
 
@@ -375,7 +404,8 @@ def _brief(row: dict[str, Any]) -> str:
         return f"⛔ {name}: {_line('; '.join(row['why']), 400)}"
     if not row["now"]:
         return f"➖ {name}: nothing new"
-    return f"✏️ {name}: {', '.join(NAMES[f].lower() for f in FIELDS if f in row['now'])}"
+    return f"✏️ {name}: {', '.join(NAMES[f].lower() for f in FIELDS if f in row['now'])}" + (
+        f". ⚠️ {row['note'][:1].upper() + row['note'][1:]}" if row.get("note") else "")
 
 
 def _shown(field: str, value: Any) -> list[str]:

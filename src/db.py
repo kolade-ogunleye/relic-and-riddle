@@ -672,12 +672,12 @@ class PipelineDatabase:
                 (topic_id, *self.IN_PLAY_TOPIC, topic_id, *self.IN_PLAY_RUN)).fetchone() is not None
 
     def topic_untouched(self, topic_id: str) -> str:
-        """Why a file may not change this topic's record now (src/topic_updates.py), in plain words; "" when it may: it
-        waits in the queue, nothing of it was posted, is booked, is being made or is in review, and no stopped run of
-        it can still go on."""
+        """Why a file may not change this topic's record now (src/topic_updates.py), in plain words; "" when it may:
+        nothing of it was posted, is approved or booked, or is being made now. An open review and a failed run do not
+        stop it: the review can then not be approved (topic_updates.other_record), and the run, tried again, writes its
+        script anew (its script record holds the topic)."""
         going = {"producing": "a video of it is being made", "approved": "a video of it is approved",
-                 "scheduled": "a video of it is booked", "pending_approval": "a video of it is in review",
-                 "timeout": "a video of it is in review"}
+                 "scheduled": "a video of it is booked"}
         with self._conn() as conn:
             row = conn.execute("SELECT status, times_published FROM topics WHERE id = ?", (topic_id,)).fetchone()
             runs = {r["status"] for r in conn.execute("SELECT status FROM runs WHERE topic_id = ?", (topic_id,))}
@@ -696,9 +696,14 @@ class PipelineDatabase:
             return "a post of it is booked"
         if held := next((said for status, said in going.items() if status in runs), ""):
             return held
-        if self.outage_hold(topic_id):
-            return "a stopped video of it can still go on"
-        return "" if row["status"] == "queued" else "it does not wait in the queue"
+        return going.get(row["status"], "")
+
+    def reviews_of(self, topic_id: str) -> list[str]:
+        """The runs of a topic whose review can still be decided or opened again."""
+        with self._conn() as conn:
+            return [r["run_id"] for r in conn.execute(
+                "SELECT run_id FROM runs WHERE topic_id = ? AND status IN ('pending_approval', 'timeout')",
+                (topic_id,))]
 
     def get_next_topic(self) -> Dict[str, Any]:
         return self.ranked_topics()[0]

@@ -761,14 +761,13 @@ class PipelineCoordinator:
         run_dir = OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         from src.publication_lock import publication_lock
-        from src.topic_updates import as_claimed, kept_record
+        from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             self.db.create_run(run_id, tid, content_format="reel")
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
-            kept_record(self.db, run_id, topic)
         self._outage_records_at_start(run_id, tid)
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
@@ -1345,7 +1344,7 @@ class PipelineCoordinator:
         if not PipelineCoordinator._passes_today(saved, previous.name):
             return None
         from src import topic_updates
-        if topic_updates.other_record(self.db, previous.name):   # rc103: its facts are the ones of before
+        if topic_updates.script_outdated(self.db, previous.name):   # rc103: its facts are the ones of before
             log.info("Script of %s not kept: the topic's record was changed since.", previous.name)
             return None
         # review F3: a landmark the previous run's video check found misread stays excluded for this script's fact
@@ -1613,6 +1612,8 @@ class PipelineCoordinator:
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
         _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
         log.info("Starting Deep-Dive Documentary run %s for topic '%s'", run_id, topic["title"])
+        from src import topic_updates
+        topic_updates.kept_record(self.db, run_id, topic)
         # The documentary has its own progress card, like the Reel: without one it ran (and failed) unseen.
         card_title = f"{topic['title']} · 16:9 documentary"
         card = None
@@ -2873,6 +2874,8 @@ class PipelineCoordinator:
         claim_run(self.db, run_id)
         self.db.reset_approval(run_id)  # the new version waits for its own decision
         self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        from src.topic_updates import as_claimed
+        topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
         _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         notifications.resolve(self.db, *version_wait_items(self.db, topic["id"]))
@@ -4679,6 +4682,8 @@ class PipelineCoordinator:
                         payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete("script", script_inputs(), [saved_script])
+            from src import topic_updates
+            topic_updates.kept_record(self.db, run_id, topic)   # after its script: one of before is never named as new
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
@@ -10494,6 +10499,9 @@ def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
     run = db.get_run(run_id) or {}
     if newer := db.made_again(run_id):
         return [f"Its topic was made again since: {db.run_label(newer)}"]
+    from src import topic_updates
+    if topic_updates.other_record(db, run_id):
+        return ["Its facts are outdated: its topic was given new ones since. Make a new version"]
     if not run.get("master_video_path"):
         return []   # nothing rendered: publish_run refuses it with its own reason
     if dry_run is None:  # the mode it would post in: production has no dry run, whatever the run was made as (review 2026-10-28)

@@ -21,7 +21,6 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import requests
 
-from . import sentence_ends
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
 from .credits import (CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, PoolBusy,
                       StalePhotoSelection, available_photo_drops, drop_images, keep_images, load_credits,
@@ -386,7 +385,7 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
                     "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="_(),'-")}]
     if not sources_valid(sources):
         raise ValueError("The source must be a public https:// page: /add Title | https://source-page")
-    described = [x.strip() for x in sentence_ends.split((u_site.short_description or "") if u_site else "")
+    described = [x.strip() for x in re.split(r"(?<=[.!?])\s+", (u_site.short_description or "") if u_site else "")
                  if x.strip()]
 
     new_topic = {

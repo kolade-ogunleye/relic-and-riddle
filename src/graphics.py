@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image, ImageDraw, ImageFilter
 from PIL.ImageFont import FreeTypeFont
 
-from . import sentence_ends
 from . import brand_system as _bs   # maptokens c8: the map roles' ladders (map_steps, map_floor_px)
 from . import geo, raster
 from .art_direction import accent, count_start, push_in
@@ -8293,7 +8292,8 @@ def _probe_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, wi
         got = tracked_wrap(candidate, f, width, track)
         return got if got is not None and len(got) <= rows else None
     if sentences:
-        parts = sentence_ends.split(text)
+        import re
+        parts = re.split(r"(?<=[.!?])\s+", text)
         kept: list[str] = []
         for part in parts:
             if fits(" ".join(kept + [part]), font) is None:
@@ -17030,7 +17030,7 @@ def lies(fact: Any, narration: str = "") -> str:
     subject = set(re.findall(r"[a-z]+", str(fact.get("subject") or "").lower()))
     named = next((kind for kind, words in ALONG.items() if subject & set(words)), "")
     try:
-        return named or next((kind for line in sentence_ends.split(narration or "")
+        return named or next((kind for line in re.split(r"(?<=[.!?])\s+", narration or "")
                               if (kind := _along_after(line, float(fact["value"])))), "")
     except (KeyError, TypeError, ValueError):
         return named
@@ -17072,7 +17072,7 @@ def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[st
     from .number_card import plain_words
     facts = [f for f in (sheet.get("facts") if isinstance(sheet, Mapping) else None) or []
              if isinstance(f, Mapping)]
-    said = [*sentence_ends.split(str(payload.get("narration_script") or "")),
+    said = [*re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")),
             *(str(f.get("hedge") or f.get("statement") or "") for f in facts)]
     narration = str(payload.get("narration_script") or "")
     if lies(payload.get("scale_fact"), narration):

@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import beat_cues, commons, config, free_llm, graphic_match, prompt_fence, sentence_ends
+from . import beat_cues, commons, config, free_llm, graphic_match, prompt_fence
 from .beat_cues import AFTER_WORDS, sentence_before
 from .config import FOOTAGE_MAX_SHARE
 from .llm import LLMError, claude_available, image_block, structured_call, task as llm_task
@@ -2064,7 +2064,7 @@ def _part_elsewhere(line: str, subject: str, places: str = "") -> bool:
 
     def bare(w: str) -> str:
         return re.sub(r"['’]s?$", "", w)
-    for sentence in sentence_ends.split(str(line or "").replace("-", " ")):
+    for sentence in re.split(r"(?<=[.!?])\s+", str(line or "").replace("-", " ")):
         said = re.findall(r"[^\W\d_][\w'’]*|[,;:]", sentence)
         others = [i for i, w in enumerate(said) if _plain(bare(w)) in _BUILDINGS and not mine(bare(w))]
         for i, word in enumerate(said):

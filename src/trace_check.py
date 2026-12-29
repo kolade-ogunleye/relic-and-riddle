@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
 
-from . import fact_sheet, sentence_ends
+from . import fact_sheet
 from . import claude_first, free_llm, number_words, prompt_fence, unit_trace
 from .llm import task as llm_task
 from .topic_updates import traps_check
@@ -375,8 +375,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
 
 def sentences(text: str) -> list[str]:
     """A surface's sentences: each line, split after a sentence's end."""
-    return [s.strip() for line in (text or "").splitlines()
-            for s in sentence_ends.split(line, _SENTENCE_END) if s.strip()]
+    return [s.strip() for line in (text or "").splitlines() for s in _SENTENCE_END.split(line) if s.strip()]
 
 
 def _norm(text: str) -> str:

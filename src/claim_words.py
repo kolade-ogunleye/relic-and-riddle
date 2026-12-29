@@ -15,7 +15,6 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 
-from . import sentence_ends
 from .narrative_hedges import values
 
 # How sure a sentence is of itself. "may" and "might" only in small letters: May is a month.
@@ -188,14 +187,11 @@ def missing_numbers(text: str, quotes: Iterable[str]) -> list[float]:
     return [n for n in dict.fromkeys(numbers(text)) if not _number_supported(n, have)]
 
 
-_BREAK = re.compile(r"(?<=[.!?:])\s+")
-
-
 def _names(text: str) -> list[str]:
     """The proper names of a text by their capitals: every word of a run, a sentence's first word only when it is no
     ordinary opener."""
     out = []
-    for sentence in sentence_ends.split(_plain(text or ""), _BREAK):
+    for sentence in re.split(r"(?<=[.!?:])\s+", _plain(text or "")):
         words = sentence.split()
         for i, raw in enumerate(words):
             m = _NAME.search(raw)

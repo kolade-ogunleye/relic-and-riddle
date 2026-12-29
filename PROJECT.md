@@ -280,7 +280,6 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
-| `src/sentence_ends.py` | Where a sentence ends, the one rule of every reader that cuts text into sentences: an initial, a title, an abbreviation or an ordinal's full stop is no end (rc103). |
 | `src/short_caption.py` | A post's caption at the length the platforms recommend, with one credit line (rc91): whole sentences of the reviewed caption only. |
 | `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |
 | `src/slowdown.py` | Why a run is slower than usual right now, in plain words, for its progress card: the free model retrying, the billed key standing in, Telegram's flood control. |

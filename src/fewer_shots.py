@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import config, sentence_ends
+from . import config
 
 log = logging.getLogger(__name__)
 
@@ -52,10 +52,10 @@ class _Cut(NamedTuple):
 
 def _sentences(words: Sequence[Mapping[str, Any]]) -> list[int]:
     """Each word's sentence, numbered."""
-    out, n, raw = [], 0, [str(w["word"]) for w in words]
-    for k, word in enumerate(raw):
+    out, n = [], 0
+    for w in words:
         out.append(n)
-        n += word.rstrip("\"')\u201d ")[-1:] in (".", "!", "?") and not sentence_ends.inner_at(raw, k)
+        n += str(w["word"]).rstrip("\"')\u201d ")[-1:] in (".", "!", "?")
     return out
 
 

@@ -29,7 +29,7 @@ import itertools
 import re
 from collections.abc import Callable, Sequence
 
-from . import brand_system, sentence_ends
+from . import brand_system
 
 NBSP = " "
 _QUOTES = "\"'‘’“”"
@@ -131,7 +131,6 @@ def keep_together(words: Sequence[str]) -> set[int]:
     - a span's closing word: YEARS AGO, 1250 BC, AD 79;
     - a hedge and its figure, and the words of a multi-word hedge before a figure: ABOUT 40, MORE THAN 590, UP TO 12;
     - a prefix and its figure: C. 780, CA. 1200;
-    - an initial, a title or an abbreviation and what it stands before: T. REX, J. P. MORGAN, ST. PAUL'S;
     - a date: 5 AUGUST, AUGUST 1944;
     - a bracketed conversion and the measure it converts: 60 FEET (18 M).
 
@@ -169,7 +168,6 @@ def keep_together(words: Sequence[str]) -> set[int]:
             out.add(k)   # (18 | M)
         elif num_a and is_number(rb) and (a in SPELLED_NUMBERS or b in SPELLED_NUMBERS):
             out.add(k)   # TWENTY | THOUSAND
-    out |= {k + 1 for k in sentence_ends.joined(ws)}   # T. | REX, H. | L. | HUNLEY, ST. | PAUL'S
     # a hedge and its figure
     for k in range(1, n):
         if not is_number(ws[k]):

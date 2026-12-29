@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Tuple
 
 from PIL import Image, ImageDraw, ImageOps
 
-from . import brand, brand_system, sentence_ends
+from . import brand, brand_system
 from .brand_system import (
     GATES,
     LINE_END_LAST_RESORT,
@@ -4799,9 +4799,6 @@ def _latin(text: str) -> bool:
     return bool(letters) and sum(c <= "ɏ" for c in letters) >= 0.8 * len(letters)
 
 
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
-
-
 def _photo_subject(photo: Path) -> str:
     """What a photo shows, in plain words, from its archive record: the description's caption line (the record's
     field, credit and catalogue lines left out, _ARCHIVE_LINE), an English one first, then any in Latin script, else
@@ -4823,7 +4820,7 @@ def _photo_subject(photo: Path) -> str:
     text = re.sub(r"<[^>]+>", " ", _CATALOGUE_NO.sub("", _CAMERA_FILE.sub(" ", text))).replace("_", " ")
     text = " ".join(text.split()).strip(" .,-")
     # Its first sentence: uploaders append notes ("Title is mistake. Tree image is taken ...").
-    parts = sentence_ends.split(text, _SENTENCE_BREAK)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
     first = parts[0]
     for more in parts[1:]:
         if len(first) >= 20:

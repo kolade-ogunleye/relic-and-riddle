@@ -20,7 +20,6 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 from PIL import Image, ImageOps
 
-from . import sentence_ends
 from . import config  # every setting is read once, in config (COMMONS_CONTACT came out empty when read here first)
 from .credits import license_allowed, names_any, normalize, sanitise_credit_text
 
@@ -381,7 +380,7 @@ MAX_AUTHOR = 150  # longer than any name: an uploader's paragraph, not an author
 
 
 def _without_notices(text: str) -> str:
-    sentences = sentence_ends.split(text)
+    sentences = re.split(r"(?<=[.!?])\s+", text)
     return " ".join(s for s in sentences if s.strip() and not _NOTICE.match(s.strip())).strip()
 
 

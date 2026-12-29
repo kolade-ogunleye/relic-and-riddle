@@ -30,11 +30,10 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Set, Tuple
 from PIL import Image, ImageFilter
 
-from . import sentence_ends
 from .ai_label import LABELS as _LABELS
 from .config import (
     AUDIO_SAMPLE_RATE,
@@ -1272,7 +1271,7 @@ def partition_words_grammatical(
         if not curr:
             offsets.append(wi)
         curr.append(w)
-        if ends_sentence_at(raw_all, wi):
+        if TERMINAL_PUNCT.search(w.get("word", "")) and not _is_abbreviation(w.get("word", "")):
             sentences.append(curr)
             curr = []
     if curr:
@@ -6080,8 +6079,8 @@ def quantity_positions(raw: list[str]) -> set[int]:
     from .figures import gold_word_indices
     out: set[int] = set()
     start = 0
-    for i in range(len(raw)):
-        if ends_sentence_at(raw, i) or i == len(raw) - 1:
+    for i, w in enumerate(raw):
+        if TERMINAL_PUNCT.search(w) and not _is_abbreviation(w) or i == len(raw) - 1:
             out |= {start + j for j in gold_word_indices(raw[start:i + 1])}
             start = i + 1
     return out
@@ -6215,17 +6214,7 @@ def _ends_clause(word: str) -> bool:
     return bool(CLAUSE_PUNCT.search(word) or (TERMINAL_PUNCT.search(word) and not _is_abbreviation(word)))
 
 
-def ends_sentence_at(raw: Sequence[str], k: int) -> bool:
-    """Whether word k of these words ends a sentence: a terminal mark that belongs to no initial or abbreviation
-    (sentence_ends: T. REX, H. L. HUNLEY, C. 1200)."""
-    return bool(TERMINAL_PUNCT.search(raw[k])) and not sentence_ends.inner_at(raw, k)
-
-
-def _ends_clause_at(raw: Sequence[str], k: int) -> bool:
-    return bool(CLAUSE_PUNCT.search(raw[k])) or ends_sentence_at(raw, k)
-
-
-# Abbreviations that end no sentence whatever follows, for the readers that see one word alone
+# Abbreviations whose full stop ends no sentence (round 4: 'c. 1200' split into two sentences)
 SENTENCE_ABBREVIATIONS = frozenset({"c.", "ca.", "approx."})
 
 
@@ -6688,7 +6677,7 @@ def _possessive(word: str) -> bool:
 
 def _sentence_starts(raw: list[str]) -> set[int]:
     """Positions that open a sentence (the first word, and each word after terminal punctuation)."""
-    return {0} | {k + 1 for k in range(len(raw) - 1) if ends_sentence_at(raw, k)}
+    return {0} | {k + 1 for k, w in enumerate(raw[:-1]) if TERMINAL_PUNCT.search(w) and not _is_abbreviation(w)}
 
 
 def name_bonds(raw: list[str]) -> set[int]:
@@ -6720,7 +6709,7 @@ def name_bonds(raw: list[str]) -> set[int]:
         return k not in hedged and (_capitalised(w) or _regnal(w)
                                     or (core[:1].isupper() and _bare(core) in SPELLED_NUMBERS))
 
-    bonds = sentence_ends.joined(raw)   # T. REX, MT. FUJI: an initial or a title and its name
+    bonds: set[int] = set()
     i = 0
     while i < n:
         if not opens(i):
@@ -6728,12 +6717,12 @@ def name_bonds(raw: list[str]) -> set[int]:
             continue
         j = i   # the run's last word
         # a possessive ends a name (RUSSIA'S | CATHERINE PALACE: two names, review 2026-11-04)
-        while j + 1 < n and not _ends_clause_at(raw, j) and not _possessive(raw[j]):
+        while j + 1 < n and not _ends_clause(raw[j]) and not _possessive(raw[j]):
             nxt = raw[j + 1]
             if (continues(nxt, j + 1) and not (_bare(nxt) == "i" and j == i)) or (   # CARTER I BELIEVE: the pronoun
                     _bare(raw[j]) in NAME_NUMBERED and re.fullmatch(r"\d{1,4}[,;.:!?]*", nxt)):  # AUGUST 5, CAVE 10
                 j += 1
-            elif (_bare(nxt) in NAME_PARTICLES and j + 2 < n and not _ends_clause_at(raw, j + 1)
+            elif (_bare(nxt) in NAME_PARTICLES and j + 2 < n and not _ends_clause(nxt)
                   and _capitalised(raw[j + 2]) and j + 2 not in hedged):
                 j += 2
             elif _bare(nxt) in NAME_HEADS and nxt[:1].islower():
@@ -7483,7 +7472,7 @@ def _cue_break_ok(raw: list[str], k: int, bonds: set[int], relaxed: bool = False
     if k + 1 >= len(raw):
         return True
     word = raw[k]
-    if ends_sentence_at(raw, k):
+    if TERMINAL_PUNCT.search(word) and not _is_abbreviation(word):
         return True
     if k in bonds or _is_atomic_boundary(word, raw[k + 1]):
         return False
@@ -7497,7 +7486,8 @@ def _cue_break_ok(raw: list[str], k: int, bonds: set[int], relaxed: bool = False
         return False
     if not relaxed and _dangles(word):
         return False
-    return not ends_sentence_at(raw, k + 1)
+    nxt = raw[k + 1]
+    return not (TERMINAL_PUNCT.search(nxt) and not _is_abbreviation(nxt))
 
 
 def _long_name_line_break(words: list[str], k: int, named: set[int], max_chars: int) -> bool:
@@ -7519,7 +7509,7 @@ def _break_rank(raw: list[str], k: int) -> int:
     """How good a break after word k is: a sentence end 3, a comma or semicolon 2, before a conjunction or
     preposition 1, else 0."""
     word = raw[k]
-    if ends_sentence_at(raw, k):
+    if TERMINAL_PUNCT.search(word) and not _is_abbreviation(word):
         return 3
     if CLAUSE_PUNCT.search(word):
         return 2
@@ -7625,7 +7615,8 @@ def _head_break_ok(words: list[str], k: int, bonds: set[int]) -> bool:
         return False
     if _bare(words[k]) == "ago" and _bare(word) in TIME_UNITS:
         return False
-    if ends_sentence_at(words, k):
+    nxt = words[k]
+    if TERMINAL_PUNCT.search(nxt) and not _is_abbreviation(nxt):
         return False
     return not _line_break_weak(words, k)
 
@@ -7703,7 +7694,7 @@ def partition_sidecar_cues(words: list[dict[str, Any]]) -> list[tuple[float, flo
             at += n_line
     starts = [float(w["start"]) for w in timed]
     ends = [_word_end(w) for w in timed]
-    terminal = [ends_sentence_at(raw, k) for k in range(n)]
+    terminal = [bool(TERMINAL_PUNCT.search(r)) and not _is_abbreviation(r) for r in raw]
     sentence_start = [i == 0 or terminal[i - 1] for i in range(n)]
     # S1: a cue never ends inside the last SIDECAR_TAIL_WORDS words or SIDECAR_TAIL_S of its sentence
     sent_end = [0] * n
@@ -7866,7 +7857,6 @@ def partition_sidecar_cues(words: list[dict[str, Any]]) -> list[tuple[float, flo
 def _greedy_sidecar_cues(timed: list[dict[str, Any]], bonds: set[int]) -> list[tuple[float, float, str]]:
     """The round-4 greedy cue split (partition_sidecar_cues' fallback where no split meets every rule)."""
     pos = {id(w): i for i, w in enumerate(timed)}
-    raw = [str(w.get("word", "")).strip() for w in timed]
     groups: list[list[dict[str, Any]]] = []
     cur: list[dict[str, Any]] = []
     for w in timed:
@@ -7883,7 +7873,7 @@ def _greedy_sidecar_cues(timed: list[dict[str, Any]], bonds: set[int]) -> list[t
         cur.append(w)
         held = _word_end(w) - float(cur[0]["start"])
         text_len = len(" ".join(str(x["word"]).strip() for x in cur))
-        if held >= SIDECAR_MIN_CUE and (ends_sentence_at(raw, pos[id(w)])
+        if held >= SIDECAR_MIN_CUE and ((TERMINAL_PUNCT.search(word) and not _is_abbreviation(word))
                                         or (CLAUSE_PUNCT.search(word) and text_len >= SIDECAR_MAX_LINE_CHARS)):
             groups.append(cur)
             cur = []

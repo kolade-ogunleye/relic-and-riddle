@@ -694,7 +694,7 @@ def test_a_disputed_fact_needs_its_own_hedge_or_a_dispute_marker_never_a_bare_ap
 def test_decimal_points_do_not_split_a_sentence_and_the_voynich_hedge_passes():
     voynich = _real("voynich_manuscript")
     f5 = _fact(voynich, "fact-5")
-    sentences = ft._sentences(f5["hedge"][0].upper() + f5["hedge"][1:])
+    sentences = [m.group(0).strip() for m in ft._SENTENCE.finditer(f5["hedge"][0].upper() + f5["hedge"][1:])]
     assert len(sentences) == 1
     sel = ft.Selection(ft.FORMATS["F1"], "r", "voynich_manuscript", f5, [])
     body = f5["hedge"][0].upper() + f5["hedge"][1:]

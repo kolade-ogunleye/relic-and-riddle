@@ -402,7 +402,7 @@ def overlay_problems(overlay: str, ids: list[str], sel: ft.Selection, body: str,
         problems.append("engagement bait or clickbait on the overlay: " + ", ".join(bait))
     if ft._norm(line) and ft._norm(line) in ft._norm(body):
         problems.append("the caption repeats the overlay word for word")
-    own = {ft._norm(s) for t in ft.run_texts(run_payload) for s in ft._sentences(t)}
+    own = {ft._norm(s.group(0)) for t in ft.run_texts(run_payload) for s in ft._SENTENCE.finditer(t.replace("\n", " "))}
     if ft._norm(line) in own:
         problems.append("the overlay repeats the run's own copy word for word")
     return problems

@@ -4,17 +4,23 @@ src/openai_tier.py
 What stands around every OpenAI call (rc104, operator 2026-12-29): which tasks OpenAI may take, which model answers
 which task, what it may spend, and when nobody waits for it. The requests themselves are src/openai_llm.py's.
 
-Off at install, and nothing here turns it on: OPENAI_FALLBACK in the settings allows it, and the bot's switch
-(/openai on, off) can only take it away again. With both on and Claude first on, the order of one text call is Claude,
-OpenAI, free Gemini, billed Gemini: OpenAI takes a call when Claude is out of credit, capped, rate-limited or
-unavailable (src/free_llm.call). With Claude first off it stays the last tier, as rc-openai built it.
+Off at install. OPENAI_FALLBACK in the settings allows it, and the bot's switch has three places:
+- never set (an install, and a host that had rc-openai's last tier): what rc103 did and nothing more. OpenAI is the last
+  tier only, behind Gemini and the Claude fallback, and OPENAI_MODEL answers every call it takes.
+- "on", set only by the confirmed question on its page (`may_switch_on`: the settings allow it, every model has a
+  price, and the newest writer comparison holds a PASS for the models that would write): second in line. With Claude
+  first on, the order of one text call is Claude, OpenAI, free Gemini, billed Gemini: OpenAI takes a call when Claude
+  is out of credit, capped, rate-limited or unavailable (src/free_llm.call), and TASK_MODELS says which model answers.
+- "off": no call of a run goes to it.
 
 - ALLOWED says which tasks OpenAI may take: text only. A prompt with a picture in it, a task whose limits were set on
   Gemini's answers (claude_first.THRESHOLDS_ON_GEMINI) and a task that searches the web never go to it, in either
   position (`refused`). A task enters PICTURES_MEASURED only after /openai pictures passed for it; the web-search tasks
-  have no OpenAI call in the pipeline at all.
-- TASK_MODELS says which model answers which task: the top one writes and checks facts, a cheaper one takes the small
-  tasks. A name the price table does not know keeps the tier off (`unknown_models`): its cost could not be counted.
+  have no OpenAI call in the pipeline at all. LAST_TIER_ONLY are text tasks it takes as the last tier and never as the
+  second.
+- TASK_MODELS says which model answers which task once it is switched on: the top one writes and checks facts, a
+  cheaper one takes the small tasks. A name the price table does not know keeps the tier off (`unknown_models`): its
+  cost could not be counted.
 - The money, as Claude's: `hold` reserves the most a request may cost before it is sent, in one transaction with what
   every other process holds, and the real cost takes its place. Two limits: the cap of the calendar month
   (OPENAI_MONTHLY_BUDGET_USD, 0 = never call) and the brake of the day. A request whose process died is booked at the
@@ -35,6 +41,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from . import config
@@ -43,8 +50,12 @@ from .llm import BudgetExceeded, LLMError
 log = logging.getLogger(__name__)
 
 SWITCH, BRAKE, STATE, HOLD = "openai:switch", "openai:brake_usd", "openai:state", "openai:hold:"
-BRAKE_RANGE = (1, 50)                 # dollars a day; a script by the top model does not fit under less
-HOLD_MINUTES = 25                     # a hold outlives any request; one older belongs to a process that died
+# Dollars a day. The least is above what one writing request of the top model is held at (`writing_hold`: $1.64 and its
+# input at the prices of 2026-12-08), so no brake that can be chosen serves none of them; the page says so should a
+# dearer model ever make it too small (`lines`).
+BRAKE_RANGE = (2, 50)
+WRITER_TOKENS = 16_000                # the visible answer a writing request may ask for (free_llm's default)
+HOLD_MINUTES = 25                   # a hold outlives any request; one older belongs to a process that died
 USED_UP = 0.25                        # dollars: with less than this left, a limit counts as reached
 LIGHT_TIMEOUT, HEAVY_TIMEOUT, WAITED_TIMEOUT = 90.0, 300.0, 45.0   # seconds before Gemini is asked, as Claude's
 OF_THE_DAY = "brake for the day"
@@ -53,8 +64,9 @@ LIGHT, HEAVY, WAITED_FOR = "light", "heavy", "interactive"
 _FIRST_REST = {"outage": timedelta(minutes=10), "busy": timedelta(minutes=2)}
 LONGEST_REST = timedelta(hours=1)
 # The same for every model and every size of call, so they rest together
-_FOR_ALL = {"credit": timedelta(hours=1), "limit": timedelta(hours=1), "key": timedelta(hours=1),
-            "model": timedelta(hours=1)}
+_FOR_ALL = {"credit": timedelta(hours=1), "limit": timedelta(hours=1), "key": timedelta(hours=1)}
+# A model OpenAI said it does not have rests by its own name: the calls of the other models go on
+MODEL, MODEL_REST = "model:", timedelta(hours=1)
 ERROR_CHARS = 160                     # of the last error, as the screen shows it
 
 # ------------------------------------------------------------------ which model answers which task
@@ -80,15 +92,28 @@ TASK_MODELS: dict[str, tuple[str, str]] = {
 }
 
 
-def _names() -> dict[str, str]:
-    return {TOP: config.OPENAI_MODEL, MID: config.OPENAI_MID_MODEL or config.OPENAI_MODEL,
-            SMALL: config.OPENAI_LIGHT_MODEL or config.OPENAI_MODEL}
+def _names(top: str = "") -> dict[str, str]:
+    top = top or config.OPENAI_MODEL
+    return {TOP: top, MID: config.OPENAI_MID_MODEL or top, SMALL: config.OPENAI_LIGHT_MODEL or top}
 
 
-def model_for(task: str = "", task_class: str = "heavy") -> str:
-    """The model that answers `task`'s call of this size."""
+def model_for(task: str = "", task_class: str = "heavy", top: str = "") -> str:
+    """The model TASK_MODELS names for `task`'s call of this size. `top`: another model in the top one's place (a
+    comparison's arm that measures it there)."""
     large, small = TASK_MODELS.get(task, (TOP, TOP))
-    return _names()[small if task_class == "light" else large]
+    return _names(top)[small if task_class == "light" else large]
+
+
+def model_now(task: str = "", task_class: str = "heavy", db: Any = None) -> str:
+    """The model that answers this call of a run now. Switched on: the one its row names, the routing the writer
+    comparison passed. Not switched on (the last tier, as rc103 had it): OPENAI_MODEL for every call, so no cheaper
+    model answers anything before it was measured and confirmed."""
+    return model_for(task, task_class) if second(db) else config.OPENAI_MODEL
+
+
+def writing_models(top: str = "") -> dict[str, str]:
+    """Who writes a script's large and small calls: what a comparison's arm writes with, what its PASS stands for."""
+    return {size: model_for("script_writing", size, top) for size in (HEAVY, LIGHT)}
 
 
 def unknown_models() -> list[str]:
@@ -109,10 +134,16 @@ WEB_SEARCH = frozenset({"topic_proposals", "policy_watch", "fact_check", "idea_s
 # A picture task enters here, and leaves claude_first.THRESHOLDS_ON_GEMINI, only after both providers were measured on
 # the same pictures against answers a person fixed (/openai pictures) and the pass mark held
 PICTURES_MEASURED: frozenset[str] = frozenset()
+# Text tasks OpenAI takes as the last tier, as rc103 did, and never as the second. An intended exclusion from the
+# second position: a Facebook text post is published as written, its writer was not part of the writer comparison
+# (which measures scripts), and Gemini has written every one so far. It enters ALLOWED only with a measurement of
+# its own.
+LAST_TIER_ONLY = frozenset({"fb_text_post"})
 
 
-def refused(task: str, pictures: bool = False) -> str:
-    """Why OpenAI does not take this call in the pipeline, "" when it may."""
+def refused(task: str, pictures: bool = False, second: bool = False) -> str:
+    """Why OpenAI does not take this call in the pipeline, "" when it may. `second`: asked as the second in line,
+    behind Claude and before Gemini; else as the last tier."""
     from .claude_first import THRESHOLDS_ON_GEMINI
     if task in WEB_SEARCH:
         return "tasks that search the web stay with Gemini until OpenAI's search was measured"
@@ -122,6 +153,8 @@ def refused(task: str, pictures: bool = False) -> str:
         return "pictures stay with Gemini until both were measured"
     if task in THRESHOLDS_ON_GEMINI and task not in UNNAMED:   # an unnamed look at a picture was refused above
         return "its limits were set on Gemini's answers"
+    if task in LAST_TIER_ONLY:
+        return "it goes to OpenAI as the last tier only, never before Gemini" if second else ""
     if task not in ALLOWED:
         return "it is not one of the text tasks OpenAI may take"
     return ""
@@ -130,19 +163,24 @@ def refused(task: str, pictures: bool = False) -> str:
 # ------------------------------------------------------------------ a measurement, and a comparison's writer
 _measuring: contextvars.ContextVar[bool] = contextvars.ContextVar("openai_measuring", default=False)
 _writer: contextvars.ContextVar[str] = contextvars.ContextVar("openai_writer", default="")
+_written: contextvars.ContextVar[list[dict[str, str]] | None] = contextvars.ContextVar("openai_written", default=None)
 
 
 @contextmanager
-def measuring(writer: str = "") -> Iterator[None]:
-    """The calls inside belong to a measurement with a limit of its own: OpenAI may be asked while it is switched off
-    (nothing goes live before it was measured), the day's brake and a rest do not count, the month's cap does.
-    `writer`: the OpenAI model that writes the scripts inside, alone (src/claude_compare.py)."""
-    token, wrote = _measuring.set(True), _writer.set(writer)
+def measuring(writer: str = "") -> Iterator[list[dict[str, str]]]:
+    """The calls inside belong to a measurement with a limit of its own: OpenAI may be asked while it is not switched
+    on (nothing goes live before it was measured), the day's brake and a rest do not count, the month's cap does.
+    `writer`: the OpenAI model that stands in the top one's place for the scripts written inside, by OpenAI alone
+    (src/claude_compare.py); each call is sent to the model the live routing would send it to (`arm_model`). Gives the
+    list of those calls as they are written: [{"class": "heavy" or "light", "model": its name}]."""
+    calls: list[dict[str, str]] = []
+    token, wrote, noted = _measuring.set(True), _writer.set(writer), _written.set(calls)
     try:
-        yield
+        yield calls
     finally:
         _measuring.reset(token)
         _writer.reset(wrote)
+        _written.reset(noted)
 
 
 def measured_now() -> bool:
@@ -150,8 +188,17 @@ def measured_now() -> bool:
 
 
 def writer() -> str:
-    """The OpenAI model that writes this thread's scripts in a comparison, else ""."""
+    """The OpenAI model in the top one's place for this thread's scripts in a comparison, else ""."""
     return _writer.get()
+
+
+def arm_model(task_class: str = "heavy") -> str:
+    """The model that writes this call of a comparison's OpenAI arm: the one `model_for` names for script_writing, as
+    it would be live, with the arm's model in the top one's place. The call is noted for the result."""
+    model = model_for("script_writing", task_class, top=_writer.get())
+    if (calls := _written.get()) is not None:
+        calls.append({"class": LIGHT if task_class == LIGHT else HEAVY, "model": model})
+    return model
 
 
 # ------------------------------------------------------------------ what was chosen
@@ -167,9 +214,70 @@ def allowed() -> bool:
                 and available())
 
 
+def switch(db: Any = None) -> str:
+    """The bot's switch: "on", "off", or "" while nobody has set it."""
+    value = str((db or _db()).get_setting(SWITCH) or "").strip().lower()
+    return value if value in ("on", "off") else ""
+
+
+def second(db: Any = None) -> bool:
+    """Second in line behind Claude: allowed in the settings and switched on in the bot, by the confirmed question
+    and nothing else. A host that only has OPENAI_FALLBACK=true is not: its switch was never set."""
+    return allowed() and switch(db) == "on"
+
+
 def on(db: Any = None) -> bool:
-    """Allowed in the settings and not switched off in the bot."""
-    return allowed() and (db or _db()).get_setting(SWITCH) != "off"
+    """Switched on: `second`. The name the page and its tests use."""
+    return second(db)
+
+
+
+
+
+def comparison_folder() -> Path:
+    """Where the writer comparison with OpenAI's arms keeps each result (src/claude_compare.py)."""
+    return config.DATA_DIR / "evals" / "openai_compare"
+
+
+PASS_RECORD = "pass_mark.json"           # in a comparison's folder: each OpenAI arm against the pass mark
+
+
+def writer_pass() -> str:
+    """Why no passed writer comparison stands for the models that would write now, "" when one does. Of the recorded
+    comparisons, the newest that decided for these models (PASS or FAIL) counts: a later FAIL takes an earlier PASS
+    away, one that decided nothing (too few topics, stopped early, a script set aside) changes nothing. A verdict is
+    for the models it was written with, large and small calls, so another OPENAI_MODEL or OPENAI_LIGHT_MODEL needs a
+    comparison of its own. The record is on the machine that measured: it has to be on this one."""
+    found = sorted(comparison_folder().glob(f"*/{PASS_RECORD}"), reverse=True)
+    now = writing_models()
+    models = f"{now[HEAVY]}, and {now[LIGHT]} for the small calls"
+    start = "/claude openai compare on the test bot measures it"
+    if not found:
+        return (f"No writer comparison with OpenAI is recorded on this machine ({start}; its record is "
+                f"data/evals/openai_compare/<time>/{PASS_RECORD}).")
+    for record in found:
+        try:
+            arms = json.loads(record.read_text(encoding="utf-8"))["outcome"].values()
+            verdicts = {a.get("verdict") for a in arms if a.get("models") == now}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return f"A writer comparison's record cannot be read ({record.parent.name}); {start} again."
+        if "fail" in verdicts:
+            return f"The writer comparison {record.parent.name} ended in a FAIL for {models}."
+        if "pass" in verdicts:
+            return ""
+    return (f"No recorded writer comparison decided for the models that would write now ({models}): {start}, with "
+            "enough topics and to its end.")
+
+
+def may_switch_on(db: Any = None) -> str:
+    """Why OpenAI may not be switched on (second in line), "" when it may: the settings allow it, every model has a
+    price, and a recorded writer comparison passed for the models that would write."""
+    if not allowed():
+        return ("The settings do not allow it: OPENAI_FALLBACK must be true, with OPENAI_API_KEY and "
+                "OPENAI_MONTHLY_BUDGET_USD above 0. Then restart.")
+    if unknown := unknown_models():
+        return f"No price is known for {', '.join(unknown)}."
+    return writer_pass()
 
 
 def cap() -> float:
@@ -236,6 +344,11 @@ class DoesNotFit(LLMError):
     """What is left covers not the most this one request may cost: the next tier takes this call, OpenAI the next."""
 
 
+class NotAsked(LLMError):
+    """The request was not sent for a reason already known and kept (a model OpenAI said it does not have, a picture
+    outside a measurement): nothing new to note, the next tier takes the call."""
+
+
 def _full(used: float, limit: float, of: str) -> Exception:
     if used < limit - min(USED_UP, limit / 10):   # a large request beside others under way: the next one may fit
         return DoesNotFit(f"This request might pass OpenAI's {of} (${used:.2f} of ${limit:.2f}).")
@@ -275,23 +388,34 @@ def release(key: str) -> None:
 
 def most(model: str, tokens_in: int, tokens_out: int, searches: int = 0) -> float:
     """The most one request may cost: its input and all the output it may use at the list price, and its searches."""
-    from .openai_llm import WEB_SEARCH_PRICE, _prices
+    from .openai_llm import UNVERIFIED_WEB_SEARCH_PRICE, _prices
     price = _prices(model, tokens_in)
-    return (tokens_in * price[0] + tokens_out * price[2]) / 1e6 + searches * WEB_SEARCH_PRICE
+    return (tokens_in * price[0] + tokens_out * price[2]) / 1e6 + searches * UNVERIFIED_WEB_SEARCH_PRICE
+
+
+def writing_hold() -> float:
+    """What one writing request of the top model is held at before its input is counted: all the output it may use
+    (WRITER_TOKENS and the reasoning reserve). A day's brake below it serves no such request. 0 when the model has no
+    price (the tier is off then, and says so)."""
+    from .openai_llm import REASONING_RESERVE_TOKENS, UnknownModel
+    try:
+        return most(config.OPENAI_MODEL, 0, WRITER_TOKENS + REASONING_RESERVE_TOKENS)
+    except UnknownModel:
+        return 0.0
 
 
 # ------------------------------------------------------------------ out, and back
 def _cause(e: BaseException) -> str:
     """Why OpenAI did not answer, as it matters for the next call; "" for a matter of this one request."""
     from .llm import CreditExhausted, LLMRefusal, ProviderUnavailable
-    from .openai_llm import UnknownModel
+    from .openai_llm import NoSuchModel, UnknownModel
     if isinstance(e, BudgetExceeded):
         return "day" if OF_THE_DAY in str(e) else "cap"
     if isinstance(e, CreditExhausted):
         return "limit" if "limit" in str(e) else "credit"
     if isinstance(e, LLMRefusal) and "OPENAI_API_KEY" in str(e):
         return "key"
-    if isinstance(e, UnknownModel) or "has no model" in str(e):
+    if isinstance(e, UnknownModel | NoSuchModel):
         return "model"
     if isinstance(e, ProviderUnavailable):
         return "busy" if "HTTP 429" in str(e) else "outage"
@@ -333,6 +457,12 @@ def resting(kind: str = HEAVY, db: Any = None, now: datetime | None = None) -> s
     return ""
 
 
+def resting_model(model: str, db: Any = None, now: datetime | None = None) -> str:
+    """The cause while this one model is not asked (OpenAI said it has none of that name), else ""."""
+    rest = _state(db).get(MODEL + model) or {}
+    return str(rest.get("cause") or "") if rest.get("until", "") > (now or datetime.now(UTC)).isoformat() else ""
+
+
 def note_failure(e: BaseException, kind: str = HEAVY) -> str:
     """Keeps why OpenAI is out, so the next calls of this kind do not wait for it, and its words for the screen. A call
     somebody waits for starts no rest: it had the shortest patience. Never raises."""
@@ -348,6 +478,8 @@ def note_failure(e: BaseException, kind: str = HEAVY) -> str:
                 rest = min(_FIRST_REST[cause] * 2 ** min(times, 6), LONGEST_REST)
                 state[kind] = {"cause": cause, "until": (now + rest).isoformat(), "at": time.time(),
                                "times": times + 1}
+            elif cause == "model" and (name := str(getattr(e, "model", "") or "")):   # that model only
+                state[MODEL + name] = {"cause": cause, "until": (now + MODEL_REST).isoformat(), "at": time.time()}
             elif cause in _FOR_ALL:
                 state["all"] = {"cause": cause, "until": (now + _FOR_ALL[cause]).isoformat(), "at": time.time()}
     except (sqlite3.Error, ValueError) as error:
@@ -376,7 +508,7 @@ def not_now(kind: str = HEAVY, db: Any = None) -> str:
     measured = _measuring.get()
     try:
         db = db or _db()
-        if not measured and db.get_setting(SWITCH) == "off":
+        if not measured and switch(db) == "off":
             return "switched off in the bot"
         if unknown := unknown_models():
             return (f"no price is known for {', '.join(unknown)} (OPENAI_MODEL, OPENAI_MID_MODEL, OPENAI_LIGHT_MODEL): "
@@ -410,48 +542,85 @@ def _ago(at: str, now: datetime) -> str:
 
 
 def lines(db: Any, now: datetime | None = None) -> list[str]:
-    """OpenAI's state in four lines, for its own screen and for Claude's: on or off, the month, the day, the last
-    error."""
+    """OpenAI's state in a few lines, for its own screen and for Claude's: its place, the month, the day, the last
+    error, and a brake too small for a writing request."""
     now = now or datetime.now(UTC)
     month, today = spent(db, now)
-    is_on = on(db)
-    if is_on:
-        why = not_now(db=db)
-        state = "on" + (f", but not asked now: {html.escape(why, quote=False)}" if why else "")
-    elif not config.OPENAI_FALLBACK:
+    if not config.OPENAI_FALLBACK:
         state = "off (OPENAI_FALLBACK is false in the settings)"
     elif not allowed():
         state = "off (no key, no model or a cap of 0 in the settings)"
-    else:
+    elif switch(db) == "off":
         state = "off (switched off here)"
+    else:
+        why = not_now(db=db)
+        state = ("on" if second(db) else "not switched on: the last tier only, behind Gemini and Claude") + (
+            f", but not asked now: {html.escape(why, quote=False)}" if why else "")
     last = _state(db).get("last") or {}
     said = (f"Last error, {_ago(str(last.get('at') or ''), now)}: "
             f"{html.escape(str(last.get('words') or ''), quote=False)}" if last.get("words") else "Last error: none")
-    return [f"Now: <b>{state}</b>", f"💵 This month: ${month:.2f} of ${cap():.2f}",
-            f"Today: ${today:.2f} of ${brake(db):.2f}", said]
+    out = [f"Now: <b>{state}</b>", f"💵 This month: ${month:.2f} of ${cap():.2f}",
+           f"Today: ${today:.2f} of ${brake(db):.2f}", said]
+    if brake(db) < (held := writing_hold()):
+        out.append(f"⚠️ The day's brake of ${brake(db):.2f} is less than one writing request of "
+                   f"{html.escape(config.OPENAI_MODEL)} is held at (${held:.2f} and its input): none of them is "
+                   "served, the next tier takes each. Raise the brake.")
+    return out
+
+
+def _priced(model: str) -> str:
+    """A model with its list prices, a million tokens in and out."""
+    from .openai_llm import PRICES
+    price = PRICES.get(model)
+    return html.escape(model) + (f", ${price[0][0]:.2f} in and ${price[0][2]:.2f} out" if price else ", no price known")
 
 
 def screen(db: Any, note: str = "") -> tuple[str, list[list[dict[str, str]]]]:
-    stop, is_on = brake(db), on(db)
-    names = _names()
+    stop, is_on, chosen = brake(db), second(db), switch(db)
+    names = _names() if is_on else dict.fromkeys((TOP, MID, SMALL), config.OPENAI_MODEL)
+    why = "" if is_on else may_switch_on(db)
     text = ["🤖 <b>OpenAI</b>", *(["", note] if note else []), "", *lines(db), "",
-            "When Claude first is on and Claude is out of credit, capped, busy or not answering, OpenAI takes the "
-            "text work before Gemini does. Looks at pictures and web searches stay with Gemini.",
+            "Switched on, with Claude first on: when Claude is out of credit, capped, busy or not answering, OpenAI "
+            "takes the text work before Gemini does. Not switched on, it is only the last tier, asked when Gemini and "
+            "Claude both failed. Looks at pictures and web searches stay with Gemini.",
             "", f"Writing and fact checks: {html.escape(names[TOP])}", f"Small tasks: {html.escape(names[SMALL])}",
+            *([] if is_on else ["", f"⚠️ It cannot be switched on yet. {html.escape(why, quote=False)}" if why else
+                                "It can be switched on: the newest writer comparison passed for these models."]),
             "", "<i>The cap is OPENAI_MONTHLY_BUDGET_USD in the settings, a calendar month. This counts "
                 f"{'production' if config.RELIC_ENVIRONMENT == 'production' else 'development'} only.</i>"]
-    rows = [[{"text": "⏹ Turn OpenAI off", "callback_data": "v2.openaiset:off"} if is_on else
-             {"text": "▶️ Turn OpenAI on", "callback_data": "v2.openaiset:on"}],
+    turn_on = {"text": "▶️ Turn OpenAI on", "callback_data": "v2.openaiask:"}
+    turn_off = {"text": "⏹ Turn OpenAI off", "callback_data": "v2.openaiset:off"}
+    rows = [[turn_off] if is_on else [turn_on] if chosen == "off" else [turn_on, turn_off],
             [{"text": f"{'➖' if n < stop else '➕'} ${n} a day", "callback_data": f"v2.openaiset:brake {n}"}
              for n in (int(stop) - 1, int(stop) + 1) if BRAKE_RANGE[0] <= n <= BRAKE_RANGE[1]],
+            *([[{"text": "↩️ Last tier only", "callback_data": "v2.openaiset:last"}]] if chosen else []),
             [{"text": "🧠 Claude first", "callback_data": "v2.claude:"}]]
     return "\n".join(text), rows
+
+
+def ask(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
+    """The question before OpenAI is switched on: the models, their list prices, the cap, the brake. Nothing changes
+    before its button."""
+    names = _names()
+    here = "production" if config.RELIC_ENVIRONMENT == "production" else "development"
+    return ("🤖 <b>Turn OpenAI on?</b>\n\nWith Claude first on, a text call that Claude is out for then goes to OpenAI "
+            "before Gemini. Looks at pictures, web searches and Facebook text posts stay with Gemini.\n\n"
+            "<b>Models and list prices</b>, dollars a million tokens\n"
+            f"• Writing and fact checks: {_priced(names[TOP])}\n"
+            f"• Ideas and the post reader: {_priced(names[MID])}\n"
+            f"• Small tasks: {_priced(names[SMALL])}\n\n"
+            f"At most <b>${cap():.2f}</b> a calendar month and <b>${brake(db):.2f}</b> a day. Each request is held at "
+            f"the most it may cost before it is sent: a writing request at ${writing_hold():.2f} and its input.\n\n"
+            "The newest writer comparison passed for these models.\n\nIt starts with the next call, also in a run "
+            f"that is being made. This counts {here} only.",
+            [[{"text": "✅ Yes, turn it on", "callback_data": "v2.openaion:"}],
+             [{"text": "✖ Not now", "callback_data": "v2.openai:"}]])
 
 
 def _set(db: Any, key: str, value: str, words: str) -> None:
     db.set_setting(key, value)
     with _changing(db) as state:   # a new switch or amount: OpenAI is asked again at once
-        for old in ("all", LIGHT, HEAVY):
+        for old in ("all", LIGHT, HEAVY, *(k for k in list(state) if k.startswith(MODEL))):
             state.pop(old, None)
     from . import provider_status
     provider_status.clear("openai")
@@ -460,29 +629,35 @@ def _set(db: Any, key: str, value: str, words: str) -> None:
 
 
 def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
-    """The screen and its settings (control.make_command_handler): /openai · /openai on · off · brake N."""
+    """The screen, its question and its settings (control.make_command_handler): /claude openai · on (asks first) ·
+    off · last · brake N."""
     what, _, number = args.strip().lower().partition(" ")
+    if command in ("v2.openaiask", "v2.openaion") or (command == "v2.openaiset" and what == "on"):
+        if second(db):
+            return screen(db, "Already on. Nothing changed.")
+        if why := may_switch_on(db):
+            return screen(db, f"⚠️ Not turned on. {html.escape(why, quote=False)}")
+        if command != "v2.openaion":   # typed or tapped: the question comes first, only its own button switches
+            return ask(db)
+        _set(db, SWITCH, "on", "on, second in line behind Claude")
+        return screen(db, "✅ Turned on. It takes text work when Claude is out.")
     if command != "v2.openaiset" or not what:
         return screen(db)
     if what == "off":
-        if db.get_setting(SWITCH) == "off":
+        if switch(db) == "off":
             return screen(db, "Already off.")
         _set(db, SWITCH, "off", "off")
-        return screen(db, "⏹ Turned off. No call goes to OpenAI from now on.")
-    if what == "on":
-        if not allowed():
-            return screen(db, "⚠️ Not turned on. The settings do not allow it: OPENAI_FALLBACK must be true, with "
-                              "OPENAI_API_KEY and OPENAI_MONTHLY_BUDGET_USD above 0. Then restart.")
-        if unknown := unknown_models():
-            return screen(db, f"⚠️ Not turned on. No price is known for {html.escape(', '.join(unknown))}.")
-        if on(db):
-            return screen(db, "Already on. Nothing changed.")
-        _set(db, SWITCH, "on", "on")
-        return screen(db, "✅ Turned on. It takes text work when Claude is out.")
+        return screen(db, "⏹ Turned off. No call of a run goes to OpenAI from now on. A measurement you start on the "
+                          "test bot still asks it, inside its own limit and the monthly cap.")
+    if what == "last":
+        if not switch(db):
+            return screen(db, "Already so. Nothing changed.")
+        _set(db, SWITCH, "", "the last tier only")
+        return screen(db, "↩️ Set: OpenAI is the last tier only, asked when Gemini and Claude both failed.")
     if what == "brake":
         low, high = BRAKE_RANGE
         if not (number.strip().isdecimal() and low <= int(number) <= high):
             return screen(db, f"⚠️ Not changed: the brake is a whole number from {low} to {high}.")
         _set(db, BRAKE, str(int(number)), f"at most ${int(number)} a day")
         return screen(db, f"✅ Set: at most ${int(number)} a day.")
-    return screen(db, "⚠️ Not understood. /openai on, /openai off or /openai brake 5.")
+    return screen(db, "⚠️ Not understood. /claude openai on, off, last or brake 5.")

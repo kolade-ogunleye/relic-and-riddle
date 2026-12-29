@@ -367,8 +367,8 @@ def second_models(writers: Iterable[str] = ()) -> list[tuple[str, list[str]]]:
             return []
     checker = config.FREE_CHECKER_MODEL
     gemini = [checker] if clean(checker) and (free or trace_check.gemini_checker_available()) else []
-    with task(TASK):   # rc104: the model its row names (openai_tier.TASK_MODELS), and only a task OpenAI may take
-        model = openai_tier.model_for(TASK)
+    with task(TASK):   # rc104: the model that answers it now (openai_tier.model_now), only a task OpenAI may take
+        model = openai_tier.model_now(TASK)
         openai = ([model] if free_llm.openai_fallback_ready() and clean(model)
                   and not any(openai_llm.is_openai_model(m) for m in wrote) else [])
     first, then = (("gemini", gemini), ("claude", claude())) if free else (("claude", claude()), ("gemini", gemini))
@@ -379,7 +379,10 @@ def _verdict(who: str, models: list[str], prompt: str) -> IdeaVerdict:
     from . import claude_first, free_llm
     from .llm import LLMError, structured_call
     if who == "openai":
-        return free_llm._openai_takes(CHECK_SYSTEM, prompt, IdeaVerdict, "checker", "heavy", [], {"effort": "medium"})
+        from .llm import task
+        with task(TASK):   # its own name whoever calls: the guard and the model are the task's (openai_tier)
+            return free_llm._openai_takes(CHECK_SYSTEM, prompt, IdeaVerdict, "checker", "heavy", [],
+                                          {"effort": "medium"})
     if who == "gemini":
         with claude_first.gemini():   # Gemini checks, whoever is asked first elsewhere: Claude may have written it
             return free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium")

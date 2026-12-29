@@ -752,14 +752,17 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
     behind Gemini and Claude (and behind Claude on the Claude engine); `openai_ok` False keeps it out of a call (a
     check that must not run on the model that wrote what it checks). With Claude first on, Claude is asked before all of
     them, for the tasks that are its (claude_first.ROUTES), and at most once. rc104: a text call Claude could not take
-    because it is out (credit, cap, rate limit, outage) goes to OpenAI next, when OpenAI is on, and to Gemini when
-    OpenAI cannot take it either; OpenAI too is asked at most once in a call."""
+    because it is out (credit, cap, rate limit, outage) goes to OpenAI next, when OpenAI was switched on in the bot
+    (openai_tier.second: never by OPENAI_FALLBACK alone), and to Gemini when OpenAI cannot take it either; OpenAI too
+    is asked at most once in a call."""
     from . import openai_tier
     if openai_tier.writer() and current_task() == "script_writing":   # a comparison's OpenAI arm: it writes alone
         from . import openai_llm
+        kind = openai_tier.LIGHT if task_class == "light" else openai_tier.HEAVY
+        # the model, the effort and the patience this call would have live (_openai_second): what passes is what runs
         return openai_llm.structured(system, prompt, schema, role=role, task_class=task_class,
-                                     model=openai_tier.writer(), effort=claude_kwargs.get("effort") or "high",
-                                     max_tokens=claude_kwargs.get("max_tokens") or 16000)
+                                     model=openai_tier.arm_model(task_class),
+                                     **_openai_asks(task_class, kind, claude_kwargs))
     if not claude_first.on():
         return _call(system, prompt, schema, role, task_class, interactive, openai_ok, claude_kwargs)
     with claude_first.one_call():
@@ -771,7 +774,7 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
         if openai_ok and claude_first.was_out():
             kind = (openai_tier.WAITED_FOR if interactive else
                     openai_tier.LIGHT if task_class == "light" else openai_tier.HEAVY)
-            if openai_fallback_ready(prompt, kind):
+            if openai_fallback_ready(prompt, kind, second=True):
                 got = _openai_second(system, prompt, schema, role, task_class, kind, claude_kwargs)
                 if got is not None:
                     return got
@@ -779,23 +782,44 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
         return _call(system, prompt, schema, role, task_class, interactive, openai_ok, claude_kwargs)
 
 
+def _openai_asks(task_class: str, kind: str, claude_kwargs: dict) -> dict:
+    """How OpenAI is asked as the second in line, and so in a comparison's arm: the caller's effort (a small call
+    low, a large one high when it names none), its room, and Claude's patience: a small call 90 s, a large one 300 s,
+    one somebody waits for 45 s."""
+    from . import openai_tier
+    limit = {openai_tier.WAITED_FOR: openai_tier.WAITED_TIMEOUT, openai_tier.LIGHT: openai_tier.LIGHT_TIMEOUT}.get(
+        kind, openai_tier.HEAVY_TIMEOUT)
+    return {"effort": claude_kwargs.get("effort") or ("low" if task_class == "light" else "high"),
+            "max_tokens": claude_kwargs.get("max_tokens") or openai_tier.WRITER_TOKENS, "request_timeout": limit,
+            "kind": kind}
+
+
+def _job_stops() -> tuple[type[BaseException], ...]:
+    """What ends the job a call belongs to and is never a provider's failure: a cancel, and a job's own limit of money
+    or time (llm.before_request). None of them moves a call on to the next tier."""
+    from .check_call import NotChecked
+    from .operator_jobs import JobCancelled, Spent
+    return JobCancelled, Spent, NotChecked
+
+
 def _openai_second(system: str, prompt, schema: type[T], role: str, task_class: str, kind: str,
                    claude_kwargs: dict) -> T | None:
     """rc104: OpenAI's answer to a call Claude could not take, or None when Gemini takes it: any failure of OpenAI's
     moves the call on, as Claude's does, and what it means for the next calls is kept (openai_tier.note_failure, by
-    openai_llm). Its patience is Claude's: a small call 90 s, a large one 300 s, one somebody waits for 45 s."""
+    openai_llm). Any failure: also one that is no LLMError (an answer class its strict schema cannot hold, a database
+    error after the answer came), since Gemini can still answer; only what ends the job itself goes up (_job_stops)."""
     from . import openai_llm, openai_tier
-    model = openai_tier.model_for(current_task(), task_class)
-    limit = {openai_tier.WAITED_FOR: openai_tier.WAITED_TIMEOUT, openai_tier.LIGHT: openai_tier.LIGHT_TIMEOUT}.get(
-        kind, openai_tier.HEAVY_TIMEOUT)
-    log.warning("Claude is out; OpenAI (%s) takes this %s call before Gemini.", model, role)
+    stops = _job_stops()
     try:
+        model = openai_tier.model_for(current_task(), task_class)
+        log.warning("Claude is out; OpenAI (%s) takes this %s call before Gemini.", model, role)
         return openai_llm.structured(system, prompt, schema, role=role, task_class=task_class, model=model,
-                                     effort=claude_kwargs.get("effort") or ("low" if task_class == "light" else "high"),
-                                     max_tokens=claude_kwargs.get("max_tokens") or 16000, request_timeout=limit,
-                                     kind=kind)
-    except LLMError as e:
-        log.warning("OpenAI could not take this %s call (%s); Gemini takes it.", role, e)
+                                     **_openai_asks(task_class, kind, claude_kwargs))
+    except stops:
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever went wrong on OpenAI's side, Gemini is asked
+        log.warning("OpenAI could not take this %s call (%s: %s); Gemini takes it.", role, type(e).__name__, e,
+                    exc_info=not isinstance(e, LLMError))
         return None
 
 
@@ -835,13 +859,7 @@ def _call(system: str, prompt, schema: type[T], role: str, task_class: str, inte
                 if openai_ok and openai_fallback_ready(prompt):
                     return _openai_takes(system, prompt, schema, role, task_class, [("Gemini", e), ("Claude", c)],
                                          claude_kwargs)
-                if not isinstance(c, ProviderUnavailable):
-                    raise
-                if gemini_out:   # every tier refused or overloaded: an outage (L-3)
-                    raise ProviderUnavailable(f"Gemini and Claude were unavailable. Gemini: {e} Claude: {c}",
-                                              providers=("Gemini", "Claude")) from c
-                # Gemini failed for another reason: not an outage of every tier
-                raise LLMError(f"Gemini failed ({e}); Claude was unavailable: {c}") from None
+                _raise_without_openai([("Gemini", e), ("Claude", c)])
     try:
         return structured_call(system, prompt, schema, **claude_kwargs)
     except _TIER_FAILURES as c:   # rc-openai: on the Claude engine, OpenAI stands behind Claude
@@ -885,42 +903,76 @@ def _tier_behind_ready() -> bool:
     return _claude_takes_over() or (_openai_behind.get() and openai_fallback_ready())
 
 
-def _openai_refuses(prompt=None) -> str:
+def _openai_refuses(prompt=None, second: bool = False) -> str:
     """rc104: why the task under way never goes to OpenAI, "" when it may: a picture in `prompt`, a task whose limits
     were set on Gemini's answers, a task that searches the web, or one that is not on the list of its text tasks
-    (openai_tier.refused)."""
+    (openai_tier.refused). `second`: asked as the second in line, which fewer tasks are (openai_tier.LAST_TIER_ONLY)."""
     from . import openai_tier
-    return openai_tier.refused(current_task(), claude_first.has_pictures(prompt))
+    return openai_tier.refused(current_task(), claude_first.has_pictures(prompt), second)
 
 
-def openai_fallback_ready(prompt=None, kind: str = "heavy") -> bool:
+def openai_fallback_ready(prompt=None, kind: str = "heavy", second: bool = False) -> bool:
     """OpenAI may take the call under way: OPENAI_FALLBACK on, a key, a model, a monthly cap above zero and not spent,
     not switched off, under the day's brake and not resting (openai_llm.ready), paid fallbacks allowed (not inside
-    free_only() or an eval), and the task one of its text tasks, with no picture in `prompt` (rc104)."""
+    free_only() or an eval), and the task one of its text tasks, with no picture in `prompt` (rc104). `second`: as the
+    second in line, behind Claude and before Gemini, which also needs the bot's switch on (openai_tier.second): a host
+    with OPENAI_FALLBACK=true and a switch nobody set keeps OpenAI as the last tier only. Never raises."""
     if not (config.OPENAI_FALLBACK and paid_fallback_allowed()):
         return False
-    if why := _openai_refuses(prompt):
+    if why := _openai_refuses(prompt, second):
         log.debug("OpenAI is not asked for %s: %s.", current_task() or "this call", why)
         return False
-    from . import openai_llm
+    from . import openai_llm, openai_tier
+    if second:
+        try:
+            if not openai_tier.second():
+                return False
+        except Exception as e:  # noqa: BLE001 - a switch that cannot be read is not on
+            log.warning("OpenAI's switch could not be read (%s); Gemini takes the call.", type(e).__name__)
+            return False
     return openai_llm.ready(kind)
+
+
+def _raise_without_openai(failed: list):
+    """Raises what the call ends with when no tier stands behind those in `failed` ([(name, error)], in order): the
+    one tier's own error; of Gemini and Claude, Claude's cap or credit as it is, an outage naming both when both were
+    unavailable (rc-llmfail's hold), and otherwise a plain LLMError."""
+    if len(failed) == 1:
+        raise failed[0][1]
+    (_, e), (_, c) = failed
+    if not isinstance(c, ProviderUnavailable):
+        raise c
+    if isinstance(e, ProviderUnavailable):   # every tier refused or overloaded: an outage (L-3)
+        raise ProviderUnavailable(f"Gemini and Claude were unavailable. Gemini: {e} Claude: {c}",
+                                  providers=("Gemini", "Claude")) from c
+    # Gemini failed for another reason: not an outage of every tier
+    raise LLMError(f"Gemini failed ({e}); Claude was unavailable: {c}") from None
 
 
 def _openai_takes(system, prompt, schema: type[T], role: str, task_class: str, failed: list, claude_kwargs: dict) -> T:
     """OpenAI answers the call every tier in `failed` ([(name, error)], in order) could not. When OpenAI is
     unavailable too, the call is an outage (ProviderUnavailable naming every tier, rc-llmfail's hold) only if each
-    tier before it was unavailable or capped and at least one was unavailable; otherwise a plain LLMError."""
+    tier before it was unavailable or capped and at least one was unavailable; otherwise a plain LLMError. When OpenAI
+    is not asked at all for a reason of its own (its cap or day's brake, a request that does not fit under them, a
+    model without a price or one it does not have), the call ends as if OpenAI had not been ready: with the error of
+    the tiers before it (_raise_without_openai), so their outage stays an outage and a run's hold still sees it."""
     from . import openai_llm, openai_tier
     if why := _openai_refuses(prompt):   # every caller asks openai_fallback_ready first; this holds if one forgets
         raise LLMError(f"OpenAI does not take this call: {why}.")
     names = [name for name, _ in failed]
     said = " ".join(f"{name}: {error}" for name, error in failed)
     log.warning("%s could not take this %s call (%s); OpenAI (%s) takes it.", " and ".join(names), role, said,
-                openai_tier.model_for(current_task(), task_class))
+                openai_tier.model_now(current_task(), task_class))
     try:
         return openai_llm.structured(system, prompt, schema, role=role, task_class=task_class,
                                      effort=claude_kwargs.get("effort") or "high",
                                      max_tokens=claude_kwargs.get("max_tokens") or 16000)
+    except (openai_tier.DoesNotFit, openai_tier.NotAsked, openai_tier.OpenAIBudgetExceeded,
+            openai_llm.UnknownModel) as o:
+        log.warning("OpenAI does not take this %s call (%s).", role, o)
+        if not failed:   # asked by itself (a second check's own order): its caller reads the reason
+            raise
+        _raise_without_openai(failed)
     except ProviderUnavailable as o:
         errors = [error for _, error in failed] + [o]
         tiers = [*names, "OpenAI"]

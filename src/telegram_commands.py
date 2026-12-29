@@ -48,8 +48,8 @@ GROUPS = {
         ("claude", "Claude first or Gemini: turn on or off, spending limits · off · openai · [off acts at once; "
                    "turning on is a button and asks first. The limits have buttons too. Typed, each acts at once: "
                    "cap N, dollars a billing cycle; brake N, dollars a day; day N, the day the cycle starts. openai: "
-                   "the model that takes text work when Claude is out, with what it spent; after it, on, off, and "
-                   "its own dollars a day act at once]"),
+                   "the model that takes text work when Claude is out, with what it spent; after it, on asks "
+                   "first; off, last (the last tier only) and its own dollars a day act at once]"),
         ("sources", "Compares an episode's sentences with their sources; it warns · on · off · [Both act at once. "
                     "What may say more than its source stands on the review; no text changes. At most $1 a video. "
                     "Button: Status, Sources]"),
@@ -113,7 +113,8 @@ REVIEW_VERBS = {"history": "history"}
 MUSIC_VERBS = ("find", "library")
 CLAUDE_VERBS = ("cap", "brake", "day", "off")
 OPENAI_PAGE = ("openai",)                # /claude openai: OpenAI's own page (src/openai_tier.py)
-OPENAI_VERBS = ("on", "off", "brake")    # after it; anything else is the page, or a measurement on the test bot
+OPENAI_VERBS = ("off", "last", "brake")  # after it, each acts at once; "on" asks first (OPENAI_ASKS)
+OPENAI_ASKS = ("on",)                    # anything else is the page, or a measurement on the test bot
 SOURCES_VERBS = ("on", "off")
 # Every word a command takes, those the handler reads itself included ("N": a number)
 WORDS = {
@@ -240,6 +241,8 @@ def normalise_command(command, args):
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "claude" and first in OPENAI_PAGE:   # /claude openai · /claude openai off · openai brake 5
         second = words[1].lower() if len(words) > 1 else ""
+        if second in OPENAI_ASKS:   # the question with the models, the prices, the cap and the brake; its button acts
+            return "v2.openaiask", ""
         return ("v2.openaiset" if second in OPENAI_VERBS else "v2.openai"), rest
     elif command == "claude":   # /claude · /claude cap 160 · /claude compare
         return ("v2.claudeset" if first in CLAUDE_VERBS else "v2.claude"), args

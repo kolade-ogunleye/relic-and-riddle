@@ -174,19 +174,24 @@ def photo_load_memo_bytes() -> int:
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
 CLAUDE_BUDGET_MODEL = (os.getenv("CLAUDE_BUDGET_MODEL") or "").strip()
 # OpenAI (rc-openai, operator 2026-12-08; second in line since rc104, operator 2026-12-29; src/openai_llm.py and
-# src/openai_tier.py). With Claude first on it takes a text task when Claude is out of credit, capped, rate-limited or
-# unavailable, before free and billed Gemini; otherwise it is the last tier, behind Gemini and the Claude fallback. So
-# one provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
+# src/openai_tier.py). By these settings alone it is the last tier, behind Gemini and the Claude fallback, as rc103 had
+# it, so one provider's outage never stops a run. Second in line (with Claude first on it takes a text task when Claude
+# is out of credit, capped, rate-limited or unavailable, before free and billed Gemini) it is only once the bot's switch
+# was set to on by its confirmed question, which needs a recorded writer comparison that passed (openai_tier.
+# may_switch_on): no setting here does that. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
 # OPENAI_MONTHLY_BUDGET_USD is above zero: 0 means never call it (unlike Claude's cap, never "no cap"), and every
 # call's cost (src/openai_llm.PRICES) counts against that cap only, never against Claude's. The key is read from the
 # environment (.env) only, never logged (src/ops.SecretMasker).
-# OPENAI_MODEL writes and checks facts, OPENAI_LIGHT_MODEL takes the small tasks, OPENAI_MID_MODEL the ones between
-# and the comparison's second arm (openai_tier.TASK_MODELS says which task gets which). Each must be a model
+# OPENAI_MODEL writes and checks facts, and answers every call while OpenAI is not switched on; then
+# OPENAI_LIGHT_MODEL takes the small tasks, OPENAI_MID_MODEL the ones between and the comparison's second arm
+# (openai_tier.TASK_MODELS says which task gets which). Each must be a model
 # src/openai_llm.PRICES has a price for: a name it does not know keeps the tier off, since its cost could not be
-# counted. The names are the platform's model list as read on 2026-12-29. An empty OPENAI_MODEL leaves the tier off.
-# OPENAI_DAILY_BRAKE_USD: the most a day may cost, before the bot's own setting (/openai brake N).
+# counted. OPENAI_MODEL's default is GPT-6.2 Astra, the flagship the official model list names for complex reasoning
+# (developers.openai.com/api/docs/models and /api/docs/models/gpt-6.2-astra, read 2026-12-08), as rc-openai set it; the
+# other two are rows of the same price table, read the same day. An empty OPENAI_MODEL leaves the tier off.
+# OPENAI_DAILY_BRAKE_USD: the most a day may cost, before the bot's own setting (/claude openai brake N).
 OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
-OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6.3-astra").strip()
+OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6.2-astra").strip()
 OPENAI_MID_MODEL = (os.getenv("OPENAI_MID_MODEL") or "gpt-6.2-sol").strip()
 OPENAI_LIGHT_MODEL = (os.getenv("OPENAI_LIGHT_MODEL") or "gpt-6.1-terra").strip()
 OPENAI_FALLBACK = os.getenv("OPENAI_FALLBACK", "false").strip().lower() in ("true", "1", "yes")

@@ -1340,7 +1340,7 @@ def _evidence_on_openai(prompt: str, failed: list):
     report = free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", failed,
                                     {"effort": "medium", "max_tokens": 8000})
     from . import openai_tier
-    return report, openai_tier.model_for("evidence_check")
+    return report, openai_tier.model_now("evidence_check")
 
 
 # Whether the check under way may, as its last resort, be given by a Claude model when Claude wrote: an episode's may

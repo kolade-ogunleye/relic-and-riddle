@@ -362,13 +362,45 @@ def give_up(db: Any, topic_id: str) -> None:
         _keep(db, topic_id, {**row, "state": OVER})
 
 
-def wanted_now(db: Any, topic_id: str) -> None:
-    """You moved this topic to the front after its run stopped: it no longer waits for its next try. What its failures
-    were stays counted; a run that goes on in place, or your new version, keeps its own time."""
+def _own_time(db: Any, topic_id: str, row: dict[str, Any]) -> bool:
+    """A run that goes on in place, or your new version: it keeps its own time, whatever you do with the topic."""
+    return bool(row.get("resume") or row.get("version") or db.outage_hold(topic_id) == row.get("run"))
+
+
+def rest_until(db: Any, topic_id: str) -> tuple[datetime, str, bool] | None:
+    """(until when this queued topic goes last because its run stopped, the cause, whether to_front ends that), or
+    None. Only where the bot works by itself: nowhere else does it wait."""
+    from .autopilot import active
+    if topic_id not in resting(db) or not active(db):
+        return None
     row = record(db, topic_id)
-    if not row or row.get("state") not in (AGAIN, BACK) or not row.get("due"):
-        return
-    if not (row.get("resume") or row.get("version") or db.outage_hold(topic_id) == row.get("run")):
+    due = _at(row.get("due"))
+    return (due, str(row["cause"]), not _own_time(db, topic_id, row)) if due else None
+
+
+def to_front(db: Any, topic_id: str) -> bool:
+    """Move to the front, your tap: it is taken next, also when its run has just stopped. bump_topic drops what was
+    noted of that run, and the next look (sweep) noted it anew: the topic went last again within ten minutes."""
+    before = record(db, topic_id)
+    if not db.bump_topic(topic_id):
+        return False
+    wanted_now(db, topic_id, before)
+    return True
+
+
+def wanted_now(db: Any, topic_id: str, before: dict[str, Any] | None = None) -> None:
+    """You want this topic now: it no longer waits for its next try. What its failures were stays counted (`before`: as
+    noted until now); a crash nothing has noted yet counts as noted."""
+    row = before or record(db, topic_id)
+    if not row:
+        run = db.get_run((db.get_topic_by_id(topic_id) or {}).get("last_run_id") or "") or {}
+        if run.get("status") not in ("failed", "timed_out") or not run.get("error") or yours_to_send(db, run):
+            return
+        if (cause := cause_of(db, run)) not in (CRASH, PROVIDER):   # sweep notes no other of a queued topic
+            return
+        row = {"run": run["run_id"], "at": run.get("updated_at"), "cause": cause, "sig": signature(db, run), "n": 1,
+               "total": 1, "state": AGAIN, "tried": []}
+    if row.get("state") in (AGAIN, BACK) and not _own_time(db, topic_id, row):
         _keep(db, topic_id, {**row, "state": BACK, "due": ""})
 
 

@@ -53,11 +53,34 @@ NO_WAY_ON = ("fb_text", "fb_photo", "tiktok")   # one that did not post is not s
 
 
 def _settled(db, p: dict[str, Any]) -> bool:
-    """rc103: whether a post that did not go out asks nothing of you: nothing can be done about it, or you dismissed its
-    message. One held by its checks never goes out without you, so it stays."""
-    from .notifications import dismissed
-    return p["status"] == "failed" and (p["kind"] in NO_WAY_ON or never_posts(db, p) or dismissed(
-        db, f"post-failed:{p['id']}") or (p["kind"] == "reel" and dismissed(db, f"fail:{p['run_id']}")))
+    """rc103: whether a post that did not go out asks nothing of you: nothing can be done about it and its message is
+    gone, or you dismissed that. While the message is open Home and the pinned card count it, so it stands here too. One
+    held by its checks never goes out without you, so it stays."""
+    from .notifications import dismissed, has_open
+    key = f"post-failed:{p['id']}"
+    return p["status"] == "failed" and (
+        dismissed(db, key) or (_no_way_on(db, p) and not has_open(db, key))
+        or (p["kind"] == "reel" and dismissed(db, f"fail:{p['run_id']}")))
+
+
+def _no_way_on(db, p: dict[str, Any]) -> bool:
+    return p["kind"] in NO_WAY_ON or never_posts(db, p)
+
+
+def _said(db, run_id: str) -> list[str]:
+    """The open messages about this episode's posts that Home counts, a line each: what `trouble` finds no words for
+    itself, so that no counted post is missing here."""
+    from . import message_table
+    from . import notifications as notes
+
+    rows = []
+    for item in notes.open_items(db):
+        kind = message_table.find(item["dedupe_key"])
+        if item["section"] == notes.NEEDS and item.get("run_id") == run_id and kind and (
+                kind.page == "Posting" and kind.rule in (5, 6, 7)):
+            rows.append(f"{html.escape(item.get('emoji') or '❗')} {html.escape(item['title'])}\n"
+                        "Its message is on the pinned card")
+    return rows
 
 
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
@@ -90,7 +113,8 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
             out.append(f"❓ {what}: {standing(db, p)}")
         elif p["status"] == "failed" and _fresh(p):
             why = post_error(p.get("detail") or {})
-            out.append(f"❌ {what}: did not go out" + (f"\n{html.escape(_short(why))}" if why else ""))
+            out.append(f"❌ {what}: did not go out" + (f"\n{html.escape(_short(why))}" if why else "")
+                       + ("\nNothing can be done: dismiss it on the pinned card" if _no_way_on(db, p) else ""))
         elif p["status"] == "waiting" and (wait := spacing_wait(db, p, outlook=outlook)):
             if no_slot_told(wait) and acts_offered(wait) and not wait["unconfirmed"]:
                 out.append(f"❓ {what}: no free time before {html.escape(home_page.moment(wait['deadline']))}")
@@ -99,7 +123,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
     short = short_state(db, run_id, reel) if recent else None
     if short and short[0] in ("❌", "❓", "⚠️"):
         out.append(f"{short[0]} YouTube Short: {html.escape(_short(short[1]))}")
-    return out
+    return out or _said(db, run_id)
 
 
 def _short(text: str) -> str:

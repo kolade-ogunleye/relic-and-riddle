@@ -325,12 +325,29 @@ def test_what_needs_nothing_waits_without_a_ring(db, key):
     assert not item["push"] and notes.open_item(db, key)["section"] == notes.INFO
 
 
-def test_a_moved_slot_rings_once_and_needs_nothing(bench):
-    before = notes.need_you(bench.db)
-    notes.say(bench.bot.notify, "⏰ <b>Slot missed</b> · Petra\n\nMoved.", section="info", group="info",
-              ring=notes.LOUD, key="slot-moved:7", replace=True)
-    item = notes.open_item(bench.db, "slot-moved:7")
-    assert item["section"] == notes.INFO and item["push_pending"] and notes.need_you(bench.db) == before
+def test_a_moved_slot_rings_once_and_needs_nothing(bench, live, monkeypatch):
+    """The poster itself moves the Reel (main._reschedule): held first, then only late."""
+    import main
+    db, slot = bench.db, NOW + timedelta(days=2)
+    pid = book(db, 0, -1)
+    c = object.__new__(main.PipelineCoordinator)
+    c.db, c._alert = db, bench.bot.notify
+    monkeypatch.setattr(c, "_booked_reel_days", lambda *a, **k: set(), raising=False)
+    monkeypatch.setattr(c, "_reel_slot", lambda *a, **k: slot, raising=False)
+
+    def move():
+        post = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == pid)
+        c._reschedule(post, db.get_run("run_0"), NOW)
+    before = notes.need_you(db)
+    db.update_scheduled_post(pid, "pending", detail={"held": "its licence is not checked"})
+    move()
+    assert notes.open_item(db, f"missed:{pid}")["section"] == notes.NEEDS   # held: yours to look at
+    db.update_scheduled_post(pid, "pending", due_at=(NOW - timedelta(days=1)).isoformat(), detail={})
+    move()
+    item = notes.open_item(db, f"slot-moved:{pid}")
+    assert item["section"] == notes.INFO and item["push_pending"] and "nothing to do" in item["body"]
+    assert not notes.has_open(db, f"missed:{pid}") and notes.need_you(db) == before
+    assert db.list_scheduled_posts(("pending",))[0]["due_at"] == slot.isoformat()
 
 
 def test_the_disks_free_space_is_no_new_matter():
@@ -452,6 +469,29 @@ def test_a_topic_whose_run_just_crashed_waits_its_day_also_at_the_front(works):
     assert recovery.record(works, tid)["n"] == 1   # what failed stays counted
 
 
+@pytest.mark.parametrize("noted", [True, False])
+def test_the_page_of_a_topic_that_rests_says_so_and_ends_it(works, monkeypatch, tmp_path, noted):
+    monkeypatch.setattr(control, "render_blocker", lambda *a, **k: "")
+    tid = topic_of(works, 2)
+    works.bump_topic(tid)
+    run(works, 5, "failed", topic=2, error="WorkerCrash: the worker process crashed")
+    works.record_topic_status(tid, "queued", run_id="run_5")
+    monkeypatch.setattr(recovery, "cause_of", lambda db, run: recovery.CRASH)
+    ref = topic_ref(tid)
+    if noted:
+        recovery.sweep(works)
+        text, rows = queue_page.topic_page(works, tmp_path, ref, None)
+        until = local_time.show(recovery.rest_until(works, tid)[0].timestamp(), "%a %d %b %H:%M %Z")
+        assert f"go first until {until}: the run crashed" in text and "moved to the front" not in text
+        assert f"v2.front:{ref}" in codes(rows)
+    queue_page.act(works, tmp_path, "v2.front", ref, None)
+    recovery.sweep(works)   # the bot's next look changes nothing of your wish
+    assert recovery.rest_until(works, tid) is None and works.ranked_topics()[0]["id"] == tid
+    assert recovery.record(works, tid)["n"] == 1   # the failure stays counted
+    text, rows = queue_page.topic_page(works, tmp_path, ref, None)
+    assert "moved to the front" in text and "go first until" not in text and f"v2.front:{ref}" not in codes(rows)
+
+
 def test_a_topic_whose_pictures_are_ready_is_not_stuck(works):
     tid = topic_of(works)
     row = {"run": "r", "at": datetime.now(UTC).isoformat(), "cause": recovery.PICTURES, "n": 1, "state": recovery.BACK,
@@ -534,8 +574,34 @@ def test_cancelling_a_run_says_what_becomes_of_its_topic(db):
     asked, _ = h("runstop", db.run_key("run_0"))
     done, _ = h("runstopok", db.run_key("run_0"))
     assert "topic is set aside" in asked and "Set aside" in done and "stage" not in asked + done
+
+
+@pytest.mark.parametrize("when", ["to come", "to come, stock full", "waits", "had its turn", "paused", "of yesterday",
+                                  "no daily run"])
+def test_cancelling_a_run_says_what_still_starts_today(db, monkeypatch, when):
     db.set_setting(autopilot.LIVE, "1")
-    assert "No other video is made by itself today" in h("runstop", db.run_key("run_0"))[0]
+    noon = local_time.local().replace(hour=12, minute=0, second=0, microsecond=0)
+    begun = noon - timedelta(hours=2)
+    now = noon - timedelta(hours=1) if when.startswith("to come") else noon + timedelta(hours=1)
+    monkeypatch.setattr(today, "due_time", lambda db, now: None if when == "no daily run" else noon)
+    monkeypatch.setattr(stock, "full", lambda db: when.endswith("stock full"))
+    run(db, 0, "producing")
+    at = begun - timedelta(days=1) if when == "of yesterday" else begun
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET created_at = ?", (at.astimezone(UTC).isoformat(),))
+    if when == "waits":
+        today.wait(db, noon)
+    if when == "paused":
+        db.set_setting(control.PAUSED_KEY, "true")
+    real = autopilot.after_cancel
+    monkeypatch.setattr(autopilot, "after_cancel", lambda db, run_id: real(db, run_id, now.astimezone(UTC)))
+    said = handler(db)("runstop", db.run_key("run_0"))[0]
+    time_ = f"still starts at {local_time.show(noon, '%H:%M %Z')}"
+    assert {"to come": f"{time_}.", "to come, stock full": f"{time_} unless enough", "waits": "starts after it",
+            "had its turn": "no other video is started by itself today", "paused": "until you resume",
+            "of yesterday": "until you put it back in the queue.\n",
+            "no daily run": "until you put it back in the queue.\n"}[when] in said
+    assert ("no other video" in said.lower()) is (when in ("had its turn", "paused"))
 
 
 def test_a_post_of_a_date_has_its_name(db):
@@ -775,6 +841,31 @@ def test_a_post_with_no_way_on_does_not_need_you(db, live, kind, needs):
         item = notes.post(db, notes.NEEDS, f"post-failed:{pid}", "Not posted", "x")
         notes.close(db, item["id"], notes.DISMISSED)
         assert not posting_page.ordered(db)[0]
+
+
+def test_home_and_posting_name_the_same_posts(db, live):
+    """Every counted message about a post stands on Posting, a tap from its episode; dismissed, on neither."""
+    from src import message_table
+    kinds = ("fb_text", "fb_photo", "tiktok", "carousel", "carousel")
+    empty, items = notes.need_you(db)[0], []
+    for n, kind in enumerate(kinds):
+        pid = book(db, n, -1, kind)
+        db.update_run(f"run_{n}", "published")
+        if n == 4:   # its time ran out: no line of Posting's own spoke of it
+            db.update_scheduled_post(pid, "expired", detail={"reason": "x"})
+        else:
+            db.update_scheduled_post(pid, "failed", detail={"error": "refused", "held": True, "binding": True})
+        key = f"carousel-expired:{pid}" if n == 4 else f"post-failed:{pid}"
+        items.append(notes.post(db, notes.NEEDS, key, "Not posted", "x", run=f"run_{n}")["id"])
+        assert message_table.find(key).page == "Posting"
+    notice_conditions.resolve_events(db)
+    text, rows = posting_page.panel(db)
+    assert notes.need_you(db)[0] - empty == len(posting_page.ordered(db)[0]) == len(kinds)
+    assert all(f"cpost:{db.run_key(f'run_{n}')}" in codes(rows) for n in range(len(kinds)))
+    assert "Nothing can be done: dismiss it on the pinned card" in text
+    for item in items:
+        notes.close(db, item, notes.DISMISSED)
+    assert notes.need_you(db)[0] == empty and not posting_page.ordered(db)[0]
 
 
 @pytest.mark.parametrize("mark", ["binding", "final"])

@@ -363,7 +363,11 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
         ) + [[pictures]] + ([[{"text": "↩️ Put it back", "callback_data": f"v2.back:{token}"}]] if back else []) + [BACK]
     states = intakes(db, [t], wait=count_wait(), assets_dir=assets_dir)
     state, hold = (states or {}).get(t["id"]), db.topic_holds().get(t["id"], "")
-    lines.append("In the queue" + (" · moved to the front" if (t.get("priority") or 0) > 0 else ""))
+    from .recovery import rest_until
+
+    rest = rest_until(db, t["id"])   # its run has just stopped: the others go first, wherever you had moved it
+    front = (t.get("priority") or 0) > 0 and not rest
+    lines.append("In the queue" + (" · moved to the front" if front else ""))
     blocked = "" if state is None else render_blocker(db, t, assets_dir)
     missed = state is not None and state.kind == topic_intake.MISSED  # a run you start takes it, none by itself
     can = state is not None and (state.pictures_ready or missed) and not hold and not blocked
@@ -392,6 +396,13 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     else:
         lines += ["", f"🟡 {html.escape(state.why or blocked)}."]
         lines.append(_what_helps(db, t, state, assets_dir))
+    if rest:
+        from .daily_message import CAUSES
+        from .local_time import show
+
+        until, cause, ends = rest
+        lines.append(f"🕒 The other topics go first until {show(until.timestamp(), '%a %d %b %H:%M %Z')}: "
+                     f"{CAUSES[cause]}." + (" Move to the front ends this wait." if ends else ""))
     if state and state.authority:
         backed = state.authority
         backed = backed[:1].lower() + backed[1:] if backed.startswith("Backed") else backed
@@ -402,7 +413,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     rows = [[pictures]]  # Make comes last: a second tap on this topic's number never lands on it
     if hold and (way := _hold_ends(db, t["id"], hold)):
         rows.append([way])
-    if not (t.get("priority") or 0) > 0:
+    if not front and (not rest or rest[2]):
         rows.append([{"text": "⬆️ Move to the front", "callback_data": f"v2.front:{token}"}])
     rows.append([{"text": "🗑 Take it out", "callback_data": f"v2.out:{token}"}])
     if can and not busy:
@@ -493,13 +504,12 @@ def act(db, assets_dir, verb: str, ref: str, busy: str | None) -> tuple[str, lis
     t = found[1]
     called = f"<b>{html.escape(name(t, 40))}</b>"
     if verb == "v2.front":
-        if not db.bump_topic(t["id"]):
+        from .recovery import to_front
+
+        if not to_front(db, t["id"]):
             return topic_page(
                 db, assets_dir, ref, busy, "It could not be moved: it left the queue. Nothing was changed."
             )
-        from . import recovery
-
-        recovery.wanted_now(db, t["id"])
         return page(db, assets_dir, busy, said=_moved(db, db.get_topic_by_id(t["id"]) or t, called, assets_dir))
     if verb == "v2.out":
         first = (t.get("priority") or 0) > 0

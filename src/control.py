@@ -3922,8 +3922,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 (done if db.requeue_topic(t["id"], stale=t["id"] in stale) else refused).append(t)
             head = f"🔄 Restored {len(done)} topic(s) to the queue"
         else:  # bump: the last one first, so the first one named ends up at the front
+            from .recovery import to_front
             for t in reversed(found):
-                (done if db.bump_topic(t["id"]) else refused).append(t)
+                (done if to_front(db, t["id"]) else refused).append(t)
             done.reverse()
             head = f"🚀 Moved {len(done)} topic(s) to the front, in the order given"
         lines = [head + (":" if done else ".")] + [f"• {html.escape(t['title'])}" for t in done]
@@ -3978,7 +3979,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "runstop":
             run_id = db.resolve_run(args)
             from . import autopilot
-            alone = " No other video is made by itself today." if autopilot.active(db) else ""   # autopilot.next_start
+            alone = f" {said}" if (said := autopilot.after_cancel(db, run_id)) else ""
             return ("⏹ <b>Cancel this run?</b>\n\n"
                     f"{html.escape(db.run_label(run_id))}\n"
                     "It stops at the next step. What was made and paid for is kept. "
@@ -4169,7 +4170,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         break
             if not match:
                 return f"⚠️ Topic '{html.escape(ref)}' not found in database."
-            if not db.bump_topic(match["id"]):
+            from .recovery import to_front
+            if not to_front(db, match["id"]):
                 return "Queue changed; topic cannot be bumped."
             return f"🚀 Promoted <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) to priority #1 in the queue!"
         if command == "drop_topic":

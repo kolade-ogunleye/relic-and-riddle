@@ -310,6 +310,31 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     return {"what": "resume" if "resume" in chosen else "version", **chosen}, ""
 
 
+def after_cancel(db: Any, run_id: str, now: datetime | None = None) -> str:
+    """What still starts by itself today once this run is cancelled, as one sentence; "" when nothing is known of it.
+    Only the extra runs end with a cancelled one (next_start): the daily run asks for the pause and the stock alone."""
+    from . import stock, today
+    from .control import is_paused
+    from .local_time import show
+    now = now or datetime.now(UTC)
+    if not active(db):
+        return ""
+    if is_paused(db):
+        return "Everything is paused, so no other video is started by itself until you resume."
+    due = today.due_time(db, now.timestamp())
+    if due is None:
+        return ""
+    if today.waiting(db):
+        return "Today's daily run waits for this one and starts after it."
+    if now < due:
+        rests_ = " unless enough finished videos are still ahead then" if stock.full(db) else ""
+        return f"Today's daily run still starts at {show(due.timestamp(), '%H:%M %Z')}{rests_}."
+    begun = recovery._at((db.get_run(run_id) or {}).get("created_at"))
+    if begun is None or begun < _midnight(now):   # a run of an earlier day ends nothing of today
+        return ""
+    return "Today's daily run has had its turn, and no other video is started by itself today."
+
+
 def rejected(db: Any, now: datetime) -> int:
     """How many videos you have rejected today."""
     with db._conn() as conn:

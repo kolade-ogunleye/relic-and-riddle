@@ -14,6 +14,7 @@ the Great Pyramid (481 ft) once Liberty is excluded (rc85 comparators: Elizabeth
 The stage is the real render loop offline (tests/test_d16_graphic_repair._setup), with a scale graphic whose bytes
 are the landmark it is drawn against.
 """
+from types import SimpleNamespace
 import json
 from pathlib import Path
 
@@ -402,6 +403,7 @@ def test_a_regenerate_that_keeps_the_script_keeps_the_landmark_excluded(monkeypa
     monkeypatch.setattr(main.PipelineCoordinator, "_passes_today", staticmethod(lambda saved, origin: True))
     import src.script_library as script_library
     monkeypatch.setattr(script_library, "reuses", lambda what: True)
+    coord.db = SimpleNamespace(get_run=lambda run_id: None, get_topic_by_id=lambda topic_id: None)
     kept = coord._script_from_previous({"from_run": "run_prev", "reason": "pictures"})
     assert kept["scale_fact"]["excluded_references"] == ["R_LIBERTY"]
 

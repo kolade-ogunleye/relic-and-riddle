@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from . import fact_sheet
 from . import claude_first, free_llm, number_words, prompt_fence, unit_trace
 from .llm import task as llm_task
+from .topic_updates import traps_check
 
 log = logging.getLogger(__name__)
 
@@ -1085,6 +1086,7 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
             prompt += f"\n\n{note}"
         if context := heading_context(payload):
             prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
+        prompt += traps_check(sheet, "contradicts")
         from .llm import pass_on, watch_served
         with watch_served() as traced:
             report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
@@ -1232,7 +1234,7 @@ def trace_act(act_text: str, sheet: dict[str, Any], act_number: int, writers: li
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
         f"<act_{act_number}_narration>\n{shown}\n</act_{act_number}_narration>"
-    )
+    ) + traps_check(sheet, "contradicts")
     report = (_by_another(writers or [], prompt) if claude_first.on() else
               free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000))
     report = _validate_trace(report, sheet)
@@ -1509,6 +1511,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
         prompt += f"\n\n{context}\n\n{OUT_ALREADY_NOTE if alone else EDIT_NOTE}"
     if heading := heading_context(payload):
         prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", heading, mark)
+    prompt += traps_check(sheet, "contradicted")
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:

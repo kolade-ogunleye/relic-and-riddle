@@ -28,6 +28,7 @@ from . import claim_words, prompt_fence
 from .check_call import NotChecked, Purse, ask, by_place, complete
 from .llm import task as llm_task
 from .operator_jobs import JobCancelled
+from .topic_updates import traps_check
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +124,7 @@ class Claim:
     near: list[str] = field(default_factory=list)   # the quotes code compares a sentence with first (its facts')
     context: list[dict[str, Any]] = field(default_factory=list)    # the sheet's other quotes: they may give a detail
     told: list[str] = field(default_factory=list)   # the sheet's facts, for the same
+    traps: list[str] = field(default_factory=list)  # what is never said of the topic (topic_updates.traps_check)
 
 
 @dataclass
@@ -191,7 +193,8 @@ def _prompt(claims: Sequence[_Open], quotes: list[dict[str, Any]], at: dict[tupl
     return prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
         prompt_fence.fence("subject", topic, mark), prompt_fence.fence("quotes", listing, mark),
         prompt_fence.fence("other_facts_of_the_sheet", "\n".join(told) or "none", mark),
-        prompt_fence.fence("claims", "\n".join(lines), mark))) + (
+        prompt_fence.fence("claims", "\n".join(lines), mark))) + traps_check(
+        {"traps": next((c.claim.traps for c in claims if c.claim.traps), [])}, "drop, with the fault \"scope\"") + (
         f"\n\nThere are {len(claims)} claims: answer with {len(claims)} verdicts, numbered 1 to {len(claims)}.")
 
 

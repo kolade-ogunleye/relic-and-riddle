@@ -77,21 +77,51 @@ class UpdatesUnreadable(ValueError):
     """The changed records cannot be read, so none is written over them."""
 
 
-def updates(bank, strict: bool = False) -> dict:
-    """The topics' records changed on this host: {topic id: {"old", "new", "stamp"}}. An unreadable file is an error
-    where it would be written over (`strict`); else the bank is read without it, and the log says so."""
+_TEXTS, _LISTS = ("title", "hook", "region_group"), ("key_facts", "traps", "sensitivity", "sources")
+_SAID: set[tuple[str, str]] = set()   # what was logged already: the bank is read many times an hour
+
+
+def _readable(entry: object) -> bool:
+    """Whether an entry has the shape this version writes; a later version's, or a damaged one, has not."""
+    if not isinstance(entry, dict) or not all(isinstance(entry.get(k), dict) for k in ("old", "new")):
+        return False
+    return isinstance(entry.get("stamp"), str) and all(
+        isinstance(v, str) if f in _TEXTS else f in _LISTS and isinstance(v, list) and all(
+            isinstance(x, dict if f == "sources" else str) for x in v) for f, v in entry["new"].items())
+
+
+def _say_once(path: Path, what: str) -> None:
+    if (str(path), what) not in _SAID:
+        _SAID.add((str(path), what))
+        log.error("%s: %s; the bank's own record is used.", path.name, what)
+
+
+def stored_updates(bank) -> dict:
+    """What the file of changed records holds, readable to this version or not: what a change writes back.
+    UpdatesUnreadable when the file as a whole cannot be read, so nothing is written over it."""
     try:
         held = json.loads(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)).read_text(encoding="utf-8"))
-        if not isinstance(held, dict):
-            raise ValueError("not an object")
-        return held
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as e:
-        if strict:
-            raise UpdatesUnreadable("the changed records on this computer cannot be read") from e
-        log.error("The changed topic records cannot be read (%s); the bank's own are used.", e)
+    except (OSError, ValueError, RecursionError) as e:
+        raise UpdatesUnreadable("the changed records on this computer cannot be read") from e
+    if not isinstance(held, dict):
+        raise UpdatesUnreadable("the changed records on this computer cannot be read")
+    return held
+
+
+def updates(bank) -> dict:
+    """The topics' records changed on this host: {topic id: {"old", "new", "stamp"}}. The bot starts whatever the file
+    holds: an entry this version cannot read is left out and logged, the others hold."""
+    path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
+    try:
+        held = stored_updates(bank)
+    except UpdatesUnreadable as e:
+        _say_once(path, str(e))
         return {}
+    for topic_id in (skipped := [i for i, entry in held.items() if not _readable(entry)]):
+        _say_once(path, f"the changed record of {topic_id[:80]!r} cannot be read")
+    return {i: entry for i, entry in held.items() if i not in skipped}
 
 
 def write_updates(bank, entries: dict) -> None:
@@ -202,7 +232,7 @@ def commit(bank, queries, bank_value, query_value):
     part of each (QF-111), through a journal in this host's copies so an interrupted commit finishes on recovery."""
     host_state.write_json(_journal(bank), [{"path": str(Path(queries).resolve()), "value": query_value},
                                            {"path": str(Path(bank).resolve()),
-                                            "value": _with(bank_value, updates(bank, strict=True), _as_in_bank)}])
+                                            "value": _with(bank_value, updates(bank), _as_in_bank)}])
     recover(bank)
 
 

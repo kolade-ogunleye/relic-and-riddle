@@ -244,7 +244,7 @@ def _ask(payload: dict[str, Any], run_id: str, todo: list[Unit], texts: dict[str
     quotes = _quotes(facts)
     if not quotes:
         return "its sources are not at hand"
-    told = [_said(f) for f in facts]
+    told, traps = [_said(f) for f in facts], [str(t) for t in sheet.get("traps") or []]
     near = _near(payload, facts)
     topic = str(payload.get("title") or payload.get("topic_id") or "")
     wrote = writers(payload)
@@ -256,7 +256,7 @@ def _ask(payload: dict[str, Any], run_id: str, todo: list[Unit], texts: dict[str
                     part, found = todo[at:at + GROUP], dict[str, Result]()
                     try:
                         settle([Claim(str(n), u.text, quotes, u.where, topic, u.shown,
-                                      near.get(" ".join(u.text.split()), []), told=told)
+                                      near.get(" ".join(u.text.split()), []), told=told, traps=traps)
                                 for n, u in enumerate(part)], purse, wrote, room=8, done=found)
                     finally:        # a cancel too leaves what was found until then
                         for n, u in enumerate(part):

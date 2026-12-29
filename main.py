@@ -763,13 +763,14 @@ class PipelineCoordinator:
         run_dir = OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         from src.publication_lock import publication_lock
-        from src.topic_updates import as_claimed
+        from src.topic_updates import as_claimed, kept_record
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             self.db.create_run(run_id, tid, content_format="reel")
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
+            kept_record(self.db, run_id, topic)
         self._outage_records_at_start(run_id, tid)
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
@@ -1344,6 +1345,10 @@ class PipelineCoordinator:
         if not (isinstance(saved, dict) and saved.get("guardrail_passed") and saved.get("narration_script")):
             return None
         if not PipelineCoordinator._passes_today(saved, previous.name):
+            return None
+        from src import topic_updates
+        if topic_updates.other_record(self.db, previous.name):   # rc103: its facts are the ones of before
+            log.info("Script of %s not kept: the topic's record was changed since.", previous.name)
             return None
         # review F3: a landmark the previous run's video check found misread stays excluded for this script's fact
         from src import graphic_repair

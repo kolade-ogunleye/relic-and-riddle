@@ -280,8 +280,8 @@ MEDIA_MONTHLY_BUDGET_USD = float(os.getenv("MEDIA_MONTHLY_BUDGET_USD") or 0)
 # Museum and archive open-access searches for a line Commons cannot show (2026-10-29); "false" turns them off.
 MUSEUM_LINE_SEARCH = (os.getenv("MUSEUM_LINE_SEARCH") or "true").lower() in ("true", "1", "yes")
 # rc104: the US National Archives catalogue (catalog.archives.gov, no key) as a picture source beside The Met, for
-# what Commons leaves short (src/national_archives.py): only photographs of a federal record group that the catalogue
-# marks "Unrestricted". Off unless set to true.
+# what Commons leaves short (src/national_archives.py): only photographs the catalogue marks "Unrestricted", in the
+# series read as a federal agency's own photography. Off unless set to true.
 NATIONAL_ARCHIVES_ENABLED = (os.getenv("NATIONAL_ARCHIVES_ENABLED") or "false").strip().lower() in ("true", "1", "yes")
 MOTION_MAX_CLIPS = int(os.getenv("MOTION_MAX_CLIPS") or 1)  # the opening still; 2 = also one more
 KLING_API_KEY = (os.getenv("KLING_API_KEY") or "").strip()

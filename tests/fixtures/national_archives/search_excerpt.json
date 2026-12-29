@@ -2,7 +2,7 @@
  "body": {
   "hits": {
    "total": {
-    "value": 12,
+    "value": 29,
     "relation": "eq"
    },
    "max_score": null,
@@ -122,7 +122,16 @@
         }
        ],
        "scopeAndContentNote": "In 1866 the Russian government offered to sell the territory of Alaska to the United States. Secretary of State William H. Seward, enthusiastic about the prospect of American expansion, negotiated the deal for the Americans. Eduard de Stoekl, Russian Minister to the United States, negotiated for the Russians. On March 30, 1867, the two parties agrees that the United States would pay Russia $7.2 million for the territory of Alaska. For less than 2 cents an acre, the United States acquired nearly 600,000 square miles. Opponents of the Alaska Purchase persisted in calling it \"Seward's Folly\" or \"Seward's Icebox\" until 1896, when the great Klondike Gold Rush convinced even the harshest critics that Alaska was a valuable addition to the United States.",
-       "naId": 301667
+       "naId": 301667,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Paper"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -239,7 +248,16 @@
          "naId": 194277
         }
        ],
-       "naId": 1634221
+       "naId": 1634221,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -335,7 +353,19 @@
         }
        ],
        "scopeAndContentNote": "Photographer: Earl McDonald, NARA Staff.",
-       "naId": 210375401
+       "naId": 210375401,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Magnetic Media"
+           ],
+           "specificMediaType": "Magnetic Disk"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -456,7 +486,23 @@
          "naId": 173341
         }
        ],
-       "naId": 180326
+       "naId": 180326,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        },
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Negative"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -590,7 +636,19 @@
         }
        ],
        "scopeAndContentNote": "Berlin Airlift plane flies low over people as it delivers food to Berlin, Germany after the Soviet Blockade.  There are children in the crowd.  From: Photos used in the 1984 Truman Centennial Exhibit.\nCredit:\nNew York Times",
-       "naId": 348541884
+       "naId": 348541884,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -701,7 +759,19 @@
         }
        ],
        "scopeAndContentNote": "Overview of Templehof Airport, Berlin, Germany, with the airplanes lined up for the Berlin Airlift.",
-       "naId": 341666631
+       "naId": 341666631,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -789,7 +859,19 @@
          "naId": 558704
         }
        ],
-       "naId": 209278912
+       "naId": 209278912,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Artworks and Graphic Materials"
+           ],
+           "specificMediaType": "Photomechanical Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -892,7 +974,19 @@
         }
        ],
        "scopeAndContentNote": "Original caption, obtained from the Jackie Martin Papers, Syracuse University: \"Archivist of the U.S.A., Dr. Solon Buck shows original Japanese surrender instrument to young Archives visitors. Head of the National Archives, the Franklin D. Roosevelt Library, and other related bodies, Dr. Buck shows the Jap surrender instrument to (l-r) Roger McDonald Barr, 12, of Pueblo, Colorado; Donald Lee Bloum, 12 of Berrien Springs, Michigan; Earl Meulenberg, 10, of Orlando, Florida; and Russell James Dillon, 9, of Hobart, Indiana. This document, signed on the USS Missouri riding at anchor in Tokyo Bay, Japan, the 2nd of Sept. 1945 was signed by Foreign Minister Shigemitsu and General Umezu for the Emperor and the Japanese Government, and by General Douglas MacArthur, Supreme Commander for the Allied Powers. In signing his name, Gen. MacArthur used 5 pens, one of which was to come to the Archives...officials of which unhappily report that said pen has never arrived within their portals. The flags in the background are old German army banners captured by our advancing forces during the last days of the war in Germany, displayed in the Archives Exhibit Hall.\" Photograph by Jackie Martin, International News Photos.",
-       "naId": 18519886
+       "naId": 18519886,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -1017,7 +1111,19 @@
         }
        ],
        "scopeAndContentNote": "Original Caption: GUATEMALA, CITY, GUATEMALA: FLAG OF GUATEMALA WITH LIBERATION ARMY COLOR GUARDS OF CASTILLO ARMAS FORCES.  SOURCE: USIS",
-       "naId": 404792725
+       "naId": 404792725,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Negative"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -1106,7 +1212,19 @@
         }
        ],
        "scopeAndContentNote": "Project \"LOIS\" - Simulation device: low fidelity; penumatic; tank, 90-mm gun, M47.",
-       "naId": 292565
+       "naId": 292565,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -1206,7 +1324,19 @@
         }
        ],
        "scopeAndContentNote": "Original caption: State: New Mexico                       Photographer: Al Carter, Clayton, New Mex.\nCounty: Union         Time: 6 P. M.\nDistance and direction from town: In Clayton             Weather: Clear, Calm\nPhotographer's position: Top of Palace Hotel - looking northeast\nLand Owner or Operator Name: Al Carter\nAddress: Palace Hotel, Clayton, New Mexico\nSubject and History: The day had been relatively calm with light wind from southwest. The dust storm rolled in an a very light wind but about 15 minutes later a regular hurricane struck which lasted for about three hours. The heavy black cloud lasted about 30 minutes. Visibility was zero, and tightly closed rooms were filled with fine choking dust.",
-       "naId": 505633069
+       "naId": 505633069,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ]
       }
      }
     },
@@ -1306,7 +1436,1400 @@
         }
        ],
        "title": "Office of Price Administration: Ration Coupon Data and Dates. Bulletin No. 702",
-       "naId": 271784650
+       "naId": 271784650,
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Loose Sheets"
+           ],
+           "specificMediaType": "Paper"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6012266",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Untitled",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6012266,
+       "localIdentifier": "Z-020",
+       "generalNotes": [
+        "In early 1942, the United States began rationing rubber in response to the Japanese takeover of the rubber-producing islands of Southeast Asia. In May, Roosevelt was continuing to publically express optimism for the ability of regular American citizens to get the tires they needed, possibly through the development of synthetic rubber that was ongoing. The other politicians featured in this cartoon by Clifford Berryman, represent the opposition Roosevelt was facing within his government. Jones proposed a bill in Congress to ration gasoline so Americans would drive less and therefore need fewer tires. Nelson and Henderson publically opposed Roosevelt's optimism by claiming that even synthetic rubber tires would not be available for two years. Truman attacked the excess use of rubber tires by the military, as they were getting priority, claiming they \"joy ridded\" too much and were wasting valuable resources."
+       ],
+       "productionDates": [
+        {
+         "month": 5,
+         "year": 1942,
+         "day": 28,
+         "logicalDate": "1942-05-28"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Washington Evening Star",
+         "contributorType": "Publisher",
+         "authorityType": "organization"
+        },
+        {
+         "heading": "Berryman, Clifford Kennedy, 1869-1949",
+         "contributorType": "Artist",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Paper"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/legislative/rg-046/306080/5-28-1942_Z-020_46_Berryman.jpg",
+         "objectFileSize": 631927
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the U.S. Senate",
+         "naId": 375,
+         "recordGroupNumber": 46,
+         "inclusiveStartDate": {
+          "year": 1789,
+          "logicalDate": "1789-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Berryman Political Cartoon Collection",
+         "naId": 306080,
+         "inclusiveStartDate": {
+          "year": 1896,
+          "logicalDate": "1896-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6010255",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "\"And, Boys, Remember the Maine!\"",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6010255,
+       "localIdentifier": "U-040",
+       "scopeAndContentNote": "This illustration entitled \"And Boys, Remember the Maine!\", by cartoonist Clifford Berryman, which appeared in the Washington Post on April 3, 1898, depicts an angry Uncle Sam addressing sailors as the USS Maine sinks in the background.",
+       "generalNotes": [
+        "During 1897 United States public opinion became increasingly concerned about the brutal Spanish response to the Cuban rebellion. In January 1898 President McKinley sent the USS Maine on an ostensibly friendly visit to Cuba. The Maine exploded in Havana harbor on February 15, 1898 with a loss of 266 lives. It has never been determined whether the explosion was due to a torpedo from outside or spontaneous combustion, but the resulting furor fueled the Spanish-American War. In this cartoon an angry Uncle Sam takes a belligerent stance and the sailors listen sympathetically or gaze out at the sinking Maine."
+       ],
+       "productionDates": [
+        {
+         "month": 4,
+         "year": 1898,
+         "day": 3,
+         "logicalDate": "1898-04-03"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Washington Post Company.",
+         "contributorType": "Publisher",
+         "authorityType": "organization"
+        },
+        {
+         "heading": "Berryman, Clifford Kennedy, 1869-1949",
+         "contributorType": "Artist",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Paper"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/legislative/rg-046/306080/4-3-1898_U-040_46_Berryman.jpg",
+         "objectFileSize": 604913
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the U.S. Senate",
+         "naId": 375,
+         "recordGroupNumber": 46,
+         "inclusiveStartDate": {
+          "year": 1789,
+          "logicalDate": "1789-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Berryman Political Cartoon Collection",
+         "naId": 306080,
+         "inclusiveStartDate": {
+          "year": 1896,
+          "logicalDate": "1896-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "533746",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Human Statue of Liberty. 18,000 Officers and Men at Camp Dodge, Des Moines, Iowa. Colonel William Newman, Commanding. Colonel Rush S. Wells, Directing. Mole & Thomas",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 533746,
+       "localIdentifier": "165-WW-521B(1)",
+       "generalNotes": [
+        "Use War and Conflict Number 508 when ordering a reproduction or requesting information about this image."
+       ],
+       "productionDates": [
+        {
+         "month": 9,
+         "year": 1918,
+         "logicalDate": "1918-09-01"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (GIF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/165-ww/28-0717a.gif",
+         "objectFileSize": 117711
+        },
+        {
+         "objectType": "Image (TIFF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/165-ww/165-WW-521B-001_28-0717M.TIF",
+         "objectFileSize": 12345678
+        },
+        {
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/165-ww/165-WW-521B-001_28-0717M.TIF"
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the War Department General and Special Staffs",
+         "naId": 494,
+         "recordGroupNumber": 165,
+         "inclusiveStartDate": {
+          "year": 1860,
+          "logicalDate": "1860-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "American Unofficial Collection of World War I Photographs",
+         "naId": 533461,
+         "inclusiveStartDate": {
+          "year": 1917,
+          "logicalDate": "1917-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "523378",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "View of the Ewen Breaker of the Pennsylvania Coal Company. The dust was so dense at times as to obscure the view. South Pittston, Pennsylvania",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 523378,
+       "localIdentifier": "102-LH-1938",
+       "scopeAndContentNote": "Original caption: View of the Ewen Breaker of the Pa. Coal Co. The dust was so dense at times as to obscure the view. This dust penetrated the utmost recesses of the boy's lungs. A kind of slave-driver sometimes stands over the boys, prodding or kicking them into obedience. S. Pittston, Pa.",
+       "generalNotes": [
+        "This archival description was reviewed and revised as part of the NARA reparative description initiative on December 4, 2024. The term \"slave\" was removed from the Title field. The term \"slave\" used in the Scope and Content Note field was determined to be part of the original photographic caption, which was supplied by the record creator.. Original archival records have not been altered."
+       ],
+       "productionDates": [
+        {
+         "month": 1,
+         "year": 1911,
+         "day": 10,
+         "logicalDate": "1911-01-10"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Hine, Lewis Wickes, 1874-1940",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (GIF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/102-lh/03-0547a.gif",
+         "objectFileSize": 75485
+        },
+        {
+         "objectType": "Image (TIFF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/102-lh/102-LH-1938_03-0547M.TIF",
+         "objectFileSize": 12345678
+        },
+        {
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/102-lh/102-LH-1938_03-0547M.TIF"
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Children's Bureau",
+         "naId": 431,
+         "recordGroupNumber": 102,
+         "inclusiveStartDate": {
+          "year": 1908,
+          "logicalDate": "1908-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "National Child Labor Committee Photographs taken by Lewis Hine",
+         "naId": 523064,
+         "inclusiveStartDate": {
+          "dateQualifier": "ca.",
+          "year": 1912,
+          "logicalDate": "1912-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "155823097",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Cholula, Mexico, Ruined Arches and Vista of Pyramid",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 155823097,
+       "localIdentifier": "79-HPS-4-2031",
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Slide"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/079-hps/143072695/79-HPS-4-2031.jpg",
+         "objectFileSize": 1234
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 3,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the National Park Service",
+         "naId": 408,
+         "recordGroupNumber": 79,
+         "inclusiveStartDate": {
+          "year": 1785,
+          "logicalDate": "1785-01-01"
+         }
+        },
+        {
+         "distance": 2,
+         "levelOfDescription": "series",
+         "title": "Henry Peabody Collection",
+         "naId": 520075,
+         "inclusiveStartDate": {
+          "year": 1959,
+          "logicalDate": "1959-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "fileUnit",
+         "title": "In the Footsteps of Cortes",
+         "naId": 143072695
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "16577371",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "British Naval officer attaching a message to a leg of a pigeon",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 16577371,
+       "localIdentifier": "165-BO-0194",
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/165-bo/0001/165-BO-0194.jpg",
+         "objectFileSize": 23862492
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the War Department General and Special Staffs",
+         "naId": 494,
+         "recordGroupNumber": 165,
+         "inclusiveStartDate": {
+          "year": 1860,
+          "logicalDate": "1860-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "British Photographs of World War I",
+         "naId": 533104,
+         "inclusiveStartDate": {
+          "year": 1914,
+          "logicalDate": "1914-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "44267235",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "The War Against Japan",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 44267235,
+       "localIdentifier": "44-PF-459",
+       "scopeAndContentNote": "Printed By: E. & Co., Ltd.\n\nContributor: Her Majesty's Stationery Office",
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Artworks and Graphic Materials"
+           ],
+           "specificMediaType": "Photomechanical Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pf/44-pf-459-2016-001-ac.jpg",
+         "objectFileSize": 12440631
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of Government Reports",
+         "naId": 373,
+         "recordGroupNumber": 44,
+         "inclusiveStartDate": {
+          "year": 1932,
+          "logicalDate": "1932-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "World War II Foreign Posters",
+         "naId": 516330,
+         "inclusiveStartDate": {
+          "year": 1942,
+          "logicalDate": "1942-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "515356",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "SAFE LANDING WHEN EVERYBODY SAVES",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 515356,
+       "localIdentifier": "44-PA-1685",
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Photomechanical Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (GIF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/18-0726a.gif",
+         "objectFileSize": 142311
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_001.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_002.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_003.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_004.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_005.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_006.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_007.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_008.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_009.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_010.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/044-pa/44-pa-1685_011.jpg",
+         "objectFileSize": 1234
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of Government Reports",
+         "naId": 373,
+         "recordGroupNumber": 44,
+         "inclusiveStartDate": {
+          "year": 1932,
+          "logicalDate": "1932-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "World War II Posters",
+         "naId": 513498,
+         "inclusiveStartDate": {
+          "year": 1942,
+          "logicalDate": "1942-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6598341",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Panoramic View of Nearly Total Devastation of San Francisco Other Effects of the Disaster  \"This view of the San Francisco ruins shows many square blocks completely leveled. The photograph was taken on May 1, 1906, almost a month after the disaster. Much of the debris had already been hauled away leaving only empty ash-blackened blocks. Rebuilding of small buildings had begun",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6598341,
+       "localIdentifier": "330-CFD-DA-SN-03-00974.jpeg",
+       "scopeAndContentNote": "The original finding aid described this photograph as:\n\nBase: San Francisco\n\nState: California (CA)\n\nCountry: United States Of America (USA)\n\nScene Camera Operator: San Francisco Examiner\n\nRelease Status: Released to Public",
+       "productionDates": [
+        {
+         "month": 5,
+         "year": 1906,
+         "day": 1,
+         "logicalDate": "1906-05-01"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk: Hard Drive"
+          }
+         ]
+        },
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DA-SN-03-00974.jpeg",
+         "objectFileSize": 1327347
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of the Secretary of Defense",
+         "naId": 643,
+         "recordGroupNumber": 330,
+         "inclusiveStartDate": {
+          "year": 1921,
+          "logicalDate": "1921-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Combined Military Service Digital Photographic Files",
+         "naId": 6274097,
+         "inclusiveStartDate": {
+          "year": 1982,
+          "logicalDate": "1982-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6344758",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Artwork: \"Don Gentile, Captain Courageous\" Artist: George Guzzi",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6344758,
+       "localIdentifier": "330-CFD-DF-SN-82-08656.jpeg",
+       "scopeAndContentNote": "The original finding aid described this photograph as:\n\nCountry: Unknown\n\nScene Camera Operator: Unknown\n\nRelease Status: Released to Public",
+       "productionDates": [
+        {
+         "month": 7,
+         "year": 1982,
+         "day": 21,
+         "logicalDate": "1982-07-21"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk: Hard Drive"
+          }
+         ]
+        },
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-SN-82-08656.jpeg",
+         "objectFileSize": 1823240
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of the Secretary of Defense",
+         "naId": 643,
+         "recordGroupNumber": 330,
+         "inclusiveStartDate": {
+          "year": 1921,
+          "logicalDate": "1921-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Combined Military Service Digital Photographic Files",
+         "naId": 6274097,
+         "inclusiveStartDate": {
+          "year": 1982,
+          "logicalDate": "1982-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6385481",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Vice President George Bush speaks during the arrival of the body of Major (MAJ) Arthur D. Nicholson. Nicholson was shot and killed while on duty in East Berlin",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6385481,
+       "localIdentifier": "330-CFD-DA-SC-85-12385.jpeg",
+       "scopeAndContentNote": "The original finding aid described this photograph as:\n\nBase: Andrews Air Force Base\n\nState: Maryland (MD)\n\nCountry: United States Of America (USA)\n\nScene Camera Operator: Unknown\n\nRelease Status: Released to Public",
+       "productionDates": [
+        {
+         "month": 3,
+         "year": 1985,
+         "day": 30,
+         "logicalDate": "1985-03-30"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk: Hard Drive"
+          }
+         ]
+        },
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DA-SC-85-12385.jpeg",
+         "objectFileSize": 4300589
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of the Secretary of Defense",
+         "naId": 643,
+         "recordGroupNumber": 330,
+         "inclusiveStartDate": {
+          "year": 1921,
+          "logicalDate": "1921-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Combined Military Service Digital Photographic Files",
+         "naId": 6274097,
+         "inclusiveStartDate": {
+          "year": 1982,
+          "logicalDate": "1982-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "539961",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Photograph of Dust Storm at Manzanar War Relocation Authority Center",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 539961,
+       "localIdentifier": "210-GC-839",
+       "scopeAndContentNote": "Original caption: Manzanar, California. Dust storm at this War Relocation Authority center where evacuees of Japanese ancestry are spending the duration.",
+       "productionDates": [
+        {
+         "month": 7,
+         "year": 1942,
+         "day": 3,
+         "logicalDate": "1942-07-03"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Lange, Dorothea, 1895-1965",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Negative"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (TIFF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/arcmedia/media/images/43/1/43-0012M.TIF",
+         "objectFileSize": 64990
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the War Relocation Authority",
+         "naId": 537,
+         "recordGroupNumber": 210,
+         "inclusiveStartDate": {
+          "year": 1941,
+          "logicalDate": "1941-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Central Photographic File of the War Relocation Authority",
+         "naId": 536000,
+         "inclusiveStartDate": {
+          "year": 1942,
+          "logicalDate": "1942-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "6438092",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Retired Lieutenant Colonel (LTC) Gail Halvorsen reminisces with Germans at the Berlin Airlift 40th anniversary memorial ceremonies.  During the airlift, then-Lieutenant (LT) Halvorsen was known as Uncle Wiggly Wings",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 6438092,
+       "localIdentifier": "330-CFD-DF-ST-89-06330.jpeg",
+       "scopeAndContentNote": "The original finding aid described this photograph as:\n\nBase: Rhein-Main Air Base\n\nCountry: West Germany (FRG)\n\nScene Camera Operator: SGT Paul Tubridy\n\nRelease Status: Released to Public",
+       "productionDates": [
+        {
+         "month": 6,
+         "year": 1988,
+         "day": 23,
+         "logicalDate": "1988-06-23"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk"
+          }
+         ]
+        },
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Magnetic Disk: Hard Drive"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-ST-89-06330.jpeg",
+         "objectFileSize": 1724515
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of the Secretary of Defense",
+         "naId": 643,
+         "recordGroupNumber": 330,
+         "inclusiveStartDate": {
+          "year": 1921,
+          "logicalDate": "1921-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Combined Military Service Digital Photographic Files",
+         "naId": 6274097,
+         "inclusiveStartDate": {
+          "year": 1982,
+          "logicalDate": "1982-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "176888700",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "GIs in England Writing Letters",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 176888700,
+       "localIdentifier": "111-SC-320904",
+       "scopeAndContentNote": "Original Caption: \"Members of the 82nd Airborne Division, 508th Regiment, are given V-Mail blanks to write their last letters home, before taking off from an airfield in Saltby, England, to play their part in the invasion of the European continent.\" Original Field Number: ETO-HQ-44-4722-3. Photographer: Weiner",
+       "productionDates": [
+        {
+         "month": 6,
+         "year": 1944,
+         "day": 6,
+         "logicalDate": "1944-06-06"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/111-sca/Normandy/111-SC-320904.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (TIFF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/111-sca/Album_1303/111-SC-320904.tif",
+         "objectFileSize": 33526956
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 3,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the Office of the Chief Signal Officer",
+         "naId": 440,
+         "recordGroupNumber": 111,
+         "inclusiveStartDate": {
+          "year": 1860,
+          "logicalDate": "1860-01-01"
+         }
+        },
+        {
+         "distance": 2,
+         "levelOfDescription": "series",
+         "title": "U.S. Army Signal Corps Photographs Of Military Activity During World War II and The Korean Conflict",
+         "naId": 531473,
+         "inclusiveStartDate": {
+          "year": 1941,
+          "logicalDate": "1941-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "fileUnit",
+         "title": "France - Normandy Invasion: Omaha and Utah Beaches",
+         "naId": 174692984
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "517752",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Eroded Supai Sandstone, Kaibob Canyon, Arizona. Grand Canyon National Park. (Also shows Hermit shale and Esplanade SS Supai formations). Old No. 101.",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 517752,
+       "localIdentifier": "57-PS-79",
+       "contributors": [
+        {
+         "heading": "Beaman, E. O. (Elias Olcott), 1837-1876",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        },
+        {
+         "heading": "Fennemore, James, 1849-1941",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        },
+        {
+         "heading": "Hillers, John K., 1843-1925",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "specificMediaType": "Negative"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (GIF)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/057-ps/01-0105a.gif",
+         "objectFileSize": 114263
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/057-ps/57-PS-079.jpg",
+         "objectFileSize": 1234
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the U.S. Geological Survey",
+         "naId": 386,
+         "recordGroupNumber": 57,
+         "inclusiveStartDate": {
+          "year": 1839,
+          "logicalDate": "1839-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Photographs taken by John K. Hillers during the Powell Survey and other Geological Surveys",
+         "naId": 517734,
+         "inclusiveStartDate": {
+          "dateQualifier": "ca.",
+          "year": 1879,
+          "logicalDate": "1879-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "204827957",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Dust Storm At Patterson Field, Iceland.  2Nd Air Base Group, 17 June 1942. (U.S. Air Force Number 75424AC)",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 204827957,
+       "localIdentifier": "342-FH-3A00298-75424AC",
+       "scopeAndContentNote": "History: Original 4\" x 5\" negative (G136-26) received 7 Dec 44 from Hdq. 2nd Service Gp., Office of the Photographic Officer, APO #610, c/o PM., New York, New York.\nCategory: Operations\nSubcategory: General\nSubjects: ICELAND,OPERATIONS\nWar Theater Number: 3\nWar Theater: Canada, Greenland, and Iceland\nUS Air Force Reference Number: 75424AC\nPlace: Iceland\nPhoto Series: WWII",
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Photographic Print"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/partners/stillpix/342-fh/export_WWII_Photos-USAF_3A00243-3A00752_9811/images/342-FH_000511.jpg",
+         "objectFileSize": 2110119
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/partners/stillpix/342-fh/export_WWII_Photos-USAF_3A00243-3A00752_9811/images/342-FH_000512.jpg",
+         "objectFileSize": 1854450
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of U.S. Air Force Commands, Activities, and Organizations",
+         "naId": 654,
+         "recordGroupNumber": 342,
+         "inclusiveStartDate": {
+          "year": 1900,
+          "logicalDate": "1900-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Photographs of Activities, Facilities and Personnel",
+         "naId": 542351,
+         "inclusiveStartDate": {
+          "dateQualifier": "ca.",
+          "year": 1940,
+          "logicalDate": "1940-01-01"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "_index": "nac-records4-v2",
+     "_id": "219777838",
+     "_score": 1,
+     "_source": {
+      "record": {
+       "levelOfDescription": "item",
+       "recordType": "description",
+       "useRestriction": {
+        "status": "Unrestricted"
+       },
+       "title": "Making Camouflage Nets for the War Department",
+       "accessRestriction": {
+        "status": "Unrestricted"
+       },
+       "generalRecordsTypes": [
+        "Photographs and other Graphic Materials"
+       ],
+       "naId": 219777838,
+       "localIdentifier": "210-G-10C-825",
+       "scopeAndContentNote": "Original caption: Making camouflage nets for the War Department. This is one of several War and Navy Department projects carried on by persons of Japanese ancestry in relocation centers. Manzanar Relocation Center, Manzanar, California.\n\nPhotographer: Dorothea Lange",
+       "productionDates": [
+        {
+         "month": 7,
+         "year": 1942,
+         "day": 1,
+         "logicalDate": "1942-07-01"
+        }
+       ],
+       "contributors": [
+        {
+         "heading": "Lange, Dorothea, 1895-1965",
+         "contributorType": "Photographer",
+         "authorityType": "person"
+        }
+       ],
+       "physicalOccurrences": [
+        {
+         "mediaOccurrences": [
+          {
+           "generalMediaTypes": [
+            "Photographic Materials"
+           ],
+           "specificMediaType": "Negative"
+          }
+         ]
+        }
+       ],
+       "digitalObjects": [
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/210-g/Batch0004/210-G-10C-825_001.jpg",
+         "objectFileSize": 1234
+        },
+        {
+         "objectType": "Image (JPG)",
+         "objectUrl": "https://catalog.archives.gov/medialz/stillpix/210-g/Batch0004/210-G-10C-825_002.jpg",
+         "objectFileSize": 1234
+        }
+       ],
+       "ancestors": [
+        {
+         "distance": 2,
+         "levelOfDescription": "recordGroup",
+         "title": "Records of the War Relocation Authority",
+         "naId": 537,
+         "recordGroupNumber": 210,
+         "inclusiveStartDate": {
+          "year": 1941,
+          "logicalDate": "1941-01-01"
+         }
+        },
+        {
+         "distance": 1,
+         "levelOfDescription": "series",
+         "title": "Central Photographic File of the War Relocation Authority",
+         "naId": 536000,
+         "inclusiveStartDate": {
+          "year": 1942,
+          "logicalDate": "1942-01-01"
+         }
+        }
+       ]
       }
      }
     }

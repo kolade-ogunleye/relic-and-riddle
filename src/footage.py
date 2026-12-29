@@ -56,8 +56,11 @@ ALLOWED_HOSTS = {
     "smithsonian": {"ids.si.edu", "smithsonian-open-access.s3-us-west-2.amazonaws.com"},
 }
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
-# may come from any of their hosts.
-IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian", "nara")
+# may come from any of their hosts. The National Archives' host joins them only while its source is switched on
+# (NATIONAL_ARCHIVES_ENABLED): off, nothing without a provider is fetched from there. A picture recorded with the
+# provider "nara" is checked against that host either way.
+IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian",
+                   *(("nara",) if config.NATIONAL_ARCHIVES_ENABLED else ()))
 CREDIT_PREFIX, CLIP_PREFIX = "🎥 Footage:", "🎥 Film clip:"   # real film; one that is not recorded as real
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 

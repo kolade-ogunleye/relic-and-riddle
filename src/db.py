@@ -654,7 +654,7 @@ class PipelineDatabase:
                     region_clash, status_prio, -vps, times_pub)
 
         for t in candidates:
-            if t["id"] in rest:   # rc103: topic_intake.in_order put one you had moved to the front first again
+            if t["id"] in rest:   # rc103: the queue's order put one you had moved to the front first again
                 t["resting"] = True
         return sorted(candidates, key=candidate_sort_key)
 

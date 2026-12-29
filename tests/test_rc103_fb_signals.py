@@ -27,10 +27,10 @@ class Meta:
 
     def __call__(self, url, params=None, headers=None, timeout=None):
         params = params or {}
-        self.asked.append(url)
+        self.asked.append(url + ("?facebook" if params.get("platform") == "facebook" else ""))
         if "post-analytics" in url:
             return self.say({"platforms": {"facebook": {"post_metrics": self.upload_post}}} if self.upload_post
-                            else {"message": "down"}, 200 if self.upload_post else 500)
+                            else {"message": "no such post"}, 200 if self.upload_post else 404)
         if self.refuses:
             return self.say({"error": {"code": self.refuses, "message": "no"}}, 400)
         if url.endswith("/video_insights"):
@@ -101,23 +101,67 @@ def test_a_metric_meta_removed_takes_no_other_down(meta, gone):
     assert ("likes" in out) == (gone != audience.FB_REACTIONS) and ("shares" in out) == (gone != audience.FB_ACTIONS)
 
 
+NONE = {"likes": 0, "reactions": {}, "comments": 0, "shares": 0}
+
+
 @pytest.mark.parametrize("reactions, actions, out", [
-    ({"like": 2, "love": 1}, {"comments": 4, "shares": 0},
-     {"likes": 3, "reactions": {"like": 2, "love": 1}, "comments": 4, "shares": 0}),
-    (7, 9, {"likes": 7}), ({}, {}, {}), (None, None, {}), ({"REACTION_LIKE": None}, {"COMMENT": True}, {}),
-    ({"REACTION_LIKE": 0}, {"SHARE": 2}, {"likes": 0, "reactions": {"like": 0}, "shares": 2})])
-def test_only_what_meta_said_is_kept_and_a_gap_is_never_a_zero(reactions, actions, out):
+    ({}, {}, NONE),                                                     # answered, and nobody did anything
+    ({"REACTION_LIKE": 2}, {"COMMENT": 1}, {"likes": 2, "reactions": {"like": 2}, "comments": 1, "shares": 0}),
+    ({"like": 2, "love": 1}, {"shares": 4},
+     {"likes": 3, "reactions": {"like": 2, "love": 1}, "comments": 0, "shares": 4}),
+    (None, {"SHARE": 2}, {"comments": 0, "shares": 2}), ({}, None, {"likes": 0, "reactions": {}}), (None, None, {}),
+    (7, 9, {"likes": 7}), ({"REACTION_LIKE": None}, {"COMMENT": None}, {"shares": 0}),   # no number: not known
+    ({}, {"SOMETHING_NEW": 3}, {"likes": 0, "reactions": {}})])         # names we cannot read are no zeros
+def test_a_kind_left_out_is_zero_and_a_metric_left_out_is_a_gap(reactions, actions, out):
     assert audience.facebook_signals(reactions, actions) == out
+
+
+def _collected(meta, db, **insights):
+    meta.insights.update(insights)
+    post(db, "r1", timedelta(days=1, hours=1))
+    audience.collect(db, NOW)
+    return row(db, "r1", "1d")
+
+
+def test_an_empty_answer_is_stored_as_zeros_and_nothing_else_is_asked(meta, db):
+    kept = _collected(meta, db, **{audience.FB_REACTIONS: {}, audience.FB_ACTIONS: {}})
+    assert {k: kept[k] for k in NONE} == NONE and not any(u.endswith("?facebook") for u in meta.asked)
+    text, _ = control.analytics_platform(db, "fb", now=NOW)
+    assert "Answers: 0 likes (0 per 100 views), 0 comments, 0 shares\n" in text
+    m = audience.derived(kept, None)
+    assert m["like_rate"] == 0 and el.share_reward({"platform": "facebook", **m}) == 0.0
+
+
+def test_a_missing_kind_is_stored_as_zero(meta, db):
+    kept = _collected(meta, db, **{audience.FB_ACTIONS: {"COMMENT": 1}})
+    assert (kept["comments"], kept["shares"]) == (1, 0)
+
+
+def test_a_refused_metric_stays_not_reported(meta, db):
+    meta.gone = {audience.FB_ACTIONS}
+    kept = _collected(meta, db)
+    assert kept["likes"] == 5 and "comments" not in kept and "shares" not in kept
+    assert "(comments and shares not reported)" in control.analytics_platform(db, "fb", now=NOW)[0]
+
+
+def test_metas_first_answer_is_logged_once_as_it_came_without_a_token(meta, db, caplog):
+    caplog.set_level("INFO", "src.audience")
+    for n in range(2):
+        post(db, f"r{n}", timedelta(days=1, hours=1 + n))
+    audience.collect(db, NOW)
+    said = [r.getMessage() for r in caplog.records if "as it came" in r.getMessage()]
+    assert len(said) == 1 and '"REACTION_ANGER": 1' in said[0] and '"SHARE": 1' in said[0] and "EAA" not in said[0]
+    assert db.get_setting(audience.RAW_SIGNALS) in said[0]
 
 
 def test_what_the_graph_leaves_out_is_taken_from_upload_post(meta, db):
     post(db, "r1", timedelta(days=1, hours=1))
     del meta.insights[audience.FB_REACTIONS]
     meta.insights[audience.FB_ACTIONS] = {"SHARE": 2}
-    meta.upload_post = {"views": 350, "likes": 6, "comments": 1}
+    meta.upload_post = {"views": 350, "likes": 6, "comments": 9}
     audience.collect(db, NOW)
     kept = row(db, "r1", "1d")
-    assert (kept["likes"], kept["comments"], kept["shares"]) == (6, 1, 2)
+    assert (kept["likes"], kept["comments"], kept["shares"]) == (6, 0, 2)
     assert kept["source"] == "facebook-graph" and kept["fb_reels_total_plays"] == 358 and "views" not in kept
 
 
@@ -155,22 +199,20 @@ def test_the_pass_mark_a_like_rate_for_every_reel_of_the_last_28_days(meta, db):
 
 # ------------------------------------------------------------------ 3. what learns from them
 
-def test_the_question_is_scored_per_view_on_facebook_alone_and_anger_counts_against_it():
-    fb = {"platform": "facebook", "comments": 5.0, "rate_views": 1000.0, "reach": None}
-    assert el.question_reward(fb) == 0.5
-    assert el.question_reward({**fb, "reach": 100.0}) == 0.5            # an old row with a reach: the same measure
-    assert el.question_reward({**fb, "angry": 3.0}) == 0.2 and el.question_reward({**fb, "angry": 9.0}) == 0.0
-    assert el.question_reward({**fb, "platform": "instagram"}) is None
-    assert el.share_reward({"platform": "facebook", "view_share_rate": 0.015}) == 0.5
-    liked = {"platform": "facebook", "likes": 50.0, "views": 1000.0}
-    assert cover_selector.reward(liked) == 1.0 and cover_selector.reward({**liked, "angry": 25.0}) == 0.0
-
-
-def test_facebooks_line_in_the_digest_says_per_view():
-    rows = [{"platform": "facebook", "run_id": f, "question_form": f, "comment_rate": r, "comments": 9.0}
-            for f, r in (("open", 0.002), ("opinion", 0.01))]
+def test_no_question_is_scored_from_a_count_that_holds_our_own_comment():
+    fb = {"platform": "facebook", "comments": 1.0, "rate_views": 100.0, "views": 100.0, "reach": None}
+    assert el.question_reward(fb) is None and el.question_reward({**fb, "reach": 100.0}) is None
+    assert el.question_reward({**fb, "platform": "instagram", "reach": 1000.0}) == 0.1
+    rows = [{**fb, "run_id": f, "question_form": f, "share_form": s, "view_share_rate": r}
+            for f, s, r in (("open", "identity", 0.002), ("opinion", "interest", 0.01))]
     line, = audience.asks_comparison(rows)
-    assert "(per view, best first): opinion (1): 1.00% commented" in line
+    assert "Share asks" in line and "(per view, best first): interest (1): 1.00%" in line
+
+
+def test_angry_reactions_are_shown_and_never_scored():
+    liked = {"platform": "facebook", "likes": 25.0, "views": 1000.0, "view_share_rate": 0.015}
+    for score in (cover_selector.reward, el.share_reward):
+        assert score(liked) == score({**liked, "angry": 25.0}) == 0.5
 
 
 # ------------------------------------------------------------------ 4. the pages
@@ -183,7 +225,8 @@ def test_the_page_shows_the_answers_and_names_what_facebook_did_not_give(meta, d
          metrics={"source": "facebook-graph", "fb_reels_total_plays": 80})
     text, rows = control.analytics_platform(db, "fb", now=NOW)
     print(text)
-    assert "7d: 358 views\nAnswers: 5 likes (1.4 per 100 views), 2 comments, 1 share, 1 of the likes angry" in text
+    assert ("7d: 358 views\nAnswers: 5 likes (1.4 per 100 views), 2 comments (our own first one "
+            "included, if it was sent), 1 share, 1 of the likes angry") in text
     assert "Answers: 0 comments (likes and shares not reported)" in text
     assert "Answers: likes, comments and shares not reported\n" in text
     assert not any("nswer" in b["text"] for r in rows for b in r)
@@ -197,6 +240,13 @@ def test_the_page_shows_the_answers_and_names_what_facebook_did_not_give(meta, d
     (SENT.replace("Credits: credits.example/rr/amber/", ""), "cut"), (SENT[:-6] + "…", "cut")])
 def test_the_line_is_whole_cut_or_missing(shown, found):
     assert cc.judge(SENT, shown) == found
+
+
+@pytest.mark.parametrize("begins", ["https://", "http://", "https://www.", "www.", "HTTPS://WWW."])
+def test_an_address_written_with_or_without_its_beginning_is_the_same(begins):
+    other = SENT.replace("Credits: ", "Credits: " + begins)
+    assert cc.judge(SENT, other) == cc.judge(other, SENT) == "ok"
+    assert cc.judge(SENT, other.replace("/rr/amber/", "")) == "cut"
 
 
 def test_a_text_without_a_credit_is_never_a_finding():

@@ -358,7 +358,11 @@ def facebook_insights(video_id: str) -> Dict[str, Any]:
     out = with_page_token(read, "insights")
     if isinstance(graph := out.get(RETENTION), dict):
         out[RETENTION] = _shares(graph)
-    out.update(facebook_signals(out.pop(FB_REACTIONS, None), out.pop(FB_ACTIONS, None)))
+    raw = {k: out.pop(k) for k in (FB_REACTIONS, FB_ACTIONS) if k in out}
+    if raw:
+        _raw_signals.clear()
+        _raw_signals.update(raw)
+    out.update(facebook_signals(raw.get(FB_REACTIONS), raw.get(FB_ACTIONS)))
     out["video_id"] = video_id
     return out
 
@@ -369,24 +373,40 @@ def _count(value: Any) -> int | None:
 
 def facebook_signals(reactions: Any, actions: Any) -> dict[str, Any]:
     """{"likes": all reactions (as the app counts them), "reactions": {kind: n}, "angry", "comments", "shares"} from
-    Meta's two metrics; only what it said. Its page does not name the kinds, so they are read in either writing
-    ("REACTION_LIKE", "like"; "COMMENT", "comments"), and a kind it leaves out is a gap, never a 0."""
+    Meta's two metrics. A metric that was not answered (None) is a gap. In one that was, a kind left out is a real 0:
+    "Breakdown metrics for Page post and Page view insights will only return non-zero values" (graph-api/reference/
+    page/insights, read 2026-12-28; that a Reel's do the same is an inference, see _keep_raw_signals). Meta's
+    page does not name the kinds, so they are read in either writing ("REACTION_LIKE", "like"; "COMMENT", "comments");
+    an answer in which none can be read, or a value that is no number, is a gap too."""
     out: dict[str, Any] = {}
     if isinstance(reactions, dict):
         kinds = {str(k).lower().removeprefix("reaction_"): n for k, v in reactions.items()
                  if (n := _count(v)) is not None}
-        if kinds:
+        if len(kinds) == len(reactions):
             out.update(likes=sum(kinds.values()), reactions=kinds)
             if angry := kinds.get("angry", 0) + kinds.get("anger", 0):
                 out["angry"] = angry
     elif (n := _count(reactions)) is not None:
         out["likes"] = n
     if isinstance(actions, dict):
-        for kind, v in actions.items():
-            name = str(kind).lower().rstrip("s") + "s"
-            if name in ("comments", "shares") and (n := _count(v)) is not None:
-                out[name] = n
+        said = {str(kind).lower().rstrip("s") + "s": _count(v) for kind, v in actions.items()}
+        if not said or {"comments", "shares"} & set(said):
+            out.update({k: n for k in ("comments", "shares") if (n := said.get(k, 0)) is not None})
     return out
+
+
+RAW_SIGNALS = "fb_signals_raw"          # setting: Meta's first answer to the two metrics, as it came
+_raw_signals: dict[str, Any] = {}       # the last one this process had
+
+
+def _keep_raw_signals(db) -> None:
+    """Logs and keeps Meta's first live answer to the two metrics, once per installation: its page names neither the
+    kinds nor what stands for none, so this one is to be looked at. Figures only, never a token."""
+    if not _raw_signals or db.get_setting(RAW_SIGNALS):
+        return
+    said = _redact(json.dumps(_raw_signals))[:1000]
+    db.set_setting(RAW_SIGNALS, said)
+    log.info("Meta's first answer to a Reel's reactions, comments and shares, as it came: %s", said)
 
 
 def _add_missing_signals(data: dict[str, Any], rid: str) -> str:
@@ -654,6 +674,7 @@ def collect(db, now: Optional[datetime] = None) -> int:
             _record_sources(db, collected_at, run_id, snapshot,
                             outcomes + [("*", "upload-post", "failed", f"retried next pass: {_redact(e)}")])
             continue
+        _keep_raw_signals(db)
         with db._conn() as conn:
             for label, data in rows.items():
                 conn.execute("INSERT OR REPLACE INTO audience_metrics VALUES (?,?,?,?,?,?)",
@@ -749,6 +770,7 @@ def _fill_retention(db, now: datetime, pause: Any) -> int:
         try:
             video, _how = _graph_id(db, "facebook", item, res.get("request_id") or r["run_id"])
             got = facebook_insights(video) if video else {}
+            _keep_raw_signals(db)
         except (RuntimeError, requests.RequestException) as e:
             if meets_every_post(e):
                 log.info("Facebook's retention graphs: this pass ends (%s).", _redact(e))
@@ -841,7 +863,6 @@ def derived(metrics: Dict[str, Any], duration_s: Optional[float]) -> Dict[str, O
         "angry": num("angry"),
         # per view, where a platform reports no reach (Facebook's Reels): never set against a rate per account
         "like_rate": per_view("likes"),
-        "comment_rate": per_view("comments"),
         "view_share_rate": per_view("shares"),
     }
 
@@ -1117,15 +1138,17 @@ def opening_comparison(rows: list[dict[str, Any]]) -> list[str]:
 def asks_comparison(rows: list[dict[str, Any]]) -> list[str]:
     """Digest lines comparing how Reels asked, per video platform: the share line's form by shares plus saves per
     account reached, the caption question's form by comments per account reached (each kind's median, best
-    first; on Facebook both per view, engagement_learning.PER_VIEW), once two kinds are measured there; an early
-    signal until each has MIN_PER_STYLE videos."""
+    first; on Facebook shares per view, and no questions: engagement_learning.PER_VIEW, OWN_COMMENT), once two
+    kinds are measured there; an early signal until each has MIN_PER_STYLE videos."""
     from statistics import median
 
-    from .engagement_learning import PER_VIEW
+    from .engagement_learning import OWN_COMMENT, PER_VIEW
 
     def rate(r, kind):
+        if kind == "comment" and r["platform"] in OWN_COMMENT:
+            return None
         if r["platform"] in PER_VIEW:
-            return r.get("view_share_rate" if kind == "share" else "comment_rate")
+            return r.get("view_share_rate")
         reach = r.get("reach")
         if kind == "share":
             if r.get("share_rate") is None and r.get("save_rate") is None:

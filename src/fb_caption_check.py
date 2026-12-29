@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
 import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -39,7 +40,9 @@ SHOWN = 12                      # letters of a line that must stand there before
 
 
 def _letters(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKC", text or "").casefold() if c.isalnum())
+    """The text's letters and digits, an address without its https:// and www.: Facebook may write it either way."""
+    plain = re.sub(r"https?://(?:www\.)?|\bwww\.", "", unicodedata.normalize("NFKC", text or "").casefold())
+    return "".join(c for c in plain if c.isalnum())
 
 
 def judge(sent: str, shown: str) -> str:

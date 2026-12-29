@@ -2120,7 +2120,8 @@ def _answers(m: dict[str, Any]) -> str:
     if m.get("platform") != "facebook" or not m.get("measured"):
         return ""
     rate = f" ({compact(m['like_rate'] * 100)} per 100 views)" if m.get("like_rate") is not None else ""
-    parts = [_plural(m[k], k[:-1]) + (rate if k == "likes" else "") for k in SIGNALS if m.get(k) is not None]
+    said = {"likes": rate, "comments": " (our own first one included, if it was sent)" if m.get("comments") else ""}
+    parts = [_plural(m[k], k[:-1]) + said.get(k, "") for k in SIGNALS if m.get(k) is not None]
     parts += [f"{compact(m['angry'])} of the likes angry"] if m.get("angry") else []
     gaps = [k for k in SIGNALS if m.get(k) is None]
     missing = f"({' and '.join(', '.join(gaps).rsplit(', ', 1))} not reported)" if gaps else ""

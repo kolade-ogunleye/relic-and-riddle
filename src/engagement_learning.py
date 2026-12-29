@@ -10,8 +10,9 @@ share line, scored on shares plus saves per account reached:
 - identity: names the person by who they are ("the codebreaker you know");
 - interest: names them by what they love ("a friend who loves Roman engineering").
 
-Facebook reports no reach of a Reel (Graph API v25), so there both are scored on views, always: a rate per view is
-never set against one per account (each platform is compared with its own median, learning.per_run_evidence).
+Facebook reports no reach of a Reel (Graph API v25), so there shares are scored on views, always: a rate per view is
+never set against one per account (each platform is compared with its own median, learning.per_run_evidence). Its
+comments score nothing while our own first comment is among them (OWN_COMMENT).
 
 question, scored on comments per account reached:
 - either_or: a choice between two answers ("... on foot, or from orbit?");
@@ -49,7 +50,10 @@ SHARED = 0.03      # shares + saves per account reached that count as a full rew
 # 2026-11-02).
 VIDEO_PLATFORMS = ("instagram", "facebook", "youtube")
 COMMENTED = 0.01   # comments per account reached that count as a full reward
-PER_VIEW = ("facebook",)   # platforms whose rates are taken per view
+PER_VIEW = ("facebook",)   # platforms whose shares are taken per view
+# Platforms whose comments score no question: the count holds the first comment we send under the Reel ourselves
+# (publisher.UploadPostPublisher), and nothing tells it apart yet; every Reel measured by December 2026 had just one.
+OWN_COMMENT = ("facebook",)
 
 
 def classify_share(line: str) -> str | None:
@@ -107,12 +111,11 @@ def share_reward(row: dict[str, Any]) -> float | None:
 
 
 def question_reward(row: dict[str, Any]) -> float | None:
-    """Comments per account reached (Facebook: per view). An angry reaction takes one comment back: a question that
-    only annoys must not win."""
-    comments, seen = _num(row, "comments"), _num(row, "rate_views" if row.get("platform") in PER_VIEW else "reach")
-    if comments is None or not seen:
+    """Comments per account reached; None on a platform whose count holds our own comment (OWN_COMMENT)."""
+    comments, reach = _num(row, "comments"), _num(row, "reach")
+    if comments is None or not reach or row.get("platform") in OWN_COMMENT:
         return None
-    return min(1.0, max(0.0, comments - (_num(row, "angry") or 0.0)) / seen / COMMENTED)
+    return min(1.0, comments / reach / COMMENTED)
 
 
 def _evidence(rows, key, reward):

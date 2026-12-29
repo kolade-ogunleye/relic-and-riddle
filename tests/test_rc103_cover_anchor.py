@@ -3,7 +3,7 @@ stands at one height whatever the photograph's shape, the headline's rows, an ac
 """
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from src import cover_design as cd
 from src.still_layout import Layout
@@ -131,8 +131,43 @@ def test_a_nearly_square_photograph_fills_the_width_down_to_the_common_line(widt
     _, comp, lay = _composition(_photo((2 * width, 2000)))
     assert comp["image_box"] == [0, cd.UPRIGHT_TOP, 1080, cd.COVER_TYPE_TOP - cd.COVER_INK_CLEAR]
     x0, y0, x1, y1 = comp["source_box"]
-    assert x1 - x0 >= 2 * width - 2 and y0 <= cd.UPRIGHT_CROP * 2000 + 2
-    assert (y1 - y0) / 2000 >= 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP - 0.002 and lay.problems() == []
+    assert (x0, y0, x1) == (0, 0, 2 * width)                          # nothing of its top or sides
+    assert y1 / 2000 >= 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP - 0.002 and lay.problems() == []
+
+
+def _figure(size, head, ground=(150, 180, 215), texture=0):
+    """A statue in front of an even sky (or, `texture`, a rough wall), its head `head` of the height under the top."""
+    w, h = size
+    rng = np.random.default_rng(5)
+    arr = np.full((h // 20, w // 20, 3), ground, dtype=np.int16)
+    if texture:
+        arr += rng.integers(-texture, texture, (*arr.shape[:2], 1), dtype=np.int16)
+    im = Image.fromarray(arr.clip(0, 255).astype(np.uint8)).resize(size, Image.Resampling.NEAREST)
+    stone = _photo(size, seed=9).convert("RGB")
+    mask, y = Image.new("L", size, 0), round(head * h)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((0.4 * w, y, 0.6 * w, y + 0.24 * h), fill=255)
+    d.rectangle((0.28 * w, y + 0.22 * h, 0.72 * w, h), fill=255)
+    im.paste(stone, mask=mask)
+    return im.convert("RGBA")
+
+
+@pytest.mark.parametrize("width", [1060, 1090, 1130])
+@pytest.mark.parametrize("head", [0.0, 0.02, 0.03])
+@pytest.mark.parametrize("texture", [0, 60])
+def test_a_head_near_the_top_edge_is_never_cut(width, head, texture):
+    _, comp, _ = _composition(_figure((2 * width, 2000), head, texture=texture))
+    x0, y0, x1, y1 = comp["image_box"]
+    assert comp["source_box"][1] == 0 and y0 + head * 2000 * (x1 - x0) / (2 * width) >= cd.UPRIGHT_TOP - 1
+
+
+def test_a_plain_sky_gives_height_over_the_grid_and_the_head_stays_in_it():
+    _, comp, lay = _composition(_figure((2120, 2000), 0.07))
+    x0, y0, x1, y1 = comp["image_box"]
+    assert (x0, x1, y1) == (0, 1080, cd.COVER_TYPE_TOP - cd.COVER_INK_CLEAR) and y0 < cd.UPRIGHT_TOP - 10
+    assert y0 + 0.07 * 2000 * 1080 / 2120 >= cd.UPRIGHT_TOP and comp["source_box"][1] == 0
+    assert comp["source_box"][3] / 2000 > 1 - cd.UPRIGHT_SPILL - cd.UPRIGHT_CROP + 0.02       # less goes at the foot
+    assert lay.problems() == []
 
 
 def test_no_other_shape_is_cropped():
@@ -141,12 +176,12 @@ def test_no_other_shape_is_cropped():
         assert comp["source_box"] == [0, 0, *size] and comp["image_box"][2] < 1080
 
 
-def test_a_crop_the_subject_rules_refuse_leaves_the_photograph_whole(monkeypatch):
-    from src import photo_fitness as pf
-    place = pf.place
-    monkeypatch.setattr(pf, "place", lambda *a, **k: {**place(*a, **k), "fit": False})
-    _, comp, _ = _composition(_photo((2120, 2000)))
-    assert comp["source_box"] == [0, 0, 2120, 2000] and comp["image_box"][3] == cd.COVER_TYPE_TOP - cd.UPRIGHT_GAP
+def test_a_crop_the_subject_rules_refuse_leaves_the_photograph_whole():
+    photo = Image.new("RGBA", (2120, 2000), (120, 120, 120, 255))      # all there is to see lies under the fade
+    photo.paste(_photo((2120, 460)), (0, 1540))
+    photo.paste((20, 20, 20, 255), (0, 0, 40, 40))                     # a mark: its top is not plain
+    _, comp, _ = _composition(photo)
+    assert comp["source_box"] == [0, 0, 2120, 2000] and comp["image_box"][0] > 0
 
 
 def test_a_nearly_square_photographs_black_border_is_cut_away():
@@ -158,3 +193,12 @@ def test_a_nearly_square_photographs_black_border_is_cut_away():
     x0, y0, x1, _y1 = comp["source_box"]
     assert x0 >= 16 and x1 <= 2104 and y0 >= 16
     assert np.asarray(im.crop((0, cd.UPRIGHT_TOP + 2, 6, cd.UPRIGHT_TOP + 600))).max(axis=-1).mean() > 40
+
+
+def test_the_cached_covers_key_holds_the_code_that_places_them():
+    import re
+    from pathlib import Path
+    source = Path("main.py").read_text(encoding="utf-8")
+    key = source[source.index("packaging_inputs = {"):source.index('"thumbnails", packaging_inputs')]
+    rules = re.search(r'"rules": file_inputs\(\[(.*?)\]\)', key, re.S)
+    assert rules and all(f"src/{name}.py" in rules[1] for name in ("cover_design", "photo_fitness", "visual_engine"))

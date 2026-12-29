@@ -885,8 +885,8 @@ UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CR
 UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
 UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
 UPRIGHT_SPILL = 0.08        # of its height: what a photograph run to both edges may lose under the type's soft edge
-UPRIGHT_CROP = 0.065        # of its height: what a nearly square one may lose in the grid besides, at its top or foot,
-                            # where the photo-fitness rules still find its subject (near_square)
+UPRIGHT_CROP = 0.065        # of its height: what a nearly square one may lose under the edge besides, where the
+                            # photo-fitness rules still find its subject (near_square)
 PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (256 px wide, any channel) is under it
 PLAIN_LAG, PLAIN_DRIFT = 12, 16   # and a softer one: this much (0-255, any channel) within this many rows
 PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
@@ -970,27 +970,34 @@ def edge_to_edge(size, end, room, ground):
 
 
 def near_square(src, end):
-    """The crop (picture px) of a nearly square photograph that fills the full width from the profile grid's top to
-    `end`, or None: for one edge_to_edge finds up to UPRIGHT_CROP too high. Raising the type by 66 px
-    (COVER_EYEBROW_BASE) had put these in a frame of INK; the blind raters preferred them edge to edge (2026-12-25).
-    The rules of a wide photograph's full-width crop decide (photo_fitness, hardly closer than the plain fit): the
-    subject kept, no frame or mount of its own showing; of five positions, the most of the picture's salience over the fade.
-    None passes: the photograph stays whole."""
+    """(crop in picture px, y) of a nearly square photograph over the full width down to `end`, or None: for one
+    edge_to_edge finds up to UPRIGHT_CROP too high. Raising the type by 66 px (COVER_EYEBROW_BASE) had put these in a
+    frame of INK; the blind raters preferred them edge to edge (2026-12-25).
+
+    Nothing of the picture is ever lost at its top, where a head may be (review, 2026-12-28: salience does not see one):
+    only its own straight black border goes (photo_fitness' content box), and what is plain there (plain_top) runs up over
+    the profile grid's top. The foot gives the rest, under the fade, where the rules of an unreviewed full-width crop
+    find the subject kept (photo_fitness); else the photograph stays whole."""
     from . import photo_fitness as pf
     sw, sh = src.size
     zone, h = end - UPRIGHT_TOP, 1080 / sw * sh
     if h <= zone or h * (1 - UPRIGHT_SPILL - UPRIGHT_CROP) > zone:
         return None
-    clear = (0, 0, 1080, zone - COVER_INK_FADE)
-    window = pf.Window((1080, zone), view=clear, hold=clear, shown_min=COVER_SHOWN_MIN, centre_half=True,
-                       zoom_max=1 + UPRIGHT_CROP, name="reel cover near square")
     analysis = pf.analyse(src.convert("RGB"))
-    top_most = min(1.0, UPRIGHT_CROP * h / (h - zone))      # the rest of what is over goes under the fade at the foot
-    tried = [pf.place(None, window, (0.5, step / 4 * top_most), analysis=analysis, fixed=True) for step in range(5)]
-    fit = [rec for rec in tried if rec["fit"]]
-    rec = (max(fit, key=lambda rec: rec["subject"]) if fit
-           else pf.place(None, window, (0.5, top_most / 2), analysis=analysis))   # moved off its own frame
-    return tuple(round(v) for v in rec["box"]) if rec["fit"] else None
+    x0, y0, x1, y1 = analysis.content_box if analysis.matte_share > pf.MATTE_MAX else (0, 0, sw, sh)
+    k = 1080 / max(1, x1 - x0)
+    over = (y1 - y0) * k - zone
+    if over < 0:
+        return None
+    up = min(over, plain_top(src.crop((x0, y0, x1, y1))) * (y1 - y0) * k, UPRIGHT_TOP)
+    size = (1080, round(zone + up))
+    clear = (0, up, 1080, size[1] - COVER_INK_FADE)
+    # its frame is not judged: rounded corners cannot go without rows of the picture, and show as they do on a whole one
+    window = pf.Window(size, view=clear, hold=clear, shown_min=COVER_SHOWN_MIN, centre_half=True,
+                       checks=("upscale", "subject", "flat"), name="reel cover near square")
+    box = (x0, y0, x1, min(y1, y0 + size[1] / k))
+    rec = pf.measure(analysis, box, window)
+    return None if pf.problems(rec, window) else (tuple(round(v) for v in box), round(UPRIGHT_TOP - up))
 
 
 def _upright(source, focus, foot, end, lay):
@@ -1008,8 +1015,9 @@ def _upright(source, focus, foot, end, lay):
         (sw, sh), end, room, plain_top(ImageOps.flip(src)))
     cut = None if full or box or essential or not upright(src.size) else near_square(src, end)
     if cut:
-        src, room = src.crop(cut), 0.0
-        full = 1080 / src.width, 0, UPRIGHT_TOP
+        cut, y = cut
+        src = src.crop(cut)
+        full = 1080 / src.width, 0, y
     s, x, y = full or upright_place(src.size, box, foot, room, enlarge=not essential)
     photo = src.resize((max(1, round(src.width * s)), max(1, round(src.height * s))), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))

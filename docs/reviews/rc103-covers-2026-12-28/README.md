@@ -44,18 +44,22 @@ smaller size nearly every headline has two rows, so the foot lines up too.
 
 With the type 66 px higher, a photograph between about 1.05 and 1.13 in shape was too high for `edge_to_edge` and would
 have stood in a frame of ink; the blind raters of rc92 preferred it edge to edge. `near_square` lets it run the full width
-from y 240 to the fade's end at 1118 and takes the missing height off its top (up to 6.5 %) and its foot (under the
-fade). The crop is judged by the rules an unreviewed wide photograph's has (`photo_fitness`): the subject kept, half the
-salience in view, the central half inside, none of its own frame showing. None passes, or a reviewed box is there: as
-before. No other shape is cropped. `near-square.jpg`: six photographs of the pools, before this change, without
-`near_square` and with it.
+from y 240 to the fade's end at 1118. Nothing of the picture is lost at its top: the first version took up to 6.5 % there
+by salience and cut heads (review, `heads.jpg`). Only the photograph's own straight black border goes, and what is plain
+at its top (`plain_top`) runs up over y 240. Its foot gives the rest, under the fade, up to about 15 % of the height,
+judged by the rules of an unreviewed wide photograph's crop (`photo_fitness`): half the salience in view, the central half
+inside. They refuse, or a reviewed box is there: as before. `near-square.jpg`: six photographs of the pools, before,
+without `near_square` and with it.
 
-- The Amber Room autochrome's black rounded corners are gone but for a sliver about 35 px wide at the upper edges:
-  `photo_fitness` finds its frame (`matte`) and moves the crop off it until 0.2 % of the crop at most is frame
-  (`MATTE_MAX`). To lose the sliver too, the crop would have to be cut inside the content box it already measures: about
-  3 % closer on each side. Not built.
-- Salience is not a subject: a thing that ends low in the picture (the trepanation drill's crown) runs into the fade, as
-  it does on wide photographs. A reviewed subject box settles that.
+- The Amber Room autochrome shows a small part of its rounded corners: its black strips go, but the corners reach
+  into rows with picture in them. A crop without them loses about 3 % of the picture at the top.
+- What ends low in the picture (the trepanation drill's crown) runs into the fade, as on wide photographs. A reviewed
+  subject box settles that.
+
+## For later
+
+- Stacked accents (a cedilla over an acute or a ring) lift the block by up to 20 px and leave a wide gap between the rows.
+- The paper card and lower_third (fallback and redraws of old covers) are lifted by long or accented copy.
 
 ## Cost
 

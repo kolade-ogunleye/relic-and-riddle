@@ -6264,7 +6264,8 @@ class PipelineCoordinator:
                             "copy": {key: payload.get(key) for key in ("title", "thumbnail", "carousel_slides", "poll", "share_line")},
                             "rules": file_inputs([Path("src/visual_engine.py"), Path("src/multi_format.py"),
                                                   Path("src/typography.py"), Path("src/config.py"), Path("src/safe_zones.py"),
-                                                  Path("src/script_engine.py"), Path("src/still_layout.py")]),
+                                                  Path("src/script_engine.py"), Path("src/still_layout.py"),
+                                                  Path("src/cover_design.py"), Path("src/photo_fitness.py")]),
                             "fonts": file_inputs([FONTS_DIR / name for name in (*FONT_FILES.values(),
                                                                                 *FALLBACK_FILES.values())])}
         if getattr(self, "progress_msg_id", None):

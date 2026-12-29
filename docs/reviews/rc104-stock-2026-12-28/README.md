@@ -67,3 +67,30 @@ uses and no count includes. The first list of 28 December mixed the two.
 **Copies.** Two pictures of the whole of one painting, print or page count once, also in other colours; a detail does
 not count as a copy. The model says so among the twelve pictures of one call. Two copies in different calls are found
 only when their hashes are close.
+
+## 8. Contradictions stop before the render
+
+`src/contradiction.py` looks at the finished plan of a Reel once more, each photo as the tall piece that will stand on
+screen, with its sentence: *fits*, *neutral* (the topic or its setting) or *other*. "Other" gives way to a general view
+of the topic, another photo of it, or one of our graphics, each looked at first. With none left the run stops there,
+says the sentence and what was to be seen, after one search for a picture; a line may be said again toward a photo there
+is, as for a line without one. A picture that still shows the topic never stops a run. No answer from the model stops
+nothing. A storyboard you approved is left alone. About ten looks a plan, $0.0026 each, at most 18; answers are kept, and
+a photo seen almost whole that is known to fit is not asked again.
+
+**False stops, measured** on the 41 past development runs that recorded their pictures (228 photo beats, 140 with a
+stored answer): 29 beats stood over a picture whose stored answer was "does not show the line". Every one of the 29
+answers describes the topic itself (the Nazca tree under "surveying equipment"). To stop on that answer would have ended
+7 of the 41 runs, all wrongly. Hence the third answer and the rule that the topic never stops a run: by those reasons, 0
+of 29 would stop. Not measured: how often the model says "other" wrongly (no model calls here), and the 88 beats without
+a stored answer.
+
+**A picture that is kept** over other words, because it shows the topic and nothing better was found, stands on the
+review card as a warning of its own with the sentence and what is to be seen, beside Approve and under Facts and checks.
+
+**Black bands.** The bar check left out the stretch "where an essential photo is shown whole: its black border is by
+design". In a Reel that no longer holds: a photo that does not fill the frame (an essential one, or a head no upright
+window can hold) stands on its own picture, blurred and darkened, and the check looks at it like at any other. 16:9
+keeps its black. A film clip drawn as a window keeps the plain dark ground of the earlier ruling and its exemption.
+Videos made before this version keep the record they were made with, so none that is booked is blocked by it. Tried on
+one real photo and one object on black through the real filter and the real check: no bars.

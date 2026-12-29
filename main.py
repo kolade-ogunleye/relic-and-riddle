@@ -6053,6 +6053,21 @@ class PipelineCoordinator:
         return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
                        + ": use them where they show what is said.")
 
+    def _against_its_line(self, run_id, topic, beats, scenes, durations, fit_report, candidates, reserve):
+        """contradiction.mend on the finished plan. Never raises, except a cancel: without an answer the plan stands and
+        the video check looks after the render, as before."""
+        from src import contradiction
+        from src.config import OUTPUT_DIR
+        try:
+            return contradiction.mend(beats, scenes, durations, fit_report, candidates, reserve,
+                                      topic.get("title", run_id), OUTPUT_DIR / run_id, topic,
+                                      cancel=lambda: self._check_cancel(run_id))
+        except JobCancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - a check that saves a render, never a new way for a run to fail
+            log.warning("The pictures were not looked at as they stand on screen (%s); the plan is kept.", e)
+            return scenes, fit_report, {"replaced": [], "left": [], "looks": 0, "stopped": f"error: {e}"}
+
     WEAK_GIVEN_UP = 2   # details of one video, at most, that give their time to the photos beside them
 
     def _without_weak(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
@@ -6580,13 +6595,25 @@ class PipelineCoordinator:
                     used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
                                                          used_footage, scenes, cover=hero_img)
                     coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
+                # rc104: each still as it will stand on screen, against its sentence; an approved storyboard is yours
+                on_screen = {"replaced": [], "left": []} if plan_notes == STORYBOARD_NOTES else None
+                if on_screen is None:
+                    scenes, fit_report, on_screen = self._against_its_line(
+                        run_id, topic, beats, scenes, durations, fit_report, candidates, reserve)
+                    if on_screen["replaced"]:
+                        used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
+                                                             used_footage, scenes, cover=hero_img)
+                        coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
+                payload["on_screen_check"] = on_screen
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
                 refused_beats = sorted({r["beat"] for shown_twice in ("repeats", "crop_repeats")
                                         for r in coverage_gate.get(shown_twice) or []}
-                                       | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")})
-                if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
+                                       | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")}
+                                       | {r["beat"] for r in on_screen["left"]})
+                if ((not coverage_gate["ok"] or on_screen["left"]) and refused_beats and attempt < 3
+                        and not pending and not gate_searched
                         and plan_notes != STORYBOARD_NOTES):
                     # rc93: the search the video check would have sent these lines to, once a run and once a day per
                     # line (a resume or a Re-render gets its finds again), before the plan is refused: what it finds
@@ -6611,7 +6638,8 @@ class PipelineCoordinator:
                         feedback = "\n".join(f for f in (feedback, said) if f)
                         payload["graphic_beats"] = [r for r in payload["graphic_beats"] if r.get("attempt") != attempt]
                         payload.setdefault("self_healing_actions", []).append(
-                            {"attempt": attempt, "not_rendered": coverage_gate["problems"],
+                            {"attempt": attempt, "not_rendered": [*coverage_gate["problems"], *(
+                                f"beat {r['beat']}: {r['sees']}" for r in on_screen["left"])],
                              "new_pictures": [c.get("title") for c in gap_credits]})
                         log.info("The plan would be refused (%s); planning again with %d new picture(s), nothing "
                                  "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
@@ -6626,6 +6654,14 @@ class PipelineCoordinator:
                     if plan_notes != STORYBOARD_NOTES:
                         from src.line_rewording import asked_line
                         refused.line = asked_line(coverage_gate, beats, scenes, scene_media)
+                    raise refused
+                if on_screen["left"]:
+                    self.db.update_run(run_id, "producing", script_payload=payload)
+                    from src.contradiction import refusal
+                    from src.line_rewording import line_of
+                    refused = MissingAssetsError(refusal(on_screen["left"]))
+                    if len(on_screen["left"]) == 1:   # said again once toward a photo there is, as a line without one
+                        refused.line = line_of(on_screen["left"][0]["beat"], beats, scenes, scene_media)
                     raise refused
             if holds_repaired:   # beside the other repairs (no card section lists them)
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,

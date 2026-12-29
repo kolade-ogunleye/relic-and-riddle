@@ -477,6 +477,8 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
     sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
     unsettled = [n for n in notes(r) if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
+    from .contradiction import card_lines
+    differs = card_lines(r.payload.get("on_screen_check"))   # rc104: a picture over other words, whole there too
     look = len(open_checks) + sum(not n.startswith(CLEAN) for n in notes(r)) + len(held_copy)
     said = f"{look} note{'s' if look != 1 else ''}" if look else "nothing blocks it"
     return Verdict(
@@ -490,6 +492,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
             *more[1:],
             *(clip(n, BRIEF) for n in sensitive),
             *(clip(f"⚠️ {h}", BRIEF) for h in held_copy),
+            *(clip(n, BRIEF) for n in differs[:3]),
             *(clip(n, BRIEF) for n in unsettled[:3]),
             *([f"⚠️ and {len(unsettled) - 3} more like these, under Facts and checks"] if len(unsettled) > 3 else []),
         ],
@@ -677,6 +680,9 @@ def notes(r: Review) -> list[str]:
     from . import source_warn   # rc102: sentences that may say more than their sources, as the texts are now
 
     out += source_warn.card_lines(p, r.run_dir, r.sources)
+    from .contradiction import card_lines   # rc104: a picture that stayed over other words
+
+    out += card_lines(p.get("on_screen_check"))
     out += [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
     out += [

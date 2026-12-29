@@ -185,5 +185,6 @@ def test_compositor_uses_complete_static_image_before_macro_zoom(monkeypatch, tm
         vc.VideoComposer().compose_video([path], voice, voice, [], 1.0, tmp_path / "master.mp4",
                                          durations=[1.0], macro_drifts=[0])
     source = graphs[0].split("[v0]")[0]
-    assert "scale=200:150:flags=lanczos,pad=1080:1920" in source
-    assert "zoompan" not in source and "crop=" not in source
+    whole = source.split("[whole0]")[-1]   # the picture itself, over its own ground (rc104)
+    assert whole.startswith("scale=200:150:flags=lanczos[fitted0]") and "color=black" not in source
+    assert "zoompan" not in source and "crop=" not in whole

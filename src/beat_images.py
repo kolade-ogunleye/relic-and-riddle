@@ -87,6 +87,11 @@ class DetailVerdict(PictureVerdict):
     cut_off: bool = False
 
 
+class OnScreenVerdict(PictureVerdict):
+    """What the look at a still as the viewer sees it answers beside the usual (rc104, contradiction.question)."""
+    line: str = Field("neutral", json_schema_extra={"enum": ["fits", "neutral", "other"]})
+
+
 PICTURE_SYSTEM = ("You judge whether a photograph shows the subject a documentary beat was looking for. Judge the picture "
                   "itself, not its title. A reconstruction, model, diagram, excavation or museum display of the subject "
                   "counts; an unrelated place or building, a modern street, people posing, signage or a souvenir does not. "

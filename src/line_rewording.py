@@ -30,7 +30,6 @@ def asked_line(gate: Mapping[str, Any], beats: Sequence[Mapping[str, Any]], scen
                media: Sequence[Path]) -> dict[str, Any] | None:
     """The one line a refused plan has no photo for, and the topic's approved photos it does not show: {"beat" (from 1),
     "text", "unused"}. None where the plan gate names more than one line, another problem, or no photo is left."""
-    from .scene_planner import picture_id, strong_shot
     again = {int(r["beat"]) for key in ("repeats", "crop_repeats") for r in gate.get(key) or []}
     holds = [[int(b) for b in h["beats"]] for h in gate.get("long_holds") or []]
     if not again and len(holds) == 1 and len(holds[0]) == 2:
@@ -38,7 +37,16 @@ def asked_line(gate: Mapping[str, Any], beats: Sequence[Mapping[str, Any]], scen
     if len(again) != 1:
         return None
     beat = next(iter(again))
-    if any(beat not in h or len(h) < 2 for h in holds) or not 1 < beat <= len(beats):   # never the hook
+    if any(beat not in h or len(h) < 2 for h in holds):
+        return None
+    return line_of(beat, beats, scenes, media)
+
+
+def line_of(beat: int, beats: Sequence[Mapping[str, Any]], scenes: Sequence[Path], media: Sequence[Path]
+            ) -> dict[str, Any] | None:
+    """This beat's line and the photos left for it, as asked_line says them; None for the hook, or with none left."""
+    from .scene_planner import picture_id, strong_shot
+    if not 1 < beat <= len(beats):   # never the hook
         return None
     shown = {picture_id(Path(p)) for p in scenes}
     unused = [Path(p) for p in media if strong_shot(Path(p)) and picture_id(Path(p)) not in shown]

@@ -8944,7 +8944,7 @@ class VideoComposer:
             if full_image(item):
                 input_args += ["-loop", "1", "-t", f"{clip_dur:.3f}", "-i", str(item)]
                 filter_parts.append(
-                    f"[{i}:v]{fit_filter(item, width, height)},fps={VIDEO_FPS},"
+                    f"[{i}:v]{fit_filter(item, width, height, i)},fps={VIDEO_FPS},"
                     f"setsar=1,format=gbrp16le,{still_grade},{RGB_TO_BT709}[v{i}]"
                 )
                 continue
@@ -9123,13 +9123,13 @@ class VideoComposer:
                     "opening_offset_s": caption_offset_s,
                     "opening_card": ({"asset": str(opening_card), "start": 0.0, "end": caption_offset_s,
                                       "voice_start": caption_offset_s} if opening_card else None)}
-        # QF-10: where an essential image is shown whole, its fit_filter padding is by design; the release gate's
+        # QF-10: where 16:9 shows an essential image whole, its fit_filter padding is by design; the release gate's
         # bar check reads these spans (always written, so a master without the key was made before QF-10).
         from .image_presentation import full_image_spans
         bridge = None
         if self.last_end_card and self.last_end_card.get("duration_s"):
             bridge = (self.last_end_card["start_s"], self.last_end_card["start_s"] + self.last_end_card["duration_s"])
-        manifest["full_image_spans"] = full_image_spans(scene_images, starts, ends, bridge)
+        manifest["full_image_spans"] = full_image_spans(scene_images, starts, ends, bridge, width < height)
         # QF-88: the captions' reading rate as delivered (the release gate notes the narration's pace from it)
         manifest["reading_rate"] = getattr(self, "last_reading_rate", None)
         manifest["graphic_timing"] = list(getattr(self, "last_graphic_timing", None) or [])

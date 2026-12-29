@@ -86,13 +86,41 @@ https://catalog.archives.gov/ (`src/national_archives.py`, source name `nara`, s
 - Each record states a use restriction. In the saved answers: Unrestricted 2,830, Restricted - Possibly 433,
   Undetermined 69, Restricted - Fully 35, Restricted - Partly 8, none stated 1. Every unrestricted record stated the
   status and nothing else.
-- **Taken:** a single photograph (an item) whose use and access are both "Unrestricted", that belongs to a federal
-  record group, whose own text names nobody else's claim, with a JPEG or TIFF on catalog.archives.gov.
-- **Refused:** every other status, a record with no statement, a file unit, a text record, a GIF or PDF, and a donated
-  or presidential-library collection even when it is marked unrestricted (the catalogue does not say there who made the
-  picture). That last rule leaves out about a quarter of the saved records, the White House Photo Office among them.
-- **Credit and rights record:** the record's page (`https://catalog.archives.gov/id/<identifier>`), the identifier in
-  the title, the photographer or else the agency, licence `PD-USGov`, and the basis "US federal work, 17 U.S.C. 105".
+- **A record group says where a picture is kept, not who made it** (review of 2026-12-29). Agencies filed newspaper
+  cartoons, studio prints, a committee's or an ally's photographs and their own posters in their records, and the
+  catalogue marks those "Unrestricted" too. So a record is taken only when all of this holds:
+  - a single photograph (an item, of the type photographs and no other) whose use and access are both "Unrestricted",
+    in a federal record group;
+  - its series is one of the 35 in `AGENCY_SERIES`: series read, in the saved records, as an agency's own photography
+    of its own work. Every other series is refused, known or not. The catalogue's own description of each series
+    was not opened; the reading is from titles, the unit that made the series and what its records say;
+  - the file it sits in names no other origin (`OTHER_ORIGIN`: unofficial, collection, cartoon, poster, British,
+    captured, committee, donated, company and their kin);
+  - everyone it names as a contributor is its photographer (`CONTRIBUTOR_TYPES`: of 619 contributors in the saved
+    records 574 are photographers; an artist, a publisher, an author and the rest refuse the record), and a
+    photographer that is an organisation is a federal department;
+  - its stock is a photograph's (`PHOTO_MEDIA`: print, negative, slide, transparency, or a digital photograph's disk
+    or tape; a poster is a "Photomechanical Print", a cartoon "Paper") and its title does not call it a poster, a
+    cartoon, a map, a drawing or the like (`DRAWN`). Photographs only, for now: a federal poster is refused too;
+  - it is not dated more than 20 years before its series begins (a copy of an earlier picture), its own text names
+    nobody else's claim and does not say its photographer is unknown;
+  - it has a JPEG on catalog.archives.gov. A record with a TIFF alone is refused for now: no catalogue TIFF has
+    been decoded here.
+- **Refused besides:** every other status, a record with no statement, a file unit, a text record, a GIF or PDF, and a
+  donated or presidential-library collection even when it is marked unrestricted (the catalogue does not say there who
+  made the picture; about a quarter of the saved records, the White House Photo Office among them).
+- **Measured over all 7,078 saved records** (2026-12-29): the rules before the review took 1,593, these take 517. The
+  list of series refuses 840 of the difference, a TIFF alone 189, and the other rules 47. A list of words alone
+  would have left 1,449 in, the Soil Conservation Service's print by a town photographer and the Signal Corps' copies
+  of press and allied pictures among them: no word in their records marks them.
+- **The cost:** a search reaches the whole catalogue and only these series pass, so most topics get nothing from it.
+  A series is added to the list only after its records have been read as these were.
+- **Size:** the size a record declares is not trusted (a third declare the placeholder 1234 or nothing): it can only
+  refuse a file early. The cap that holds is the shared download's (`COMMONS_DOWNLOAD_MAX_MB`, counted as read).
+- **Credit and rights record:** the record's page (`https://catalog.archives.gov/id/<identifier>`), the identifier and
+  record group in the title, licence `PD-USGov`, and the basis "US federal work, 17 U.S.C. 105" with the series it
+  rests on. The credit names the photographer(s) the record names, else "U.S. National Archives": never the agency a
+  picture is filed under, which the catalogue does not state as its author.
 - **Manners:** the client's name and purpose, no contact (the contact goes only where a policy asks for it); two
   seconds between searches; answers over 8 MB are not read; pictures pass the same download guards and size cap as
   every picture. A 429 stops the source at once and holds it (`commons.STOP_AT_429`): nothing is waited out or asked

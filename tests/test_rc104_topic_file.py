@@ -7,7 +7,10 @@ import pytest
 from src import photo_queries, topic_store, topic_updates as tu
 from src.operator_jobs import Refusal
 from src.topic_policy import UNASSESSED, UNCLASSIFIED
-from tests.test_rc103_topic_facts import FACTS, RECORD, codes, desk, send, topic  # noqa: F401 - desk is a fixture
+from tests import test_rc103_topic_facts as rc103
+from tests.test_rc103_topic_facts import FACTS, RECORD, codes, send, topic
+
+desk = rc103.desk   # the desk of rc103: three waiting topics and the bot's handler
 
 NEW = {
     "title": "Spirit of St. Louis",
@@ -25,7 +28,7 @@ FULL = {
 
 
 @pytest.fixture
-def files(desk, monkeypatch):  # noqa: F811
+def files(desk, monkeypatch):
     """The desk of rc103 with a picture search that asks nobody: Wikidata's answer is `desk.names`."""
     desk.names, desk.asked = {"qid": "Q1", "label": "", "native": [], "parts": []}, []
     monkeypatch.setattr(photo_queries, "subject_names", lambda page: desk.asked.append(page) or dict(desk.names))

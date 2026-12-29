@@ -9,8 +9,22 @@ Every hop is checked before it is requested: HTTPS on the default port, a host t
 link-local or otherwise non-public address nor a local name, and (per caller) one of the provider's hosts.
 Redirects are never followed by the HTTP library; follow() takes each Location by hand and checks it the same way.
 A host name is resolved and refused when any of its addresses is not public (an internal name, or a public name
-pointed at 127.0.0.1). The library resolves again when it connects, so a name that changes its answer between the
-two lookups is not caught here; the fixed provider hosts and HTTPS certificate checks cover the image downloads.
+pointed at 127.0.0.1). The library resolves again when it connects, so a name may change its answer between the
+two lookups. follow() therefore looks at the answer's own connection (peer_address) before handing it on: an answer
+that came from an address that is not public is closed unread and refused.
+
+What that does and does not close (audit of rc103, security-6):
+- nothing of a non-public host's answer is read or returned: not its status, its headers or its body;
+- the request line itself has been sent by then (a GET or HEAD without a body, with the caller's headers). The
+  connection is HTTPS with certificate checks, so it got that far only if the host at that address holds a valid
+  certificate for the public name;
+- the peer is known only while the answer still holds its connection: always for a streamed request, which is how
+  every body is fetched here (free_evidence.page_text, the image downloads); a HEAD that the library has already
+  let go of is not judged, and the streamed GET after it is;
+- through a proxy the peer is the proxy, so nothing is judged there.
+Connecting to the checked address itself (an adapter that pins it and keeps the name for the certificate) would
+also keep the request line back; it was left because it reaches into the HTTP library's connection pool for every
+caller's own request function, and cannot be proven here without a live rebinding name.
 """
 
 import ipaddress
@@ -69,6 +83,21 @@ def public_host(host: str, resolve: bool = True) -> bool:
     return True
 
 
+def peer_address(resp: object) -> ipaddress._BaseAddress | None:
+    """The address the answer's connection really reached; None when it cannot be known (the connection was already
+    let go, a proxy stands between, or this is no answer of the HTTP library). Never raises."""
+    try:
+        raw = getattr(resp, "raw", None)
+        conn = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
+        sock = getattr(conn, "sock", None)
+        if sock is None or getattr(conn, "proxy", None) is not None or getattr(conn, "_tunnel_host", None):
+            return None
+        peer = sock.getpeername()
+        return _address(peer[0]) if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None
+    except Exception:  # noqa: BLE001 - an unknown peer is "not known", never a failed download
+        return None
+
+
 def checked(url: str, host_allowed: Callable[[str], bool], resolve: bool = True) -> bool:
     """HTTPS, default port, no credentials in the URL, a host `host_allowed` accepts and public_host() accepts."""
     try:
@@ -92,10 +121,17 @@ def follow(url: str, request: Callable[..., object], allowed: Callable[[str], bo
             parsed = urlparse(url or "")
             raise RefusedURL(f"refusing to request {parsed.scheme}://{parsed.hostname}")
         resp = request(url, allow_redirects=False, **kwargs)
+        close = getattr(resp, "close", None)
+        peer = peer_address(resp)
+        if peer is not None and _not_public(peer):   # the name answered differently when the library connected
+            if callable(close):
+                close()
+            parsed = urlparse(url or "")
+            raise RefusedURL(f"refusing the answer of {parsed.scheme}://{parsed.hostname}: it came from an address "
+                             "that is not public")
         if not getattr(resp, "is_redirect", False):
             return resp
         location = (getattr(resp, "headers", None) or {}).get("Location", "")
-        close = getattr(resp, "close", None)
         if callable(close):
             close()
         url = urljoin(url, location)

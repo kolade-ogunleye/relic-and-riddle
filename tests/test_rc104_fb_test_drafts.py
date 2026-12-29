@@ -7,13 +7,15 @@ models and the clock are tests/test_rc100_daily_text.py's; nothing reaches a net
 import inspect
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import test_rc100_daily_text as day
 
 from src import config, control, fb_text_post as ft, fb_text_supply as supply, fb_text_trial as trial
-from src import fb_text_week as week, feed_budget, feed_switch, job_names, operator_jobs, telegram_ui
+from src import fb_text_week as week, feed_budget, feed_reader, feed_switch, free_llm, job_names, llm, operator_jobs
+from src import ops, script_engine, telegram_ui
 from src.posting_view import POSTS_ONLY_PROMOTED_KEY
 
 desk, models, clock = day.desk, day.models, day.clock
@@ -172,7 +174,8 @@ def test_the_first_tap_says_what_it_does_and_costs_and_the_confirmation_is_used_
     dry.set_setting(feed_budget.SPENT, json.dumps({"week": "2026-12-28", "usd": 1.5}))
     text, rows = trial.answer(dry, trial.ASK, "", None, SUNDAY)
     assert "Write 3 test drafts now?" in text and "never booked, never posted" in text
-    assert "$1.50 of $8.00 used so far" in text and "stops at the limit" in text
+    assert "at most what is left of it, $6.50 ($1.50 of $8.00 used)" in text and "the test stops there" in text
+    assert "tried again from another topic, up to 3 drafts for a day: 3 days can cost up to 9 drafts" in text
     started = []
     code = next(c for c in _codes(rows) if c.startswith(trial.GO + ":")).partition(":")[2]
     assert trial.answer(dry, trial.GO, code, lambda: started.append(1), SUNDAY) is None and started == [1]
@@ -268,7 +271,8 @@ def test_an_outage_costs_its_day_and_a_cancel_stops_the_job(dry, monkeypatch):
     with dry._conn() as conn:
         conn.execute("UPDATE runs SET status = 'simulated' WHERE run_id = ?", (f"run_{dry.topics[0]}",))
     text, _ = trial.job(dry, SUNDAY)                     # one episode: its topic is not told two days running
-    assert "Test drafts: 1 written" in text and "topic is told within 7 days of it or kept off it" in text
+    assert "Test drafts: 1 written" in text
+    assert text.count("every finished episode&#x27;s topic is told within 7 days of this day") == 2
     monkeypatch.setattr(trial, "checkpoint", lambda: (_ for _ in ()).throw(operator_jobs.JobCancelled("x")))
     with pytest.raises(operator_jobs.JobCancelled):
         trial.job(dry, SUNDAY)
@@ -283,7 +287,7 @@ def test_it_waits_for_the_planner_s_turn_and_a_video_goes_first(dry, monkeypatch
     assert waited == [trial.LOOK_AGAIN]
     calls = []
     monkeypatch.setattr(trial, "checkpoint", lambda: calls.append(1) or (
-        ft._planning.release() if ft._planning.locked() and len(calls) > 3 else None))
+        ft._planning.release() if len(calls) == 4 else None))     # the planning pass ends while the job waits
     ft._planning.acquire()                               # a planning pass is writing
     monkeypatch.setattr(trial, "MOST", 1)
     assert "1 written" in trial.job(dry, SUNDAY)[0] and not ft._planning.locked()
@@ -354,6 +358,21 @@ def test_the_test_drafts_are_wired_into_the_bot_and_its_jobs(dry):
 
 
 # ================================================================== the review of rc104 (FIX FIRST), by its numbers
+def _cancel():
+    raise operator_jobs.JobCancelled("x")
+
+
+def _paid(monkeypatch, tokens=1000):
+    """Each draft's writing costs something, counted as a model's call is (ops.record_llm_call)."""
+    real, model = ft.write_copy, next(iter(llm.MODEL_PRICES))
+
+    def write(*a, **k):
+        ops.record_llm_call("fb_text_post", model, 0.1, tokens, tokens)
+        return real(*a, **k)
+    monkeypatch.setattr(ft, "write_copy", write)
+    return feed_budget.equivalent(model, tokens, tokens)
+
+
 # ------------------------------------------------------------------ 1: the leave fails closed
 @pytest.mark.parametrize("runs, posting", [
     (None, None), (None, "true"), ("true", None), ("", "true"), ("true", ""), ("yes", "true"), ("true", "yes"),
@@ -395,6 +414,92 @@ def test_a_daemon_that_stops_in_order_takes_its_passes_times_away(desk, monkeypa
     feed_switch.planner_stops(desk)                       # never stops a stop
     stop = inspect.getsource(day.main.main).split('log.info("Daemon stopped.")')[1][:400]
     assert "planner_stops(coordinator.db)" in stop        # where the daemon's scheduler ends (Ctrl+C, an exit)
+
+
+# ------------------------------------------------------------------ 3: what was paid for is kept
+def test_a_cancel_keeps_the_days_that_were_finished(dry, monkeypatch):
+    real, n = ft.write_copy, []
+    monkeypatch.setattr(ft, "write_copy", lambda *a, **k: _cancel() if n else n.append(1) or real(*a, **k))
+    with pytest.raises(operator_jobs.JobCancelled):
+        trial.job(dry, SUNDAY)
+    held = json.loads(dry.get_setting(trial.STORE))
+    assert len(held["drafts"]) == 1 and held["drafts"][0]["text"] and not ft._planning.locked()
+    assert "TEST · " in trial.shown(dry)[0] and day.QUESTION in trial.shown(dry)[0]
+    assert "finished are kept" in job_names.KEEPS[trial.RESOURCE]
+    assert trial.SEE in [b for row in trial.ask(dry, SUNDAY)[1] for b in row]
+
+
+def test_a_test_that_writes_nothing_leaves_the_drafts_before_it(dry, monkeypatch):
+    trial.job(dry, SUNDAY)
+    first = json.loads(dry.get_setting(trial.STORE))
+    assert len(first["drafts"]) == 3 and "kept" not in first
+    dry.models.down = True
+    text, rows = trial.job(dry, SUNDAY)                              # an outage: nothing new
+    held = json.loads(dry.get_setting(trial.STORE))
+    assert held["kept"] == {"made_at": first["made_at"], "drafts": first["drafts"]}
+    assert "Test drafts: 0 written" in text and "The 3 test drafts written " in text and " are kept." in text
+    assert [trial.SEE] in rows
+    shown = trial.shown(dry)[0]
+    assert "Kept from the test of " in shown and shown.count(day.QUESTION) == 3 and shown.count("No draft, ") == 3
+    trial.job(dry, SUNDAY)                                           # and a second one: still those
+    assert json.loads(dry.get_setting(trial.STORE))["kept"]["drafts"] == first["drafts"]
+    real, n = ft.write_copy, []
+    monkeypatch.setattr(ft, "write_copy", lambda *a, **k: _cancel() if not n.append(1) else None)
+    with pytest.raises(operator_jobs.JobCancelled):                  # cancelled before its first day was done
+        trial.job(dry, SUNDAY)
+    assert json.loads(dry.get_setting(trial.STORE))["kept"]["drafts"] == first["drafts"]
+    monkeypatch.setattr(ft, "write_copy", real)
+    dry.models.down = False
+    trial.job(dry, SUNDAY)                                           # something new takes their place
+    last = json.loads(dry.get_setting(trial.STORE))
+    assert "kept" not in last and len(last["drafts"]) == 3 and last["made_at"] != first["made_at"]
+    assert "Kept from" not in trial.shown(dry)[0]
+
+
+# ------------------------------------------------------------------ 4: a result without a draft leads to its reasons
+def test_a_result_without_a_draft_names_the_failed_rules_and_leads_to_them(dry):
+    dry.models.scores = [{"pulls": 1}] * 40
+    text, rows = trial.job(dry, SUNDAY)
+    assert "Test drafts: 0 written" in text and _codes(rows) == [trial.ASK + ":show", "v2.week:"]
+    assert text.count("failed the checks: second reader: pulls to the last line 1/5 (at least 4 each)") == 3
+    shown = trial.shown(dry)[0]
+    assert shown.count("• second reader: pulls to the last line 1/5") == 3 and "<b>Fact " in shown
+    assert shown.count("Second reader: ") == 3 and "pulls to the last line 1/5" in shown
+    long = {"slot": SUNDAY.isoformat(), "why": "x", "problems": ["a " * 80, "b", "c", "d"]}
+    assert trial._brief(long).endswith("…; b; and 2 more") and len(trial._brief(long)) < 2 * trial.BRIEF_CHARS
+    dry.models.down = True                                # nothing to show: no button to nothing
+    with dry._conn() as conn:
+        conn.execute("DELETE FROM settings WHERE key = ?", (trial.STORE,))
+    assert _codes(trial.job(dry, SUNDAY)[1]) == ["v2.week:"]
+
+
+# ------------------------------------------------------------------ 5: a cancel is a cancel
+def test_a_cancel_heard_while_waiting_for_its_turn_is_no_error(dry, monkeypatch, caplog):
+    calls = []
+    monkeypatch.setattr(trial, "checkpoint", lambda: calls.append(1) or (_cancel() if len(calls) > 1 else None))
+    ft._planning.acquire()                                # a planning pass is writing
+    try:
+        with caplog.at_level(logging.ERROR, logger="src.fb_text_trial"), pytest.raises(operator_jobs.JobCancelled):
+            trial.job(dry, SUNDAY)
+    finally:
+        ft._planning.release()
+    assert len(calls) == 2 and not caplog.records and not dry.models.prompts
+    assert dry.get_setting(trial.STORE) in (None, "")    # no day was done, and none is said to have failed
+
+
+def test_a_cancel_is_heard_between_the_writer_and_the_second_reader(dry, monkeypatch, caplog):
+    monkeypatch.setattr(trial, "checkpoint", lambda: _cancel() if dry.models.prompts else None)
+    with caplog.at_level(logging.ERROR, logger="src.fb_text_trial"), pytest.raises(operator_jobs.JobCancelled):
+        trial.job(dry, SUNDAY)
+    assert len(dry.models.prompts) == 1 and not dry.models.reads and not caplog.records
+    assert not ft._planning.locked()
+
+
+def test_a_post_s_writing_hears_nothing_between_its_steps(desk, models, monkeypatch):
+    """The planner's drafts are written as before: the ear is the test drafts' job's alone."""
+    monkeypatch.setattr(trial, "checkpoint", _cancel)
+    assert ft._between.get()() is None
+    assert len(ft.plan_drafts(desk, SUNDAY)) == 5
 
 
 # ------------------------------------------------------------------ 6, 7: the words of the empty week and the question
@@ -451,3 +556,259 @@ def test_a_pass_that_raises_before_it_notes_itself_is_noted(desk, models, clock,
     source = inspect.getsource(day.main.main)
     assert source.count("fb_text_post.daemon_pass(coordinator.db, fb_text_post.") == 2
     assert "could not be planned" not in source           # the daemon's two jobs are that one function
+
+
+# ------------------------------------------------------------------ 9: what it costs, before and while it runs
+def test_the_job_s_own_spend_is_what_it_added_to_the_week_s_counter(dry, monkeypatch):
+    each = _paid(monkeypatch)
+    seen = []
+    real = ft.write_copy
+    monkeypatch.setattr(ft, "write_copy", lambda *a, **k: seen.append(trial.spent_by(a[0])) or real(*a, **k))
+    jobs = operator_jobs.Jobs(dry)
+    began = datetime.now(UTC).isoformat()
+    jobs.active["k"] = ({"id": "k", "title": "Writing test drafts", "resource": trial.RESOURCE, "state": "running",
+                         "running_at": began}, threading.Event())
+    trial.job(dry, SUNDAY)
+    assert seen == pytest.approx([0, each, 2 * each])     # while it runs: the days so far
+    added = feed_budget.spent(dry, SUNDAY)
+    assert added == pytest.approx(3 * each) and trial.spent_by(dry) == pytest.approx(added)
+    assert jobs.stakes("k")["spent"] == pytest.approx(added) and dry.spend_since(began) == 0
+    jobs.active["k"][0]["resource"] = "source-check"      # any other job: as before
+    assert jobs.stakes("k")["spent"] == 0
+    dry.models.down = True
+    trial.job(dry, SUNDAY)                                # each job counts from nothing
+    assert trial.spent_by(dry) == pytest.approx(3 * each) and feed_budget.spent(dry, SUNDAY) == pytest.approx(6 * each)
+
+
+# ------------------------------------------------------------------ 10: each draft asks the time anew
+def test_a_job_that_waits_past_monday_reads_and_writes_the_new_week(dry, monkeypatch):
+    each = _paid(monkeypatch)
+    old = {"week": "2026-12-28", "usd": feed_budget.WEEKLY_USD - 0.5 * each}     # one more draft fills the old week
+    dry.set_setting(feed_budget.SPENT, json.dumps(old))
+    times = iter([SUNDAY, SUNDAY])                        # it begins and writes a day on Sunday; then it is Monday
+    monday = SUNDAY + timedelta(days=1)
+    text, _ = trial.job(dry, lambda: next(times, monday))
+    assert "Test drafts: 3 written" in text and "limit" not in text
+    assert json.loads(dry.get_setting(feed_budget.SPENT)) == {"week": "2027-01-04", "usd": round(2 * each, 4)}
+    dry.set_setting(feed_budget.SPENT, json.dumps(old))
+    text, _ = trial.job(dry, SUNDAY)                      # the same week throughout: the limit holds
+    assert "Test drafts: 1 written" in text and text.count("no draft, because this week") == 2
+
+
+# ------------------------------------------------------------------ 11, S3: who read it, and what it answered
+def _served(monkeypatch, models, writer, reader):
+    """The stand-in models answer under a name, as the real ones do (llm.note_served)."""
+    monkeypatch.setattr(script_engine, "_structured", lambda *a, **k: llm.note_served(writer) or models.write(*a, **k))
+
+    def call(system, prompt, schema, **kw):
+        if schema is feed_reader.ReaderReport:
+            llm.note_served(reader)
+        return models.call(system, prompt, schema, **kw)
+    monkeypatch.setattr(free_llm, "call", call)
+    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: False)
+
+
+def test_the_draft_names_the_reader_s_model_and_whether_it_wrote(dry, monkeypatch):
+    monkeypatch.setattr(trial, "MOST", 1)
+    _served(monkeypatch, dry.models, "writer-model", "reader-model")
+    trial.job(dry, SUNDAY)
+    kept = json.loads(dry.get_setting(trial.STORE))["drafts"][0]["reader"]
+    assert kept["by"] == "reader-model" and kept["own"] is False
+    assert "The second reader was reader-model: another model than the writer&#x27;s." in trial.shown(dry)[0]
+    _served(monkeypatch, dry.models, "one-model", "one-model")
+    trial.job(dry, SUNDAY)
+    assert json.loads(dry.get_setting(trial.STORE))["drafts"][0]["reader"]["own"] is True
+    assert ("The second reader was one-model: the writer&#x27;s own model, as no other could be asked."
+            in trial.shown(dry)[0])
+    monkeypatch.setattr(free_llm, "call", dry.models.call)             # a reader nobody named
+    trial.job(dry, SUNDAY)
+    assert "The second reader&#x27;s model was not recorded." in trial.shown(dry)[0]
+    assert "by" not in json.loads(dry.get_setting(trial.STORE))["drafts"][0]["reader"]
+
+
+def test_the_reader_s_three_answers_are_its_own(dry, monkeypatch):
+    monkeypatch.setattr(trial, "MOST", 1)
+    dry.models.scores = [{"humour": True}]                             # no care subject: humour passes, and is said
+    trial.job(dry, SUNDAY)
+    said = "The second reader also says: humour yes; holds something back no; calls an open question settled no."
+    assert said in trial.shown(dry)[0]
+    dry.models.scores = [{"holds_back": True, "pretends_an_answer": True}] * 40
+    text, _ = trial.job(dry, SUNDAY)                                   # neither passes: each is said as it answered
+    shown = trial.shown(dry)[0]
+    assert "Test drafts: 0 written" in text and "it holds something back that it never tells" in text
+    assert "humour no; holds something back yes; calls an open question settled yes." in shown
+    assert feed_reader.flag_words({"true": 5}) == "" and feed_reader.flag_words(None) == ""   # an older record
+
+
+# ------------------------------------------------------------------ 11, S4: why a day has nothing, each told apart
+@pytest.fixture
+def one(dry):
+    """One finished episode, on Monday."""
+    topic = dry.topics[0]
+    with dry._conn() as conn:
+        conn.execute("UPDATE runs SET status = 'failed' WHERE run_id != ?", (f"run_{topic}",))
+    dry.topic, dry.slot = topic, ft.slot_at(MONDAY, dry)
+    with supply.dry_runs_count():
+        yield dry
+
+
+def _editorial(db, **said):
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ? WHERE id = ?", (json.dumps(said), db.topic))
+
+
+def test_a_topic_on_hold_or_spaced_is_said_as_such(one):
+    date = ", and the calendar has no usable date in history for this day"
+    _editorial(one, sensitivity=[], hold="waiting for a source")
+    assert trial._nothing(one, one.slot, []) == "the one episode in turn cannot be told (on hold)" + date
+    _editorial(one, sensitivity=["a grave"])
+    near = supply.Told("another", MONDAY + timedelta(days=1), ft.DRAFT, {"sensitive": True})
+    assert supply.kept_off(one, supply.episodes(one)[0], one.slot, [near])
+    assert trial._nothing(one, one.slot, [near]) == (
+        "the one episode in turn cannot be told (a sensitive subject too close to another sensitive post)" + date)
+    assert supply.offer(one, one.slot, "F1", [near]) is None and supply.offer(one, one.slot, "F1", []) is not None
+
+
+def test_no_unused_fact_is_told_apart_from_no_fact_to_lead(one, monkeypatch):
+    date = ", and the calendar has no usable date in history for this day"
+    ids, real = {f["id"] for f in one.sheets[one.topic]["facts"]}, supply.used_ids
+    monkeypatch.setattr(supply, "used_ids", lambda *a, **k: ids)
+    assert trial._nothing(one, one.slot, []) == (
+        "the one episode in turn cannot be told (with no fact left that no Reel or post has told)" + date)
+    monkeypatch.setattr(supply, "used_ids", real)
+    for f in one.sheets[one.topic]["facts"]:              # one page of a lower tier each: context, never a first fact
+        f["evidence"] = [{"url": f["evidence"][0]["url"].replace("en.wikipedia.org", "a-blog.example"), "tier": 3,
+                          "quote": f["statement"]}]
+    one.sheets[one.topic]["sources"] = [{"title": "A blog", "url": f["evidence"][0]["url"]}     # no publisher named
+                                        for f in one.sheets[one.topic]["facts"]]
+    assert supply.offer(one, one.slot, "F1", []) is None
+    assert trial._nothing(one, one.slot, []) == (
+        "the one episode in turn cannot be told (with untold facts whose sources' records name no publisher for a "
+        "post to give)" + date)
+    for s in one.sheets[one.topic]["sources"]:
+        s["title"] = "The Blog: a page"
+    assert supply.offer(one, one.slot, "F1", []) is None
+    assert trial._nothing(one, one.slot, []) == (
+        "the one episode in turn cannot be told (with untold facts, none of them carried by a top source or two "
+        "independent ones, as a post's first fact must be)" + date)
+
+
+def test_a_day_s_reason_counts_each_episode_and_names_a_date_that_was_told(dry, monkeypatch):
+    _dates(ENTRY)                                         # Tuesday's date
+    with dry._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ? WHERE id = ?",
+                     (json.dumps({"sensitivity": [], "hold": "x"}), dry.topics[0]))
+    monkeypatch.setattr(supply, "sheet_of", lambda topic: {"facts": []} if topic == dry.topics[1] else {
+        "facts": dry.sheets[topic]["facts"][:1], "sources": dry.sheets[topic]["sources"]})
+    monkeypatch.setattr(ft, "fresh_facts", lambda db, topic, sheet, used, named=True: [])
+    with supply.dry_runs_count():
+        why = trial._nothing(dry, ft.slot_at(MONDAY + timedelta(days=1), dry), [])
+    assert why == ("none of the 8 episodes in turn can be told (1 on hold, 1 without a fact sheet, 6 with no fact left "
+                   "that no Reel or post has told), and the calendar's date in history for this day was told before "
+                   "or is a sensitive subject too close to another")
+    assert set(trial.NOTHING) == {trial.HOLD, trial.SPACED, trial.NO_SHEET, trial.TOLD, trial.NO_NAME, trial.NO_LEAD,
+                                  trial.NO_FORMAT}
+
+
+# ------------------------------------------------------------------ 11, S9 to S12: the rules, on the test path
+def _writes(monkeypatch, change):
+    """The writer's draft, changed before it is checked."""
+    real = day._good
+
+    def good(prompt):
+        draft = real(prompt)
+        change(draft)
+        return draft
+    monkeypatch.setattr(day, "_good", good)
+
+
+def _failed_on(db):
+    """(the result's text, every rule the one day's last draft failed) of a test of one day."""
+    text, _ = trial.job(db, SUNDAY)
+    held = json.loads(db.get_setting(trial.STORE))["drafts"]
+    assert len(held) == 1
+    return text, "\n".join(held[0].get("problems") or [])
+
+
+@pytest.fixture
+def one_day(dry, monkeypatch):
+    monkeypatch.setattr(trial, "MOST", 1)
+    return dry
+
+
+@pytest.mark.parametrize("where, words", [("QUESTION", "Tell us in the comments what you think?"),
+                                          ("QUESTION", "Thoughts?"),
+                                          ("FEELING", "You won't believe what the masons hid next.")])
+def test_s9_bait_is_refused_in_a_test_draft(one_day, monkeypatch, where, words):
+    monkeypatch.setattr(day, where, words)
+    text, problems = _failed_on(one_day)
+    assert "Test drafts: 0 written" in text and "engagement bait or clickbait" in problems
+    assert "engagement bait or clickbait" in trial.shown(one_day)[0]
+
+
+def test_s9_a_genuine_question_passes(one_day, monkeypatch):
+    monkeypatch.setattr(day, "QUESTION", "Would you have restored it?")
+    text, problems = _failed_on(one_day)
+    assert "Test drafts: 1 written" in text and not problems
+    assert "Would you have restored it?" in json.loads(one_day.get_setting(trial.STORE))["drafts"][0]["text"]
+
+
+@pytest.mark.parametrize("subject", ["a death word in the facts", "a topic nobody assessed"])
+def test_s10_a_care_subject_gets_no_line_of_feeling_or_humour(one_day, monkeypatch, subject):
+    if subject.startswith("a death"):
+        for sheet in one_day.sheets.values():
+            for f in sheet["facts"]:
+                f["statement"] = f["statement"].rstrip(".") + " of the dead."
+                f["evidence"][0]["quote"] = f["statement"]
+    else:
+        with one_day._conn() as conn:
+            conn.execute("UPDATE topics SET editorial_json = '{}'")
+    text, problems = _failed_on(one_day)
+    kept = json.loads(one_day.get_setting(trial.STORE))["drafts"][0]
+    assert "Test drafts: 1 written" in text and kept["care"] and day.FEELING not in kept["text"]
+    assert "NEEDS CARE" in one_day.models.prompts[0] and "⚠️ Needs care: " in trial.shown(one_day)[0]
+    assert ("deaths" in kept["care"]) == subject.startswith("a death")
+    assert (supply.UNASSESSED in kept["care"]) != subject.startswith("a death")
+    good = day._good
+    _writes(monkeypatch, lambda d: d.paragraphs.insert(-1, ft._Paragraph(sentences=[ft._Sentence(text=day.FEELING)])))
+    text, problems = _failed_on(one_day)                               # a line of feeling all the same: refused
+    assert "Test drafts: 0 written" in text and "only the question may cite no fact" in problems
+    monkeypatch.setattr(day, "_good", good)
+    one_day.models.scores = [{"humour": True}] * 40                    # the reader finds humour in it: refused
+    text, problems = _failed_on(one_day)
+    assert "Test drafts: 0 written" in text and "humour on a subject that needs care" in problems
+
+
+@pytest.mark.parametrize("words, rule", [
+    ("Would you have stayed? Or walked away?", "more than one question"),
+    ("Would you have kept all 12 of them?", "cannot be the question (it has a number or date)"),
+    ("Would you " + "really and truly " * 8 + "have stayed?", "cannot be the question (over 24 words)"),
+    ("You would have walked away.", "it does not end with a question")])
+def test_s11_the_ending_is_one_genuine_question(one_day, monkeypatch, words, rule):
+    monkeypatch.setattr(day, "QUESTION", words)
+    text, problems = _failed_on(one_day)
+    assert "Test drafts: 0 written" in text and rule in problems
+
+
+def test_s11_s12_a_draft_that_passes_has_one_short_question_and_a_first_line_from_a_fact(one_day):
+    text, problems = _failed_on(one_day)
+    body = json.loads(one_day.get_setting(trial.STORE))["drafts"][0]["text"]
+    assert "Test drafts: 1 written" in text and body.count("?") == 1
+    asked = next(line for line in body.splitlines() if line.endswith("?"))
+    assert asked == day.QUESTION and len(asked.split()) <= ft.QUESTION_WORDS and not any(c.isdigit() for c in asked)
+    assert body.split(asked)[1].strip().count("\n") == 0               # after it only the line of its sources
+    first = body.splitlines()[0]
+    assert len(first) <= ft.FIRST_LINE_MAX and first.rstrip(".") in "".join(
+        f["statement"] for sheet in one_day.sheets.values() for f in sheet["facts"])
+
+
+@pytest.mark.parametrize("change, rule", [
+    (lambda d: setattr(d.paragraphs[0].sentences[0], "text",
+                       d.paragraphs[0].sentences[0].text.rstrip(".") + ", as the old survey of the fort says" * 3
+                       + "."), "at most 110 sit above the fold"),
+    (lambda d: setattr(d.paragraphs[0].sentences[0], "fact_ids", []), "line 1 cites no fact")])
+def test_s12_the_first_line_is_short_and_cites_a_fact(one_day, monkeypatch, change, rule):
+    _writes(monkeypatch, change)
+    text, problems = _failed_on(one_day)
+    assert "Test drafts: 0 written" in text and rule in problems
+    assert rule in trial.shown(one_day)[0]

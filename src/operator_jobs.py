@@ -395,7 +395,13 @@ class Jobs:
         started = job.get("running_at")
         if started:
             out["elapsed"] = max(0.0, (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds())
-            out["spent"] = self.db.spend_since(started, self.run_of(job.get("resource", "")))
+            if job_names.split(out["resource"])[0] == "fb-test-drafts":
+                # its model calls are booked to the Facebook posts' own run, which spend_since leaves out: the job
+                # counts them itself, at the prices the week's limit counts them at
+                from . import fb_text_trial
+                out["spent"] = fb_text_trial.spent_by(self.db)
+            else:
+                out["spent"] = self.db.spend_since(started, self.run_of(job.get("resource", "")))
         return out
 
     def run_of(self, resource):

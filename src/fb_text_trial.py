@@ -22,7 +22,9 @@ test writes up to MOST text posts, one for each of the next days:
 
 What it writes is no post. It is kept in a setting (STORE), never in scheduled_posts and never in the content ledger:
 nothing that offers, books, swaps or posts can find it, it takes no day from a real draft, and none of its facts counts
-as told. What the models cost counts towards the week's limit, as a real draft's does.
+as told. What the models cost counts towards the week's limit, as a real draft's does. Each day is kept as soon as it
+is done, so a cancel loses nothing that was paid for, and a test that writes nothing leaves the drafts of the test
+before it where they are.
 """
 from __future__ import annotations
 
@@ -31,20 +33,24 @@ import json
 import logging
 import secrets
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import fb_text_post as ft, fb_text_supply as supply, feed_budget, feed_switch, history_dates, post_schedule
-from .operator_jobs import Refusal, checkpoint
+from . import fb_text_post as ft, fb_text_supply as supply, feed_budget, feed_reader, feed_switch, history_dates
+from . import post_schedule
+from .operator_jobs import JobCancelled, Refusal, checkpoint
 
 log = logging.getLogger(__name__)
 
 MOST = 3
 ASK, GO = "v2.weektest", "v2.weektestgo"
 RESOURCE = "fb-test-drafts"        # the job's kind (job_names.KINDS)
-STORE = "fb_week_test"             # {"made_at", "drafts"}: the last test, and nothing else reads it
+# {"made_at", "drafts": each day of the last test, "kept": {"made_at", "drafts"} the written drafts of the test before
+# it, while the last one wrote none}; nothing else reads it
+STORE = "fb_week_test"
 CONSENT_NS = "fbweek-test"         # telegram_state: one confirmation, used once
 CONSENT_SECONDS = 300
 AHEAD = timedelta(days=14)         # how far the next days of the plan are looked for
@@ -136,6 +142,8 @@ def ask(db: Any, now: datetime) -> Screen:
     if not days:
         return _no("the text posts have no time in the settings, so there is no day to write for")
     n = len(days)
+    used = feed_budget.spent(db, now)
+    left = max(0.0, feed_budget.WEEKLY_USD - used)
     token = secrets.token_urlsafe(6)
     initialize(db)
     put(db, CONSENT_NS, token, {"until": time.time() + CONSENT_SECONDS})
@@ -146,13 +154,15 @@ def ask(db: Any, now: datetime) -> Screen:
         "need not be a day of your plan, and each day with a date in history tells it.", "",
         "They are a test: shown here marked TEST, never offered for approval, never booked, never posted. They take no "
         "day from a real draft.", "",
-        f"Cost: the model calls of {n} real draft{'' if n == 1 else 's'} (a writer, two fact checks and a second "
-        "reader each; a rewrite asks again). It counts towards this week's limit for writing posts: "
-        f"${feed_budget.spent(db, now):.2f} of ${feed_budget.WEEKLY_USD:.2f} used so far, and the test stops at the "
-        "limit.", "",
-        "A video being made goes first. You can cancel it in Jobs."]
+        "Cost: each draft asks a writer, two fact checks and a second reader, and again where it is rewritten. A "
+        f"draft that fails the checks is tried again from another topic, up to {ft.TRIES} drafts for a day: {n} "
+        f"day{'' if n == 1 else 's'} can cost up to {n * ft.TRIES} drafts. It counts towards this week's limit for "
+        f"writing posts and costs at most what is left of it, ${left:.2f} (${used:.2f} of "
+        f"${feed_budget.WEEKLY_USD:.2f} used), and the draft being written when the limit is reached: the test stops "
+        "there.", "",
+        "A video being made goes first. You can cancel it in Jobs: the days that are finished are kept."]
     rows = [[{"text": "✅ Write the test drafts", "callback_data": f"{GO}:{token}"}]]
-    if _stored(db):
+    if _to_see(_stored(db)):
         rows.append([SEE])
     return "\n".join(lines), [*rows, [BACK]]
 
@@ -195,60 +205,149 @@ def _turn() -> Iterator[None]:
         ft._planning.release()
 
 
-def job(db: Any, now: datetime | None = None) -> Screen:
-    """Writes the test drafts and keeps them in STORE. Returns the result's screen."""
-    now = now or datetime.now(UTC)
-    if why := held_up(db, now):
+_spending: dict[str, float] = {}   # {database: what the job running on it has cost so far, at list prices}
+
+
+def spent_by(db: Any) -> float:
+    """What the test drafts' job of this process has cost so far, the draft being written included: its own model
+    calls at the prices the week's limit counts them at (feed_budget.equivalent), so it is what the job has added to
+    that counter. Its calls are booked to the feed's run, which the jobs' own figure leaves out (db.spend_since)."""
+    return round(_spending.get(str(db.db_path), 0.0), 4)
+
+
+def _count(db: Any) -> Callable[[str, int, int], None]:
+    key = str(db.db_path)
+
+    def count(model: str, tokens_in: int, tokens_out: int) -> None:
+        try:
+            _spending[key] = _spending.get(key, 0.0) + feed_budget.equivalent(model, tokens_in, tokens_out)
+        except Exception as e:  # noqa: BLE001 - a figure for the Cancel question never stops a model call
+            log.debug("A test draft's model call was not counted: %s", e)
+    return count
+
+
+def job(db: Any, now: datetime | Callable[[], datetime] | None = None) -> Screen:
+    """Writes the test drafts and keeps each day in STORE as soon as it is done. Returns the result's screen. `now`:
+    the time, or a clock: the days are those ahead when it begins, and each draft asks the time anew (a wait for a
+    video can last past Monday, when the week's limit opens again)."""
+    from .ops import on_llm_call
+
+    def clock() -> datetime:
+        return now() if callable(now) else now or datetime.now(UTC)
+    began = clock()
+    if why := held_up(db, began):
         raise Refusal(why[:1].upper() + why[1:])
+    made_at = datetime.now(UTC).isoformat()
+    _spending[str(db.db_path)] = 0.0
     drafts: list[dict[str, Any]] = []
-    with supply.dry_runs_count():
-        days = _days(db, now)
+    with supply.dry_runs_count(), on_llm_call(_count(db)), ft.heard_between(lambda: checkpoint()):
+        days = _days(db, began)
         made = supply.told(db)
         planned = _offers(db, days, made) if days else []
         tried: list[supply.Told] = []   # what this test wrote or failed on: no row says it, so the next tries are told
         for n, (slot, offer, only_here) in enumerate(planned):
             later = [supply.virtual(o, s) for s, o, _ in planned[n + 1:] if o]
-            drafts.append(_one(db, slot, offer, now, tried, later))
+            day = _one(db, slot, offer, clock, tried, later)
             if not offer:
-                drafts[-1]["why"] = _nothing(db, slot, [*made, *tried, *later])
+                day["why"] = _nothing(db, slot, [*made, *tried, *later])
             elif only_here:
-                drafts[-1]["only_here"] = only_here
-    db.set_setting(STORE, json.dumps({"made_at": datetime.now(UTC).isoformat(), "drafts": drafts}))
+                day["only_here"] = only_here
+            drafts.append(day)
+            _keep(db, made_at, drafts)   # a cancel from here on loses nothing that was paid for
+    if not drafts:
+        _keep(db, made_at, drafts)
     written = sum(bool(d.get("text")) for d in drafts)
     log.info("Facebook test drafts: %s day(s) looked at, %s written, none of them a post.", len(drafts), written)
     return result(db)
 
 
+def _keep(db: Any, made_at: str, days: list[dict[str, Any]]) -> None:
+    """Keeps this test's days so far. While it has written no draft, the written drafts of the test before it stay
+    ("kept"); its first written draft takes their place."""
+    held = _stored(db)
+    before = held.get("kept")
+    if held.get("made_at") != made_at and (mine := [d for d in held.get("drafts") or [] if d.get("text")]):
+        before = {"made_at": held.get("made_at"), "drafts": mine}
+    out: dict[str, Any] = {"made_at": made_at, "drafts": days}
+    if before and not any(d.get("text") for d in days):
+        out["kept"] = before
+    db.set_setting(STORE, json.dumps(out))
+
+
+# Why an episode in turn gives a day nothing, in the order they are said (S4: each told apart)
+HOLD, SPACED, NO_SHEET, TOLD, NO_NAME, NO_LEAD, NO_FORMAT = "hold", "spaced", "sheet", "told", "name", "lead", "format"
+NOTHING = {
+    HOLD: "on hold",
+    SPACED: "a sensitive subject too close to another sensitive post",
+    NO_SHEET: "without a fact sheet",
+    TOLD: "with no fact left that no Reel or post has told",
+    NO_NAME: "with untold facts whose sources' records name no publisher for a post to give",
+    NO_LEAD: "with untold facts, none of them carried by a top source or two independent ones, as a post's first "
+             "fact must be",
+    NO_FORMAT: "with untold facts that fit no format",
+}
+
+
+def _why_not(db: Any, episode: supply.Episode, slot: datetime, day: date, told: list[supply.Told]) -> str:
+    """Why this episode gives the day nothing (a key of NOTHING): asked of the supply's own rules, which it does not
+    change."""
+    if (db.get_topic_by_id(episode.topic_id) or {}).get("hold"):
+        return HOLD
+    sheet = supply.sheet_of(episode.topic_id)
+    if not sheet.get("facts"):
+        return NO_SHEET
+    if supply.kept_off(db, episode, slot, told):
+        return SPACED
+    untold = ft.fresh_facts(db, episode.topic_id, sheet, supply.used_ids(db, episode, sheet, told, day), named=False)
+    fresh = [f for f in untold if ft.source_names(f, sheet)]
+    if not fresh:
+        return NO_NAME if untold else TOLD
+    return NO_FORMAT if any(ft.well_sourced(f) for f in fresh) else NO_LEAD
+
+
 def _nothing(db: Any, slot: datetime, told: list[supply.Told]) -> str:
-    """Why the supply has nothing for a day, as far as it can be told apart."""
+    """Why the supply has nothing for a day: no episode, every topic told lately, or what each episode in turn lacks
+    (NOTHING), and what the calendar has for the day."""
     day = slot.astimezone(post_schedule.tz()).date()
-    date = ", and the calendar has no usable date in history for the day that was not told"
     try:
+        date = (", and the calendar's date in history for this day was told before or is a sensitive subject too "
+                "close to another") if history_dates.on_day(day) else (
+            ", and the calendar has no usable date in history for this day")
         if not supply.episodes(db):
             return "no episode is finished" + date
-        if not supply.rotation(db, day, told):
-            return f"every episode's topic is told within {supply.TOPIC_DAYS} days of it or kept off it" + date
+        turn = supply.rotation(db, day, told)
+        if not turn:
+            return (f"every finished episode's topic is told within {supply.TOPIC_DAYS} days of this day or is the "
+                    "subject of a date told near it") + date
+        found = Counter(_why_not(db, e, slot, day, told) for e in turn)
     except Exception as e:   # noqa: BLE001 - the plain reason stands
         log.debug("Why nothing fits %s is not known: %s", day, e)
         return "nothing left fits"
-    return ("no episode in turn has a fact left that fits a format and that no Reel or post has told (a first fact "
-            "needs a top source or two independent ones)" + date)
+    if len(turn) == 1:
+        return f"the one episode in turn cannot be told ({NOTHING[next(iter(found))]})" + date
+    parts = ", ".join(f"{found[key]} {words}" for key, words in NOTHING.items() if found.get(key))
+    return f"none of the {len(turn)} episodes in turn can be told ({parts})" + date
 
 
-def _one(db: Any, slot: datetime, offer: Any, now: datetime, tried: list[supply.Told], later: list[supply.Told]
-         ) -> dict[str, Any]:
-    """One day's test draft, or why it has none: up to fb_text_post.TRIES topics, as the planner tries them."""
+def _one(db: Any, slot: datetime, offer: Any, clock: Callable[[], datetime], tried: list[supply.Told],
+         later: list[supply.Told]) -> dict[str, Any]:
+    """One day's test draft, or why it has none: up to fb_text_post.TRIES topics, as the planner tries them. Each try
+    asks the time anew for the week's limit, once it is its turn to write."""
     out: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "why": "nothing left fits"}
     for _ in range(ft.TRIES):
         if offer is None:
             break
         _video_first(db)
-        if why := held_up(db, now):
-            return {**out, "why": why}
         sel, run, sheet, note = offer
         try:
-            with _turn(), feed_budget.metered(db, now):
-                text, _, problems, scores = ft.write_copy(db, sel, sheet, run, POST_KEY)
+            with _turn():
+                at = clock()
+                if why := held_up(db, at):
+                    return {**out, "why": why}
+                with feed_budget.metered(db, at):
+                    text, _, problems, scores = ft.write_copy(db, sel, sheet, run, POST_KEY)
+        except JobCancelled:   # heard while it waited for its turn or between a draft's steps: never an outage
+            raise
         except Exception as e:   # noqa: BLE001 - an outage costs this day; the others go on
             log.exception("A Facebook test draft for %s could not be written.", slot.isoformat())
             return {**out, "why": ft.why_not_written(e)}
@@ -260,6 +359,7 @@ def _one(db: Any, slot: datetime, offer: Any, now: datetime, tried: list[supply.
         if text:
             tried.append(told)
             out.pop("why")
+            out.pop("problems", None)
             return {**out, "text": text, "checks": [c for c in ft.CHECKS if not (sel.entry and c == ft.EVIDENCE)]}
         told.status = ft.SKIPPED   # a draft that failed the checks keeps its topic off the day (fb_text_supply._failed)
         tried.append(told)
@@ -288,44 +388,86 @@ def _name(db: Any, draft: dict[str, Any]) -> str:
     return html.escape(f"{fmt.name}: {about(db, draft)}") if fmt and draft.get("run_id") else ""
 
 
+def _kept(held: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """(when, the written drafts) of the test before the last one, while they are kept."""
+    kept = held.get("kept")
+    if not isinstance(kept, dict) or not isinstance(kept.get("drafts"), list):
+        return "", []
+    return str(kept.get("made_at") or ""), [d for d in kept["drafts"] if isinstance(d, dict) and d.get("text")]
+
+
+def _to_see(held: dict[str, Any]) -> bool:
+    """Whether See has anything to show: a draft, or a day without one whose failed rules or facts are named."""
+    return bool(_kept(held)[1]) or any(d.get("text") or d.get("problems") or d.get("facts")
+                                       for d in held.get("drafts") or [])
+
+
+BRIEF, BRIEF_CHARS = 2, 90   # the failed rules a result's line names, and how much of each
+
+
+def _brief(draft: dict[str, Any]) -> str:
+    """The rules a day's last draft failed, in few words, for the result's line; See has them whole."""
+    problems = [" ".join(str(p).split()) for p in draft.get("problems") or []]
+    said = [p if len(p) <= BRIEF_CHARS else p[:BRIEF_CHARS - 1].rstrip() + "…" for p in problems[:BRIEF]]
+    more = len(problems) - len(said)
+    return (": " + "; ".join(said) + (f"; and {more} more" if more else "")) if said else ""
+
+
 def result(db: Any) -> Screen:
-    """The job's last screen: each day in a line, and the way to the drafts."""
+    """The job's last screen: each day in a line (a day without a draft with the rules it failed), and the way to the
+    drafts and to the reasons word for word."""
     held = _stored(db)
     drafts = held.get("drafts") or []
     n = sum(bool(d.get("text")) for d in drafts)
     lines = [f"🧪 <b>Test drafts: {n} written</b>", "A test: never offered for approval, booked or posted.", ""]
     for d in drafts:
-        said = f"passed {len(d['checks'])} checks" if d.get("text") else f"no draft, because {html.escape(d['why'])}"
+        said = f"passed {len(d['checks'])} checks" if d.get("text") else (
+            f"no draft, because {html.escape(d['why'] + _brief(d))}")
         lines.append(f"TEST · {_when(d['slot'])} · {_name(db, d) or 'nothing'} · {said}")
         if d.get("only_here"):
             lines.append(f"The planner would not have written it: {html.escape(d['only_here'])}.")
     if not drafts:
         lines.append("The text posts have no time in the settings.")
-    return "\n".join(lines), [*([[SEE]] if n else []), [BACK]]
+    when, kept = _kept(held)
+    if kept:
+        lines += ["", f"The {len(kept)} test draft{'' if len(kept) == 1 else 's'} written {_when(when)} "
+                      f"{'is' if len(kept) == 1 else 'are'} kept."]
+    return "\n".join(lines), [*([[SEE]] if _to_see(held) else []), [BACK]]
 
 
-def shown(db: Any) -> Screen:
-    """The last test's drafts, word for word, each marked TEST with the checks it passed."""
-    held = _stored(db)
-    if not held:
-        return "🧪 <b>Test drafts</b>\n\nNone was written yet.", [[BACK]]
-    lines = ["🧪 <b>TEST drafts</b>", f"Written {_when(held.get('made_at'))}. Not posts: never offered for approval, "
-             "booked or posted."]
-    for d in held["drafts"]:
-        lines += ["", f"<b>🧪 TEST · {_when(d['slot'])}</b>"]
-        if name := _name(db, d):
-            lines.append(f"📝 {name}")
-        if not d.get("text"):
-            lines.append(f"No draft, because {html.escape(d['why'])}.")
-            lines += [f"• {html.escape(str(p))}" for p in d.get("problems") or []]
-            continue
+def _card(db: Any, d: dict[str, Any]) -> list[str]:
+    """One day of a test, word for word: its draft with the checks it passed, or why it has none with the rules its
+    last draft failed; either way what the second reader said, which model it was, and the facts with their sources."""
+    lines = ["", f"<b>🧪 TEST · {_when(d['slot'])}</b>"]
+    if name := _name(db, d):
+        lines.append(f"📝 {name}")
+    if d.get("text"):
         lines.append(ft._block(d["text"]))
         if d.get("only_here"):
             lines.append(f"In this test only. The planner would not have written it: {html.escape(d['only_here'])}.")
         lines.append("Passed: " + html.escape("; ".join(d["checks"])) + ".")
-        lines += ft.read_lines(d)   # the second reader's scores, another format's reason, what needs care
-        if d.get("reader"):   # a draft that holds something back or calls an open question settled does not pass
-            lines.append(f"The second reader also says: humour {'yes' if d['reader'].get('humour') else 'no'}; holds "
-                         "something back no; calls an open question settled no.")
-        lines += ft.fact_lines(d)
+    else:
+        lines.append(f"No draft, because {html.escape(d['why'])}.")
+        lines += [f"• {html.escape(str(p))}" for p in d.get("problems") or []]
+    lines += ft.read_lines(d)   # the second reader's scores, another format's reason, what needs care
+    if d.get("reader"):         # its three answers and its model, as kept with the scores: nothing is assumed
+        lines += [html.escape(x) for x in (feed_reader.flag_words(d["reader"]), feed_reader.model_words(d["reader"]))
+                  if x]
+    return lines + ft.fact_lines(d)
+
+
+def shown(db: Any) -> Screen:
+    """The last test, word for word, each day marked TEST; below it the drafts kept from the test before, if any."""
+    held = _stored(db)
+    if not held or not (held["drafts"] or _kept(held)[1]):
+        return "🧪 <b>Test drafts</b>\n\nNone was written yet.", [[BACK]]
+    lines = ["🧪 <b>TEST drafts</b>", f"Written {_when(held.get('made_at'))}. Not posts: never offered for approval, "
+             "booked or posted."]
+    for d in held["drafts"]:
+        lines += _card(db, d)
+    when, kept = _kept(held)
+    if kept:
+        lines += ["", f"<b>Kept from the test of {_when(when)}</b>"]
+        for d in kept:
+            lines += _card(db, d)
     return "\n".join(lines), [*([[BUTTON]] if allowed(db) else []), [BACK]]

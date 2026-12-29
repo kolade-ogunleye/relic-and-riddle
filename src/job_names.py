@@ -32,6 +32,7 @@ KINDS = {
 KEEPS = {"source-check": "the groups that were finished are kept",
          "v2.slideset": "the carousel stays held, and its page on Posting shows which words are saved",
          "claude-compare": "the scripts that were finished are kept",
+         "fb-test-drafts": "the days that were finished are kept, and you see them on Facebook week",
          "fetchimages": "what was found is kept"}   # what a cancelled job leaves; the others leave nothing
 WORDS_SHOWN = 60
 LEAST_RECORDS = 3   # as few completed jobs of a kind say how long one usually takes

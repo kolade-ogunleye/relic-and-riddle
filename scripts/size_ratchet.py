@@ -18,10 +18,20 @@ is its number of lines. A function's size is from its `def` line to its last lin
 ("PipelineCoordinator.run", "make_command_handler.handle"). Two functions of the same qualified name in one file
 share one row: the longer.
 
+A function is known by its file and qualified name only. One that is renamed, moved to another file, or split into
+parts that are each still over the threshold is therefore a NEW oversize function to the gate, although no code was
+added: say where it came from with `update --allow-growth`. A part that ends up under the threshold needs nothing.
+
+`since` compares the committed baseline with an earlier commit's: a number that rose, a unit that was added or a
+raised threshold must have its reason recorded since that commit, so a baseline that was deleted and written again,
+or edited by hand, fails in CI.
+
 Sub-commands (standard library only, read-only apart from `update`, no network):
   check [--exact]                     exit 1 on growth or a new oversize unit. --exact also fails when the baseline
                                       holds more than the tree (a shrink not yet written down)
   update [--allow-growth REASON]      lower the baseline to the tree; with a reason, also raise and add
+  since --base REV                    exit 1 when the baseline holds a larger or a new unit than REV's baseline
+                                      and no reason recorded since (CI: REV is the merge base)
   report [--top N]                    the largest files and functions, with no judgement
 """
 from __future__ import annotations
@@ -38,6 +48,8 @@ BASELINE = ROOT / ".github" / "size_baseline.json"
 FILE_LINES = 1500
 FUNCTION_LINES = 150
 SCOPE = ("main.py", "src/", "scripts/", "deployment/")
+
+UPDATE = "python scripts/size_ratchet.py update"
 
 Sizes = dict[str, dict]   # {"files": {path: lines}, "functions": {path: {qualified name: lines}}}
 
@@ -122,6 +134,9 @@ def check(current: Sizes, baseline: dict, exact: bool = False) -> list[str]:
         what = "function" if key[1] else "file"
         problems.append(f"{label(key)}: {n} lines, recorded {old}" if old else
                         f"{label(key)}: {n} lines, a new {what} over {limit}")
+    if any(not old for _key, _n, old in grown(current, baseline)):
+        problems.append("A renamed or moved unit, and a part split off that is itself over the threshold, count as "
+                        f"new: record where it came from with `{UPDATE} --allow-growth \"<reason>\"`.")
     if problems:
         problems.append(f"A file over {FILE_LINES} lines or a function over {FUNCTION_LINES} may not grow: put the "
                         "new code in its own function or module, or move something out in the same change.")
@@ -154,6 +169,38 @@ def updated(current: Sizes, baseline: dict, reason: str = "") -> dict:
     return data
 
 
+def since(old: dict | None, new: dict) -> list[str]:
+    """What the baseline holds above an earlier commit's baseline (None: it had none, the gate starts here) with no
+    reason recorded since. `update` cannot be talked out of a reason by deleting the baseline first, nor the file
+    edited by hand: the earlier commit still holds what was recorded."""
+    if old is None:
+        return []
+    if not new:
+        return ["the size baseline is gone or empty; the earlier commit has one"]
+    limits, earlier = new.get("thresholds", {}), old.get("thresholds", {})
+    problems = [f"the {what} threshold rose from {earlier[what]} to {limits[what]}: fewer units are held"
+                for what in ("file", "function") if what in earlier and limits.get(what, 0) > earlier[what]]
+    fresh = [g for g in new.get("growth", []) if g not in old.get("growth", []) and str(g.get("reason", "")).strip()]
+    for key, n, was in grown(new, old):
+        if not any((g.get("path"), g.get("function", "")) == key and g.get("to", 0) >= n for g in fresh):
+            problems.append(f"{label(key)}: the baseline rose from {was or 'nothing'} to {n} with no reason recorded "
+                            f"since: only `{UPDATE} --allow-growth \"<reason>\"` raises it")
+    return problems
+
+
+def committed(rev: str, path: Path, root: Path = ROOT) -> dict | None:
+    """A JSON file as commit `rev` holds it; None when that commit has no such file. Raises ValueError when the
+    commit itself cannot be read (no base is no comparison, and that fails)."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
+
+    if git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").returncode:
+        raise ValueError(f"{rev!r} is no commit here: the baselines cannot be compared")
+    top = git("rev-parse", "--show-toplevel").stdout.strip()
+    shown = git("show", f"{rev}:{path.resolve().relative_to(Path(top).resolve()).as_posix()}")
+    return json.loads(shown.stdout) if shown.returncode == 0 else None
+
+
 def load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
@@ -165,7 +212,7 @@ def write(path: Path, data: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "update", "report"):
+    for name in ("check", "update", "report", "since"):
         p = sub.add_parser(name)
         p.add_argument("--root", type=Path, default=ROOT)
         p.add_argument("--baseline", type=Path, default=BASELINE)
@@ -175,7 +222,18 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--allow-growth", metavar="REASON", default="", help="why a size may rise this once")
         if name == "report":
             p.add_argument("--top", type=int, default=15)
+        if name == "since":
+            p.add_argument("--base", required=True, help="the commit whose baseline this one is compared with")
     args = parser.parse_args(argv)
+    if args.command == "since":
+        try:
+            problems = since(committed(args.base, args.baseline, args.root), load(args.baseline))
+        except ValueError as exc:
+            problems = [str(exc)]
+        for line in problems:
+            print(line, file=sys.stderr)
+        print(f"size baseline since {args.base}: " + ("FAILED" if problems else "nothing rose unrecorded"))
+        return 1 if problems else 0
     current = tree_sizes(args.root)
     count = f"{len(current['files'])} files over {FILE_LINES} lines, " \
             f"{sum(len(v) for v in current['functions'].values())} functions over {FUNCTION_LINES}"
@@ -196,6 +254,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         write(args.baseline, data)
         print(f"size baseline: {count}")
+        was, now = rows(baseline), rows(data)
+        for key in sorted(set(was) | set(now)) if baseline else []:
+            if was.get(key) != now.get(key):
+                print(f"  {label(key)}: {was.get(key, 'new')} -> {now.get(key, 'under the threshold or gone')}")
+        if baseline and data == baseline:
+            print("  nothing changed")
         return 0
     problems = check(current, baseline, args.exact)
     for line in problems:

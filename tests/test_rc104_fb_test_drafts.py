@@ -4,6 +4,7 @@ A bot run without the daemon showed "Text posts: on" and "The next one: ..." whi
 said nothing. The planner now leaves one line in the log and its time (feed_switch.beat); the screens say what holds
 the drafts back; and 🧪 Draft now (test) writes drafts that are no posts (src/fb_text_trial.py). The desk, the stand-in
 models and the clock are tests/test_rc100_daily_text.py's; nothing reaches a network."""
+import inspect
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -88,11 +89,15 @@ def test_the_pass_the_daemon_does_not_begin_is_logged_and_keeps_its_time(desk, c
     ft.not_planned(None, ft.TEXT_LANE, SUNDAY)   # never stops the daemon's job
 
 
-def test_a_planner_counts_as_running_here_or_within_a_day(desk):
+def test_a_planner_counts_as_running_here_or_within_three_missed_passes(desk):
+    """Review of rc104, 2: a planner that stopped was said to run for a day, so a bot promised "The next one"."""
+    assert feed_switch.ALIVE == timedelta(minutes=90)
     assert not feed_switch.planner_runs(desk, SUNDAY)
-    feed_switch.beat(desk, "photo", SUNDAY - timedelta(hours=23))
+    feed_switch.beat(desk, "photo", SUNDAY - timedelta(minutes=80))
     assert feed_switch.planner_runs(desk, SUNDAY)
-    assert not feed_switch.planner_runs(desk, SUNDAY + timedelta(hours=2))
+    assert not feed_switch.planner_runs(desk, SUNDAY + timedelta(minutes=15))   # 95 minutes: three passes missed
+    feed_switch.beat(desk, "photo", SUNDAY - timedelta(hours=23))
+    assert not feed_switch.planner_runs(desk, SUNDAY)
     desk.set_setting(feed_switch.PLANNED + "fb_text", "not a record")
     assert not feed_switch.planner_runs(desk, SUNDAY + timedelta(hours=2))
     feed_switch.planner_starts()
@@ -129,7 +134,7 @@ def test_an_empty_week_says_what_holds_the_drafts_back(desk, models, clock):
     desk.set_setting(feed_budget.SPENT, "")
     with desk._conn() as conn:
         conn.execute("UPDATE runs SET status = 'simulated'")
-    assert "No episode is published yet" in said()
+    assert "No episode is published yet, so no post can be written, except a date in history." in said()
     ft.plan_drafts(desk, SUNDAY)              # nothing to tell: each day says so itself, once
     text = said()
     assert "Monday: no draft, because nothing left fits" in text and "No episode is published" not in text
@@ -375,3 +380,74 @@ def test_a_database_that_cannot_be_read_gives_no_leave(desk, monkeypatch):
     assert trial.allowed(desk)
     monkeypatch.setattr(type(desk), "get_setting", lambda self, *a, **k: (_ for _ in ()).throw(OSError("locked")))
     assert not trial.allowed(desk)
+
+
+# ------------------------------------------------------------------ 2: a daemon that stops in order says so at once
+def test_a_daemon_that_stops_in_order_takes_its_passes_times_away(desk, monkeypatch):
+    feed_switch.planner_starts()
+    feed_switch.beat(desk, "text", SUNDAY)
+    feed_switch.beat(desk, "photo", SUNDAY)
+    feed_switch.planner_stops(desk)
+    assert not feed_switch._here and not feed_switch.planner_runs(desk, SUNDAY + timedelta(minutes=1))
+    assert feed_switch.last_pass(desk, "text") == (None, "") == feed_switch.last_pass(desk, "photo")
+    assert "The next one" not in feed_switch.screen(desk, "text")[0]
+    monkeypatch.setattr(type(desk), "set_setting", lambda self, *a, **k: (_ for _ in ()).throw(OSError("locked")))
+    feed_switch.planner_stops(desk)                       # never stops a stop
+    stop = inspect.getsource(day.main.main).split('log.info("Daemon stopped.")')[1][:400]
+    assert "planner_stops(coordinator.db)" in stop        # where the daemon's scheduler ends (Ctrl+C, an exit)
+
+
+# ------------------------------------------------------------------ 6, 7: the words of the empty week and the question
+def test_the_last_pass_s_reason_comes_before_the_episodes(desk, models, clock):
+    """No day left is the reason, whether or not an episode is published: a date in history needs none."""
+    ft.plan_drafts(desk, SUNDAY)
+    with desk._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'cancelled'")
+        conn.execute("UPDATE runs SET status = 'simulated'")
+    ft.plan_drafts(desk, SUNDAY)
+    text = week.screen(desk, SUNDAY)[0]
+    assert "Text posts: no day left this week is free for one." in text and "No episode is published" not in text
+
+
+def test_a_pass_that_broke_is_said_in_a_sentence_of_its_own(desk, models, clock):
+    feed_switch.beat(desk, "text", SUNDAY, ft.BROKEN)
+    text = week.screen(desk, SUNDAY)[0]
+    assert "Text posts: of an error" not in text
+    assert ("Text posts: the last planning pass stopped on an error in the bot (its log has the details); the next "
+            "pass tries again within half an hour.") in text
+
+
+def test_no_planner_is_said_in_plain_words_and_the_question_does_not_contradict_itself(desk):
+    assert "daemon" not in feed_switch.NO_PLANNER and "Start the bot with its schedule" in feed_switch.NO_PLANNER
+    feed_switch.choose(desk, "text", False)
+    text = feed_switch.answer(desk, "v2.feedask", "text")[0]
+    assert "nothing is being drafted" not in text
+    assert text.index("Once drafts are written, you review each one. Nothing posts by itself.") < text.index(
+        feed_switch.NO_PLANNER)
+    feed_switch.beat(desk, "text", datetime.now(UTC))     # where drafts are written, the question is rc103's
+    assert feed_switch.answer(desk, "v2.feedask", "text")[0].endswith(
+        "The drafts for the rest of this week are written within half an hour, and each Sunday those of the next "
+        "week. You review each one. Nothing posts by itself.")
+
+
+# ------------------------------------------------------------------ 8: a pass that raises leaves its time and reason
+def test_a_pass_that_raises_before_it_notes_itself_is_noted(desk, models, clock, caplog):
+    feed_switch.beat(desk, "photo", SUNDAY)
+    assert "The first drafts are written at the next planning pass" in week.screen(desk, SUNDAY)[0]
+    with caplog.at_level(logging.INFO, logger=PLAN_LOG):
+        ft.daemon_pass(desk, ft.TEXT_LANE, lambda: (_ for _ in ()).throw(RuntimeError("no such table")), SUNDAY)
+    assert feed_switch.last_pass(desk, "text") == (SUNDAY, ft.BROKEN)
+    said = [r.getMessage() for r in caplog.records]
+    assert any("Facebook text posts could not be planned: no such table" in x for x in said)
+    assert any("0 slot(s) looked at, 0 draft(s) written, because of an error in the bot" in x for x in said)
+    text = week.screen(desk, SUNDAY)[0]
+    assert "The first drafts are written" not in text and "the last planning pass stopped on an error" in text
+    made = []
+    ft.daemon_pass(desk, ft.TEXT_LANE, lambda: made.append(ft.plan_drafts(desk, SUNDAY)), SUNDAY)   # the next one
+    assert len(made[0]) == 5 and feed_switch.last_pass(desk, "text") == (SUNDAY, "")
+    desk.set_setting(control.PAUSED_KEY, "true")
+    ft.daemon_pass(desk, ft.TEXT_LANE, lambda: made.append(1), SUNDAY + timedelta(minutes=30))      # not begun
+    assert len(made) == 1 and feed_switch.last_pass(desk, "text")[0] == SUNDAY + timedelta(minutes=30)
+    source = inspect.getsource(day.main.main)
+    assert source.count("fb_text_post.daemon_pass(coordinator.db, fb_text_post.") == 2
+    assert "could not be planned" not in source           # the daemon's two jobs are that one function

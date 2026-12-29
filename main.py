@@ -13636,15 +13636,10 @@ def main(argv=None) -> int:
             _feed.planner_starts()   # its screens say whether anything writes the drafts on this bot
 
             def plan_fb_text_posts():
-                # QF-151: each coming Facebook text post slot's draft, on its review card, while they are on
-                from src import fb_text_post, feed_switch
-                if not feed_switch.on(coordinator.db, feed_switch.TEXT) or is_paused(coordinator.db):
-                    fb_text_post.not_planned(coordinator.db, fb_text_post.TEXT_LANE)   # a line in the log, its time
-                    return
-                try:
-                    coordinator.plan_fb_text_posts()
-                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
-                    log.exception("Facebook text posts could not be planned: %s", e)
+                # QF-151: each coming Facebook text post slot's draft, on its review card, while they are on. A pass
+                # that does not begin or that raises still leaves its line in the log and its time (daemon_pass)
+                from src import fb_text_post
+                fb_text_post.daemon_pass(coordinator.db, fb_text_post.TEXT_LANE, coordinator.plan_fb_text_posts)
 
             scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
                               next_run_time=datetime.now(UTC))
@@ -13660,14 +13655,8 @@ def main(argv=None) -> int:
 
             def plan_fb_photo_cards():
                 # QF-151 P1: each coming Facebook photo card slot's draft, on its review card, while they are on
-                from src import fb_text_post, feed_switch
-                if not feed_switch.on(coordinator.db, feed_switch.PHOTO) or is_paused(coordinator.db):
-                    fb_text_post.not_planned(coordinator.db, fb_text_post.PHOTO_LANE)
-                    return
-                try:
-                    coordinator.plan_fb_photo_cards()
-                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
-                    log.exception("Facebook photo cards could not be planned: %s", e)
+                from src import fb_text_post
+                fb_text_post.daemon_pass(coordinator.db, fb_text_post.PHOTO_LANE, coordinator.plan_fb_photo_cards)
 
             scheduler.add_job(plan_fb_photo_cards, "interval", minutes=30, max_instances=1, coalesce=True,
                               next_run_time=datetime.now(UTC))
@@ -14078,6 +14067,8 @@ def main(argv=None) -> int:
             scheduler.start()
         except (KeyboardInterrupt, SystemExit):
             log.info("Daemon stopped.")
+            from src import feed_switch as _feed_stop
+            _feed_stop.planner_stops(coordinator.db)   # nothing writes the Facebook drafts from here on: said at once
             if config.TELEGRAM_CLEAN_CHAT:
                 bot.service_stopped()   # UI-01f: footer, service-state item, the lease given up (design §7.3)
             else:

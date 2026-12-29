@@ -177,13 +177,20 @@ def why_empty(db: Any, now: datetime, days_said: bool = False) -> str:
         return f"Held by the weekly cost brake: {held}."
     if days_said:
         return ""
-    if not fb_text_supply.episodes(db):
-        return "No episode is published yet, so no post can be written from one."
     passes = {k: feed_switch.last_pass(db, k) for k in kinds}
-    said = [f"{feed_switch.NAMES[k]}: {why}." for k, (_, why) in passes.items() if why]
-    if not said and not all(at for at, _ in passes.values()):
-        said = ["The first drafts are written at the next planning pass, within half an hour."]
-    return "\n".join(said)
+    said = [f"{feed_switch.NAMES[k]}: {PASS_SAID.get(why, why)}." for k, (_, why) in passes.items() if why]
+    if said:   # what the last pass itself found comes first: a date in history needs no episode
+        return "\n".join(said)
+    if not fb_text_supply.episodes(db):
+        return "No episode is published yet, so no post can be written, except a date in history."
+    if not all(at for at, _ in passes.values()):
+        return "The first drafts are written at the next planning pass, within half an hour."
+    return ""
+
+
+# A pass's own reason (feed_switch.last_pass) as a sentence of its own: BROKEN is written to follow "because"
+PASS_SAID = {ft.BROKEN: "the last planning pass stopped on an error in the bot (its log has the details); the next "
+                        "pass tries again within half an hour"}
 
 
 # ------------------------------------------------------------------ the days without a post

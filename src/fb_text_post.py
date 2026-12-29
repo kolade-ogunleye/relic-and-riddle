@@ -1607,6 +1607,21 @@ def not_planned(db: Any, lane: Lane, now: datetime | None = None) -> None:
         log.debug("The planning pass was not noted: %s", e)
 
 
+def daemon_pass(db: Any, lane: Lane, plan: Callable[[], Any], now: datetime | None = None) -> None:
+    """The daemon's planning job of `lane`: `plan` while the kind is on and the bot is not paused. A pass that does not
+    begin, and one that raises before it could note itself, still leave their line in the log and their time: the
+    screens then say that the last pass stopped on an error, not that the first one is still to come. Never raises."""
+    from .control import is_paused
+    try:
+        if not feed_switch.on(db, feed_switch.TEXT if lane is TEXT_LANE else feed_switch.PHOTO) or is_paused(db):
+            not_planned(db, lane, now)
+            return
+        plan()
+    except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
+        log.exception("Facebook %ss could not be planned: %s", lane.noun, e)
+        note_pass(db, lane, now or datetime.now(UTC), BROKEN)
+
+
 def _slots_of(h: Any, db: Any, now: datetime, end: datetime) -> list[datetime]:
     """The lane's slots up to `end` whose day has no post."""
     try:

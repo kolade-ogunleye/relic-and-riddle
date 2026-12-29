@@ -140,9 +140,10 @@ def choose(db: Any, kind: str, value: bool) -> bool:
 
 # ------------------------------------------------------------------ whether anything writes the drafts
 PLANNED = STATE + "planned:"    # and the lane's kind: {"at", "why"} of its last planning pass (fb_text_post.note_pass)
-ALIVE = timedelta(hours=24)
-NO_PLANNER = ("Drafts are written by the daemon, and none has run on this bot in the last day: nothing is being "
-              "drafted.")
+ALIVE = timedelta(minutes=90)   # three passes missed (one every 30 minutes): nothing writes the drafts any more
+NO_PLANNER = ("No drafts are being written now. They are written only while the bot runs with its daily schedule, and "
+              "that has planned no post in the last hour and a half. Start the bot with its schedule, and the first "
+              "drafts come within half an hour.")
 _here = False                   # whether this process plans the drafts itself (the daemon: planner_starts)
 
 
@@ -150,6 +151,19 @@ def planner_starts() -> None:
     """Called where the planning jobs are registered: from then on this process writes the drafts."""
     global _here
     _here = True
+
+
+def planner_stops(db: Any) -> None:
+    """Called where the daemon stops in order (main: Ctrl+C, an exit): this process plans no more, and its passes'
+    times are taken away, so a bot on the same database says at once that nothing writes drafts. A daemon that is
+    killed leaves them, and ALIVE says it. Never stops a stop."""
+    global _here
+    _here = False
+    for kind in KINDS:
+        try:
+            db.set_setting(PLANNED + _lane(kind).kind, "")
+        except Exception as e:  # noqa: BLE001 - ALIVE says it in time
+            log.debug("The planning pass's time was not taken away: %s", e)
 
 
 def beat(db: Any, kind: str, now: datetime, why: str = "") -> None:
@@ -267,8 +281,6 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
 
 def _starts(db: Any) -> str:
     from .control import is_paused
-    if not planner_runs(db):
-        return NO_PLANNER
     when = "after you resume the bot, which is paused" if is_paused(db) else "within half an hour"
     return f"The drafts for the rest of this week are written {when}, and each Sunday those of the next week."
 
@@ -294,8 +306,10 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
     if why:
         return screen(db, kind, f"⚠️ Not turned on: it has no free day, so it would do nothing.\n{html.escape(why)}")
     if command == "v2.feedask":
-        return (f"{ICONS[kind]} <b>Turn {name} on?</b>\n\n{html.escape(_when(db, kind))}\n\n"
-                f"{_starts(db)} You review each one. Nothing posts by itself.",
+        # where nothing writes drafts, the question says first what turning on means, then why none will come yet
+        ends = f"{_starts(db)} You review each one. Nothing posts by itself." if planner_runs(db) else (
+            f"Once drafts are written, you review each one. Nothing posts by itself.\n\n⚠️ {NO_PLANNER}")
+        return (f"{ICONS[kind]} <b>Turn {name} on?</b>\n\n{html.escape(_when(db, kind))}\n\n{ends}",
                 [[{"text": f"✅ Yes, turn {name} on", "callback_data": f"v2.feedon:{kind}"}],
                  [{"text": "✖ Not now", "callback_data": f"v2.feed:{kind}"}]])
     choose(db, kind, True)

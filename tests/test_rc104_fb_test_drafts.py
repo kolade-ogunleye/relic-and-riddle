@@ -346,3 +346,32 @@ def test_the_test_drafts_are_wired_into_the_bot_and_its_jobs(dry):
     no_start = control.make_command_handler(dry, lambda: None, lambda *a: "")
     code = next(c for c in _codes(no_start(trial.ASK, "")[1]) if c.startswith(trial.GO + ":"))
     assert "cannot start the job" in no_start(trial.GO, code.partition(":")[2])[0]
+
+
+# ================================================================== the review of rc104 (FIX FIRST), by its numbers
+# ------------------------------------------------------------------ 1: the leave fails closed
+@pytest.mark.parametrize("runs, posting", [
+    (None, None), (None, "true"), ("true", None), ("", "true"), ("true", ""), ("yes", "true"), ("true", "yes"),
+    ("TRUE", "true"), ("true", "1"), ("{}", "true"), ("false", "true"), ("true", "false")])
+def test_a_bot_whose_mode_is_not_recorded_as_dry_gets_no_test_drafts(desk, monkeypatch, runs, posting):
+    """A blank database whose start could not write its mode showed the button: the bot's setting stood in for the
+    missing run mode (dry by default), and a missing posting mode was not "false"."""
+    monkeypatch.setattr(config, "BOT_RUNS_DRY", True)
+    for key, value in ((control.RUNS_DRY_KEY, runs), (POSTS_ONLY_PROMOTED_KEY, posting)):
+        if value is not None:
+            desk.set_setting(key, value)
+    assert not trial.allowed(desk) and trial.ASK + ":" not in _codes(week.screen(desk, SUNDAY)[1])
+    only = trial.DRY_ONLY[1:]
+    assert only in trial.answer(desk, trial.ASK, "", None, SUNDAY)[0]
+    started = []
+    assert only in trial.answer(desk, trial.GO, "any", lambda: started.append(1), SUNDAY)[0] and not started
+    with pytest.raises(operator_jobs.Refusal, match="only on a bot whose runs are dry runs"):
+        trial.job(desk, SUNDAY)
+    assert trial.BUTTON not in [b for row in trial.shown(desk)[1] for b in row]
+
+
+def test_a_database_that_cannot_be_read_gives_no_leave(desk, monkeypatch):
+    _dry(desk)
+    assert trial.allowed(desk)
+    monkeypatch.setattr(type(desk), "get_setting", lambda self, *a, **k: (_ for _ in ()).throw(OSError("locked")))
+    assert not trial.allowed(desk)

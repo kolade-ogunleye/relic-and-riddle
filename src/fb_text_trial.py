@@ -61,10 +61,17 @@ Screen = tuple[str, list[list[dict[str, str]]]]
 
 
 def allowed(db: Any) -> bool:
-    """Whether the runs of this bot are dry runs and it posts only what was promoted: never so on a bot that posts."""
-    from .control import runs_are_dry
+    """Whether the runs of this bot are dry runs and it posts only what was promoted: never so on a bot that posts.
+    Both are read as the bot or daemon recorded them at its start, and each must say so in so many words: one that is
+    missing or unreadable is no leave (a database whose start could not write them is not known to be a dry-run
+    bot's), and the bot's own setting (BOT_RUNS_DRY, dry by default) is not asked instead."""
+    from .control import RUNS_DRY_KEY
     from .posting_view import POSTS_ONLY_PROMOTED_KEY
-    return runs_are_dry(db) and db.get_setting(POSTS_ONLY_PROMOTED_KEY) != "false"
+    try:
+        return db.get_setting(RUNS_DRY_KEY) == "true" and db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true"
+    except Exception as e:  # noqa: BLE001 - not known: no leave
+        log.debug("Whether this bot's runs are dry runs is not known: %s", e)
+        return False
 
 
 def held_up(db: Any, now: datetime) -> str:

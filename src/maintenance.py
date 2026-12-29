@@ -14,7 +14,8 @@ approved updates safely.
               suite, and fast-forward main only if everything passes. Otherwise the branch
               is deleted and the previous lock is installed again. Development only, and
               only where the installation says so (RELIC_ENVIRONMENT=development in its
-              environment): anywhere else it raises before touching git or pip. In
+              environment): anywhere else it raises before touching git or pip, and so it
+              does where uv is missing or is not the version pyproject.toml asks for. In
               production, moving the checkout off its signed release tag pauses the release
               deployer; there, updates arrive as a pull request and a signed release tag.
 
@@ -104,10 +105,42 @@ def _run(args: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
 PRODUCTION_REFUSAL = ("Updates are not applied in production: they arrive as a pull request and a signed "
                       "release tag, which the release deployer installs.")
 UNSAID_REFUSAL = ("Updates are applied in development only, and this installation does not say that it is one. "
-                  "Set RELIC_ENVIRONMENT=development in the development .env and restart; in production they "
-                  "arrive as a pull request and a signed release tag.")
+                  "The development bot's task says so itself (scripts/windows_runtime.ps1); a bot started by hand "
+                  "needs RELIC_ENVIRONMENT=development in its environment or the development .env, then a restart. "
+                  "In production updates arrive as a pull request and a signed release tag.")
 NO_UV = ("Updates need uv to lock the new versions with their hashes, and uv is not installed here. Nothing was "
          "changed.")
+
+
+def uv_needed(path: Path = PYPROJECT) -> str:
+    """The uv version pyproject.toml asks for ([tool.uv] required-version, such as "==0.13.8"); "" when it asks for
+    none. uv itself refuses every command when it is another version."""
+    import tomllib
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return str(((data.get("tool") or {}).get("uv") or {}).get("required-version") or "").strip()
+
+
+def uv_refusal(uv: str) -> str | None:
+    """Why this uv cannot lock the update, in plain words naming the version that is needed; None when it can.
+    Asked before the update's branch is made: with another version `uv lock` failed only after it, and the way back
+    reinstalled the whole lock (the development machine had uv 0.11.1 against ==0.13.8, review of rc104). uv is
+    never installed or updated from here. A version that cannot be read or compared is refused the same way."""
+    needed = uv_needed()
+    if not needed:
+        return None
+    said = _run([uv, "--version"], timeout=60)
+    found = re.match(r"\s*uv\s+(\d[^\s]*)", said.stdout or "") if said.returncode == 0 else None
+    have = found.group(1) if found else ""
+    try:
+        from packaging.specifiers import SpecifierSet
+        fits = bool(have) and SpecifierSet(needed).contains(have, prereleases=True)
+    except Exception:  # noqa: BLE001 - no packaging, or a version or pin it cannot read: not known to fit
+        fits = False
+    if fits:
+        return None
+    here = f"uv here is version {have}" if have else "the version of uv here could not be read"
+    return (f"Updates need uv version {needed.lstrip('=')} (pyproject.toml: required-version = \"{needed}\"), and "
+            f"{here}. Nothing was changed. Install that version of uv, then press Apply updates again.")
 
 
 def _environment() -> str:
@@ -243,14 +276,14 @@ def _write_pins(updates: List[Update], path: Path | None = None) -> None:
             # Replace only the version; keep any environment marker ("; sys_platform == ...").
             line = line[:m.start(2)] + targets[_norm(m.group(1))] + line[m.end(2):]
         out.append(line)
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    path.write_bytes(("\n".join(out) + "\n").encode("utf-8"))   # LF on every machine, as the writer above
 
 
 def apply(plan: UpdatePlan, include: Optional[List[str]] = None) -> str:
     """Applies the plan's safe/security updates (or the named ones) with test-gated rollback.
 
     Raises before any git or pip command wherever the installation is not said to be development (apply_allowed),
-    and when uv, which makes the hashed lock, is not there."""
+    and when uv, which makes the hashed lock, is not there or is not the version pyproject.toml asks for."""
     if not apply_allowed():
         raise RuntimeError(refusal())
     updates = [u for u in plan.updates if u.name in include] if include else plan.applicable
@@ -259,6 +292,9 @@ def apply(plan: UpdatePlan, include: Optional[List[str]] = None) -> str:
     uv = shutil.which("uv")
     if not uv:
         raise RuntimeError(NO_UV)
+    wrong_uv = uv_refusal(uv)
+    if wrong_uv:
+        raise RuntimeError(wrong_uv)
     files = [str(p) for p in PIN_FILES]
     # Tracked source changes block the update; the assets and data a live run writes do not (they are
     # always dirty on a working installation, so the weekly apply never ran: 2026-10-24).

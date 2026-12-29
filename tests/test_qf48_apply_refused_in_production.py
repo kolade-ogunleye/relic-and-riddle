@@ -49,6 +49,7 @@ def test_development_keeps_apply_and_button(monkeypatch):
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT_SET", True)     # rc104: development as the installation says it
     monkeypatch.setattr(maintenance.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(maintenance, "uv_refusal", lambda uv: None)   # its version: test_rc104_apply_updates_hashed
     commands, writes = _recording_run(monkeypatch)
     maintenance.apply(PLAN)
     assert any(c[:2] == ["git", "commit"] for c in commands) and writes

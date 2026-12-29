@@ -59,6 +59,7 @@ def test_apply_ignores_live_run_data_and_commits_only_the_pins(monkeypatch):
     monkeypatch.setattr(maintenance.config, "RELIC_ENVIRONMENT", "development")
     monkeypatch.setattr(maintenance.config, "RELIC_ENVIRONMENT_SET", True)
     monkeypatch.setattr(maintenance.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(maintenance, "uv_refusal", lambda uv: None)   # its version: test_rc104_apply_updates_hashed
     plan = UpdatePlan([Update("pillow", "12.2.0", "12.3.0", "security", ["A"])])
     maintenance.apply(plan)
     status = next(c for c in commands if c[:2] == ["git", "status"])

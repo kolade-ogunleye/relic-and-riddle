@@ -5,6 +5,7 @@ no hashes, indirect packages unpinned), and apply_allowed() refused only RELIC_E
 src/config.py reads an unset one as "development", so a production process started without its launcher would have
 offered the button. No command here is run: `_run` is a recorder.
 """
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -20,18 +21,19 @@ PLAN = UpdatePlan([Update("pillow", "12.2.0", "12.3.0", "security", ["A"]),
 def ran(monkeypatch):
     """The commands apply() would run, in order; `fails`: the first words of the ones that fail."""
     commands, fails, writes = [], [], []
+    uv_says = [f"uv {maintenance.uv_needed().lstrip('=')} (0123abcd 2026-12-01)\n"]     # the version asked for
 
     def run(args, timeout=900):
         commands.append([str(a) for a in args])
         code = 1 if any(commands[-1][:len(f)] == f for f in fails) else 0
-        return SimpleNamespace(returncode=code, stdout="main" if args[:2] == ["git", "rev-parse"] else "",
-                               stderr="it failed")
+        out = "main" if args[:2] == ["git", "rev-parse"] else uv_says[0] if args[1:] == ["--version"] else ""
+        return SimpleNamespace(returncode=code, stdout=out, stderr="it failed")
     monkeypatch.setattr(maintenance, "_run", run)
     monkeypatch.setattr(maintenance, "_write_pins", lambda updates: writes.append([u.name for u in updates]))
     monkeypatch.setattr(maintenance.shutil, "which", lambda name: "uv-here" if name == "uv" else None)
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
     monkeypatch.setattr(config, "RELIC_ENVIRONMENT_SET", True)
-    return SimpleNamespace(commands=commands, fails=fails, writes=writes)
+    return SimpleNamespace(commands=commands, fails=fails, writes=writes, uv_says=uv_says)
 
 
 def pip_installs(commands):
@@ -106,7 +108,8 @@ def test_apply_locks_again_and_installs_the_hashed_lock(ran):
     assert said.startswith("✅ Updated pillow 12.2.0->12.3.0, onnxruntime 1.24.4->1.24.5")
     assert ran.writes == [["pillow", "onnxruntime"]]
     order = [" ".join(c[:2]) if c[0] in ("git", "uv-here") else " ".join(c[1:4]) for c in ran.commands]
-    assert order == ["git status", "git rev-parse", "git checkout", "uv-here lock", "uv-here export",
+    assert order == ["uv-here --version", "git status", "git rev-parse", "git checkout", "uv-here lock",
+                     "uv-here export",
                      "-m pip install", "-m pytest -q", "git commit", "git checkout", "git merge", "git branch"]
     export = next(c for c in ran.commands if c[:2] == ["uv-here", "export"])
     assert export[1:] == ["export", "--locked", "--no-default-groups", "--no-emit-project", "--no-header",
@@ -215,3 +218,83 @@ def test_the_real_pyproject_holds_every_pin_of_requirements_in_the_form_that_is_
     assert len(moved) == len(after["project"]["dependencies"]) >= len(pins)
     assert after["dependency-groups"] == tomllib.loads(maintenance.PYPROJECT.read_text(encoding="utf-8"))[
         "dependency-groups"]
+
+
+# ------------------------------------------------------------------ the uv that locks (review of rc104)
+def test_the_project_asks_for_one_version_of_uv():
+    assert re.fullmatch(r"==\d+\.\d+\.\d+", maintenance.uv_needed())
+
+
+@pytest.mark.parametrize("says, words", [
+    ("uv 0.11.1 (a6042f67f 2026-03-24 x86_64-pc-windows-msvc)\n", "uv here is version 0.11.1"),
+    ("uv 99.0.0\n", "uv here is version 99.0.0"),
+    ("", "the version of uv here could not be read"),
+    ("some other program 1.0\n", "the version of uv here could not be read"),
+])
+def test_another_version_of_uv_is_refused_before_the_branch_is_made(ran, says, words):
+    """With another version uv refuses to lock; that was found only after `git checkout -b`, and the way back
+    installed the whole lock again."""
+    ran.uv_says[0] = says
+    needed = maintenance.uv_needed().lstrip("=")
+    with pytest.raises(RuntimeError) as refused:
+        maintenance.apply(PLAN)
+    assert ran.commands == [["uv-here", "--version"]] and ran.writes == []      # no git, no pip, no uv lock
+    said = str(refused.value)
+    assert f"Updates need uv version {needed} " in said and words in said and "Nothing was changed." in said
+
+
+def test_a_uv_that_cannot_say_its_version_is_refused_the_same_way(ran):
+    ran.fails.append(["uv-here", "--version"])
+    with pytest.raises(RuntimeError, match="could not be read"):
+        maintenance.apply(PLAN)
+    assert ran.commands == [["uv-here", "--version"]] and ran.writes == []
+
+
+def test_the_version_asked_for_passes_and_a_project_that_asks_for_none_is_not_asked(ran, monkeypatch, tmp_path):
+    assert maintenance.uv_refusal("uv-here") is None and ran.commands == [["uv-here", "--version"]]
+    project = tmp_path / "pyproject.toml"
+    project.write_bytes(b'[project]\nname = "x"\n\n[tool.uv]\npackage = false\n')
+    monkeypatch.setattr(maintenance, "PYPROJECT", project)
+    assert maintenance.uv_needed(project) == ""
+    monkeypatch.setattr(maintenance, "uv_needed", lambda path=project: "")
+    del ran.commands[:]
+    assert maintenance.uv_refusal("uv-here") is None and ran.commands == []
+    monkeypatch.setattr(maintenance, "uv_needed", lambda path=project: ">=0.13,<0.14")
+    ran.uv_says[0] = "uv 0.13.2\n"
+    assert maintenance.uv_refusal("uv-here") is None
+    ran.uv_says[0] = "uv 0.14.0\n"
+    assert "Updates need uv version >=0.13,<0.14 " in maintenance.uv_refusal("uv-here")
+
+
+def test_uv_is_never_installed_or_updated_from_here():
+    source = (config.BASE_DIR / "src" / "maintenance.py").read_text(encoding="utf-8")
+    assert '"self"' not in source and "pip install uv" not in source and '"install", "uv' not in source
+
+
+# ------------------------------------------------------------------ line ends of the pins (review of rc104)
+def test_both_pin_writers_write_line_feeds_whatever_the_file_had(tmp_path):
+    """Text mode writes CR LF on Windows; .gitattributes hid it in the commit, the working file had it."""
+    req, project = tmp_path / "requirements.txt", tmp_path / "pyproject.toml"
+    for ends in (b"\n", b"\r\n"):
+        req.write_bytes(b"pillow==12.2.0" + ends + b"numpy==2.4.6" + ends)
+        project.write_bytes(PROJECT.encode("utf-8").replace(b"\n", ends))
+        maintenance._write_pins(PLAN.updates[:1], req)
+        maintenance._write_project_pins(PLAN.updates[:1], project)
+        assert req.read_bytes() == b"pillow==12.3.0\nnumpy==2.4.6\n"
+        assert b"\r" not in project.read_bytes() and b'"pillow==12.3.0",\n' in project.read_bytes()
+    source = (config.BASE_DIR / "src" / "maintenance.py").read_text(encoding="utf-8")
+    assert "write_text(" not in source          # the mode that turns a line feed into the machine's own line end
+
+
+# ------------------------------------------------------------------ who says "development" (review of rc104)
+def test_the_template_says_that_the_development_task_names_its_environment_itself():
+    """The first wording ("Development runs without it") sent the operator to add a line the task-started bot does
+    not need: its launcher sets the environment."""
+    launcher = (config.BASE_DIR / "scripts" / "windows_runtime.ps1").read_text(encoding="utf-8")
+    assert "$env:RELIC_ENVIRONMENT = '$Environment'" in launcher and "[string]$Environment = 'Development'" in launcher
+    template = " ".join(line.lstrip("# ") for line in (config.BASE_DIR / ".env.example").read_text(
+        encoding="utf-8").splitlines())
+    assert "the development bot's task by scripts/windows_runtime.ps1" in template
+    assert "task-started development bot therefore needs no line here" in template
+    assert "Development runs without it" not in template
+    assert "scripts/windows_runtime.ps1" in maintenance.UNSAID_REFUSAL

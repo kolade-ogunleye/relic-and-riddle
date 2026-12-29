@@ -12,7 +12,9 @@ Run it on the machine whose .env it checks (each environment keeps its own .env;
 
 What it does:
   - compares the setting NAMES in .env with those in .env.example (the release's template);
-  - never prints a value from .env; only names, and the template's own (public) values;
+  - never prints a value from .env, nor a part of one, its length or a line of the file: only names, counts,
+    line numbers and the template's own (public) values. A name is taken from .env only by setting_lines(): a line
+    of the form NAME=value whose name is all of [A-Z][A-Z0-9_]*. Every other line is counted and never shown;
   - --apply backs .env up (.env.reconcile-<UTC>.bak beside it), then writes in each missing non-secret setting
     whose template value is what this environment already runs with (the code's default, since it is not set):
     nothing changes behaviour. Each goes where the template has it, with the template's comment above it: after
@@ -24,37 +26,124 @@ What it does:
     providers and caps: AGENTS.md). `--apply --include-changes NAME ...` takes the template's value for the
     named ones (all of them when none is named); a restart applies it, as settings are read at start;
   - a missing credential (a key, token, secret, password, chat or account id) is never invented: it is listed
-    by name, for you to set.
+    by name, for you to set;
+  - --names ends with exit code 0 when every setting of the template is in .env once (unknown names are listed
+    and do not fail it), 1 when a name is missing or written twice or a line could not be read as a setting, 2
+    when a file could not be read (not UTF-8 text, or not there). Nothing that starts the pipeline reads it;
+  - the bot and the daemon run the names check once at each start (record_names) for 📊 Status: counts on
+    Status, the names on All figures.
 """
 
 import argparse
+import json
+import logging
 import os
 import re
 import stat
 import sys
+from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from .config import BASE_DIR as ROOT  # the app root (RELIC_APP_ROOT under the production launcher)
 from .config import env_value
+
+log = logging.getLogger(__name__)
 # Credentials and personal details: never filled from the template (a placeholder is not a value)
-SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_IDS|WEBHOOK|USER|EMAIL|PHONE|COOKIE|DSN|URL|CONTACT)$")
+# (KEY_SPARE: rc104, GEMINI_FREE_API_KEY_SPARE read as an ordinary setting, whose running value may be shown)
+SECRET = re.compile(r"(KEY|KEY_SPARE|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_IDS|WEBHOOK|USER|EMAIL|PHONE|COOKIE|DSN|URL"
+                    r"|CONTACT)$")
+# The template's own lines (and where a line is written into .env: placed()). Never what a report takes a name from
+# an .env by: that is setting_lines(), which is strict.
 NAME = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+# A setting's line as src/config.read_env_file reads it, the name strict: capitals, digits and underscores, nothing
+# else before the "=" but "export " (which config takes off). Matched against the whole stripped line.
+SETTING = re.compile(r"(?:export +)?([A-Z][A-Z0-9_]*)\s*=(.*)", re.DOTALL)
+# A name the template does not have is shown only when it is built as every name of the template is: words joined
+# by underscores, no longer than NAME_LENGTH (the template's longest is 34). A run of capitals and digits without
+# one ("MZXW6YTBOI======", the end of a wrapped base32 secret) is a value's piece by every sign there is.
+LIKE_A_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+NAME_LENGTH = 64
+BOM = "\ufeff"
 # A commented-out setting ("# NAME=value"), and a line that heads a group rather than explaining the setting below
 # it ("# ====", "# ----", "# --- Gemini ---"): either ends the comment block a setting is written in with.
 COMMENTED = re.compile(r"^\s*#\s*([A-Z][A-Z0-9_]*)\s*=")
 RULE = re.compile(r"^\s*#\s*[=\-]{3}")
 
 
+class NotText(ValueError):
+    """A settings file that is not UTF-8 text. Its message names the file and nothing of what is in it: no byte,
+    no position (a decoding error's own message carries both)."""
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise NotText(f"{path.name} is not UTF-8 text, so the pipeline cannot read it either (it stops at start): "
+                      "save it as UTF-8. Nothing was compared or changed.") from None
+
+
+class Lines(NamedTuple):
+    """What setting_lines() found: (line number, name) of each setting line, how many other lines there were that
+    are neither blank nor a comment, and whether the file starts with a byte-order mark. No value is in it."""
+    settings: list[tuple[int, str]]
+    unread: int
+    bom: bool
+
+
+def _parsed(path: Path, known: Collection[str] | None) -> tuple[list[tuple[int, str, str]], int, bool]:
+    """setting_lines() with the text after each "=": for the two functions here that need it, neither of which
+    returns it for an .env."""
+    text = _text(path)
+    bom = text.startswith(BOM)
+    settings, unread = [], 0
+    for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
+        line = raw.strip()
+        behind_bom = bom and number == 1
+        if behind_bom:
+            line = line[len(BOM):].strip()
+        if not line or line.startswith("#"):
+            continue
+        m = SETTING.fullmatch(line)
+        if not m or behind_bom:
+            unread += 1
+        elif known is not None and m.group(1) not in known and (
+                len(m.group(1)) > NAME_LENGTH or not LIKE_A_NAME.fullmatch(m.group(1)) or m.group(2).startswith("=")):
+            unread += 1
+        else:
+            settings.append((number, m.group(1), m.group(2)))
+    return settings, unread, bom
+
+
+def setting_lines(path: Path, known: Collection[str] | None = ()) -> Lines:
+    """The one place a name is taken from a settings file. A line is a setting when, as src/config.read_env_file
+    splits and strips it, it is NAME=value (or "export NAME=value") and NAME is all of [A-Z][A-Z0-9_]*; a blank
+    line or a comment is skipped; every other line is counted in `unread` and nothing of it is kept: a value
+    wrapped onto a second line, a line with no "=", a name in lower case, a line behind a byte-order mark (config
+    does not read that one as its setting either).
+    A name outside `known` (the template's names: none by default) must also not look like the piece of a
+    value: built as the template's names are (LIKE_A_NAME), no longer than NAME_LENGTH, and not followed by a
+    second "=" (the padding of base32 or base64). Such a line is counted too. A known name is taken either way,
+    as config takes it. What is left: a piece of a value that is itself written like a setting (WORD_WORD=...).
+    `known=None` is for the template itself, whose every line is a name's: no such test.
+    Lines end where config's reading ends them (\n, \r\n, \r), never at a form feed or another separator inside
+    a value. NotText when the file is not UTF-8."""
+    settings, unread, bom = _parsed(path, known)
+    return Lines([(number, name) for number, name, _ in settings], unread, bom)
+
+
 def names_and_values(path: Path) -> dict[str, str]:
-    """KEY -> value for each assignment line, as the code reads it (quotes and a trailing " # comment" taken off:
-    config.env_value; comments and blanks skipped; the last assignment wins)."""
-    out: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        m = NAME.match(line)
-        if m and not line.lstrip().startswith("#"):
-            out[m.group(1)] = env_value(line.split("=", 1)[1])
-    return out
+    """KEY -> value for each setting line (as setting_lines reads one), as the code reads it (quotes and a
+    trailing " # comment" taken off: config.env_value; the last assignment wins). For the template, whose values
+    are public: nothing here reads an .env's values with it."""
+    return {name: env_value(rest) for _, name, rest in _parsed(path, None)[0]}
+
+
+def names_in(path: Path, known: Collection[str] | None = ()) -> list[str]:
+    """The setting names of a file in its order, a repeated one each time."""
+    return [name for _, name in setting_lines(path, known).settings]
 
 
 def template_entries(path: Path) -> dict[str, tuple[str, list[str]]]:
@@ -77,63 +166,76 @@ def template_entries(path: Path) -> dict[str, tuple[str, list[str]]]:
     return out
 
 
-def repeated(path: Path) -> list[str]:
+def repeated(path: Path, known: Collection[str] = ()) -> list[str]:
     """Settings written more than once, in plain words: the operator turned on one of two
     lines of a setting and the other stayed in effect (prod, 2026-10-28).
-    The first line is the one start-up reads. Secret values are never shown."""
-    seen: dict[str, list[tuple[int, str]]] = {}
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        m = NAME.match(line)
-        if m and not line.lstrip().startswith("#"):
-            seen.setdefault(m.group(1), []).append((number, line.split("=", 1)[1].strip()))
-    notes = []
-    for name, lines in seen.items():
-        if len(lines) > 1:
-            shown = "" if is_secret(name) else f"; in effect: {lines[0][1]}"
-            notes.append(f"{name} is on lines {', '.join(str(n) for n, _ in lines)}: the first one counts{shown}")
-    return notes
+    The first line is the one start-up reads. Names and line numbers only: no value is shown, a secret's or not
+    (rc104: the first line's value used to follow for a name that did not look like a credential's, and a wrapped
+    value can look like any name). `known`: the template's names; a name outside them that looks like a value's
+    piece is not listed (setting_lines)."""
+    seen: dict[str, list[int]] = {}
+    for number, name in setting_lines(path, known).settings:
+        seen.setdefault(name, []).append(number)
+    return [f"{name} is on lines {', '.join(str(n) for n in numbers)}: the first one counts (line {numbers[0]})"
+            for name, numbers in seen.items() if len(numbers) > 1]
 
 
 def is_secret(name: str) -> bool:
     return bool(SECRET.search(name))
 
 
-def _names(path: Path, pattern: re.Pattern) -> list[str]:
-    """The setting names on the lines `pattern` matches, in the file's order. Only the name is taken from a line:
-    its value is never kept."""
-    return [m.group(1) for line in path.read_text(encoding="utf-8").splitlines() for m in [pattern.match(line)]
-            if m and (pattern is COMMENTED or not line.lstrip().startswith("#"))]
-
-
-def check_names(env_path: Path = None, example_path: Path = None) -> dict[str, list[str]]:
+def check_names(env_path: Path = None, example_path: Path = None) -> dict:
     """The setting NAMES of an environment's .env against the template's, and nothing but names (rc104: the
     template is the mirror for development's .env and then production's):
       missing     the template has it as a setting and .env does not (in the template's order);
       unknown     .env has it and the template names it nowhere, not even as an optional "# NAME=" line: a
                   removed setting, a typing mistake, or one a launcher sets and .env must not;
-      duplicated  .env has it on more than one line (the first one counts at start).
-    No value is read into the result, so nothing here can show a secret. An .env that is not there counts as
-    empty. It changes nothing; plan() and apply() decide what may be written in."""
+      duplicated  .env has it on more than one line (the first one counts at start);
+      unread      how many lines of .env are neither a setting, a comment nor blank (a number: setting_lines);
+      bom         whether .env starts with a byte-order mark (its first line is then one of `unread`).
+    Every name in the result passed setting_lines(), so nothing here can show a value or a piece of one. An .env
+    that is not there counts as empty. NotText when a file is not UTF-8. It changes nothing; plan() and apply()
+    decide what may be written in."""
     root = globals()["ROOT"]  # read at the call: tests point it at a sandbox, never the checkout's own .env
     env_path, example_path = env_path or root / ".env", example_path or root / ".env.example"
-    wanted, optional = _names(example_path, NAME), set(_names(example_path, COMMENTED))
-    have = _names(env_path, NAME) if env_path.is_file() else []
+    wanted = names_in(example_path, None)
+    optional = {m.group(1) for line in _text(example_path).splitlines() for m in [COMMENTED.match(line)] if m}
+    read = setting_lines(env_path, set(wanted) | optional) if env_path.is_file() else Lines([], 0, False)
+    have = [name for _, name in read.settings]
     return {"missing": [k for k in wanted if k not in set(have)],
             "unknown": sorted(set(have) - set(wanted) - optional),
-            "duplicated": sorted({k for k in have if have.count(k) > 1})}
+            "duplicated": sorted({k for k in have if have.count(k) > 1}),
+            "unread": read.unread, "bom": read.bom}
 
 
 NAMES_HEADINGS = (("missing", "In the template, not in .env"),
                   ("unknown", "In .env, not in the template (removed, misspelt, or not a setting of .env)"),
                   ("duplicated", "Written more than once in .env (the first line counts)"))
+BOM_NOTE = (".env starts with a byte-order mark (BOM), so the pipeline does not read its first line as a setting: "
+            "save the file as UTF-8 without one.")
 
 
-def names_report(found: dict[str, list[str]]) -> str:
-    """check_names() in plain words, names only."""
-    if not any(found.values()):
+def unread_note(count: int) -> str:
+    """The lines that are not a setting, as a number: nothing of them is ever shown."""
+    return (f"{count} line{'s' if count != 1 else ''} of .env could not be read as a setting (not shown): a "
+            "setting is NAME=value on one line, the name in capitals, written as the template's are.") if count else ""
+
+
+def names_report(found: dict) -> str:
+    """check_names() in plain words: names and counts only."""
+    notes = [x for x in (unread_note(found.get("unread", 0)), BOM_NOTE if found.get("bom") else "") if x]
+    if not notes and not any(found[key] for key, _ in NAMES_HEADINGS):
         return "Settings: .env has every setting of the template, each once, and nothing else."
-    return "\n".join(f"{heading} ({len(found[key])}):" + "".join(f"\n  {name}" for name in found[key])
-                     for key, heading in NAMES_HEADINGS if found[key])
+    return "\n".join([f"{heading} ({len(found[key])}):" + "".join(f"\n  {name}" for name in found[key])
+                      for key, heading in NAMES_HEADINGS if found[key]] + notes)
+
+
+def names_exit_code(found: dict) -> int:
+    """--names: 0 when .env has every setting of the template once and each of its lines reads as a setting, 1
+    when a name is missing or written twice or a line could not be read. Unknown names alone are 0: an .env keeps
+    lines of settings since removed until someone deletes them (production's does), and they change nothing that
+    runs. (2 is main()'s, for a file that could not be read at all.)"""
+    return 1 if found["missing"] or found["duplicated"] or found.get("unread") else 0
 
 
 def _same(running, template: str) -> bool:
@@ -193,9 +295,10 @@ UNKNOWN = object()
 def plan(env_path: Path, example_path: Path, running=running_value):
     """(missing settings safe to add: same as what runs now, missing settings that would change behaviour with
     (name, template value, value now), missing credentials by name, names .env has that the template does not).
-    Values from .env are read only to know a name is set; they never leave this function."""
-    have = set(names_and_values(env_path)) if env_path.exists() else set()
+    No value of .env is kept: its names come from setting_lines(), so a line that is not NAME=value is never among
+    the last list (main() and the bot print it)."""
     template = names_and_values(example_path)
+    have = set(names_in(env_path, set(template))) if env_path.exists() else set()   # names only: no value is held
     safe, differ = [], []
     for k, v in template.items():
         if k in have or is_secret(k):
@@ -224,7 +327,7 @@ def placed(text: str, entries: dict[str, tuple[str, list[str]]], adding: list[st
     (or that was just written in), or with no comment right after a commented-out line of its own name, which
     already explains it. A name with neither goes to `tail`, in order, for the caller to append. Existing lines
     are kept byte for byte, in their order; the inserted lines take the file's own line ending."""
-    lines = text.splitlines(keepends=True)
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", text)   # as config ends a line: never inside a value
     newline = "\r\n" if "\r\n" in text else "\n"
     at: dict[str, int] = {}          # a setting the file has (or will have): the index of the line it follows
     commented: dict[str, int] = {}
@@ -471,15 +574,23 @@ def main(argv=None) -> int:
                              "what runs now (every one of them when none is named)")
     parser.add_argument("--names", action="store_true",
                         help="Only compare the setting names of .env with the template's: missing, unknown, written "
-                             "twice. No value is read or shown and nothing is changed; exit code 1 when any is found")
+                             "twice. No value is shown and nothing is changed. Exit code 0: every setting of the "
+                             "template is there once (unknown names are listed and do not fail it); 1: a name is "
+                             "missing or written twice, or a line could not be read as a setting; 2: a file could "
+                             "not be read (not UTF-8 text, or not there)")
     parser.add_argument("--env", type=Path, default=ROOT / ".env")
     parser.add_argument("--example", type=Path, default=ROOT / ".env.example")
     args = parser.parse_args(argv)
-    if args.names:
-        found = check_names(args.env, args.example)
-        print(names_report(found))
-        return 1 if any(found.values()) else 0
-    missing, differ, secrets, extra = plan(args.env, args.example)
+    try:
+        if args.names:
+            found = check_names(args.env, args.example)
+            print(names_report(found))
+            return names_exit_code(found)
+        missing, differ, secrets, extra = plan(args.env, args.example)
+        read = setting_lines(args.env, set(names_in(args.example, None))) if args.env.is_file() else Lines([], 0, False)
+    except (NotText, OSError) as e:
+        print(f"Settings check did not run: {why(e)}")
+        return 2
     print(f"Missing settings that match what runs now ({len(missing)}); --apply writes them in, changing nothing:")
     for k, v in missing:
         print(f"  {k}={v}")
@@ -493,6 +604,9 @@ def main(argv=None) -> int:
     print(f"Set here but not in the template ({len(extra)}), kept as they are:")
     for k in extra:
         print(f"  {k}")
+    for note in (unread_note(read.unread), BOM_NOTE if read.bom else ""):
+        if note:
+            print(note)
     named = args.include_changes
     changes = [] if named is None else [(k, v) for k, v, _ in differ if not named or k in named]
     for k in [k for k in named or () if k not in {d[0] for d in differ}]:
@@ -533,7 +647,7 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
     try:
         safe, differ, secrets, _ = plan(env_path, example_path)
     except Exception as e:
-        return f"⚙️ Settings check did not run: {html.escape(str(e)[:200])}"
+        return f"⚙️ Settings check did not run: {html.escape(why(e))}"
     written, left = None, []
     if safe:
         try:
@@ -544,8 +658,8 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
             written = ("held" if sharing_violation(e) else "refused" if isinstance(e, PermissionError)
                        else type(e).__name__)
     try:
-        twice = repeated(env_path) if env_path.is_file() else []
-    except OSError:
+        twice = repeated(env_path, set(names_in(example_path, None))) if env_path.is_file() else []
+    except (OSError, ValueError):
         twice = []
 
     # One setting a line, in plain words: the first message ran them together with a raw error and a timestamped
@@ -608,6 +722,112 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
             break
         message = render(level)
     return message
+
+
+def why(e: BaseException) -> str:
+    """Why a check did not run, with nothing of a file's content in it: NotText's own sentence, an operating
+    system error by its kind and the system's words (no path), anything else by its kind alone. An exception's
+    own text is never passed on: a decoding error's names a byte and where it stands."""
+    if isinstance(e, NotText):
+        return str(e)
+    if isinstance(e, OSError) and e.strerror:
+        return f"{type(e).__name__} ({e.strerror})"
+    return type(e).__name__
+
+
+# ---------------------------------------------------------------- the names check at start, for 📊 Status
+
+NAMES_KEY = "env_names_check"   # the database setting the start writes and Status reads
+NAMES_SHOWN = 10                # names of a group listed on All figures; the command lists them all
+NAMES_COMMAND = "python scripts/env_reconcile.py --names"
+
+
+def record_names(db, env_path: Path = None, example_path: Path = None) -> None:
+    """Once at each start of the bot or the daemon (after sync_on_start has written in what it may): what
+    check_names() finds, kept for Status. Names and counts only. Never raises."""
+    try:
+        try:
+            found = check_names(env_path, example_path)
+        except NotText:
+            found = {"fault": "not_text"}
+        except Exception as e:  # noqa: BLE001 - Status says the check did not run; the start goes on
+            found = {"fault": type(e).__name__}
+        db.set_setting(NAMES_KEY, json.dumps(found))
+    except Exception as e:  # noqa: BLE001
+        log.warning("The setting names were not recorded: %s", type(e).__name__)
+
+
+def _recorded(db) -> dict | None:
+    """What record_names() kept, or None. Read as untrusted: a name is passed on only when all of it is written
+    as the template's names are (LIKE_A_NAME) within NAME_LENGTH, a count only as a whole number, the fault only
+    as a word."""
+    try:
+        kept = json.loads(db.get_setting(NAMES_KEY) or "")
+    except Exception:  # noqa: BLE001 - nothing recorded, or not as this writes it
+        return None
+    if not isinstance(kept, dict):
+        return None
+    out: dict = {key: [x for x in (kept.get(key) if isinstance(kept.get(key), list) else [])
+                       if isinstance(x, str) and len(x) <= NAME_LENGTH and LIKE_A_NAME.fullmatch(x)]
+                 for key, _ in NAMES_HEADINGS}
+    unread = kept.get("unread")
+    out["unread"] = unread if isinstance(unread, int) and not isinstance(unread, bool) and unread > 0 else 0
+    out["bom"] = kept.get("bom") is True
+    fault = kept.get("fault")
+    out["fault"] = fault if isinstance(fault, str) and re.fullmatch(r"[A-Za-z_]{1,40}", fault) else ""
+    return out
+
+
+def _count(n: int, one: str) -> str:
+    return f"{n} {one}{'' if n == 1 else 's'}"
+
+
+def names_line(db) -> str:
+    """📊 Status, one line: how many of the template's names .env lacks and how many names it has that the template
+    does not, as counted at start. Counts only (the names are on All figures). "" before a start has recorded it."""
+    found = _recorded(db)
+    if found is None:
+        return ""
+    if found["fault"]:
+        return "⚠️ Settings: .env could not be compared with the template" + (
+            " (it is not UTF-8 text)" if found["fault"] == "not_text" else "")
+    parts = [f"lacks {_count(len(found['missing']), 'template name')}" if found["missing"] else "",
+             f"{_count(len(found['unknown']), 'unknown name')}" if found["unknown"] else "",
+             f"{len(found['duplicated'])} written twice" if found["duplicated"] else "",
+             f"{_count(found['unread'], 'line')} not readable" if found["unread"] else ""]
+    said = " · ".join(x for x in parts if x)
+    return f"⚙️ Settings: .env {said}" if said else "⚙️ Settings: .env has every template name, none unknown"
+
+
+def names_lines(db) -> list[str]:
+    """📄 All figures: the same check with the names (HTML), at most NAMES_SHOWN of a group. [] before a start has
+    recorded it."""
+    import html
+    found = _recorded(db)
+    if found is None:
+        return []
+    out = ["", "<b>Settings</b> (.env beside the template, as read at start)"]
+    if found["fault"]:
+        return out + ["• ⚠️ Not compared" + (": .env is not UTF-8 text" if found["fault"] == "not_text" else "")]
+    cut = False
+    for key, heading in (("missing", "Template names not in .env"), ("unknown", "Names the template does not have"),
+                         ("duplicated", "Written twice")):
+        names = found[key]
+        if names:
+            more = len(names) - NAMES_SHOWN
+            cut = cut or more > 0
+            out.append(f"• {heading} ({len(names)}): "
+                       + ", ".join(f"<code>{html.escape(k)}</code>" for k in names[:NAMES_SHOWN])
+                       + (f" and {more} more" if more > 0 else ""))
+    if found["unread"]:
+        out.append(f"• {_count(found['unread'], 'line')} could not be read as a setting (not shown)")
+    if found["bom"]:
+        out.append("• The file starts with a byte-order mark: its first line is not read")
+    if len(out) == 2:
+        out.append("• Every template name is there once, none unknown")
+    if cut:
+        out.append(f"<i>All of them: <code>{NAMES_COMMAND}</code></i>")
+    return out
 
 
 # The bot cuts a message at 4,000 characters (telegram_bot.safe_html_truncate); a longer one is shortened here instead

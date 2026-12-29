@@ -10,7 +10,8 @@ from src import config, env_sync
 def test_a_setting_written_twice_names_the_line_that_counts(tmp_path):
     env = tmp_path / ".env"
     env.write_text("A_FLAG=false\nX=1\nA_FLAG=true\n", encoding="utf-8")
-    assert env_sync.repeated(env) == ["A_FLAG is on lines 1, 3: the first one counts; in effect: false"]
+    # rc104: the line that counts by its number, never by its value (a wrapped secret can look like any name)
+    assert env_sync.repeated(env) == ["A_FLAG is on lines 1, 3: the first one counts (line 1)"]
 
 
 def test_a_secret_written_twice_never_shows_its_value(tmp_path):

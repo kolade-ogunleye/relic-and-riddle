@@ -1816,6 +1816,8 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
                      else "• Issues: ✅ none open" + (f" · {fixed} fixed" if fixed else ""))
     except Exception as exc:
         log.debug("Issue counts unavailable: %s", exc)
+    from . import env_sync
+    lines += env_sync.names_lines(db)   # rc104: .env beside the template as read at start, names and counts only
     from . import backup_health
     if backup_health.monitored():  # last snapshot / last drill / hourly copy, from the backup worker's receipt (QF-72)
         lines += backup_health.status_lines()

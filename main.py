@@ -12697,6 +12697,8 @@ def main(argv=None) -> int:
         coordinator.runs_dry = bool(config.BOT_RUNS_DRY)  # whatever POST_SCHEDULING: the Short guard reads it
         say_voice_gate(db, bot, config.BOT_RUNS_DRY)  # QF-127: a real process with the licence gate off says so
         say_narrator_identity(db, bot)  # QF-78: one Needs-you item while ElevenLabs' voice is not the narrator
+        from src.env_sync import record_names
+        record_names(db)   # rc104: the names .env lacks or the template does not have, for Status (names only)
         if not bot.is_configured():
             print("Telegram is not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID / TELEGRAM_APPROVER_IDS; "
                   "the chat and approvers must identify people, not the bot).")
@@ -13030,8 +13032,10 @@ def main(argv=None) -> int:
             if settings_note and settings_note != coordinator.db.get_setting("env_sync_reported"):
                 bot.notify(settings_note, record_alert=False, group="info", key="settings-check")
                 coordinator.db.set_setting("env_sync_reported", settings_note)
-        except Exception as e:
-            log.warning("Settings check did not run: %s", e)
+        except Exception as e:   # by its kind: an error's own words could carry a line of the message
+            log.warning("Settings check did not run: %s", type(e).__name__)
+        from src.env_sync import record_names
+        record_names(coordinator.db)   # rc104: the names .env lacks or the template does not have, for Status
         bot.register_commands()
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
         batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet

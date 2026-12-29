@@ -144,7 +144,7 @@ def _version() -> str:
 
 def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     """`voice`: its faults as voice() knows them (None: still being asked); without it they are looked up now."""
-    from . import backup_health, meta_token, provider_status, storage
+    from . import backup_health, env_sync, meta_token, provider_status, storage
     from .control import agent_line, wrong_lines
     from .home_page import making
 
@@ -179,7 +179,8 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
         else "✅ Voice and writing: no fault known",
         _disk(db),
     ]
-    quiet = [*provider_status.quiet_lines(), backup_health.quiet_line()]
+    # rc104: how many template names .env lacks and how many it has that the template does not (counts; no value)
+    quiet = [*provider_status.quiet_lines(), backup_health.quiet_line(), env_sync.names_line(db)]
     lines += ([] if wrong else [""]) + [x for x in fine + quiet if x]  # a quote stands apart by itself
     try:
         active = db.get_active_progress()

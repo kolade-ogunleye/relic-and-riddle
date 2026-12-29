@@ -123,7 +123,7 @@ def test_a_credential_line_holds_a_placeholder_or_nothing():
 
 def test_the_template_checked_against_itself_has_nothing_to_say():
     found = env_sync.check_names(ROOT / ".env.example", ROOT / ".env.example")
-    assert found == {"missing": [], "unknown": [], "duplicated": []}
+    assert found == {"missing": [], "unknown": [], "duplicated": [], "unread": 0, "bom": False}
 
 
 # ------------------------------------------------------------------ the code's reads, by syntax tree
@@ -216,13 +216,13 @@ def test_missing_unknown_and_written_twice_are_told_by_name(tmp_path):
                                     f"B_FLAG=false\nexport C_DIR=/somewhere\n# D_CAP=5\n".encode())
     assert env_sync.check_names(env, example) == {"missing": ["D_CAP"],          # a commented line is not a setting
                                                   "unknown": ["OLD_TOKEN"],       # C_DIR is optional, so known
-                                                  "duplicated": ["B_FLAG"]}
+                                                  "duplicated": ["B_FLAG"], "unread": 0, "bom": False}
 
 
 def test_an_env_that_mirrors_the_template_has_nothing_to_say_whatever_its_values_and_line_endings(tmp_path):
     env, example = _files(tmp_path, f"D_CAP=40\r\nA_KEY={SECRET_VALUE}\r\nB_FLAG=true\r\n".encode())
     found = env_sync.check_names(env, example)
-    assert found == {"missing": [], "unknown": [], "duplicated": []}
+    assert found == {"missing": [], "unknown": [], "duplicated": [], "unread": 0, "bom": False}
     assert env_sync.names_report(found) == ("Settings: .env has every setting of the template, each once, and "
                                             "nothing else.")
 
@@ -230,7 +230,7 @@ def test_an_env_that_mirrors_the_template_has_nothing_to_say_whatever_its_values
 def test_an_env_that_is_not_there_counts_as_empty(tmp_path):
     env, example = _files(tmp_path, None)
     assert env_sync.check_names(env, example) == {"missing": ["A_KEY", "B_FLAG", "D_CAP"], "unknown": [],
-                                                  "duplicated": []}
+                                                  "duplicated": [], "unread": 0, "bom": False}
     assert not env.exists()
 
 
@@ -256,10 +256,22 @@ def test_the_command_ends_with_zero_when_the_names_match(tmp_path, capsys):
     assert capsys.readouterr().out.startswith("Settings: .env has every setting of the template")
 
 
+def test_unknown_names_alone_are_listed_and_do_not_fail_the_command(tmp_path, capsys):
+    """Review of rc104: an .env keeps the lines of removed settings until someone deletes them (production's
+    does), and they change nothing that runs: listed, exit code 0. A missing name is still 1."""
+    env, example = _files(tmp_path, f"A_KEY=\nB_FLAG=1\nD_CAP=2\nOLD_TOKEN={SECRET_VALUE}\n".encode())
+    assert env_sync.main(["--names", "--env", str(env), "--example", str(example)]) == 0
+    assert capsys.readouterr().out == ("In .env, not in the template (removed, misspelt, or not a setting of .env) "
+                                       "(1):\n  OLD_TOKEN\n")
+    env.write_bytes(b"A_KEY=\nB_FLAG=1\n")
+    assert env_sync.main(["--names", "--env", str(env), "--example", str(example)]) == 1
+
+
 def test_with_no_paths_given_it_checks_the_application_roots_own_files(tmp_path, monkeypatch):
     _files(tmp_path, b"A_KEY=\nB_FLAG=1\nZ_EXTRA=1\n")
     monkeypatch.setattr(env_sync, "ROOT", tmp_path)
-    assert env_sync.check_names() == {"missing": ["D_CAP"], "unknown": ["Z_EXTRA"], "duplicated": []}
+    assert env_sync.check_names() == {"missing": ["D_CAP"], "unknown": ["Z_EXTRA"], "duplicated": [],
+                                      "unread": 0, "bom": False}
 
 
 @pytest.mark.parametrize("name", ["RELIC_APP_ROOT", "SMITHSONIAN_API_KEY"])

@@ -861,8 +861,16 @@ it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only 
 else, then restart with the block above, since settings are read at start. To see how an environment's `.env`
 mirrors the template by name alone, run `python scripts/env_reconcile.py --names` on that machine: it lists the
 settings missing from `.env`, those the template does not name (a removed setting, a typing mistake, a name only
-a launcher sets) and those written twice; it reads no value, changes nothing, and ends with exit code 1 when it
-found any.
+a launcher sets) and those written twice; it shows no value and changes nothing. A name is listed only when its
+line is `NAME=value` and the whole name is capitals, digits and underscores; any other line (a value wrapped onto
+a second line, a name in lower case) is only counted, never shown, not even in part. Exit codes: 0 when every
+setting of the template is in `.env` once (unknown names are listed but do not fail it, as an `.env` keeps the
+lines of removed settings until someone deletes them); 1 when a name is missing or written twice, or a line could
+not be read as a setting; 2 when a file could not be read (not UTF-8 text, or not there). It is a report to run
+by hand: nothing that starts the pipeline depends on its exit code. The bot and the daemon run the same check
+once at each start: 📊 Status says how many template names `.env` lacks and how many names it has that the
+template does not, and 📄 All figures lists them by name. A message of the settings check that names a setting
+written twice gives its line numbers, never its value.
 
 **One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one (as
 installed) or up to two. With two allowed they start by themselves at 14 ready topics, counted each night, and end under 7. Both

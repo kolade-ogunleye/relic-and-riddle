@@ -1,0 +1,177 @@
+{
+ "files": {
+  "main.py": 14328,
+  "src/audience.py": 1573,
+  "src/audio_engine.py": 1619,
+  "src/callouts.py": 3275,
+  "src/control.py": 5769,
+  "src/cover_design.py": 2386,
+  "src/credits.py": 2647,
+  "src/db.py": 2454,
+  "src/design_cards.py": 5263,
+  "src/end_card.py": 1574,
+  "src/fb_text_post.py": 2087,
+  "src/graphics.py": 17422,
+  "src/multi_format.py": 5318,
+  "src/notifications.py": 2692,
+  "src/posting_view.py": 2651,
+  "src/publisher.py": 2651,
+  "src/review_panel.py": 3210,
+  "src/scene_planner.py": 4229,
+  "src/script_engine.py": 5577,
+  "src/telegram_bot.py": 7341,
+  "src/then_now.py": 1667,
+  "src/trace_check.py": 1922,
+  "src/typography.py": 2014,
+  "src/video_composer.py": 9467,
+  "src/video_qa.py": 2516,
+  "src/visual_critic.py": 3151,
+  "src/visual_engine.py": 1739
+ },
+ "functions": {
+  "main.py": {
+   "PipelineCoordinator._carousel_request": 159,
+   "PipelineCoordinator._lines_against_pictures": 204,
+   "PipelineCoordinator._publish_run_locked": 206,
+   "PipelineCoordinator._render_approve_publish": 944,
+   "PipelineCoordinator._render_approve_publish.one_pass": 560,
+   "PipelineCoordinator._run_stages": 244,
+   "PipelineCoordinator._write_and_check_script": 185,
+   "PipelineCoordinator.produce_deep_dive": 494,
+   "PipelineCoordinator.run_cycle": 301,
+   "main": 1936,
+   "main.production_run": 179
+  },
+  "scripts/fetch_commons_images.py": {
+   "_fetch_pass_locked": 545,
+   "_fetch_pass_locked.list_categories": 182
+  },
+  "scripts/visual_critic.py": {
+   "cmd_render": 204
+  },
+  "scripts/visual_critic_plant.py": {
+   "plant": 314
+  },
+  "src/asset_pipeline.py": {
+   "_ensure_pool": 201
+  },
+  "src/audio_engine.py": {
+   "AudioEngine.generate_ambient_bed": 181
+  },
+  "src/beat_images.py": {
+   "_download": 195
+  },
+  "src/callouts.py": {
+   "render": 295,
+   "verify": 160
+  },
+  "src/card_composition.py": {
+   "make_all": 154
+  },
+  "src/control.py": {
+   "make_command_handler": 2098,
+   "make_command_handler.handle": 1753
+  },
+  "src/cover_design.py": {
+   "_monument": 247
+  },
+  "src/credits.py": {
+   "generate_provenance_ledger": 280
+  },
+  "src/db.py": {
+   "PipelineDatabase._init_db": 201
+  },
+  "src/design_cards.py": {
+   "_myth_compose": 162,
+   "_myth_fit": 218,
+   "ground_text": 152,
+   "plan_hook_frame": 324
+  },
+  "src/end_card.py": {
+   "frames": 220
+  },
+  "src/graphics.py": {
+   "_render_cross_section": 439,
+   "_render_map": 955,
+   "_render_scale_vertical": 834,
+   "_render_scale_wide": 447,
+   "_render_timeline_tall": 426,
+   "_render_timeline_wide": 1100,
+   "close_neighbours": 219,
+   "make_all": 197,
+   "relief_base": 310,
+   "render_route": 972,
+   "render_route.name_places": 156
+  },
+  "src/image_review.py": {
+   "review_pool": 175
+  },
+  "src/masthead.py": {
+   "plan_at": 225
+  },
+  "src/multi_format.py": {
+   "MultiFormatGenerator._render_carousel_slide": 193,
+   "MultiFormatGenerator._rows": 217,
+   "MultiFormatGenerator._slide_text": 237,
+   "MultiFormatGenerator.generate_carousel_sequence": 398
+  },
+  "src/posting_view.py": {
+   "carousel_outlook": 158,
+   "posting_episode": 207
+  },
+  "src/release.py": {
+   "write_release_report": 277
+  },
+  "src/scene_planner.py": {
+   "_cascade_fill": 152,
+   "fit_to_lines": 463,
+   "plan_scenes": 234,
+   "settle_repeats": 182
+  },
+  "src/script_engine.py": {
+   "ScriptEngine._generate_script": 193,
+   "ScriptEngine._revise_surgically": 169,
+   "without_blocked_sentences": 180
+  },
+  "src/telegram_bot.py": {
+   "TelegramApprovalBot._process_asked": 928,
+   "TelegramApprovalBot.poll_once": 194
+  },
+  "src/then_now.py": {
+   "frame_pair": 179
+  },
+  "src/video_composer.py": {
+   "VideoComposer.build_subtitles": 499,
+   "VideoComposer.compose_video": 465,
+   "_capacity_pass": 209,
+   "_clip_fit": 162,
+   "_line_split": 199,
+   "_r4_partition": 166,
+   "_readable_merge": 156,
+   "partition_sidecar_cues": 207,
+   "partition_words_grammatical": 427,
+   "partition_words_grammatical._partition_sentence": 333,
+   "partition_words_grammatical._partition_sentence._solve": 176,
+   "strand_remedies": 166
+  },
+  "src/video_qa.py": {
+   "QualityAuditor.audit_rendered_timeline": 287
+  },
+  "src/visual_critic.py": {
+   "_glyphs_agree": 246,
+   "verify_fields": 251
+  },
+  "src/visual_engine.py": {
+   "VisualEngine.generate_thumbnails": 157,
+   "VisualEngine.generate_youtube_thumbnail": 153
+  },
+  "src/youtube_thumbnail.py": {
+   "_lockup": 169,
+   "_render": 379
+  }
+ },
+ "thresholds": {
+  "file": 1500,
+  "function": 150
+ }
+}

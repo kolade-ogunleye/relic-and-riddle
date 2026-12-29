@@ -858,7 +858,11 @@ the indexer) held the file through a few tries, it says so: they are written at 
 `python scripts/env_reconcile.py --apply`. A missing setting whose template value would change what runs is
 never written on its own: the bot lists it under "Yours to decide" with both values and the command that takes
 it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only the ones you want); edit nothing
-else, then restart with the block above, since settings are read at start.
+else, then restart with the block above, since settings are read at start. To see how an environment's `.env`
+mirrors the template by name alone, run `python scripts/env_reconcile.py --names` on that machine: it lists the
+settings missing from `.env`, those the template does not name (a removed setting, a typing mistake, a name only
+a launcher sets) and those written twice; it reads no value, changes nothing, and ends with exit code 1 when it
+found any.
 
 **One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one (as
 installed) or up to two. With two allowed they start by themselves at 14 ready topics, counted each night, and end under 7. Both

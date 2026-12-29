@@ -3,6 +3,7 @@
     python scripts/env_reconcile.py                              # report only, by name
     python scripts/env_reconcile.py --apply                      # add the missing settings that change nothing
     python scripts/env_reconcile.py --apply --include-changes    # also those whose template value differs
+    python scripts/env_reconcile.py --names                      # names only: missing, unknown, written twice
 """
 
 import sys

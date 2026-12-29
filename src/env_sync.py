@@ -8,6 +8,7 @@ Run it on the machine whose .env it checks (each environment keeps its own .env;
     python scripts/env_reconcile.py            # report only: what is missing, by name
     python scripts/env_reconcile.py --apply    # add the missing non-secret settings, after a backup
     python scripts/env_reconcile.py --apply --include-changes NAME   # also take the template's value of NAME
+    python scripts/env_reconcile.py --names    # names only: missing, unknown, written twice (changes nothing)
 
 What it does:
   - compares the setting NAMES in .env with those in .env.example (the release's template);
@@ -95,6 +96,44 @@ def repeated(path: Path) -> list[str]:
 
 def is_secret(name: str) -> bool:
     return bool(SECRET.search(name))
+
+
+def _names(path: Path, pattern: re.Pattern) -> list[str]:
+    """The setting names on the lines `pattern` matches, in the file's order. Only the name is taken from a line:
+    its value is never kept."""
+    return [m.group(1) for line in path.read_text(encoding="utf-8").splitlines() for m in [pattern.match(line)]
+            if m and (pattern is COMMENTED or not line.lstrip().startswith("#"))]
+
+
+def check_names(env_path: Path = None, example_path: Path = None) -> dict[str, list[str]]:
+    """The setting NAMES of an environment's .env against the template's, and nothing but names (rc104: the
+    template is the mirror for development's .env and then production's):
+      missing     the template has it as a setting and .env does not (in the template's order);
+      unknown     .env has it and the template names it nowhere, not even as an optional "# NAME=" line: a
+                  removed setting, a typing mistake, or one a launcher sets and .env must not;
+      duplicated  .env has it on more than one line (the first one counts at start).
+    No value is read into the result, so nothing here can show a secret. An .env that is not there counts as
+    empty. It changes nothing; plan() and apply() decide what may be written in."""
+    root = globals()["ROOT"]  # read at the call: tests point it at a sandbox, never the checkout's own .env
+    env_path, example_path = env_path or root / ".env", example_path or root / ".env.example"
+    wanted, optional = _names(example_path, NAME), set(_names(example_path, COMMENTED))
+    have = _names(env_path, NAME) if env_path.is_file() else []
+    return {"missing": [k for k in wanted if k not in set(have)],
+            "unknown": sorted(set(have) - set(wanted) - optional),
+            "duplicated": sorted({k for k in have if have.count(k) > 1})}
+
+
+NAMES_HEADINGS = (("missing", "In the template, not in .env"),
+                  ("unknown", "In .env, not in the template (removed, misspelt, or not a setting of .env)"),
+                  ("duplicated", "Written more than once in .env (the first line counts)"))
+
+
+def names_report(found: dict[str, list[str]]) -> str:
+    """check_names() in plain words, names only."""
+    if not any(found.values()):
+        return "Settings: .env has every setting of the template, each once, and nothing else."
+    return "\n".join(f"{heading} ({len(found[key])}):" + "".join(f"\n  {name}" for name in found[key])
+                     for key, heading in NAMES_HEADINGS if found[key])
 
 
 def _same(running, template: str) -> bool:
@@ -430,9 +469,16 @@ def main(argv=None) -> int:
     parser.add_argument("--include-changes", nargs="*", metavar="NAME", default=None,
                         help="With --apply: also add the named missing settings whose template value differs from "
                              "what runs now (every one of them when none is named)")
+    parser.add_argument("--names", action="store_true",
+                        help="Only compare the setting names of .env with the template's: missing, unknown, written "
+                             "twice. No value is read or shown and nothing is changed; exit code 1 when any is found")
     parser.add_argument("--env", type=Path, default=ROOT / ".env")
     parser.add_argument("--example", type=Path, default=ROOT / ".env.example")
     args = parser.parse_args(argv)
+    if args.names:
+        found = check_names(args.env, args.example)
+        print(names_report(found))
+        return 1 if any(found.values()) else 0
     missing, differ, secrets, extra = plan(args.env, args.example)
     print(f"Missing settings that match what runs now ({len(missing)}); --apply writes them in, changing nothing:")
     for k, v in missing:

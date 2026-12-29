@@ -38,7 +38,8 @@ NOT_HELD = {
     "close": "only closes a card", "done": "only closes a card",
     "jobkeep": "changes nothing", "pkeep": "changes nothing", "pstop": "only asks",
     "v2.ask": "only shows the picture a question is about",
-    "v2.pic": "names the picture and what it becomes, and stays under it", "cov": "only shows another cover",
+    "v2.pic": "names the picture and what it becomes, and stays under it",
+    "v2.view": "names the picture and what it shows now, and stays under it", "cov": "only shows another cover",
 }
 
 

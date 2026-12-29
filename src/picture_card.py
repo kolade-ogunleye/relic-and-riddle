@@ -6,7 +6,9 @@ became of the numbers), and the same message is drawn again. Pictures that need 
 large.
 
 Codes: v2.pics:<topic>[:<page>] opens it, v2.pic:<topic>:<picture>:<on|off> switches, v2.ask:<topic>[:<picture>] asks,
-v2.say:<topic>:<picture>:<use|out> answers, v2.use:<topic>@<set> takes the set. Lock order: ours, then the message's."""
+v2.say:<topic>:<picture>:<use|out> answers, v2.use:<topic>@<set> takes the set, v2.views:<topic>[:<page>] shows what
+view each picture is on record with, v2.view:<topic>:<picture>:<view> corrects it (rc104).
+Lock order: ours, then the message's."""
 
 import contextlib
 import html
@@ -25,7 +27,9 @@ from .review_card import bold, head, para, photo
 from .telegram_ui import HOME
 
 log = logging.getLogger(__name__)
-ACTIONS = {"v2.pics", "v2.pic", "v2.ask", "v2.say", "v2.use"}
+ACTIONS = {"v2.pics", "v2.pic", "v2.ask", "v2.say", "v2.use", "v2.views", "v2.view"}
+VIEW_WORDS = {"exterior": "the whole", "interior": "inside", "plan": "a plan", "detail": "a part"}
+NEXT_VIEW = {"exterior": "inside", "interior": "plan", "plan": "part", "detail": "whole"}  # photo_views.VIEWS
 VIEW = "v2-pictures"  # setting: which topic's page the navigator shows, and which part of it
 NUMBERS = "picture-numbers"  # telegram_transport: Telegram's own number of each picture as it is shown here
 PER_PAGE = 8
@@ -197,6 +201,14 @@ class PictureCard:
                     " off."
                 )
             )
+        by_view = bool(view.get("views"))
+        if by_view:
+            out = self._top(
+                topic,
+                f"What each picture shows · page {page + 1} of {pages}",
+                *notes,
+                "A sentence that no picture shows gets one of the whole, never a part. Tap a wrong one to change it.",
+            )
         shown = listed[page * PER_PAGE : (page + 1) * PER_PAGE]
         numbers = self._numbers(shown)
         for at in range(0, len(shown), 2):
@@ -209,7 +221,8 @@ class PictureCard:
                     *seen,
                     *[para(f"⚠️ Picture {p.number} could not be shown.") for p in pair if not numbers.get(p.token)],
                 ]
-            out.append({"type": "buttons", "buttons": [self._switch_button(ref, p) for p in pair]})
+            button = self._view_button if by_view else self._switch_button
+            out.append({"type": "buttons", "buttons": [button(ref, p) for p in pair]})
         if doc := documentary_photos(topic["id"], data["images"]):
             small.insert(0, doc[0].upper() + doc[1:] + ".")
         out += [para(line) for line in small if line]
@@ -217,15 +230,17 @@ class PictureCard:
         def dead(words: str) -> dict[str, str]:
             return {"text": words, "callback_data": f"v2.off:{ref}"}
 
-        rows = []
+        rows, turn = [], "v2.views" if by_view else "v2.pics"
         if pages > 1:
             rows.append(
                 [
-                    {"text": "◀", "callback_data": f"v2.pics:{ref}:{page - 1}"} if page else dead("·"),
+                    {"text": "◀", "callback_data": f"{turn}:{ref}:{page - 1}"} if page else dead("·"),
                     dead(f"{page + 1} of {pages}"),
-                    {"text": "▶", "callback_data": f"v2.pics:{ref}:{page + 1}"} if page + 1 < pages else dead("·"),
+                    {"text": "▶", "callback_data": f"{turn}:{ref}:{page + 1}"} if page + 1 < pages else dead("·"),
                 ]
             )
+        if by_view:
+            return out, [*rows, [{"text": "▦ On or off", "callback_data": f"v2.pics:{ref}:{page}"}], [BACK, HOME]]
         asked = people + licence
         if asked and not making and not (yours and not people):
             rows.append(
@@ -258,7 +273,21 @@ class PictureCard:
         rows += self._doors(
             topic, ref, f"🔎 Find {missing} more" if missing else "🔎 Find more", lead=bool(missing and not asked)
         )
+        rows.append([{"text": "👁 What each shows", "callback_data": f"v2.views:{ref}:{page}"}])
         return out, [*rows, [BACK, HOME]]
+
+    @staticmethod
+    def _view_button(ref: str, p: picture_set.Picture) -> dict[str, str]:
+        """The view on its record, "✎" where it is your word; a tap makes it the next one."""
+        from .photo_views import yours
+        from .scene_planner import _stand_in_view
+
+        now = _stand_in_view(p.row)
+        mark = "✎ " if yours(p.row) else ""
+        return {
+            "text": f"{mark}{p.number} · {VIEW_WORDS.get(now, 'not known')}",
+            "callback_data": f"v2.view:{ref}:{p.token}:{NEXT_VIEW.get(now, 'whole')}",
+        }
 
     @staticmethod
     def _switch_button(ref: str, p: picture_set.Picture) -> dict[str, str]:
@@ -386,11 +415,11 @@ class PictureCard:
         }
 
     # ---------------------------------------------------------- drawing
-    def open(self, ref: str, page: int = 0, notice: str = "", ask: str | None = None) -> bool:
+    def open(self, ref: str, page: int = 0, notice: str = "", ask: str | None = None, views: bool = False) -> bool:
         """Shows the topic's pictures in the navigator. True when Telegram took the page."""
         with self._lock:
             topic = self._topic(ref)
-            view = {"topic": topic["id"], "page": page, "ask": ask}
+            view = {"topic": topic["id"], "page": page, "ask": ask, "views": views}
             drawn = self._question(topic, view, notice) if ask is not None else None
             return self._draw(view, *(drawn or self._page(topic, view, notice)))
 
@@ -479,17 +508,28 @@ class PictureCard:
                 else "",
             )
             return "" if opened else "The page was not drawn: Telegram did not take it. Try again."
+        if action == "v2.views":
+            opened = self.open(ref, int(arg) if arg.isdigit() else page, views=True)
+            return "" if opened else "The page was not drawn: Telegram did not take it. Try again."
         if action == "v2.ask":
             return (
                 "" if self.open(ref, page, ask=arg) else "The page was not drawn: Telegram did not take it. Try again."
             )
         folder, said, ask = self._folder(topic), "", None
         if self._making(topic):
-            self.open(ref, page)
+            self.open(ref, page, views=action == "v2.view")
             return MAKING
         try:
             with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
-                if action == "v2.use":
+                if action == "v2.view":
+                    from .photo_views import say
+
+                    wanted, _, to = arg.partition(":")
+                    before = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
+                    if not before:
+                        raise StalePhotoSelection(picture_set.GONE)
+                    said = f"{before.number} shows {VIEW_WORDS[say(folder, wanted, to)]} now"
+                elif action == "v2.use":
                     said = f"In use: {_count(picture_set.use(folder, arg), 'picture')}."
                 else:
                     wanted, _, answer = arg.partition(":")
@@ -508,6 +548,6 @@ class PictureCard:
                     ask = "" if action == "v2.say" else None
         except (StalePhotoSelection, PoolBusy) as e:
             said = str(e)
-        if not self.open(ref, page, ask=ask):
+        if not self.open(ref, page, ask=ask, views=action == "v2.view"):
             return (said + ". " if said else "") + "The page was not drawn anew: Telegram did not take it."
         return said

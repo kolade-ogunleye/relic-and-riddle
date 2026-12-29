@@ -73,6 +73,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "carspaceask": ("📤", "Post anyway", "cposts:"), "carredrawask": ("🎨", "Redraw carousel", "cposts:"),
     "npqueueask": ("↩️", "Back to queue", "cposts:"),
     "cimages": ("🖼", "Pictures", HOME_CB), "v2.pics": ("🖼", "Its pictures", "cimages:"),
+    "v2.views": ("👁", "What each shows", "cimages:"),
     "photosubject": ("📖", "Subject page", "cimages:"),   # /photos N subject: sets it (rc87)
     "upload": ("📎", "Upload", "cimages:"),
     "ccov": ("🎨", "Covers", "cimages:"), "covers": ("🎨", "Covers", "cimages:"),
@@ -160,7 +161,7 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     # the queue, the pause (the first four are rc92's: they open their page and change nothing)
     "qbump", "qdrop", "pickbump", "pickdrop", "qrender", "qdoc", "qretry", "requeue", "cpause", "cresume",
     # photos, film, music, covers
-    "v2.pic", "v2.ask", "v2.say", "v2.use",
+    "v2.pic", "v2.view", "v2.ask", "v2.say", "v2.use",
     "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
     "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
     # ideas (an older card's Research, Add and Skip), writing rules

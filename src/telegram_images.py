@@ -309,13 +309,29 @@ def file_digest(path: str, size: int, changed: int) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _without_views(record: Path) -> str | None:
+    """The digest of what a set's record says but for the views on it, however it is written; None for one that cannot
+    be read (its bytes are taken then)."""
+    from .photo_views import KEY
+    try:
+        data = json.loads(record.read_bytes())
+        for key in ("images", "rejected_by_review", "diversity_reserve"):
+            for row in data.get(key) or []:
+                row.pop(KEY, None)
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def review_digest(directory, shown=None, drawing=False):
     """Bind the topic and ordered tile identities to the file bytes, effective rights and storyboard. `drawing`: the
-    pictures' digests may be the ones of an earlier drawing (a decision reads every byte)."""
+    pictures' digests may be the ones of an earlier drawing (a decision reads every byte). What view a picture shows
+    (photo_views) is no part of the set: a look at it, or your word on it, changes nothing you decided on."""
     directory = Path(directory).resolve()
     if shown is None:
         shown = set_rows(directory, load_credits(directory))
-    manifest = [directory.name, shown]
+    from .photo_views import KEY
+    manifest = [directory.name, [{k: v for k, v in r.items() if k != KEY} if isinstance(r, dict) else r for r in shown]]
     from . import host_state
     records = {"credits.json", "storyboard.json"}
     names = sorted({p.name for p in directory.iterdir()} | {n for n in records if host_state.exists(directory / n)})
@@ -332,6 +348,9 @@ def review_digest(directory, shown=None, drawing=False):
             if drawing and name not in records:
                 stat = source.stat()
                 manifest.append((name, file_digest(str(source), stat.st_size, stat.st_mtime_ns)))
+                continue
+            if name == "credits.json" and (bare := _without_views(source)) is not None:
+                manifest.append((name, bare))
                 continue
             with source.open("rb") as stream:
                 manifest.append((name, hashlib.file_digest(stream, "sha256").hexdigest()))

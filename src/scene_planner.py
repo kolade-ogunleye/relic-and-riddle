@@ -1764,8 +1764,13 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the archive
     title (an archive's long description says what the object is, not how it was photographed): open country (a
     landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
-    plan or scale model, then one described inside. Nothing: unknown."""
+    plan or scale model, then one described inside. Nothing: unknown.
+    rc104: your word on the view, or a look asked for it alone, goes before all of it, and the likeness of the person
+    the topic is about is, where the words say nothing, a general view of that person (src/photo_views.py)."""
+    from . import photo_views
     from .photo_pool import shot_class
+    if view := photo_views.known(entry):
+        return view
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
     seen = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked")))
     title = str(entry.get("title") or "")
@@ -1785,7 +1790,15 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
             return "plan"
         if inside:
             return "interior"
-    return "unknown"
+    return "exterior" if photo_views.likeness(entry) else "unknown"
+
+
+def added_text(entry: dict[str, Any], about: str) -> bool:
+    """Whether a photo's record speaks of text in it that is not the thing's own (an old map's place names are its own
+    where maps are the subject): a stand-in gets no look, so it is never one."""
+    from . import own_lettering
+    said = _record_text(entry) + " " + str(entry.get("description") or "")
+    return bool(_TEXT_IN_PICTURE.search(said)) and (own_lettering.added(said) or not own_lettering.own(entry, about))
 
 
 def _same_word(a: str, b: str) -> bool:
@@ -1957,7 +1970,9 @@ def _names_a_feature(entry: dict[str, Any], line: str, subject: str, places: str
     if _other_front(entry, line, subject):
         return True
     seen = str(v.get("reason") or entry.get("looked") or "")
-    if _stand_in_view(entry) == "exterior" and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title)):
+    from . import photo_views
+    if (_stand_in_view(entry) == "exterior" and not photo_views.known(entry) and not photo_views.likeness(entry)
+            and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title))):
         return True   # (c) a recorded wide class alone: "frontal view of the southern Colossus" is one of two
     return bool(_title_names(entry, f"{subject} {places}"))
 
@@ -2236,6 +2251,8 @@ STAND_IN_REFUSALS = {
     "flagged": ("was found wrong for this line by the video check",
                 "were found wrong for this line by the video check"),
     "kept": ("was found for another beat's line", "were found for another beat's line"),
+    "portraits": ("is one more portrait, and the video has enough of them",
+                  "are more portraits, and the video has enough of them"),
 }
 
 
@@ -2275,10 +2292,12 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     rc93: a photograph (picture_id) in `never` (the video check flagged it under this very line) does not stand in;
     A topic that is one room (_is_one_room) takes a view of the whole room as a site takes its exterior, and no
     exterior of a building while its line names another one. One in `doubtful`
-    (flagged under another line, or a crop of it was refused as off topic) stands in only after every other."""
-    from . import own_lettering
+    (flagged under another line, or a crop of it was refused as off topic) stands in only after every other.
+    rc104: a portrait stands in only while fewer than half of the shots are likenesses (PORTRAITS_MAX at least): the
+    reserve holds the portraits beyond what a set counts, and a Reel would be one face over and over."""
+    from . import photo_views
     from .credits import rights_gap
-    from .image_review import tier
+    from .image_review import PORTRAITS_MAX, tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
     allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
@@ -2289,6 +2308,8 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}
     kept = {picture_id(Path(p)) for p in kept_for} - shown
     tally = why if why is not None else {}
+    faces = sum(j != k and _shot_kind(p) == "photo" and photo_views.likeness(_photo_entry(p) or {})
+                for j, p in enumerate(out))
 
     def refused(entry: dict[str, Any], reason: str) -> None:
         if tier(entry) in STAND_IN_TIERS:   # a photo of the topic's own (_unused_own counts these)
@@ -2312,9 +2333,10 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if source in never:
             refused(entry, "flagged")
             continue
-        said = _record_text(entry) + " " + str(entry.get("description") or "")
-        if _TEXT_IN_PICTURE.search(said) and (own_lettering.added(said) or not own_lettering.own(
-                entry, f"{subject} {line}")):   # an old map's place names are its own where maps are the subject
+        if faces >= max(PORTRAITS_MAX, len(out) // 2) and photo_views.likeness(entry):
+            refused(entry, "portraits")
+            continue
+        if added_text(entry, f"{subject} {line}"):
             refused(entry, "text")
             continue
         if view not in allowed:

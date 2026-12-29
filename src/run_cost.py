@@ -93,6 +93,7 @@ STAGE_MAP: dict[str, str] = {
     "picture_check": "checks",
     "crop_choice": "checks",
     "photo_focus": "checks",
+    "photo_views": "checks",
     "illustration_rubric": "checks",
     "illustration_reference": "checks",
     "vision_rubric": "checks",

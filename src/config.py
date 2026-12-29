@@ -909,6 +909,8 @@ STILL_VISION_CHECK = os.getenv("STILL_VISION_CHECK", "true").lower() in ("true",
 FOOTAGE_ENABLED = os.getenv("FOOTAGE_ENABLED", "true").lower() in ("true", "1", "yes")
 FOOTAGE_MAX_SHARE = float(os.getenv("FOOTAGE_MAX_SHARE") or 0.4)
 FOOTAGE_MAX_MB = int(os.getenv("FOOTAGE_MAX_MB") or 600)  # per download (AI motion results)
+# rc104: the model's look at what view each photo shows (src/photo_views.py). Off until its answers were measured.
+PHOTO_VIEWS_LOOK = (os.getenv("PHOTO_VIEWS_LOOK") or "false").lower() in ("true", "1", "yes")
 CALLOUTS_ENABLED = (os.getenv("CALLOUTS_ENABLED") or "false").lower() in ("true", "1", "yes")
 
 # Narration & Voiceover (edge-tts and Azure Speech)

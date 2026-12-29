@@ -93,6 +93,7 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | Still check: each made still (cover, cards) at 768 px with its words | Unpaid key, then the billed key | `STILL_VISION_CHECK=true` (the default) | `src/still_vision.py:78-99` |
 | Video check: one frame per beat of the rendered video, the opening frame and the cover, at 768 px, with the narration | The model chain, full chain | Every render (`main.py:4741`) | `src/video_qa.py:469-501` |
 | Then/now pairs: an archive photo and recent photos of the same place, at 768 and 512 px | The model chain, full chain | When a topic has a then/now pair to verify | `src/then_now.py:67-79`, `:170-180` |
+| What view a photo shows: the topic's own photos whose record does not say, whole, at 512 px, with their archive caption | The model chain, light | `PHOTO_VIEWS_LOOK=true` (off by default) | `src/photo_views.py` |
 | Photo labels: whole photos and crops around a labelled point | The model chain, full chain | `CALLOUTS_ENABLED=true` (off by default) | `src/callouts.py:273-299`, `:2879-2968` |
 | Facebook photo card: the one chosen photo at 768 px with its caption and the fact | The model chain, full chain | Photo cards switched on in the bot, or `FB_PHOTO_CARDS=true` where nothing was chosen (off by default) | `src/fb_photo_card.py:269-288` |
 | Illustration checks: the generated illustration, and beside it its reference photos, at 1024 px | Unpaid key, then the billed key | `GENERATIVE_GAP_FILLING=true` (the default), for a line no photo shows | `src/image_quarantine.py:276`, `:401` |

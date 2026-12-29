@@ -239,6 +239,27 @@ def test_too_few_says_how_many_and_nothing_is_approved(page, topic):
     assert load_credits(topic[1])["reviewed"] is False and "too few" in answers(fake)[-1]
 
 
+def test_the_page_says_what_view_each_picture_shows_and_a_tap_corrects_it(page, topic):
+    """rc104: a general view goes under a sentence no picture shows; which picture is one could not be seen."""
+    bot, fake, ref = page
+    data = load_credits(topic[1])
+    data["images"][0]["vision_review"]["reason"] = "Wide view of the whole site from outside."
+    save_credits(topic[1], data)
+    door = next(b for b in rows(bot, fake) if b["text"] == "👁 What each shows")
+    tap(bot, door["callback_data"])
+    assert under(bot, fake, topic[1], "01_commons.jpg")["text"] == "1 · the whole"
+    second = under(bot, fake, topic[1], "02_commons.jpg")
+    assert second["text"] == "2 · not known" and "What each picture shows" in caption(fake, shown(bot, fake))
+    tap(bot, second["callback_data"])
+    assert "2 shows the whole now" in answers(fake)[-1]
+    assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✎ 2 · the whole"   # still on this page
+    tap(bot, under(bot, fake, topic[1], "02_commons.jpg")["callback_data"])
+    assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✎ 2 · inside"
+    assert states(topic[1])["02_commons.jpg"] == "used"   # the set is as it was
+    tap(bot, next(b for b in rows(bot, fake) if b["text"] == "▦ On or off")["callback_data"])
+    assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✓ 2 · used"
+
+
 def test_your_word_counts_over_the_checks_and_a_weak_picture_can_be_used(page, topic):
     bot, fake, ref = page
     tap(bot, f"v2.pics:{ref}:1")

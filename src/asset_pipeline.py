@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import photo_views
 from .asked_pictures import holding, missed
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
 from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
@@ -889,7 +890,14 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
     for topic in topics:
         try:
             if ensure_pool(topic, assets_dir):
-                unseen = missed(_load_pool((assets_dir or ASSETS_DIR) / topic["id"])) if _choosing.get() else ""
+                unseen = ""
+                if _choosing.get():
+                    folder = (assets_dir or ASSETS_DIR) / topic["id"]
+                    unseen = missed(_load_pool(folder))
+                    if not unseen:   # rc104: three runs ended at the plan gate for want of a general view
+                        photo_views.look(topic, folder)
+                        if few := photo_views.short(topic, folder):   # told, not refused: most Reels need fewer
+                            log.info("%s: %s.", topic["id"], few)
                 if not unseen:
                     return topic
                 reason = unseen   # rc97: approved just now without what its question asks to see: never by itself

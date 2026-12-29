@@ -5,9 +5,14 @@ The order (Claude, OpenAI, free Gemini, billed Gemini) holds only while OpenAI i
 on to Gemini and starts a rest; the cap of the month and the brake of the day are held before a request is sent; a
 model without a price is never asked; a picture, a task whose limits were set on Gemini's answers and a web-search
 task never go to OpenAI. The OpenAI SDK is real and its client a stub (tests/test_rc_openai_2026_12_08.py's), so
-nothing calls a network or a model."""
+nothing calls a network or a model.
+
+Review round 1 (2026-12-29), the second half of this file: "on" is a stored switch that only the confirmed question
+sets, and only with a recorded writer comparison that passed for the models that would write; a switch nobody set
+keeps rc103's last tier and nothing more."""
 import json
 import re
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +23,7 @@ import pytest
 from src import claude_compare as compare
 from src import claude_first, config, control, free_llm, llm, openai_eval, openai_llm, openai_tier, telegram_ui
 from src import telegram_commands as tc
-from src.operator_jobs import Refusal
+from src.operator_jobs import JobCancelled, Refusal, Spent
 from tests.test_rc_openai_2026_12_08 import (
     CLAUDE_FAILURES,
     GEMINI_FAILURES,
@@ -35,13 +40,29 @@ tiers = tiers_fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}
+TOP, MID, SMALL = "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"
+
+
+def _record(verdict="pass", heavy=TOP, light=SMALL, stamp="20261229T000000Z"):
+    """A finished writer comparison's record under config.DATA_DIR, as claude_compare.finish writes it."""
+    where = openai_tier.comparison_folder() / stamp
+    where.mkdir(parents=True, exist_ok=True)
+    (where / openai_tier.PASS_RECORD).write_text(json.dumps({"rule": compare.PASS_MARK, "stopped": "", "outcome": {
+        "openai-top": {"verdict": verdict, "why": "w", "models": {"heavy": heavy, "light": light}}}}),
+        encoding="utf-8")
+    return where
 
 
 @pytest.fixture
-def second(tiers, monkeypatch):
-    """Claude first on, and Claude out for every call (`state.claude_out`); Gemini answers unless told to fail."""
+def unset(tiers, monkeypatch, tmp_path):
+    """Claude first on and Claude out for every call (`state.claude_out`); Gemini answers unless told to fail. The
+    settings allow OpenAI (OPENAI_FALLBACK=true, a key, a cap) and nobody has set its switch: what a host that had
+    rc103's last tier is on the day it installs rc104."""
     state = tiers
     state.claude_out, state.gemini_asked = True, []
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "OPENAI_MID_MODEL", MID)
+    monkeypatch.setattr(config, "OPENAI_LIGHT_MODEL", SMALL)
     monkeypatch.setattr(claude_first, "on", lambda db=None: True)
 
     def ask(*a, **k):
@@ -56,8 +77,17 @@ def second(tiers, monkeypatch):
         state.gemini_asked.append(k)
         return schema(ok=False, note="gemini")
     monkeypatch.setattr(free_llm, "structured", gemini)
-    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.3-astra")
+    monkeypatch.setattr(config, "OPENAI_MODEL", TOP)
     return state
+
+
+@pytest.fixture
+def second(unset):
+    """... and OpenAI switched on, as the confirmed question does it after a writer comparison that passed."""
+    _record()
+    openai_tier.answer(unset.db, "v2.openaion", "")
+    assert openai_tier.second(unset.db)
+    return unset
 
 
 # ------------------------------------------------------------------ the order
@@ -65,7 +95,7 @@ def test_with_claude_out_openai_answers_a_text_call_before_gemini(second):
     with llm.task("script_writing"), llm.watch_served() as served:
         assert free_llm.call("s", "p", Out).ok
     assert len(second.openai.asked) == 1 and second.gemini_asked == []
-    assert served == ["gpt-6.3-astra"] and second.openai.asked[0]["timeout"] == openai_tier.HEAVY_TIMEOUT
+    assert served == ["gpt-6.2-astra"] and second.openai.asked[0]["timeout"] == openai_tier.HEAVY_TIMEOUT
 
 
 def test_the_real_claude_first_path_hands_an_overloaded_claude_to_openai(tiers, monkeypatch):
@@ -90,14 +120,16 @@ def test_the_new_order_needs_openai_switched_on(second, monkeypatch):
     monkeypatch.setattr(config, "OPENAI_FALLBACK", True)
     openai_tier.answer(second.db, "v2.openaiset", "off")
     assert free_llm.call("s", "p", Out).note == "gemini" and second.openai.asked == []
-    openai_tier.answer(second.db, "v2.openaiset", "on")
+    openai_tier.answer(second.db, "v2.openaiset", "on")              # typed or tapped: it asks, and changes nothing
+    assert free_llm.call("s", "p", Out).note == "gemini" and second.openai.asked == []
+    openai_tier.answer(second.db, "v2.openaion", "")                 # the question's own button
     assert free_llm.call("s", "p", Out).ok and len(second.openai.asked) == 1
 
 
 def test_the_shipped_default_is_off_and_names_a_listed_model():
     source = (ROOT / "src" / "config.py").read_text(encoding="utf-8")
     assert re.search(r'^OPENAI_FALLBACK = os\.getenv\("OPENAI_FALLBACK", "false"\)', source, re.M)
-    assert re.search(r'^OPENAI_MODEL = \(os\.getenv\("OPENAI_MODEL"\) or "gpt-6\.3-astra"\)', source, re.M)
+    assert re.search(r'^OPENAI_MODEL = \(os\.getenv\("OPENAI_MODEL"\) or "gpt-6\.2-astra"\)', source, re.M)
     names = dict(re.findall(r'^(OPENAI_\w*MODEL) = \(os\.getenv\("\w+"\) or "([^"]+)"\)', source, re.M))
     assert set(names) == {"OPENAI_MODEL", "OPENAI_MID_MODEL", "OPENAI_LIGHT_MODEL"}
     assert set(names.values()) <= set(openai_llm.PRICES)
@@ -130,7 +162,7 @@ def test_openai_is_asked_once_in_a_call_never_again_behind_gemini(second, monkey
 
 def test_a_rest_grows_and_ends_with_an_answer(second):
     db = second.db
-    error = openai_llm.OpenAIUnavailable("OpenAI (gpt-6.3-astra) did not answer in time.")
+    error = openai_llm.OpenAIUnavailable("OpenAI (gpt-6.2-astra) did not answer in time.")
     openai_tier.note_failure(error, openai_tier.HEAVY)
     first = json.loads(db.get_setting(openai_tier.STATE))["heavy"]
     openai_tier.note_failure(error, openai_tier.HEAVY)
@@ -151,7 +183,7 @@ def test_an_answer_that_could_not_be_read_starts_no_rest(second):
 
 # ------------------------------------------------------------------ the money
 def _spend(db, usd, run_id=None):
-    db.record_llm_usage("gpt-6.3-astra (OpenAI fallback)", 1, 1, 0, usd, task="openai-fallback:heavy", run_id=run_id)
+    db.record_llm_usage("gpt-6.2-astra (OpenAI fallback)", 1, 1, 0, usd, task="openai-fallback:heavy", run_id=run_id)
 
 
 def test_a_cap_of_zero_never_calls(second, monkeypatch):
@@ -212,9 +244,9 @@ def test_a_hold_whose_process_died_is_booked_at_the_most(second):
 
 def test_the_platforms_models_have_their_prices():
     per_million = {m: (tiers_[0][0], tiers_[0][2]) for m, tiers_ in openai_llm.PRICES.items()}
-    assert per_million["gpt-6.3-astra"] == (8.00, 40.00) and per_million["gpt-6.2-sol"] == (2.00, 10.00)
+    assert per_million["gpt-6.2-astra"] == (8.00, 40.00) and per_million["gpt-6.2-sol"] == (2.00, 10.00)
     assert per_million["gpt-6.1-terra"] == (1.00, 5.00) and per_million["gpt-6-luna"] == (0.10, 0.50)
-    assert openai_llm.call_cost("gpt-6.3-astra", _usage(100_000, 100_000)) == pytest.approx(4.8)
+    assert openai_llm.call_cost("gpt-6.2-astra", _usage(100_000, 100_000)) == pytest.approx(4.8)
 
 
 # ------------------------------------------------------------------ an unknown model fails closed
@@ -229,7 +261,10 @@ def test_a_model_without_a_price_keeps_the_tier_off_and_says_so(second, monkeypa
     with pytest.raises(openai_llm.UnknownModel, match="No price is known for the OpenAI model 'gpt-6.2-astro'"):
         openai_llm.structured("s", "p", Out)
     assert built == [] and openai_llm.month_spend() == 0             # never asked, nothing priced by guess
-    assert "Not turned on" in openai_tier.answer(second.db, "v2.openaiset", "on")[0]
+    openai_tier.answer(second.db, "v2.openaiset", "last")
+    for command in ("v2.openaiask", "v2.openaion"):
+        assert "Not turned on" in openai_tier.answer(second.db, command, "")[0]
+    assert not openai_tier.second(second.db)
 
 
 # ------------------------------------------------------------------ the guard: text tasks only
@@ -274,7 +309,7 @@ def test_openais_search_is_for_a_measurement_only(second):
     sent = second.openai.asked[0]
     assert sent["tools"] == [{"type": "web_search"}] and sent["store"] is False
     tokens = (2000 * 8.00 + 100 * 40.00) / 1e6
-    assert openai_llm.month_spend() == pytest.approx(tokens + 2 * openai_llm.WEB_SEARCH_PRICE)
+    assert openai_llm.month_spend() == pytest.approx(tokens + 2 * openai_llm.UNVERIFIED_WEB_SEARCH_PRICE)
 
 
 # ------------------------------------------------------------------ one table of models
@@ -282,11 +317,11 @@ def test_the_top_model_writes_and_checks_and_a_cheaper_one_takes_small_tasks(sec
     monkeypatch.setattr(config, "OPENAI_MID_MODEL", "gpt-6.2-sol")
     monkeypatch.setattr(config, "OPENAI_LIGHT_MODEL", "gpt-6.1-terra")
     for task in ("script_writing", "fact_sheet", "trace_check", "evidence_check", "own_quotes"):
-        assert openai_tier.model_for(task) == "gpt-6.3-astra", task
+        assert openai_tier.model_for(task) == "gpt-6.2-astra", task
     assert openai_tier.model_for("script_writing", "light") == "gpt-6.1-terra"
     assert openai_tier.model_for("idea_check") == "gpt-6.2-sol"
     assert openai_tier.model_for("sound_plan") == "gpt-6.1-terra"
-    assert openai_tier.model_for("") == openai_tier.model_for("", "light") == "gpt-6.3-astra"
+    assert openai_tier.model_for("") == openai_tier.model_for("", "light") == "gpt-6.2-astra"
     with llm.task("script_writing"):
         free_llm.call("s", "p", Out, task_class="light")
     assert second.openai.asked[0]["model"] == "gpt-6.1-terra"
@@ -298,11 +333,11 @@ def test_the_top_model_writes_and_checks_and_a_cheaper_one_takes_small_tasks(sec
 def test_openais_state_stands_on_the_spending_screen_and_its_own(second):
     db = second.db
     _spend(db, 1.25, run_id="run_1")
-    openai_tier.note_failure(openai_llm.OpenAIUnavailable("OpenAI (gpt-6.3-astra) did not answer in time."),
+    openai_tier.note_failure(openai_llm.OpenAIUnavailable("OpenAI (gpt-6.2-astra) did not answer in time."),
                              openai_tier.WAITED_FOR)
     text, rows = openai_tier.screen(db)
     for said in ("Now: <b>on</b>", "This month: $1.25 of $20.00", "Today: $1.25 of $5.00",
-                 "Last error, 0 min ago: OpenAI (gpt-6.3-astra) did not answer in time."):
+                 "Last error, 0 min ago: OpenAI (gpt-6.2-astra) did not answer in time."):
         assert said in text, said
     assert rows[0][0]["callback_data"] == "v2.openaiset:off"
     assert [b["callback_data"] for b in rows[1]] == ["v2.openaiset:brake 4", "v2.openaiset:brake 6"]
@@ -319,15 +354,16 @@ def test_the_switch_cannot_turn_on_what_the_settings_do_not_allow(second, monkey
     monkeypatch.setattr(config, "OPENAI_FALLBACK", False)
     text, rows = openai_tier.answer(second.db, "v2.openaiset", "on")
     assert "Not turned on" in text and "OPENAI_FALLBACK is false" in text and not openai_tier.on(second.db)
-    assert rows[0][0]["callback_data"] == "v2.openaiset:on"
+    assert rows[0][0]["callback_data"] == "v2.openaiask:"
 
 
 def test_the_screens_are_registered_with_short_labels_and_one_home(second):
-    for code in ("v2.openai", "v2.openaiset", "v2.openaigo"):
+    for code in ("v2.openai", "v2.openaiset", "v2.openaigo", "v2.openaiask", "v2.openaion"):
         assert code in telegram_ui.SCREENS and code in telegram_ui.BUTTONS
     assert "v2.openaigo" in telegram_ui.STARTS and "v2.openaiset" in telegram_ui.DECIDES
     handler = control.make_command_handler(second.db, lambda: None, lambda: "started")
-    for command, args in (("v2.openai", ""), ("v2.openaiset", "brake 6"), ("v2.claude", "")):
+    for command, args in (("v2.openai", ""), ("v2.openaiset", "brake 6"), ("v2.claude", ""),
+                          ("v2.openaiset", "off"), ("v2.openaiask", ""), ("v2.openaiset", "last"), ("v2.openai", "")):
         text, buttons = handler(command, args)
         labels = [b["text"] for row in buttons for b in row]
         assert all(len(label) <= 28 for label in labels), labels
@@ -354,7 +390,8 @@ def test_the_example_settings_name_every_openai_setting():
 
 # ------------------------------------------------------------------ the comparison's OpenAI arms
 def _row(topic, arm, failed="", mixed=""):
-    return {"topic": topic, "arm": arm, "failed": failed, "mixed": mixed, "writers": [], "title": topic}
+    return {"topic": topic, "arm": arm, "failed": failed, "mixed": mixed, "writers": [], "title": topic,
+            "list_usd": 1.0, "minutes": 1.0}
 
 
 def _scores(topic, arm, each, readings=2):
@@ -371,8 +408,9 @@ def _scores(topic, arm, each, readings=2):
     (9, 6, [_row("b", "gemini", failed="x"), _row("b", "openai-top", failed="y")], "pass", "lost no fact check"),
 ])
 def test_the_pass_mark_is_a_higher_score_and_no_lost_fact_check(mine, gemini, rows, verdict, why):
-    rows = [_row("a", "gemini"), _row("a", "openai-top"), *rows]
-    scored = _scores("a", "openai-top", mine) + _scores("a", "gemini", gemini)
+    read = [f"a{n}" for n in range(compare.MIN_TOPICS)]               # enough topics read for both to decide
+    rows = [*(_row(t, arm) for t in read for arm in ("gemini", "openai-top")), *rows]
+    scored = [s for t in read for s in _scores(t, "openai-top", mine) + _scores(t, "gemini", gemini)]
     with compare.with_arms(compare.openai_arms()):
         got = compare.pass_mark(rows, scored)
     assert got["openai-top"]["verdict"] == verdict and why in got["openai-top"]["why"]
@@ -381,11 +419,11 @@ def test_the_pass_mark_is_a_higher_score_and_no_lost_fact_check(mine, gemini, ro
 
 
 def test_the_comparison_has_two_openai_arms_beside_claude_and_gemini(monkeypatch):
-    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.3-astra")
+    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(config, "OPENAI_MID_MODEL", "gpt-6.2-sol")
     arms = compare.openai_arms()
     assert [(a.writer, a.openai, a.claude) for a in arms.values()] == [
-        ("", False, False), (config.CLAUDE_FIRST_WRITER[0], False, True), ("gpt-6.3-astra", True, False),
+        ("", False, False), (config.CLAUDE_FIRST_WRITER[0], False, True), ("gpt-6.2-astra", True, False),
         ("gpt-6.2-sol", True, False)]
     assert compare.arms() is compare.ARMS and len(compare.LETTERS) >= len(arms)
     with compare.with_arms(arms):
@@ -395,7 +433,8 @@ def test_the_comparison_has_two_openai_arms_beside_claude_and_gemini(monkeypatch
     assert compare.folder().name == "claude_compare" and compare.parse("a b") == (["a", "b"], compare.LIMIT_USD)
 
 
-def test_an_openai_arm_writes_alone_while_openai_is_switched_off(second, monkeypatch):
+def test_an_openai_arm_writes_alone_while_openai_is_switched_off(unset, monkeypatch):
+    second = unset
     monkeypatch.setattr(config, "OPENAI_FALLBACK", False)
     with openai_tier.measuring("gpt-6.2-sol"), llm.task("script_writing"), llm.watch_served() as served:
         assert free_llm.call("s", "p", Out).ok
@@ -423,6 +462,10 @@ def test_the_comparison_writes_its_pass_mark_before_the_first_request(second, mo
             marks = list(compare.folder().glob("*/pass_mark.md"))
             seen.append((len(marks), openai_tier.writer(), claude_first._writer.get()))
             model = openai_tier.writer() or claude_first._writer.get() or "gemini-3.8-flash"
+            if openai_tier.writer():                                   # as the script engine: a draft, a copy edit
+                with llm.task("script_writing"):
+                    free_llm.call("s", "p", Out)
+                    free_llm.call("s", "p", Out, task_class="light", effort="low", max_tokens=4000)
             (run_dir / "script_metadata.json").write_text(json.dumps({
                 "narration_script": f"words by {model}", "origin": "gemini-free", "llm_models": {"writer": [model]}}),
                 encoding="utf-8")
@@ -430,21 +473,37 @@ def test_the_comparison_writes_its_pass_mark_before_the_first_request(second, mo
     def judge(who, prompt):
         letters = re.findall(r"<script_(\w)>\n(.*?)\n</script_", prompt, re.S)
         return compare.Verdict(scores=[compare.Score(text=n, why="w", **dict.fromkeys(
-            compare.SCORES, 9 if "gpt-6.3" in words else 7 if "gemini" in words else 5)) for n, words in letters])
+            compare.SCORES, 9 if "gpt-6.2-astra" in words else 7 if "gemini" in words else 5)) for n, words in letters])
     monkeypatch.setattr(compare, "_judge", judge)
     arms = compare.openai_arms()
-    said, _ = compare.job(Coordinator(), [{"id": "a", "title": "The A"}], 30, arms)
-    assert len(seen) == 4 and all(marks == 1 for marks, _, _ in seen)
-    assert {(w, c) for _, w, c in seen} == {("", ""), ("", arms["claude"].writer), ("gpt-6.3-astra", ""),
+    topics = [{"id": f"t{n}", "title": f"The {n}"} for n in range(compare.MIN_TOPICS)]
+    said, _ = compare.job(Coordinator(), topics, 40, arms)
+    assert len(seen) == 4 * len(topics) and all(marks == 1 for marks, _, _ in seen)
+    assert {(w, c) for _, w, c in seen} == {("", ""), ("", arms["claude"].writer), ("gpt-6.2-astra", ""),
                                              ("gpt-6.2-sol", "")}
-    where = next((tmp_path / "data" / "evals" / "openai_compare").glob("*"))
+    where = next(p for p in (tmp_path / "data" / "evals" / "openai_compare").glob("*") if (p / "result.md").is_file())
     assert compare.PASS_MARK in (where / "pass_mark.md").read_text(encoding="utf-8")
     result = (where / "result.md").read_text(encoding="utf-8")
-    assert compare.PASS_MARK in result and "OpenAI (gpt-6.3-astra): **PASS**" in result
+    assert compare.PASS_MARK in result and "OpenAI (gpt-6.2-astra): **PASS**" in result
     assert "OpenAI (gpt-6.2-sol): **FAIL**" in result
     outcome = json.loads((where / "pass_mark.json").read_text(encoding="utf-8"))["outcome"]
     assert outcome["openai-top"]["score"] == 36 and outcome["openai-top"]["gemini"] == 28
     assert "PASS" in said and not (tmp_path / "data" / "evals" / "claude_compare").exists()
+    # review round 1, blocker 3: each call was written by the model it would have live, and the result says so
+    assert [(k["model"], k["reasoning"]["effort"], k["timeout"]) for k in second.openai.asked[:2]] in (
+        [(TOP, "high", openai_tier.HEAVY_TIMEOUT), (SMALL, "low", openai_tier.LIGHT_TIMEOUT)],
+        [(MID, "high", openai_tier.HEAVY_TIMEOUT), (SMALL, "low", openai_tier.LIGHT_TIMEOUT)])
+    assert outcome["openai-top"]["models"] == {"heavy": TOP, "light": SMALL} == openai_tier.writing_models()
+    assert outcome["openai-top"]["written_by"] == [{"class": "heavy", "model": TOP, "calls": 5},
+                                                    {"class": "light", "model": SMALL, "calls": 5}]
+    assert outcome["openai-mid"]["written_by"] == [{"class": "heavy", "model": MID, "calls": 5},
+                                                    {"class": "light", "model": SMALL, "calls": 5}]
+    rows = json.loads((where / "rows.json").read_text(encoding="utf-8"))
+    assert all(r["openai_calls"] == ([] if not r["arm"].startswith("openai") else [
+        {"class": "heavy", "model": TOP if r["arm"] == "openai-top" else MID, "calls": 1},
+        {"class": "light", "model": SMALL, "calls": 1}]) for r in rows)
+    assert f"its calls: 5 large by {TOP}, 5 small by {SMALL}" in result
+    assert openai_tier.writer_pass() == ""                              # the record the switch reads
 
 
 # ------------------------------------------------------------------ the picture measurement
@@ -520,7 +579,7 @@ def test_the_picture_measurement_reports_agreement_per_task_with_its_pass_mark(s
     where = tmp_path / "out"
     where.mkdir()
     purse = SimpleNamespace(between=lambda: None)
-    said = openai_eval.run_pictures(second.db, {"folders": [str(run)], "models": ["gpt-6.3-astra", "gpt-6.1-terra"]},
+    said = openai_eval.run_pictures(second.db, {"folders": [str(run)], "models": ["gpt-6.2-astra", "gpt-6.1-terra"]},
                                     purse, where)
     from src.fb_photo_card import SUBJECT_SYSTEM
     assert len(asked) == 30 and all(system == SUBJECT_SYSTEM and pictures == 1 for _, system, pictures in asked)
@@ -528,9 +587,9 @@ def test_the_picture_measurement_reports_agreement_per_task_with_its_pass_mark(s
     assert outcome["rule"] == openai_eval.PICTURES_MARK
     label = outcome["outcome"]["label"]
     assert label["cases"] == 10 and label["gemini"] == 8
-    assert label["models"] == {"gpt-6.3-astra": {"agreed": 10, "verdict": "pass"},
+    assert label["models"] == {"gpt-6.2-astra": {"agreed": 10, "verdict": "pass"},
                                "gpt-6.1-terra": {"agreed": 0, "verdict": "fail"}}
-    assert "gpt-6.3-astra agrees in 10: <b>PASS</b>" in said and openai_eval.PICTURES_MARK in said
+    assert "gpt-6.2-astra agrees in 10: <b>PASS</b>" in said and openai_eval.PICTURES_MARK in said
     assert "pictures stay" in openai_tier.refused("fb_photo_card_subject", pictures=True)   # a pass moves nothing
 
 
@@ -562,14 +621,14 @@ def test_the_shipped_questions_wait_for_a_person_and_none_is_asked_before(second
 
 def test_the_search_pass_mark_counts_correct_wrong_and_unsupported():
     def rows(gemini, model):
-        return [{"grade": {"gemini": g, "gpt-6.3-astra": m}} for g, m in zip(gemini, model, strict=True)]
+        return [{"grade": {"gemini": g, "gpt-6.2-astra": m}} for g, m in zip(gemini, model, strict=True)]
     good, bad, bare = "correct", "wrong", "unsupported"
     got = openai_eval.fact_outcome(rows([good] * 9 + [bad], [good] * 10))
-    assert got["gpt-6.3-astra"] == {"correct": 10, "wrong": 0, "unsupported": 0, "verdict": "pass"}
+    assert got["gpt-6.2-astra"] == {"correct": 10, "wrong": 0, "unsupported": 0, "verdict": "pass"}
     assert got["gemini"] == {"correct": 9, "wrong": 1, "unsupported": 0}
-    assert openai_eval.fact_outcome(rows([good] * 10, [good] * 9 + [bare]))["gpt-6.3-astra"]["verdict"] == "fail"
-    assert openai_eval.fact_outcome(rows([bad] * 10, [good] * 8 + [bad] * 2))["gpt-6.3-astra"]["verdict"] == "fail"
-    assert openai_eval.fact_outcome(rows([good] * 9, [good] * 9))["gpt-6.3-astra"]["verdict"] == "not decided"
+    assert openai_eval.fact_outcome(rows([good] * 10, [good] * 9 + [bare]))["gpt-6.2-astra"]["verdict"] == "fail"
+    assert openai_eval.fact_outcome(rows([bad] * 10, [good] * 8 + [bad] * 2))["gpt-6.2-astra"]["verdict"] == "fail"
+    assert openai_eval.fact_outcome(rows([good] * 9, [good] * 9))["gpt-6.2-astra"]["verdict"] == "not decided"
 
 
 def test_the_search_measurement_asks_both_and_writes_what_each_said(second, tmp_path, monkeypatch):
@@ -578,14 +637,14 @@ def test_the_search_measurement_asks_both_and_writes_what_each_said(second, tmp_
     monkeypatch.setattr(free_llm, "billed", lambda ask, what, task_class="heavy", **k: ask())
     monkeypatch.setattr(gemini, "research", lambda system, prompt, model="": (
         "ANSWER: 1518", [SimpleNamespace(url="https://example.org/p", title="p")]))
-    monkeypatch.setattr(openai_llm, "searched", lambda system, prompt, model=None: (
+    monkeypatch.setattr(openai_llm, "searched", lambda system, prompt, model=None, **k: (
         "ANSWER: 1519", ["https://example.org/q"]) if openai_tier.measured_now() else 1 / 0)
     where = tmp_path / "out"
     where.mkdir()
     purse = SimpleNamespace(between=lambda: None)
-    said = openai_eval.run_facts(second.db, {"models": ["gpt-6.3-astra"]}, purse, where)
+    said = openai_eval.run_facts(second.db, {"models": ["gpt-6.2-astra"]}, purse, where)
     row = json.loads((where / "rows.json").read_text(encoding="utf-8"))[0]
-    assert row["grade"] == {"gemini": "correct", "gpt-6.3-astra": "wrong"}
+    assert row["grade"] == {"gemini": "correct", "gpt-6.2-astra": "wrong"}
     assert "1 correct, 0 wrong, 0 unsupported" in said
     assert "0 correct, 1 wrong, 0 unsupported: <b>NOT DECIDED</b>" in said
     assert "3 questions not asked" in said and openai_eval.FACTS_MARK in said
@@ -598,12 +657,12 @@ def test_a_named_checker_gives_the_evidence_check_and_it_is_judged_as_any(second
     monkeypatch.setattr(claude_first, "on", lambda db=None: False)
     payload = dict(curated_payload, topic_id="t1", llm_models={"writer": ["claude-opus-5-6"]})
     report = trace_check.EvidenceReport.model_validate_json(SUPPORTED)
-    with trace_check.checked_by(lambda prompt: (report, "gpt-6.3-astra")):
+    with trace_check.checked_by(lambda prompt: (report, "gpt-6.2-astra")):
         status, _, audits, summary = trace_check.evidence_check(payload, SHEET)
-    assert status == "pass" and "evidence re-check (gpt-6.3-astra)" in summary and len(audits) == 1
+    assert status == "pass" and "evidence re-check (gpt-6.2-astra)" in summary and len(audits) == 1
     assert second.openai.asked == [] and second.gemini_asked == []      # nobody else was asked
     no = trace_check.EvidenceReport.model_validate_json(SUPPORTED.replace('"supported"', '"contradicted"'))
-    with trace_check.checked_by(lambda prompt: (no, "gpt-6.3-astra")):
+    with trace_check.checked_by(lambda prompt: (no, "gpt-6.2-astra")):
         assert trace_check.evidence_check(payload, SHEET)[0] == "fail"
 
 
@@ -625,11 +684,11 @@ def test_the_dry_checker_lists_where_it_differs_and_changes_no_run(second, tmp_p
     monkeypatch.setattr(trace_check, "evidence_check", check)
     where = tmp_path / "out"
     where.mkdir()
-    said = openai_eval.run_checker(second.db, {"runs": runs, "models": ["gpt-6.3-astra"]},
+    said = openai_eval.run_checker(second.db, {"runs": runs, "models": ["gpt-6.2-astra"]},
                                    SimpleNamespace(between=lambda: None), where)
     rows = json.loads((where / "rows.json").read_text(encoding="utf-8"))
     assert [r["same"] for r in rows] == [True, False]
-    assert rows[1]["gpt-6.3-astra"]["blocking"] == ["It is 90 m deep. (contradicted: Q1 says 85)"]
+    assert rows[1]["gpt-6.2-astra"]["blocking"] == ["It is 90 m deep. (contradicted: Q1 says 85)"]
     assert "the same verdict on 1, a different one on 1" in said
     assert "Passed by the checker in use and failed by OpenAI: 1" in said and "It is 90 m deep." in said
     assert before == {p: (Path(p) / "script_metadata.json").read_bytes() for p in runs}
@@ -665,7 +724,7 @@ def test_a_measurement_asks_first_with_its_price_and_runs_in_development_only(se
     assert sum(b == control.HOME for row in buttons for b in row) == 1
     command, _, token = go["callback_data"].partition(":")
     assert handler(command, token) is None
-    assert started == [("checker", {"runs": [str(tmp_path / "run_1")], "models": ["gpt-6.3-astra"]}, 2.0)]
+    assert started == [("checker", {"runs": [str(tmp_path / "run_1")], "models": ["gpt-6.2-astra"]}, 2.0)]
     with pytest.raises(Refusal, match="used or ran out"):
         handler(command, token)
     assert len(started) == 1
@@ -680,14 +739,607 @@ def test_a_measurement_stops_before_its_limit(second, tmp_path, monkeypatch):
     monkeypatch.setattr(free_llm, "billed", lambda ask, what, task_class="heavy", **k: ("ANSWER: 1518", []))
     stamp = datetime.now(UTC).strftime("%Y%m%d")
 
-    def searched(system, prompt, model=None):
-        llm.before_request.get()(0.4)                                  # as every request asks
-        second.db.record_llm_usage("gpt-6.3-astra (OpenAI fallback)", 1, 1, 1, 0.4, task="openai-fallback:light")
+    def searched(system, prompt, model=None, **k):
+        llm.before_request.get()(1.0)                                  # as every request asks
+        second.db.record_llm_usage("gpt-6.2-astra (OpenAI fallback)", 1, 1, 1, 1.0, task="openai-fallback:light")
         return "ANSWER: 1518", ["https://example.org/p"]
     monkeypatch.setattr(openai_llm, "searched", searched)
-    said, _ = openai_eval.job(None, second.db, "facts", {"models": ["gpt-6.3-astra"]}, 1.0)
+    said, _ = openai_eval.job(None, second.db, "facts", {"models": ["gpt-6.2-astra"]}, 2.5)
     where = next((tmp_path / "data" / "evals" / "openai_facts").glob(f"{stamp}*"))
     assert openai_eval.FACTS_MARK in (where / "pass_mark.md").read_text(encoding="utf-8")
-    assert "It stopped early: the limit of $1.00" in said
+    assert "It stopped early: the limit of $2.50" in said
     assert len(json.loads((where / "rows.json").read_text(encoding="utf-8"))) == 2
-    assert openai_llm.month_spend() == pytest.approx(0.8)              # the third request was never sent
+    assert openai_llm.month_spend() == pytest.approx(2.0)              # the third request was never sent
+
+
+# ====================================================================================================================
+# Review round 1 (2026-12-29)
+# ------------------------------------------------------------------ 1: second in line needs the stored switch "on"
+def test_a_host_with_only_the_setting_keeps_rc103s_last_tier_and_nothing_more(unset):
+    """OPENAI_FALLBACK=true, a key and a cap, and a switch nobody set: Claude out is Gemini's call as in rc103, and
+    OpenAI is asked only when Gemini failed too, on OPENAI_MODEL whatever the size of the call."""
+    state = unset
+    assert openai_tier.switch(state.db) == "" and not openai_tier.second(state.db)
+    with llm.task("script_writing"):
+        assert free_llm.call("s", "p", Out).note == "gemini"
+    assert state.openai.asked == [] and len(state.gemini_asked) == 1
+    assert "not switched on: the last tier only" in openai_tier.screen(state.db)[0]
+    state.use(gemini_error=GEMINI_FAILURES["free 429, billed 503"])
+    with llm.task("script_writing"):
+        assert free_llm.call("s", "p", Out, task_class="light").ok       # the last tier, as rc103
+    assert [k["model"] for k in state.openai.asked] == [TOP]             # no cheaper model before it was measured
+    assert openai_tier.model_now("sound_plan", db=state.db) == TOP != openai_tier.model_for("sound_plan")
+
+
+def test_openai_is_switched_on_only_with_a_recorded_pass_for_the_models_that_would_write(unset, monkeypatch):
+    db = unset.db
+    handler = control.make_command_handler(db, lambda: None, lambda: "started")
+    for command, args in (("v2.openaiset", "on"), ("v2.openaiask", ""), ("v2.openaion", "")):
+        text, _ = handler(command, args)                                 # nothing was measured here
+        assert "Not turned on" in text and "No writer comparison with OpenAI is recorded" in text
+        assert not openai_tier.second(db) and openai_tier.switch(db) == ""
+    assert "It cannot be switched on yet. No writer comparison" in openai_tier.screen(db)[0]   # the reason, standing
+    _record("not decided", stamp="20261229T010000Z")
+    assert "No recorded writer comparison decided for the models that would write now" in openai_tier.may_switch_on(db)
+    _record("pass", heavy=MID, stamp="20261229T020000Z")                 # a PASS, of another model
+    assert f"({TOP}, and {SMALL} for the small calls)" in openai_tier.may_switch_on(db)
+    _record("pass", stamp="20261229T030000Z")
+    assert openai_tier.may_switch_on(db) == ""
+    assert "It can be switched on" in openai_tier.screen(db)[0]
+    _record("not decided", stamp="20261229T040000Z")                     # decides nothing: the PASS stands
+    assert openai_tier.may_switch_on(db) == ""
+    monkeypatch.setattr(config, "OPENAI_LIGHT_MODEL", "gpt-6-luna")      # another small model was never measured
+    assert "gpt-6-luna for the small calls" in openai_tier.may_switch_on(db)
+    monkeypatch.setattr(config, "OPENAI_LIGHT_MODEL", SMALL)
+    _record("fail", stamp="20261229T050000Z")                            # a later FAIL takes the PASS away
+    assert "ended in a FAIL" in handler("v2.openaion", "")[0] and not openai_tier.second(db)
+    (openai_tier.comparison_folder() / "20261229T060000Z").mkdir()
+    (openai_tier.comparison_folder() / "20261229T060000Z" / openai_tier.PASS_RECORD).write_text("{", encoding="utf-8")
+    assert "cannot be read" in openai_tier.may_switch_on(db)
+
+
+# ------------------------------------------------------------------ 9: the question before it is switched on
+def test_turning_openai_on_asks_first_with_the_models_the_prices_the_cap_and_the_brake(unset):
+    db = unset.db
+    _record()
+    handler = control.make_command_handler(db, lambda: None, lambda: "started")
+    assert tc.normalise_command("claude", "openai on") == ("v2.openaiask", "")
+    assert tc.normalise_command("openai", "on") == ("v2.openaiask", "")
+    assert tc.normalise_command("claude", "openai last") == ("v2.openaiset", "last")
+    page, rows = handler("v2.openai", "")
+    assert rows[0] == [{"text": "▶️ Turn OpenAI on", "callback_data": "v2.openaiask:"},
+                       {"text": "⏹ Turn OpenAI off", "callback_data": "v2.openaiset:off"}]
+    for command, args in (("v2.openaiask", ""), ("v2.openaiset", "on")):
+        text, buttons = handler(command, args)
+        assert "<b>Turn OpenAI on?</b>" in text and not openai_tier.second(db)      # nothing changes before its button
+        for said in (f"Writing and fact checks: {TOP}, $8.00 in and $40.00 out",
+                     f"Ideas and the post reader: {MID}, $2.00 in and $10.00 out",
+                     f"Small tasks: {SMALL}, $1.00 in and $5.00 out",
+                     "At most <b>$20.00</b> a calendar month and <b>$5.00</b> a day", "a writing request at $1.64",
+                     "The newest writer comparison passed for these models", "This counts development only"):
+            assert said in text, said
+        assert [[b["callback_data"] for b in row] for row in buttons[:2]] == [["v2.openaion:"], ["v2.openai:"]]
+        assert telegram_ui.long_labels(buttons) == [] and sum(b == control.HOME for row in buttons for b in row) == 1
+    assert "v2.openaiask" in telegram_ui.OPENS_ONLY and "v2.openaion" in telegram_ui.STARTS
+    assert {"v2.openaiask", "v2.openaion"} <= telegram_ui.NOT_REPLAYABLE
+    assert control.AUDIT_NAMES["v2.openaiask"] == "Turn OpenAI on?"
+    text, rows = handler("v2.openaion", "")
+    assert "Turned on" in text and openai_tier.second(db) and rows[0][0]["callback_data"] == "v2.openaiset:off"
+    assert "Already on" in handler("v2.openaiask", "")[0]
+    text, rows = handler("v2.openaiset", "last")                         # back to what rc103 did, without a new PASS
+    assert "last tier only" in text and openai_tier.switch(db) == "" and not openai_tier.second(db)
+
+
+def test_turned_off_says_that_a_measurement_may_still_ask(second):
+    text, _ = openai_tier.answer(second.db, "v2.openaiset", "off")
+    assert "No call of a run goes to OpenAI" in text and "A measurement you start on the test bot still asks it" in text
+    assert "No call goes to OpenAI from now on" not in text
+    with openai_tier.measuring():                                        # and so it does
+        assert openai_llm.ready()
+    assert not openai_llm.ready()
+
+
+# ------------------------------------------------------------------ 2: no model or price without a source
+def test_no_model_or_price_stands_without_its_source():
+    source = (ROOT / "src" / "openai_llm.py").read_text(encoding="utf-8")
+    assert set(openai_llm.PRICES) == set(openai_llm.DISPLAY_NAMES) == {TOP, MID, SMALL, "gpt-6-luna"}   # rc103's rows
+    rows = re.findall(r'^    "(gpt-[\w.-]+)": \(\(.*\)\),\s*#\s*(.*)$', source, re.M)
+    assert [name for name, _ in rows] == list(openai_llm.PRICES)
+    assert all(re.fullmatch(r"read \d{4}-\d{2}-\d{2}", said) for _, said in rows)       # each row: when it was read
+    assert "developers.openai.com/api/docs/pricing" in source.split("PRICES = {")[1].split("}")[0]
+    for path in ("src/openai_llm.py", "src/openai_tier.py", "src/openai_eval.py", "src/config.py", ".env.example",
+                 "docs/deployment.md"):
+        assert "6.3" not in (ROOT / path).read_text(encoding="utf-8"), path
+    names = [n for n in vars(openai_llm) if "SEARCH" in n and n.isupper()]
+    assert sorted(names) == ["UNVERIFIED_SEARCHES_HELD", "UNVERIFIED_SEARCH_TOKENS_HELD",
+                             "UNVERIFIED_WEB_SEARCH_PRICE"]
+    assert "tools-web-search" not in source                              # no page is cited that nobody read
+
+
+def test_the_search_measurement_says_on_its_question_that_the_search_price_is_unverified(second, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(openai_eval, "_dev_only", lambda: None)
+    monkeypatch.setattr(openai_eval, "load_questions", lambda path=None: ([QUESTION] * 10, 0))
+    monkeypatch.setattr(config, "OPENAI_MONTHLY_BUDGET_USD", 60.0)
+    text, _ = openai_eval.screen(second.db, "facts")
+    assert "The price of an OpenAI web search is UNVERIFIED: no official page was read for it" in text
+    assert "booked at $0.01 and a request is held as 5 searches of 15,000 tokens" in text
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path / "output")
+    (tmp_path / "output" / "run_1").mkdir(parents=True)
+    (tmp_path / "output" / "run_1" / "script_metadata.json").write_text("{}", encoding="utf-8")
+    assert "UNVERIFIED" not in openai_eval.screen(second.db, "checker")[0]             # it searches nothing
+
+
+def test_a_searched_request_may_search_no_more_than_was_held(second):
+    answer = SimpleNamespace(status="completed", error=None, usage=_usage(10, 10), output_text="ANSWER: 1", output=[])
+    second.use(openai_fake=FakeOpenAI(answer=answer))
+    with openai_tier.measuring():
+        openai_llm.searched("s", "When?")
+    assert second.openai.asked[0]["max_tool_calls"] == openai_llm.UNVERIFIED_SEARCHES_HELD == 5
+
+
+# ------------------------------------------------------------------ 3: the arm writes as the live routing would
+def test_a_comparisons_openai_arm_sends_each_call_to_the_model_it_would_have_live(unset):
+    state = unset
+    with openai_tier.measuring(TOP) as calls, llm.task("script_writing"):
+        free_llm.call("s", "p", Out)                                                   # a draft
+        free_llm.call("s", "p", Out, task_class="light", effort="low", max_tokens=800)   # the shortening
+    sent = [(k["model"], k["reasoning"]["effort"], k["timeout"], k["max_output_tokens"]) for k in state.openai.asked]
+    reserve = openai_llm.REASONING_RESERVE_TOKENS
+    assert sent == [(TOP, "high", openai_tier.HEAVY_TIMEOUT, 16000 + reserve),
+                    (SMALL, "low", openai_tier.LIGHT_TIMEOUT, 800 + reserve)]
+    assert calls == [{"class": "heavy", "model": TOP}, {"class": "light", "model": SMALL}]
+    live = [openai_tier.model_for("script_writing", size) for size in ("heavy", "light")]
+    assert [m for m, *_ in sent] == live                                               # what passes is what runs
+    with openai_tier.measuring(MID) as calls, llm.task("script_writing"):              # the middle model's arm
+        free_llm.call("s", "p", Out)
+        free_llm.call("s", "p", Out, task_class="light")
+    assert calls == [{"class": "heavy", "model": MID}, {"class": "light", "model": SMALL}]
+    assert state.openai.asked[-1]["reasoning"] == {"effort": "low"}                    # as _openai_second asks it
+    assert openai_tier.writing_models(MID) == {"heavy": MID, "light": SMALL}
+
+
+# ------------------------------------------------------------------ 8a: five topics, and to its end
+def _five(mine=8, gemini=6):
+    read = [f"a{n}" for n in range(compare.MIN_TOPICS)]
+    rows = [_row(t, arm) for t in read for arm in ("gemini", "openai-top")]
+    return rows, [s for t in read for s in _scores(t, "openai-top", mine) + _scores(t, "gemini", gemini)]
+
+
+def test_fewer_than_five_topics_or_a_comparison_that_stopped_early_decides_nothing():
+    assert compare.MIN_TOPICS == 5
+    assert "fewer than 5 topics" in compare.PASS_MARK and "stopped early" in compare.PASS_MARK
+    rows, scored = _five()
+    with compare.with_arms(compare.openai_arms()):
+        assert compare.pass_mark(rows, scored)["openai-top"]["verdict"] == "pass"
+        four = [r for r in rows if r["topic"] != "a4"], [s for s in scored if s["topic"] != "a4"]
+        got = compare.pass_mark(*four)["openai-top"]
+        assert got["verdict"] == "not decided" and "fewer than the 5" in got["why"]
+        worse = [r for r in rows if r["topic"] != "a4"], [s for s in _five(5, 6)[1] if s["topic"] != "a4"]
+        assert compare.pass_mark(*worse)["openai-top"]["verdict"] == "not decided"   # nor a fail on four
+        got = compare.pass_mark(rows, scored, "the limit of $30.00")["openai-top"]
+        assert got["verdict"] == "not decided" and "It stopped early (the limit of $30.00)" in got["why"]
+        assert compare.pass_mark(rows, scored, "you cancelled it")["openai-top"]["verdict"] == "not decided"
+        lost = [*rows, _row("b", "gemini"), _row("b", "openai-top", failed="a claim is wrong")]
+        assert compare.pass_mark(lost, scored, "the limit of $30.00")["openai-top"]["verdict"] == "fail"
+        assert "⏹ It stopped early" in compare.summary(rows, scored, "the limit of $30.00")
+        assert "<b>NOT DECIDED</b>" in compare.summary(rows, scored, "the limit of $30.00")
+
+
+def test_the_comparisons_question_says_when_too_few_topics_were_named(second, monkeypatch):
+    monkeypatch.setattr(compare, "_allowed", lambda: None)
+    monkeypatch.setattr(compare, "_ready", lambda db, ids, limit: [{"title": i} for i in ids])
+    with compare.with_arms(compare.openai_arms()):
+        few, _ = compare.screen(second.db, "a b")
+        enough, _ = compare.screen(second.db, "a b c d e")
+        with pytest.raises(Refusal, match="send /claude openai compare again"):          # 13: its own command
+            compare.confirmed(second.db, "no-such-token")
+    assert "With 2 topics nothing can be decided: the pass mark needs 5" in few
+    assert "nothing can be decided" not in enough
+    with pytest.raises(Refusal, match="send /claude compare again"):
+        compare.confirmed(second.db, "no-such-token")
+
+
+# ------------------------------------------------------------------ 4: OpenAI's own limits never hide an outage
+def _refuses(monkeypatch, error):
+    def hold(usd):
+        raise error
+    monkeypatch.setattr(openai_tier, "hold", hold)
+
+
+LIMITS = {"brake": openai_tier.OpenAIBudgetExceeded("OpenAI's brake for the day is reached ($5.00 of $5.00)."),
+          "does not fit": openai_tier.DoesNotFit("This request might pass OpenAI's cap for this month."),
+          "no price": openai_llm.UnknownModel("No price is known for the OpenAI model 'x'.", model="x"),
+          "not asked": openai_tier.NotAsked("OpenAI (x) is not asked.")}
+
+
+@pytest.mark.parametrize("why", list(LIMITS))
+def test_in_last_position_openais_own_limit_leaves_the_earlier_tiers_outage(tiers, monkeypatch, why):
+    state = tiers.use(gemini_error=GEMINI_FAILURES["free 429, billed 503"])
+    _refuses(monkeypatch, LIMITS[why])
+    with pytest.raises(free_llm.GeminiQuotaOutage) as raised:            # rc103: OpenAI not ready, Gemini's error
+        free_llm.call("s", "p", Out)
+    assert raised.value is GEMINI_FAILURES["free 429, billed 503"] and isinstance(raised.value, llm.ProviderUnavailable)
+    assert state.openai.asked == []
+    monkeypatch.setattr(config, "CLAUDE_FALLBACK", True)                 # behind Gemini and Claude, both out
+    state.use(claude_error=CLAUDE_FAILURES["overloaded"])
+    with pytest.raises(llm.ProviderUnavailable, match="Gemini and Claude were unavailable") as raised:
+        free_llm.call("s", "p", Out)
+    assert raised.value.providers == ("Gemini", "Claude") and state.openai.asked == []
+    state.use(claude_error=CLAUDE_FAILURES["cap reached"])               # Claude's cap stays Claude's cap
+    with pytest.raises(llm.BudgetExceeded, match="Monthly Claude budget reached"):
+        free_llm.call("s", "p", Out)
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude")               # on the Claude engine: Claude's own error
+    state.use(claude_error=CLAUDE_FAILURES["timed out"])
+    with pytest.raises(llm.ProviderUnavailable) as raised:
+        free_llm.call("s", "p", Out)
+    assert raised.value is CLAUDE_FAILURES["timed out"]
+
+
+def test_a_request_that_does_not_fit_the_real_ledger_leaves_geminis_outage(tiers):
+    """No stub of the hold: $19.50 of the $20 cap is spent, so the tier is ready and one writing request is not."""
+    state = tiers.use(gemini_error=GEMINI_FAILURES["free 429, billed 503"])
+    state.db.record_llm_usage("gpt-6.2-astra (OpenAI fallback)", 1, 1, 0, 19.5, task="openai-fallback:heavy",
+                              run_id="compare_20261229T000000Z_openai-top_a")     # not of today's brake
+    assert openai_llm.ready()
+    with pytest.raises(free_llm.GeminiQuotaOutage):
+        free_llm.call("s", "p", Out)
+    assert state.openai.asked == [] and openai_tier.resting(openai_tier.HEAVY, state.db) == ""
+
+
+def test_no_brake_that_can_be_chosen_is_below_one_writing_request_and_the_page_says_when_one_is(second, monkeypatch):
+    db = second.db
+    assert openai_tier.writing_hold() == pytest.approx((16000 + openai_llm.REASONING_RESERVE_TOKENS) * 40 / 1e6)
+    assert openai_tier.BRAKE_RANGE[0] >= openai_tier.writing_hold()
+    assert "Not changed" in openai_tier.answer(db, "v2.openaiset", "brake 1")[0]
+    assert "less than one writing request" not in openai_tier.screen(db)[0]
+    monkeypatch.setitem(openai_llm.PRICES, TOP, ((8.00, 0.40, 200.00, 10.00, 20.00),) * 2)   # a dearer top model
+    assert openai_tier.writing_hold() > openai_tier.brake(db)
+    for page in (openai_tier.screen(db)[0], claude_first.screen(db)[0]):
+        assert "The day's brake of $5.00 is less than one writing request of gpt-6.2-astra is held at ($8.20" in page
+
+
+# ------------------------------------------------------------------ 5: any failure of OpenAI's is Gemini's call
+def test_a_failure_that_is_no_llm_error_still_moves_the_call_to_gemini(second, monkeypatch):
+    def schema_cannot_be_held(schema):
+        raise TypeError("Object of type set is not JSON serializable")
+    monkeypatch.setattr(openai_llm, "text_format", schema_cannot_be_held)
+    assert free_llm.call("s", "p", Out).note == "gemini" and second.openai.asked == []
+
+
+def test_a_database_error_after_a_paid_answer_still_moves_the_call_to_gemini(second, monkeypatch):
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr("src.ops.record_llm_call", locked)
+    assert free_llm.call("s", "p", Out).note == "gemini"
+    assert len(second.openai.asked) == 1 and len(second.gemini_asked) == 1
+
+
+@pytest.mark.parametrize("stop", [JobCancelled("Cancelled by operator"), Spent("the limit of $5.00")])
+def test_what_ends_the_job_is_never_swallowed_as_openais_failure(second, stop):
+    def before(usd):
+        raise stop
+    token = llm.before_request.set(before)
+    try:
+        with pytest.raises(type(stop)):
+            free_llm.call("s", "p", Out)
+    finally:
+        llm.before_request.reset(token)
+    assert second.openai.asked == [] and second.gemini_asked == []
+    from src.check_call import NotChecked
+    assert set(free_llm._job_stops()) == {JobCancelled, Spent, NotChecked} and compare.Spent is Spent
+
+
+def test_a_jobs_own_stop_before_the_request_starts_no_rest_for_openai(second):
+    """trace_check.within's limit of time raises ProviderUnavailable before the request: no outage of OpenAI's."""
+    def in_time(usd):
+        raise llm.ProviderUnavailable("No provider gave the second fact check within 60 s.")
+    token = llm.before_request.set(in_time)
+    try:
+        with pytest.raises(llm.ProviderUnavailable):
+            openai_llm.structured("s", "p", Out)
+    finally:
+        llm.before_request.reset(token)
+    assert second.openai.asked == [] and openai_tier.resting(openai_tier.HEAVY, second.db) == ""
+    assert "last" not in json.loads(second.db.get_setting(openai_tier.STATE) or "{}")
+
+
+# ------------------------------------------------------------------ 6: a cost that cannot be written keeps its hold
+def _holds(db):
+    with db._conn() as conn:
+        return conn.execute("SELECT key, value FROM settings WHERE key LIKE 'openai:hold:%'").fetchall()
+
+
+@pytest.mark.parametrize("answer", [None, "no usage", "timeout"])
+def test_a_cost_that_could_not_be_written_stays_held_and_is_booked_at_the_most(second, monkeypatch, answer):
+    db, write = second.db, second.db.record_llm_usage
+    if answer == "no usage":
+        second.use(openai_fake=FakeOpenAI(answer=SimpleNamespace(
+            status="completed", error=None, incomplete_details=None, usage=None, output_text='{"ok": true}',
+            output=[])))
+    if answer == "timeout":
+        second.use(openai_fake=FakeOpenAI(fail=_timeout()))
+
+    def cannot(model, *a, **k):
+        if "OpenAI" in model:
+            raise sqlite3.OperationalError("database is locked")
+        return write(model, *a, **k)
+    monkeypatch.setattr(db, "record_llm_usage", cannot)
+    got = free_llm.call("s", "p", Out, max_tokens=1000)
+    assert got.note == ("gemini" if answer == "timeout" else "")          # the answer is used all the same
+    most = openai_tier.most(TOP, openai_llm.estimated_input_tokens("s", "p"),
+                            1000 + openai_llm.REASONING_RESERVE_TOKENS)
+    held = _holds(db)
+    assert len(held) == 1 and float(held[0][1].split("|")[0]) == pytest.approx(most)   # not released: still counted
+    assert openai_llm.month_spend() == 0
+    monkeypatch.setattr(db, "record_llm_usage", write)
+    with db._conn() as conn:                                               # ... and when it has run out
+        conn.execute("UPDATE settings SET value = ? WHERE key = ?", (f"{most:.6f}|2000-01-01T00:00:00+00:00",
+                                                                      held[0][0]))
+    openai_tier.release(openai_tier.hold(0.01))
+    assert _holds(db) == [] and openai_llm.month_spend() == pytest.approx(most)      # booked at the most
+
+
+def test_a_request_that_was_never_served_releases_its_hold(second):
+    second.use(openai_fake=FakeOpenAI(fail=_status_error(openai.RateLimitError, 429)))
+    assert free_llm.call("s", "p", Out).note == "gemini"
+    assert _holds(second.db) == [] and openai_llm.month_spend() == 0
+
+
+# ------------------------------------------------------------------ 7: the price shown is the money the purse counts
+def test_a_measurements_price_is_what_its_requests_are_held_at(second):
+    reserve = openai_llm.REASONING_RESERVE_TOKENS
+    hold = openai_eval.request_hold
+    assert hold("pictures", TOP) == pytest.approx((4000 * 8 + (800 + reserve) * 40) / 1e6)             # about $1.06
+    assert hold("facts", TOP) == pytest.approx((75_500 * 8 + (2000 + reserve) * 40) / 1e6 + 5 * 0.01)   # about $1.73
+    assert hold("checker", TOP) == pytest.approx((14_000 * 8 + (8000 + reserve) * 40) / 1e6)            # about $1.43
+    assert 1.0 < hold("pictures", TOP) < 1.1 and 1.7 < hold("facts", TOP) < 1.8 and 1.4 < hold("checker", TOP) < 1.5
+    both = [TOP, SMALL]
+    assert openai_eval.estimate("pictures", 10, both) == pytest.approx(
+        10 * (hold("pictures", TOP) + hold("pictures", SMALL)))
+    assert openai_eval.estimate("facts", 3, [TOP]) == pytest.approx(
+        3 * (hold("facts", TOP) + openai_eval.GEMINI_SEARCH_USD))
+    for kind, models in (("pictures", both), ("facts", both), ("checker", [TOP])):
+        usd = openai_eval.estimate(kind, 4, models)
+        limit = openai_eval.limit_for(kind, None, usd, models)
+        assert limit >= usd + openai_eval.first_request(kind, models) > usd      # floored: the estimate and one hold
+        assert openai_eval.limit_for(kind, 50.0, usd, models) == 50.0
+        with pytest.raises(Refusal, match="cannot pay for the first request"):
+            openai_eval.limit_for(kind, 1.0, usd, models)
+
+
+def test_the_request_the_checker_sends_is_held_inside_the_price_shown(second):
+    """The real hold of a request with the measurement's own room, against request_hold."""
+    held = []
+
+    def answer(kw):
+        held.extend(float(v.split("|")[0]) for _, v in _holds(second.db))
+        return _response()
+    second.use(openai_fake=FakeOpenAI(answer=answer))
+    with openai_tier.measuring():
+        openai_llm.structured("s" * 3000, "p" * 30_000, Out, max_tokens=openai_eval.CHECK_ROOM, model=TOP)
+        openai_eval._ask_openai(TOP, "s", ["Is it?", IMAGE, IMAGE], Out)
+    assert held[0] <= openai_eval.request_hold("checker", TOP) and held[1] <= openai_eval.request_hold("pictures", TOP)
+    assert second.openai.asked[1]["max_output_tokens"] == openai_eval.PICTURE_ROOM + openai_llm.REASONING_RESERVE_TOKENS
+
+
+def test_a_job_that_cannot_pay_for_its_first_request_refuses_before_anything_is_spent(second, tmp_path, monkeypatch):
+    from src.bot_identity import DEVELOPMENT_BOT_ID
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "development")
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", f"{DEVELOPMENT_BOT_ID}:x")
+    monkeypatch.setattr(openai_eval, "load_questions", lambda path=None: ([QUESTION] * 10, 0))
+    monkeypatch.setattr(config, "OPENAI_MONTHLY_BUDGET_USD", 60.0)
+    asked = []
+    monkeypatch.setattr(free_llm, "billed", lambda ask, what, task_class="heavy", **k: asked.append(what))
+    why = r"A limit of \$1.00 cannot pay for the first request: one is held at up to \$1.76 "
+    with pytest.raises(Refusal, match=why):
+        openai_eval.screen(second.db, "facts max 1")
+    with pytest.raises(Refusal, match="cannot pay for the first request"):
+        openai_eval.job(None, second.db, "facts", {"models": [TOP]}, 1.0)
+    assert asked == [] and second.openai.asked == []
+    assert not (tmp_path / "data" / "evals" / "openai_facts").exists()
+    text, buttons = openai_eval.screen(second.db, "facts")
+    usd = openai_eval.estimate("facts", 10, openai_eval.models())
+    assert f"At most <b>${usd:.2f}</b>" in text and "a guess" not in text
+    limit = float(re.search(r"It stops before \$(\d+\.\d\d)", text)[1])
+    assert limit >= usd + openai_eval.first_request("facts", openai_eval.models())
+    started = []
+    second.db.record_llm_usage("gpt-6.2-astra (OpenAI fallback)", 1, 1, 0, 59.0, task="openai-fallback:heavy",
+                               run_id="eval_x")                         # the cap leaves $1: less than one request
+    with pytest.raises(Refusal, match="OpenAI's cap leaves"):
+        openai_eval.answer(second.db, "v2.openaigo", buttons[0][0]["callback_data"].partition(":")[2],
+                           lambda *a: started.append(a))
+    assert started == []
+
+
+# ------------------------------------------------------------------ 8b: Gemini's failed request is nobody's fault
+def _picture_rows(gemini, model, gaps=0):
+    rows = [{"task": "label", "agree": {"gemini": g, TOP: m}, "no_answer": []}
+            for g, m in zip(gemini, model, strict=True)]
+    return rows + [{"task": "label", "agree": {"gemini": False, TOP: True}, "no_answer": ["gemini"]}] * gaps
+
+
+def test_a_picture_case_gemini_gave_no_answer_to_counts_against_nobody():
+    for mark in (openai_eval.PICTURES_MARK, openai_eval.FACTS_MARK):
+        assert "counts against nobody" in mark and "more than 1 such" in mark
+    yes = [True] * 10
+    got = openai_eval.picture_outcome(_picture_rows(yes, yes, gaps=1))["label"]
+    assert got == {"cases": 10, "gemini": 10, "gemini_no_answer": 1, "models": {TOP: {"agreed": 10, "verdict": "pass"}}}
+    behind = openai_eval.picture_outcome(_picture_rows(yes, [True] * 9 + [False], gaps=1))["label"]
+    assert behind["models"][TOP] == {"agreed": 9, "verdict": "fail"}     # Gemini's gap is not Gemini's miss
+    two = openai_eval.picture_outcome(_picture_rows(yes, yes, gaps=2))["label"]
+    assert two["models"][TOP]["verdict"] == "not decided" and two["gemini_no_answer"] == 2
+    short = openai_eval.picture_outcome(_picture_rows(yes[:9], yes[:9], gaps=1))["label"]
+    assert short["models"][TOP]["verdict"] == "not decided"              # nine left: too few
+    assert openai_eval.decide(10, 10, 10, 2) == "not decided" and openai_eval.decide(10, 10, 10, 1) == "pass"
+
+
+def test_a_question_geminis_search_failed_on_counts_against_nobody(second, tmp_path, monkeypatch):
+    def rows(gemini, model, gaps=0):
+        asked = [{"grade": {"gemini": g, TOP: m}} for g, m in zip(gemini, model, strict=True)]
+        return asked + [{"grade": {"gemini": "no answer", TOP: "correct"}, "no_answer": ["gemini"]}] * gaps
+    good = ["correct"] * 10
+    got = openai_eval.fact_outcome(rows(good, good, gaps=1))
+    assert got["gemini"] == {"correct": 10, "wrong": 0, "unsupported": 0, "no_answer": 1}
+    assert got[TOP] == {"correct": 10, "wrong": 0, "unsupported": 0, "verdict": "pass"}
+    assert openai_eval.fact_outcome(rows(good, good[:9] + ["wrong"], gaps=1))[TOP]["verdict"] == "fail"
+    assert openai_eval.fact_outcome(rows(good, good, gaps=2))[TOP]["verdict"] == "not decided"
+    assert openai_eval.fact_outcome(rows(good[:9], good[:9], gaps=1))[TOP]["verdict"] == "not decided"
+    from src import gemini
+
+    def out(ask, what, task_class="heavy", **k):
+        raise gemini.GeminiError("HTTP 503")
+    monkeypatch.setattr(openai_eval, "load_questions", lambda path=None: ([QUESTION], 0))
+    monkeypatch.setattr(free_llm, "billed", out)
+    monkeypatch.setattr(openai_llm, "searched", lambda system, prompt, model=None, **k: (
+        "ANSWER: 1518", ["https://example.org/p"]))
+    where = tmp_path / "out"
+    where.mkdir()
+    said = openai_eval.run_facts(second.db, {"models": [TOP]}, SimpleNamespace(between=lambda: None), where)
+    row = json.loads((where / "rows.json").read_text(encoding="utf-8"))[0]
+    assert row["grade"] == {"gemini": "no answer", TOP: "correct"} and row["no_answer"] == ["gemini"]
+    assert "0 correct, 0 wrong, 0 unsupported, and no answer to 1 more, left out for both" in said
+    assert "UNVERIFIED" in said                                           # the result says it too
+
+
+# ------------------------------------------------------------------ 8c: one answer, on its ANSWER line
+def test_an_answer_without_its_line_or_with_two_candidates_is_wrong():
+    cited = ["https://example.org/p"]
+    assert openai_eval.grade(QUESTION, "It began in 1518, the page says.", cited) == "wrong"       # no ANSWER line
+    assert openai_eval.grade(QUESTION, "ANSWER: 1518 or 1519", cited) == "wrong"                   # two candidates
+    assert openai_eval.grade(QUESTION, "ANSWER: 1517-1518", cited) == "wrong"
+    assert openai_eval.grade(QUESTION, "ANSWER: 1518 (some say 1519)", cited) == "wrong"
+    assert openai_eval.grade(QUESTION, "ANSWER: 1518\nOthers give 1519.", cited) == "correct"      # the line decides
+    assert openai_eval.grade(QUESTION, "answer: July 1518", cited) == "correct"
+    span = {"accept": [r"\b1404\b.*\b1438\b"]}
+    assert openai_eval.grade(span, "ANSWER: 1404 to 1438", cited) == "correct"                     # a span: one answer
+    assert openai_eval.grade(span, "ANSWER: 1404 to 1438, or 1450", cited) == "wrong"
+    nine = {"accept": [r"\b(9|nine)\b"]}
+    assert openai_eval.grade(nine, "ANSWER: nine hikers", []) == "unsupported"
+    assert openai_eval.grade(nine, "ANSWER: 9 or 10", cited) == "wrong"
+    assert "no second figure" in openai_eval.FACT_SYSTEM and "no other number" in openai_eval.FACTS_MARK
+    about = json.loads((ROOT / "data" / "openai_fact_questions.json").read_text(encoding="utf-8"))["about"]
+    assert "no other number outside what the pattern matched" in about
+
+
+# ------------------------------------------------------------------ 8d: the set's sha256 is in the pass-mark record
+def test_the_picture_sets_sha256_is_in_the_pass_mark_record(second, tmp_path, monkeypatch):
+    import hashlib
+    cases = [{"id": f"c{n}", "task": "label", "pictures": ["run_7/photos/a.jpg"], "label": "the gate",
+              "caption": "A gate", "expected": "yes"} for n in range(10)]
+    run = _picture_set(tmp_path, monkeypatch, cases)
+    monkeypatch.setattr(openai_eval, "_dev_only", lambda: None)
+    monkeypatch.setattr(openai_eval, "_ask_gemini", lambda system, content, schema: schema(shows="yes", reason="r"))
+    monkeypatch.setattr(openai_eval, "_ask_openai", lambda model, system, content, schema, max_tokens=800: schema(
+        shows="yes", reason="r"))
+    set_file = openai_eval.folder("pictures") / openai_eval.SET
+    digest = hashlib.sha256(set_file.read_bytes()).hexdigest()
+    text, _ = openai_eval.screen(second.db, f"pictures {run}")
+    assert f"sha256 <code>{digest}</code>" in text
+    asked = {"folders": [str(run)], "models": [TOP], "set_sha256": digest}
+    openai_eval.job(None, second.db, "pictures", asked, 50.0)
+    where = next(p for p in openai_eval.folder("pictures").glob("*") if p.is_dir())
+    assert f"The fixed answers: set.json, sha256 {digest}" in (where / "pass_mark.md").read_text(encoding="utf-8")
+    assert json.loads((where / "outcome.json").read_text(encoding="utf-8"))["set_sha256"] == digest
+    set_file.write_text(set_file.read_text(encoding="utf-8").replace('"yes"', '"no"'), encoding="utf-8")
+    with pytest.raises(Refusal, match="set.json changed since you were asked"):       # the answers were moved
+        openai_eval.job(None, second.db, "pictures", asked, 50.0)
+
+
+# ------------------------------------------------------------------ 10: a Facebook text post, the last tier only
+def test_a_facebook_text_post_keeps_rc103s_last_tier_and_is_never_second_in_line(second):
+    """An intended exclusion from the second position (openai_tier.LAST_TIER_ONLY): in rc103 the last tier took it
+    where OPENAI_FALLBACK was on, and it still does; before Gemini it does not go to OpenAI."""
+    assert openai_tier.LAST_TIER_ONLY == {"fb_text_post"} and not openai_tier.LAST_TIER_ONLY & openai_tier.ALLOWED
+    assert openai_tier.refused("fb_text_post") == ""
+    assert "last tier only" in openai_tier.refused("fb_text_post", second=True)
+    assert openai_tier.refused("fb_text_post", pictures=True)
+    with llm.task("fb_text_post"):
+        assert free_llm.call("s", "p", Out).note == "gemini"             # Claude out: Gemini, not OpenAI
+    assert second.openai.asked == [] and len(second.gemini_asked) == 1
+    second.use(gemini_error=GEMINI_FAILURES["free 429, billed 503"])
+    with llm.task("fb_text_post"):
+        assert free_llm.call("s", "p", Out, effort="low", max_tokens=2000).ok        # Gemini failed too: the last tier
+    assert len(second.openai.asked) == 1
+    from src import fb_text_post
+    import inspect
+    assert inspect.signature(fb_text_post._write).parameters["label"].default == "fb_text_post"
+
+
+# ------------------------------------------------------------------ 11, 12: pictures in any sequence; gpt names
+def test_a_picture_is_seen_in_any_sequence_and_never_sent_outside_a_measurement(second):
+    for prompt in (["look:", IMAGE], ("look:", IMAGE), [IMAGE], (IMAGE,)):
+        assert claude_first.has_pictures(prompt)
+    for prompt in ("text", ["text", {"type": "text", "text": "t"}], None, {"type": "image"}, b"bytes", 7, ()):
+        assert not claude_first.has_pictures(prompt)
+    with llm.task("script_writing"):
+        assert free_llm.call("s", ("look:", IMAGE), Out).note == "gemini"            # a tuple is guarded as a list
+        with pytest.raises(openai_tier.NotAsked, match="not sent a picture outside a measurement"):
+            openai_llm.structured("s", ("look:", IMAGE), Out)                         # whoever calls it
+    assert second.openai.asked == [] and openai_tier.resting(openai_tier.HEAVY, second.db) == ""
+    with openai_tier.measuring():
+        assert openai_llm.structured("s", ("look:", IMAGE), Out, model=TOP).ok
+    assert second.openai.asked[0]["input"][0]["content"][1]["type"] == "input_image"
+
+
+def test_a_name_that_starts_with_gpt_is_openais_whatever_the_settings_name(second):
+    assert openai_llm.wrote(["gpt-5.5-old"]) and openai_llm.wrote(["GPT-6-luna"]) and openai_llm.wrote([TOP])
+    assert not openai_llm.wrote(["gemini-3.8-flash", "claude-opus-5-6"]) and not openai_llm.wrote(None)
+    assert claude_first.provider("gpt-5.5-old") == "openai"
+
+
+# ------------------------------------------------------------------ 13: the small things
+def test_a_model_openai_does_not_have_names_its_setting_and_rests_alone(second):
+    def answer(kw):
+        if kw["model"] == SMALL:
+            raise _status_error(openai.NotFoundError, 404, message="The model does not exist")
+        return _response()
+    state = second.use(openai_fake=FakeOpenAI(answer=answer))
+    with llm.task("script_writing"):
+        assert free_llm.call("s", "p", Out, task_class="light").note == "gemini"
+    last = json.loads(state.db.get_setting(openai_tier.STATE))["last"]
+    assert "OPENAI_LIGHT_MODEL" in last["words"] and "(OPENAI_MODEL)" not in last["words"]
+    assert openai_tier.resting_model(SMALL, state.db) == "model" and openai_tier.resting_model(TOP, state.db) == ""
+    assert openai_tier.resting(openai_tier.HEAVY, state.db) == "" == openai_tier.resting(openai_tier.LIGHT, state.db)
+    with llm.task("script_writing"):
+        assert free_llm.call("s", "p", Out).ok                           # the top model is asked as before
+        assert free_llm.call("s", "p", Out, task_class="light").note == "gemini"     # the small one is not asked again
+    assert [k["model"] for k in state.openai.asked] == [SMALL, TOP]
+    assert openai_llm.settings_naming(TOP) == "OPENAI_MODEL" and "OPENAI_MID_MODEL" in openai_llm.settings_naming("x")
+    openai_tier.answer(state.db, "v2.openaiset", "brake 6")              # a change of the settings asks it again
+    assert openai_tier.resting_model(SMALL, state.db) == ""
+
+
+def test_the_second_check_of_an_idea_by_openai_runs_as_its_own_task(second, monkeypatch):
+    from src import idea_pool
+    seen = []
+
+    def takes(system, prompt, schema, role, task_class, failed, kwargs):
+        seen.append((llm.current_task(), openai_tier.refused(llm.current_task()),
+                     openai_tier.model_now(llm.current_task(), task_class)))
+        return "verdict"
+    monkeypatch.setattr(free_llm, "_openai_takes", takes)
+    assert idea_pool._verdict("openai", [MID], "p") == "verdict"           # called by itself, outside any task
+    assert seen == [("idea_check", "", MID)] and llm.current_task() != "idea_check"
+
+
+def test_a_folder_with_a_space_in_its_path_can_be_named(tmp_path):
+    spaced, plain = tmp_path / "run 7 final", tmp_path / "run_8"
+    for folder in (spaced, plain):
+        folder.mkdir()
+        (folder / "script_metadata.json").write_text("{}", encoding="utf-8")
+    assert openai_eval._folders(f'"{spaced}" {plain}') == [spaced, plain]
+    assert openai_eval._folders(str(spaced)) == [spaced]                 # one path, typed without quotes
+    assert openai_eval._folders("") == [] and openai_eval._words('a "b c" d') == ["a", "b c", "d"]
+    with pytest.raises(Refusal, match="double quotes"):
+        openai_eval._folders(f"{spaced} {plain}")
+    assert openai_eval.stored_scripts(f'"{spaced}" {plain}', 5) == [spaced, plain]
+
+
+def test_the_deployment_guide_lists_every_openai_setting():
+    guide = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "config.py").read_text(encoding="utf-8")
+    for name in set(re.findall(r'os\.getenv\("(OPENAI_\w+)"', source)):
+        assert f"`{name}`" in guide, name
+    assert "/claude openai on" in guide and "pass_mark.json" in guide

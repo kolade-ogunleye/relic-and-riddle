@@ -13,7 +13,7 @@ import openai
 import pytest
 from pydantic import BaseModel, Field
 
-from src import config, free_llm, gemini, llm, openai_llm
+from src import config, free_llm, gemini, llm, openai_llm, openai_tier
 
 
 class Out(BaseModel):
@@ -295,8 +295,9 @@ def test_the_sdk_errors_are_said_as_outages_or_not(tiers, error, outage):
 def test_the_request_holds_the_answer_to_a_strict_schema_and_sends_images(tiers):
     state = tiers.use()
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}
-    openai_llm.structured("the system", [{"type": "text", "text": "Photo 1:"}, image, "Which?"], Out, effort="low",
-                          request_timeout=45)
+    with openai_tier.measuring():   # rc104 review: a picture is sent in a measurement only
+        openai_llm.structured("the system", [{"type": "text", "text": "Photo 1:"}, image, "Which?"], Out,
+                              effort="low", request_timeout=45)
     kw = state.openai.asked[0]
     assert kw["instructions"] == "the system" and kw["timeout"] == 45 and kw["reasoning"] == {"effort": "low"}
     assert kw["input"][0]["content"] == [

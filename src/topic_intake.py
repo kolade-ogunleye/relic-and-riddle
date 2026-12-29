@@ -264,18 +264,20 @@ _RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTI
 
 
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
-    """The topics as the next episode is chosen from them, production's order kept inside each group: those you
-    bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose research
-    failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the
-    most hopeful first; last those kept for a planned day that is not near (anniversaries.kept_for), whatever they
-    wait for (the daily run takes none of these: for_today). Every topic stays in the list, so a day is never lost to
-    the gate: with nothing in
-    the queue the run looks for pictures as it did before the gate."""
+    """The topics as the next episode is chosen from them, production's order kept inside each group (one whose run just
+    stopped comes last until its next try, also when you had moved it to the front: "resting", db.ranked_topics): those
+    you bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose
+    research failed after them: it costs one research, the topics below cost a picture search each); then the waiting
+    ones, the most hopeful first; last those kept for a planned day that is not near (anniversaries.kept_for), whatever
+    they wait for (the daily run takes none of these: for_today). Every topic stays in the list, so a day is never lost
+    to the gate: with nothing in the queue the run looks for pictures as it did before the gate."""
     from .anniversaries import kept_for, today
     day = today()
 
     def group(t: dict[str, Any]) -> float:
         s = states.get(t["id"])
+        if t.get("resting"):
+            return _RANK[DATED] + 1
         if (t.get("priority") or 0) > 0:
             return 0
         if kept_for(t, day):

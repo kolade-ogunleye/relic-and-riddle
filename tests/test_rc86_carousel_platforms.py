@@ -317,7 +317,7 @@ def test_before_its_slot_every_screen_says_instagram_only_for_the_two_and_not_fo
         if only:
             assert carousel.endswith(" · " + ONLY) and receipt.endswith(", " + ONLY)
             day = {"gol_gumbaz": "Friday", "colossi": "Saturday"}[name]
-            assert f"  {ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)." in episode.splitlines()
+            assert f"  {ONLY}: {day} is a day for Instagram only." in episode.splitlines()
         assert "Retry" not in episode and "Facebook" not in carousel
     assert long_labels(buttons) == [] and not any("Retry" in b["text"] for row in buttons for b in row)
     # Status lists the next six posts: asked with one episode booked, its carousel's line says it too
@@ -379,7 +379,7 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
     for name in ("richat", "voynich"):
         assert done[name][0] == f"✅ Carousel posted for {pv.html.escape(db.run_label(ids[name]['run_id']))}"
     for name in ("gol_gumbaz", "colossi"):
-        assert (f". {ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS). Its gallery goes to "
+        assert (f". {ONLY}: today is a day for Instagram only. Its gallery goes to "
                 "Facebook ") in done[name][0]
     assert not [t for _, t, _, g in coord.said if g == "needs"]              # nothing failed, nothing is asked
     # nothing was booked again or moved: every Reel row is where it was
@@ -414,7 +414,7 @@ def test_a_facebook_retry_waits_for_a_facebook_carousel_day(four):
     richat = bench.carousel(db, one)
     bench.clock.at = M.at("2026-12-25 09:00")                 # Friday: carousels go to Instagram only
     why = pv.carousel_feed_refusal(db, richat)
-    assert why and why.startswith("Friday is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)")
+    assert why and why.startswith("Friday is a day for Instagram only")
     assert pv._ask_consequence(db, "retrypost", str(richat["id"]))[2] == why
     assert "Not retried" in coord.retry_post(richat["id"]) and coord.sent == []
     bench.clock.at = M.at("2026-12-23 09:00")                 # Wednesday: a Facebook carousel day

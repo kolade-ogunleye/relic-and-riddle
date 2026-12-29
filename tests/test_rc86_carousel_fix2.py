@@ -332,14 +332,15 @@ def test_the_daemon_says_the_start_line_beside_its_other_start_lines():
 def _status(bench, monkeypatch, carousel, facebook, booked=()):
     plat._days(monkeypatch, carousel, facebook)
     db, _ = bench.build("status", list(booked), M.TODAY_NOW)
-    return control.status_text(db, None).splitlines()
+    # the next topic is counted meanwhile: it says nothing of the setting (rc103)
+    return [x for x in control.status_text(db, None).splitlines() if not x.startswith("• Next topic")]
 
 
 @pytest.mark.parametrize("carousel, facebook, line", [
-    (WEEK, MIDWEEK, "• Carousels on Facebook: Tue, Wed, Thu (FACEBOOK_CAROUSEL_DAYS)"),
-    (MIDWEEK, ["tue"], "• Carousels on Facebook: Tue (FACEBOOK_CAROUSEL_DAYS)"),
-    (MIDWEEK, [], "• Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)"),
-    (WEEK, [], "• Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)"),
+    (WEEK, MIDWEEK, "• Carousels on Facebook: Tue, Wed, Thu"),
+    (MIDWEEK, ["tue"], "• Carousels on Facebook: Tue"),
+    (MIDWEEK, [], "• Carousels go to Facebook on no day"),
+    (WEEK, [], "• Carousels go to Facebook on no day"),
 ])
 def test_status_names_the_facebook_carousel_days_in_one_line_while_the_setting_narrows(bench, monkeypatch, carousel,
                                                                                     facebook, line):
@@ -458,8 +459,8 @@ def test_where_the_setting_leaves_no_facebook_day_the_retry_refusal_says_so_and_
     same, and nothing is sent."""
     db, coord, richat = _facebook_failed(bench, monkeypatch, [])
     why = plat.pv.carousel_feed_refusal(db, richat)
-    assert why == ("Friday is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): the setting leaves none. To "
-                   "retry the carousel on Facebook, name a carousel day in it and restart.")
+    assert why == ("Friday is a day for Instagram only, as every carousel day is now, so it cannot go to "
+                   "Facebook.")   # rc103: no setting's name
     assert plat.pv._ask_consequence(db, "retrypost", str(richat["id"]))[2] == why
     assert coord.retry_post(richat["id"]) == "🔁 Not retried: " + why and coord.sent == []
     assert len("🔁 Not retried: " + why.replace("Friday", "Wednesday")) <= 200
@@ -468,8 +469,7 @@ def test_where_the_setting_leaves_no_facebook_day_the_retry_refusal_says_so_and_
 def test_where_a_facebook_day_is_left_the_retry_refusal_reads_as_it_did(bench, monkeypatch):
     db, _, richat = _facebook_failed(bench, monkeypatch, MIDWEEK)
     assert plat.pv.carousel_feed_refusal(db, richat) == (
-        "Friday is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): carousels go to Instagram only then. "
-        "Retry the carousel on a Facebook carousel day.")
+        "Friday is a day for Instagram only. Retry the carousel on a day it also goes to Facebook.")
 
 
 def test_the_spacing_notice_asks_the_one_reader_whether_its_slot_is_instagram_only():

@@ -129,10 +129,23 @@ def posts(db) -> list[str]:
                 lines.append(f"🗓 Next post: <b>{who}</b>\n{html.escape(clock(at))}")
         if not dry and (gap := _reels(db)):
             lines.append(gap)
+        if held := held_unsaid(db):
+            lines.append(f"⛔ {held} held post{'' if held == 1 else 's'}: see Posting")
         return lines
     except (sqlite3.Error, ValueError, KeyError, TypeError) as e:  # an unreadable booking never costs the page
         log.warning("Home could not read the bookings: %s", e)
         return ["🗓 The bookings could not be read: open Posting"]
+
+
+def held_unsaid(db) -> int:
+    """rc103: the posts held by their checks whose message left the pinned card (you dismissed it): they never go out
+    without you, so Home does not say that nothing needs you."""
+    from .notice_conditions import replaced
+
+    return sum(
+        not notifications.has_open(db, f"post-held:{p['id']}") and not replaced(db, p)
+        for p in db.list_scheduled_posts(("blocked",))
+    )
 
 
 def making(db, active: dict[str, Any] | None) -> str:
@@ -155,7 +168,7 @@ def needs(db, looks: int = 0, pages: int = 0) -> str:
     total, reviews = notifications.need_you(db)
     said = f"{reviews} review{'' if reviews == 1 else 's'}"
     if not total:
-        fine = notifications.checks(db) == "ok" and not today.not_in_order(db)
+        fine = notifications.checks(db) == "ok" and not today.not_in_order(db) and not held_unsaid(db)
         if fine and looks:
             return f"✅ Nothing urgent. {looks} set{' waits' if looks == 1 else 's wait'} for your look"
         if fine and pages:
@@ -290,10 +303,12 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
 
 
 def _review_button(db) -> dict[str, str] | None:
-    """Opens the newest review, the one it was drawn for, in one tap."""
-    from . import review_order
+    """Opens the newest review that is yours to decide on (as Home counts them and the pinned card opens them), the one
+    it was drawn for, in one tap. rc103: it opened one that cannot be approved, beside "1 review needs you"."""
+    from . import review_order, review_state
 
-    waiting = review_order.reviews(db)
+    mine = set(review_state.yours(db))
+    waiting = [w for w in review_order.reviews(db) if w.run_id in mine]
     return (
         {
             "text": "🎬 Open the review" if len(waiting) == 1 else "🎬 Open the newest review",
@@ -403,7 +418,7 @@ def started_line(mode: str, at: str, zone: str, began: float | None = None) -> s
 
     now = html.escape(show(began or time.time(), "%H:%M %Z"))
     return f"{STARTED} {now}" + (
-        f" · a video is made daily at {html.escape(at)} {html.escape(zone)}" if mode == "daemon" else ""
+        f" · the daily run is at {html.escape(at)} {html.escape(zone)}" if mode == "daemon" else ""
     )
 
 

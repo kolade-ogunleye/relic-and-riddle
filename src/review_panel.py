@@ -612,6 +612,7 @@ class ReviewPanel:
         """The review as it is on record now (review_card draws it)."""
         from .bot_identity import first_line
         from .control import runs_are_dry
+        from . import local_time
         from .run_cost import format_run_cost_line
 
         run = self.db.get_run(run_id) or {}
@@ -654,6 +655,9 @@ class ReviewPanel:
             first=""
             if (soonest := review_order.soonest(order)) and soonest.run_id == run_id
             else review_order.closes_first(self.db, order),
+            stays=f"{local_time.show(until, '%a %d %b')}"
+            if number and (until := review_order.stays_open(self.db, run_id))
+            else "",
             cost=format_run_cost_line(self.db, run_id),
             refused=refused,
             note=str(self.db.get_setting("regenerating:" + run_id) or ""),
@@ -895,7 +899,9 @@ class ReviewPanel:
                 [
                     para(bold("✅ Got it")),
                     quote(str(view.get("said") or "")),
-                    para("⏳ The facts are checked again. You can keep using the bot."),
+                    para(f"⏳ It waits behind {n} job{'s' * (n != 1)}; then the facts are checked again. You can keep "
+                         "using the bot." if (n := int(view.get("behind") or 0)) else
+                         "⏳ The facts are checked again. You can keep using the bot."),
                 ],
                 [[{**cancel[0], "callback_data": f"rvshow:{key}"}, HOME]],
             )
@@ -911,6 +917,8 @@ class ReviewPanel:
                 "Facebook. The facts are checked again before anything changes."
             ),
         ]
+        if self.db.get_active_progress():   # rc103: said before it is typed (main.edit_copy refuses it then)
+            blocks.append(para(bold("⏳ A video is being made. A new text can be checked only once that has ended.")))
         if _text_to_edit(r.posted, r.payload):
             blocks.append(para(SHORT_EDIT_NOTE.strip()))
         if slides:   # rc102
@@ -2087,7 +2095,8 @@ class ReviewPanel:
             return True
 
         try:
-            self.bot.jobs.submit(self.bot._background(), "Editing text", work, complete, resource=f"edittext:{key}")
+            self.bot.jobs.submit(self.bot._background(), "Editing text", work, complete, resource=f"edittext:{key}",
+                                 waiting=lambda job, behind: self._edit_waits(run_id, behind))
         except ValueError as e:
             log.info("The edit of %s was not started: %s", run_id, e)
             busy = any(job.get("resource") == f"edittext:{key}" for job, _event in list(self.bot.jobs.active.values()))
@@ -2098,6 +2107,13 @@ class ReviewPanel:
                 if busy
                 else "❌ Not changed: too many jobs are waiting. Send it again when one has finished.",
             )
+
+    @_serial
+    def _edit_waits(self, run_id: str, behind: int) -> None:
+        """rc103: a new text that waits for a worker says so."""
+        view = self.view()
+        if self.message() and view.get("run") == run_id and view.get("face") == "got":
+            self.draw({**view, "behind": behind})
 
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
@@ -2367,7 +2383,6 @@ class ReviewPanel:
         "❌ Rejected" with Undo for the Undo window, or "🔄 New version" (its progress panel follows)."""
         from . import notifications as notes
         from . import publishable
-        from .local_time import show
 
         label = self.db.run_label(run_id)
         key = self.db.run_key(run_id)
@@ -2377,7 +2392,7 @@ class ReviewPanel:
             if until and until > self.clock() and decision in ("approved", "rejected")
             else []
         )
-        then = f"Undo until {show(until, '%H:%M %Z')}." if undo else ""
+        then = f"Undo until {self._undo_ends(until)}." if undo else ""
         if decision == "approved":
             posted = publishable.shown_record(self.db, run_id)
             body = "\n".join(x for x in (self._posting_line(posted), then) if x)
@@ -2453,7 +2468,6 @@ class ReviewPanel:
 
         from . import notifications as notes
         from . import post_schedule
-        from .local_time import show
 
         booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]
         if not booked:
@@ -2469,16 +2483,38 @@ class ReviewPanel:
             notes.INFO,
             f"posted:{run_id}",
             "Approved",
-            f"Posts {when}." + (f"\nUndo until {show(until, '%H:%M %Z')}." if undo else ""),
+            f"Posts {when}." + (f"\nUndo until {self._undo_ends(until)}." if undo else ""),
             emoji="✅",
             subject=self.db.run_label(run_id),
             run=run_id,
             replace=True,
             ring=False,
+            matter=str(booked[0]["due_at"]),   # the time it names (_follow_booking)
             actions=[{"text": "Undo approval", "callback_data": f"rvua:{self.db.run_key(run_id)}"}] if undo else [],
         )
         self._kick()
         self.redraw_decided(run_id)  # its card: the booked time, and Undo until near it
+
+    def _follow_booking(self, item: dict[str, Any]) -> None:
+        """rc103: the "Approved" item names the time its Reel has now, and goes when nothing is booked any more: after
+        Change time, Cancel or a missed slot it went on naming the old one."""
+        from . import notifications as notes
+
+        run_id, said = str(item["dedupe_key"]).partition(":")[2], str(item.get("matter") or "")
+        try:
+            datetime.fromisoformat(said)
+        except ValueError:
+            return  # not booked yet, or written before rc103
+        reels = [
+            p
+            for p in self.db.list_scheduled_posts(("pending", "posting", "published", "unknown"), run_id=run_id)
+            if p["kind"] == "reel"
+        ]
+        if not reels:
+            notes.close_key(self.db, item["dedupe_key"], notes.RESOLVED)
+            self._kick()
+        elif reels[0]["status"] == "pending" and str(reels[0]["due_at"]) != said:
+            self.booked(run_id)
 
     def remind(self, run_id: str, closes: float) -> None:
         """An hour before it closes undecided: the reviews item rings once more, "⏰ Review closes 16:40 · Petra". Once
@@ -2584,6 +2620,7 @@ class ReviewPanel:
                 replace=True,
                 ring=False,
                 keep_time=True,
+                matter=item.get("matter"),
             )  # UI-01g: losing its Undo is not news; its time stays the decision's
         self._kick()
 
@@ -2609,6 +2646,8 @@ class ReviewPanel:
 
         for item in notes.open_items(self.db):
             key = str(item.get("dedupe_key") or "")
+            if key.startswith("posted:") and item.get("title") == "Approved":
+                self._follow_booking(item)
             if key.startswith(("posted:", "rejected:")) and any(
                 str(a.get("callback_data", "")).startswith("rvua:") for a in item.get("actions") or []
             ):

@@ -77,7 +77,7 @@ def test_the_issue_number_refusal_is_raised_as_a_refusal_and_reaches_the_screen(
 
 
 def test_an_empty_queue_s_sentence_is_a_refusal_and_still_caught_as_before():
-    words = "Nothing is queued. Add new topics with /ideas research (or `python main.py topic propose`)."
+    words = "Nothing is queued. Tap Ideas to add topics."
     error = _raised(lambda: _throw(QueueEmpty(words)))
     assert refusal_of(error) == words                                 # the tip: ""
     assert isinstance(error, RuntimeError) and issubclass(QueueEmpty, Refusal)

@@ -29,6 +29,7 @@ def rig(db, monkeypatch, tmp_path):
     """The bot with a review as the chat's last card, the real command handler, and what was run."""
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     for name, path in (("BANK", db.topic_bank_file), ("QUERIES", tmp_path / "image_queries.json")):
         monkeypatch.setattr(f"src.topic_proposer.{name}", path)   # /add writes here, never in the checkout
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)

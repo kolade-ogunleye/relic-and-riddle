@@ -240,9 +240,12 @@ def test_p04_the_daemon_registers_the_recheck_and_keeps_its_startup_and_0400_che
     monkeypatch.setattr("src.improve.proposals", lambda db_, *a: [])
     nightly()                                                        # 04:00: forced, finds the re-auth
     assert len(publishers.asked) == 9
-    assert "re-authenticate" in open_item(db, "accounts")["body"]
+    assert open_item(db, "accounts") is None                         # rc103: its condition says it, alone and once
+    notice_conditions.sync(db)
+    assert "re-authenticate" in open_item(db, "cond:accounts")["body"]
     nightly()                                                        # the next one is clean: its item is answered
-    assert open_item(db, "accounts") is None
+    notice_conditions.sync(db)
+    assert open_item(db, "cond:accounts") is None
 
 
 def test_p04_the_bot_only_process_starts_the_rechecks(monkeypatch, daemon_env):
@@ -556,7 +559,7 @@ def test_r2_d2_a_timeout_never_erases_an_open_reauth(db, publishers, monkeypatch
         assert result["transient"] == {"upload_post": streak}
         notice_conditions.sync(db)
         assert "re-authenticate: instagram" in open_item(db, "cond:accounts")["body"]
-        assert open_item(db, "accounts") is not None
+        assert open_item(db, "accounts") is None                     # rc103: one from an earlier release goes at once
     publishers.answers["users"] = [{"success": True, "profile": {"social_accounts": {
         "instagram": {"username": "ig"}, "facebook": {"username": "fb"}}, "facebook_page_id": "page"}}]
     assert accounts.check(db, force=True)["problems"] == []
@@ -564,12 +567,12 @@ def test_r2_d2_a_timeout_never_erases_an_open_reauth(db, publishers, monkeypatch
     assert open_item(db, "cond:accounts") is None and open_item(db, "accounts") is None
 
 
-def test_r2_d2_a_timeout_after_a_clean_check_does_not_answer_the_nightly_item(db, publishers, monkeypatch):
-    co, bot, _ = coordinator(db, monkeypatch)
-    bot.notify("⚠️ <b>Publishing accounts</b>\n• something", group="needs", key="accounts")
+def test_r2_d2_a_first_timeout_raises_no_alarm(db, publishers, monkeypatch):
+    coordinator(db, monkeypatch)
     publishers.answers["meta"] = [requests.ConnectionError("reset")]
     assert accounts.check(db, force=True)["problems"] == []          # first temporary error: no alarm
-    assert open_item(db, "accounts") is not None                     # ... and no claim that all is well
+    notice_conditions.sync(db)
+    assert open_item(db, "cond:accounts") is None
 
 
 def test_r2_s1_an_answer_of_another_shape_alarms_at_once(db, publishers):

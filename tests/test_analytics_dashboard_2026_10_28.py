@@ -132,8 +132,7 @@ def test_the_overview_reads_at_a_glance(production):
     assert "▶️ YouTube Shorts — 2 videos: 2.1k views" in body
     assert "🎬 YouTube long: no data yet" in body                      # an empty row says so, never zeros
     assert "Carousels: no data yet" in body                                # its two rows are past Stories: no carousel
-    assert "Most views: Kailasa" in body and "1.4k" in body and "Fewest views: Göbekli" in body
-    assert "Watch %: only Kailasa" in body                              # one video with watch data: no ranking
+    assert "Best and worst" not in body                                 # rc103: ranked only 7 days after posting
     assert "Data so far: 2 videos. Patterns from 12: 10 more, around" in body and "a week" in body
     assert "⚠ Instagram: Graph failed, nothing answered" in body
     assert "✓ Facebook: Facebook Graph" in body and "✓ YouTube: Upload-Post" in body

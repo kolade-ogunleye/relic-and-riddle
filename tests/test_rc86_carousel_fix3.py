@@ -67,9 +67,9 @@ def test_the_value_named_is_escaped_whitespace_collapsed_and_clipped(bench, monk
 
 
 @pytest.mark.parametrize("raw, carousel, line", [
-    ("fri", MIDWEEK, "• Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)"),
-    ("mon,tue", MIDWEEK, "• Carousels on Facebook: Tue (FACEBOOK_CAROUSEL_DAYS)"),
-    ("tue,wed,thu", WEEK, "• Carousels on Facebook: Tue, Wed, Thu (FACEBOOK_CAROUSEL_DAYS)"),
+    ("fri", MIDWEEK, "• Carousels go to Facebook on no day"),
+    ("mon,tue", MIDWEEK, "• Carousels on Facebook: Tue"),
+    ("tue,wed,thu", WEEK, "• Carousels on Facebook: Tue, Wed, Thu"),
 ])
 def test_a_narrowed_value_shows_the_line_it_showed_before(bench, monkeypatch, raw, carousel, line):
     """A value read (some of it set aside as outside CAROUSEL_DAYS, so its note is not empty) narrows Facebook:

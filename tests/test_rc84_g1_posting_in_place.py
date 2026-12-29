@@ -10,7 +10,7 @@ answers:
   ytshort, rebook, ytthumb: EPISODE_ACTIONS, the episode's card redrawn under the result);
 * plain replies that became a message: postnow, promote, newversion (run_actions) and carredraw, carspace, carexpire
   (booking actions): now on the episode's card too (control.on_episode);
-* and any other plain reply to a tap on the dashboard (a refusal, "only works while the daemon is running") is drawn
+* and any other plain reply to a tap on the dashboard (a refusal, "only works while the bot is running") is drawn
   in the dashboard with ← to the screen the question was asked from, never sent as a message."""
 import json
 
@@ -84,10 +84,10 @@ def test_a_plain_answer_to_a_dashboard_tap_is_drawn_in_place(db, monkeypatch):
     before = len(fake.calls)
     update = {"update_id": 9, "callback_query": {"id": "q9", "data": f"newversion:{key}", "from": {"id": 7},
                                                  "message": {"message_id": dash, "chat": {"id": 100}}}}
-    bot._process_update(update, lambda action, args: "⚠️ That button only works while the daemon is running.")
+    bot._process_update(update, lambda action, args: "⚠️ That button only works while the bot is running.")
     assert not [d for m, d in fake.calls[before:] if m == "sendMessage"]
     drawn = fake.messages[dash]
-    assert drawn["text"].startswith("⚠️ That button only works while the daemon is running.")
+    assert drawn["text"].startswith("⚠️ That button only works while the bot is running.")
     assert [b["text"] for b in _rows(drawn["reply_markup"])] == ["← Episode", "🏠 Home"]
     assert _rows(drawn["reply_markup"])[0]["callback_data"] == f"cpost:{key}"
 

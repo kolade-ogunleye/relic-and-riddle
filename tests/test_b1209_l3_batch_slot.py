@@ -193,7 +193,7 @@ def test_1_the_bot_goes_on_after_a_failed_episode_and_stops_on_a_crash(db, monke
     assert any("Batch episode failed" in s for s in bot.said)
     assert len(bot.launched) == 2 and db.get_setting("produce_remaining") == "1"   # the next topic, at once
     _end(bot, bot.procs[1], None, rc=3221225477)                                    # a native crash: no result
-    assert db.get_setting("produce_remaining") == "0" and "worker process crashed" in bot.said[-1]
+    assert db.get_setting("produce_remaining") == "0" and "makes the video crashed" in bot.said[-1]
 
 
 # ------------------------------------------------------------------------------- 2. a restart and the batch

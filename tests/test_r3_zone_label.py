@@ -46,7 +46,7 @@ def test_review_and_undo_clock_times_carry_the_label():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    for path, pattern in (("src/review_panel.py", r"Undo until \{show\(until, '%H:%M %Z'\)\}"),
+    for path, pattern in (("src/review_panel.py", r"Undo until \{self\._undo_ends\(until\)\}"),
                           ("src/review_panel.py", r"Review closes \{show\(closes, '%H:%M %Z'\)\}"),
                           ("src/layout_repost.py", r"Bot stopped \{show\(now, '%H:%M %Z'\)\}"),
                           ("src/control.py", r"Last heartbeat \{html.escape\(show\(at, '%a %H:%M %Z'\)\)\}"),
@@ -76,10 +76,10 @@ def test_the_start_up_card_names_the_daily_time_with_the_label(alberta, monkeypa
     from src import control
     monkeypatch.setattr(control, "dashboard_text_and_buttons", lambda db, assets_dir=None: ("H\n\nB", []))
     card, _ = control.startup_dashboard_card(None, mode="daemon", time_str="08:00", timezone_str="America/Edmonton")
-    assert "a video is made daily at 08:00 ABT" in card
+    assert "the daily run is at 08:00 ABT" in card
     card, _ = control.startup_dashboard_card(None, mode="daemon", time_str="08:00", timezone_str="Europe/London")
     # another zone than the operator's: said by name
-    assert "a video is made daily at 08:00 Europe/London" in card
+    assert "the daily run is at 08:00 Europe/London" in card
 
 
 def test_no_source_formats_an_operator_time_with_a_bare_zone_abbreviation():

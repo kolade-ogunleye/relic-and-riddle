@@ -640,11 +640,12 @@ class PipelineCoordinator:
         if not health["all_passed"]:
             # Said in Telegram, not only logged: production's scheduled runs failed this way unnoticed (ffprobe).
             failed = [f"{k}: {v['msg']}" for k, v in health["details"].items() if v["required"] and not v["passed"]]
+            checks = [k for k, v in health["details"].items() if v["required"] and not v["passed"]]
             try:
                 _notice(self, "🩺 <b>No run could start</b>\n\n"   # one item; each day it stops a run is a new matter
                             + "\n".join(f"• {html.escape(line[:200])}" for line in failed)
                             + "\nNothing was made or spent. Put it right, then start the run again.", section="needs",
-                        key="preflight", matter=_day_matter(failed),
+                        key="preflight", matter=_day_matter(checks),   # rc103: their words hold the free space
                         actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
             except Exception as e:
                 log.warning("Could not send the pre-flight alert: %s", e)
@@ -736,7 +737,7 @@ class PipelineCoordinator:
                 unusable = [(t, why) for t, why in skipped if t["id"] in intake and intake[t["id"]].pictures_ready]
                 left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
                 raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
-                                  "No queued topic has an approved photo pool; see `python main.py assets review`.")
+                                  "No topic in the queue has enough pictures yet.")
                                  + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else "")
                                  + (" Commons' picture search was too busy just now." if search_rests() else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research
@@ -3487,7 +3488,8 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
-            return "💬 Facebook captions need the Meta token (META_ACCESS_TOKEN) and META_PAGE_ID in production's .env."
+            log.warning("Facebook captions need META_ACCESS_TOKEN and META_PAGE_ID in the environment file.")
+            return "💬 Not added: Facebook captions need a sign-in that is not set up yet. Ask for it to be added."
         except PublishFailed as e:
             self.db.record_upkeep(run["topic_id"], run_id, "facebook:captions", "failed", {"error": graph_reason(e)})
             return f"💬 Facebook did not take the captions: {html.escape(graph_reason(e))}"
@@ -3540,8 +3542,9 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
-            return ("🖼 The Facebook cover needs the Meta token (META_ACCESS_TOKEN) in production's "
-                    ".env; the Page id comes from UPLOAD_POST_FACEBOOK_PAGE_ID unless META_PAGE_ID is set.")
+            log.warning("The Facebook cover needs META_ACCESS_TOKEN, and META_PAGE_ID or UPLOAD_POST_FACEBOOK_PAGE_ID, "
+                        "in the environment file.")
+            return "🖼 Not set: the Facebook cover needs a sign-in that is not set up yet. Ask for it to be added."
         except PublishFailed as e:
             self.db.record_upkeep(run["topic_id"], run_id, "facebook:cover", "failed", {"error": graph_reason(e)})
             return f"🖼 Facebook did not take the cover: {html.escape(graph_reason(e))}"
@@ -7210,7 +7213,9 @@ class PipelineCoordinator:
         # A run approved after the slot it was made for is booked later, and says so (it did silently: QF-74)
         if not at:
             worker_deadline.missed_slot_notice(self.db, run, slot, now, taken,   # Needs you, as _reschedule's (QF-71)
-                                               lambda text: _notice(self, text, section="needs", key=f"missed:{run_id}",
+                                               lambda text: _notice(self, text, section="info", group="info",
+                                                                    ring=notifications.LOUD, key=f"slot-moved:{run_id}",
+                                                                    run=run_id, replace=True,
                                                                     actions=self._episode_action(run_id)))
         worker_deadline.forget(self.db, run_id)  # decided and booked: its production start has served its purpose
         from src.anniversaries import slot_reason   # a slot days out says why (its anniversary)
@@ -7561,10 +7566,10 @@ class PipelineCoordinator:
         open_post = [[{"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]]
         if now - due > MISSED_SLOT_GRACE:
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
-                              detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
+                              detail=dict(post.get("detail") or {}, reason="its slot passed while the bot was off "
                                                                            "or paused")):
                 _notice(self, f"⏰ <b>{what} not posted</b> for {label}: its "
-                              f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
+                              f"{html.escape(post_schedule.fmt(due))} slot passed (the bot was off or paused).",
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
             return "expired"
@@ -7626,7 +7631,7 @@ class PipelineCoordinator:
         if not getattr(config, "TIKTOK_POSTS", False):
             return settle("cancelled", "TikTok posts were turned off (TIKTOK_POSTS)", "⏹ <b>TikTok not posted</b>")
         if now - due > MISSED_SLOT_GRACE:
-            return settle("expired", f"its {post_schedule.fmt(due)} slot passed (the daemon was off or paused)",
+            return settle("expired", f"its {post_schedule.fmt(due)} slot passed (the bot was off or paused)",
                           "⏰ <b>TikTok not posted</b>")
         broken = self._binding_problem(post["run_id"])
         if broken:   # QF-114: only the review you approved posts
@@ -7817,8 +7822,10 @@ class PipelineCoordinator:
                          run=post["run_id"], actions=self._episode_action(post["run_id"]))
             return
         _notice(self, f"⏰ <b>Slot missed</b> · {name}\n\nMissed the {html.escape(missed)} slot for {label} "
-                    f"(the daemon was off or paused). Moved to {html.escape(post_schedule.fmt(slot))}.", section="needs", key=f"missed:{post['id']}",
-                     run=post["run_id"], actions=self._episode_action(post["run_id"]))
+                    f"(the bot was off or paused). Moved to {html.escape(post_schedule.fmt(slot))}: nothing to do.",
+                section="info", group="info", ring=notifications.LOUD, key=f"slot-moved:{post['id']}",
+                run=post["run_id"], replace=True, actions=self._episode_action(post["run_id"]))
+        notifications.resolve(self.db, f"missed:{post['id']}")   # "still held": it is not any more
 
     CAROUSEL_CAPTION_MAX = 2200  # Instagram's caption and comment limit
 
@@ -8089,7 +8096,7 @@ class PipelineCoordinator:
                 _notice(self, f"⚠️ <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
                         f"{html.escape((self._credits_page_failed or found.why)[:300])}\n\nIts posts go out with "
                         "their full credits until the page is live; nothing is held. It is tried again by itself.",
-                        section="needs", key=item, run=run_id,
+                        section="info", key=item, run=run_id,
                         actions=self._episode_action(run_id))
             self.db.set_setting(key, json.dumps(state))
 
@@ -9346,7 +9353,7 @@ class PipelineCoordinator:
             _notice(self, f"⚠️ <b>Repeat check skipped</b> for {html.escape(self.db.run_label(run_id))}: the check "
                           f"for a repeated caption or photo could not run ({html.escape(_error_words(exc))}), so its "
                           f"{what} goes on without it. Nothing else changes.",
-                    section="needs", key=f"ledger-error:{run_id}", run=run_id, replace=True,
+                    section="info", key=f"ledger-error:{run_id}", run=run_id, replace=True,
                     actions=self._episode_action(run_id))
         except Exception:   # noqa: BLE001 - the notice is best effort; the post goes on
             log.exception("Content ledger: the notice about %s could not be sent.", run_id)
@@ -10592,7 +10599,7 @@ BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row
 BATCH_SAME_FAILURE_LIMIT = 3
 BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", "publish_unknown", "ended")
 BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and says why
-    "crashed": "its episode's worker process crashed",
+    "crashed": "the program that makes the video crashed",
     "queue_empty": "no queued topic is ready to make",
     WAITED: "what it would make next needs research, and Wikimedia asked us to slow down",
     "preflight_failed": "the pre-flight refused the run (its item says why)",
@@ -11305,10 +11312,10 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
     if startup:  # the restart that installed it ended any job that was running: say which, not silently
         try:
             from src.operator_jobs import Jobs
-            cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-            jobs = Jobs(db)
-            lost = [jobs.named(j["id"]) or j["title"] for j in jobs.recent()
-                    if j["state"] == "interrupted" and str(j.get("updated_at", "")) >= cutoff]
+            from src.telegram_bot import QUIET_PAGES
+            jobs = Jobs(db)   # rc103: each is told once: not again by the bot's own look at its start
+            lost = [jobs.named(j["id"]) or j["title"] for j in jobs.interrupted(
+                datetime.now(UTC) - timedelta(hours=2), QUIET_PAGES)]
             if lost:
                 text += ("\n⏹ Interrupted by the restart: " + ", ".join(html.escape(t) for t in lost)
                          + ". Start them again from their screens.")
@@ -11785,7 +11792,7 @@ def say_voice_fallback(owner, fault: str | None) -> None:
         return
     try:
         _notice(owner, f"🎙 <b>Fallback voice unavailable</b>\n\n{html.escape(fault)}: runs continue on ElevenLabs. "
-                       "Fix AZURE_SPEECH_KEY / AZURE_SPEECH_REGION, or remove them to stop this check.",
+                       "Its sign-in or its region is wrong: ask for it to be put right.",
                 section="info", group="info", key=VOICE_FALLBACK_KEY, replace=True)
     except Exception as e:  # noqa: BLE001 - an info item never stops a run
         log.warning("Could not say the fallback voice's fault: %s", e)
@@ -12777,8 +12784,8 @@ def main(argv=None) -> int:
                         log.warning("Could not check for an interrupted run: %s", e)
                         cleared = []
                     if cleared and config.TELEGRAM_CLEAN_CHAT:
-                        say_interrupted(coordinator.db, bot, cleared, f"Its worker process ended (exit {rc}"
-                                        + (f" / 0x{rc & 0xFFFFFFFF:08X}" if isinstance(rc, int) and rc else "") + ").")
+                        log.error("The run's worker ended without finishing (exit %s).", rc)
+                        say_interrupted(coordinator.db, bot, cleared, "The program that makes the video ended.")
                     elif cleared:
                         bot.notify(f"💥 <b>The run's worker process ended without finishing</b> (exit {rc}"
                                    + (f" / 0x{rc & 0xFFFFFFFF:08X}" if isinstance(rc, int) and rc else "")
@@ -13097,8 +13104,10 @@ def main(argv=None) -> int:
                 log.info("Scheduled run skipped: paused.")
                 if waited:
                     return   # it waits on: after Resume it starts, or rings when that is too late
-                not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
-                bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
+                not_started(coordinator, "Daily run", "skipped: everything was paused when it was due.")
+                if by_itself and not second and not own:   # rc103: a day whose run would have rested is no lost one
+                    stock_full()
+                bot.notify("⏸ Daily run left out: everything was paused at its time.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
             acquired = run_lock.acquire(blocking=False)
@@ -13225,9 +13234,8 @@ def main(argv=None) -> int:
                     log.error("Run worker crashed (exit %s); the daemon carries on.\n%s", code, result.get("stderr_tail", ""))
                     cleared = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
                     if cleared and config.TELEGRAM_CLEAN_CHAT:   # the run's own item (one item for one failure)
-                        say_interrupted(coordinator.db, bot, cleared, f"Its worker process crashed (exit {html.escape(str(code))}"
-                                        + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
-                                        + "); the daemon, its bot and the schedule are unaffected.")
+                        say_interrupted(coordinator.db, bot, cleared, "The program that makes the video crashed; the "
+                                        "bot and the schedule go on.")   # its exit code is in the log above
                     else:
                         say_worker_crash(coordinator.db, bot, code, cleared,
                                          result.get("run_id") or run_made_since(coordinator.db, worker_began))
@@ -13320,6 +13328,7 @@ def main(argv=None) -> int:
                 voice = coordinator.audio_engine
                 quota = voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
                 start, why = autopilot.next_start(db, datetime.now(UTC), quota)
+                autopilot.looked(db, datetime.now(UTC), why)   # rc103: said on Status, on Home and on its own page
                 refusal = coordinator.rerender_refusal(start["resume"]) if start and "resume" in start else None
                 if refusal:
                     log.info("Not resumed by itself: %s", refusal)
@@ -13819,11 +13828,7 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("History pruning failed: %s", e)
             try:  # the publishing accounts really work (not just "a key is set")
-                problems = accounts.forced_check(coordinator.db).get("problems") or []
-                if problems:
-                    bot.notify("⚠️ <b>Publishing accounts</b>\n" + "\n".join(f"• {html.escape(p)}" for p in problems),
-                               group="needs", key="accounts",   # posting will fail: it rings (QF-71)
-                               actions=[{"text": "🔗 Accounts", "callback_data": "caccounts:"}])
+                accounts.forced_check(coordinator.db)   # what it finds is said by its condition (cond:accounts), once
             except Exception as e:
                 log.warning("Account check failed: %s", e)
             try:

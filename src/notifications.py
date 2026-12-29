@@ -223,8 +223,8 @@ def _stays_dismissed(row, kind, matter: str | None, sig: str, now: float) -> boo
     elif said_sig("", row["title"], row["subject"], row["body"]) != sig:
         return False
     closed = float(row["closed_at"] or 0)
-    if kind is None or not kind.key.endswith((":", "-")):
-        return now - closed < PUSH_REPEAT_SECONDS
+    if matter is None and (kind is None or not kind.key.endswith((":", "-"))):
+        return now - closed < PUSH_REPEAT_SECONDS   # rc103: where the matter is named, as one about a run
     return now - max(closed, float(row["checked_at"] or 0)) < DISMISSED_GAP and now - closed < DISMISSED_FOR
 
 
@@ -499,6 +499,15 @@ def has_open(db, key: str) -> bool:
                             (key,)).fetchone() is not None
 
 
+def dismissed(db, key: str) -> bool:
+    """Whether the last item of a key was dismissed by you, and nothing was said under it since."""
+    ensure(db)
+    with db._conn() as conn:
+        row = conn.execute("SELECT state FROM notifications WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1",
+                           (key,)).fetchone()
+    return row is not None and row[0] == DISMISSED
+
+
 def open_item(db, key: str) -> dict[str, Any] | None:
     """The open item of a key, or None: for a sender that brings its own item up to date (UI-01g)."""
     ensure(db)
@@ -610,11 +619,15 @@ def close_key(db, key: str, state: str = RESOLVED) -> int:
 
 def resolve(db, *keys: str) -> int:
     """P-03: the event items of these keys are answered (their cause is gone): closed as resolved instead of waiting
-    for a Dismiss. For a sender at its resolving event, which stands either way: never raises. Returns how many."""
+    for a Dismiss. For a sender at its resolving event, which stands either way: never raises. Returns how many.
+    rc103: one you dismissed is over with it, so the same thing happening again is told again."""
     closed = 0
     for key in keys:
         try:
             closed += close_key(db, key, RESOLVED)
+            with db._conn() as conn:
+                conn.execute("UPDATE notifications SET state = ? WHERE dedupe_key = ? AND state = ?",
+                             (RESOLVED, key, DISMISSED))
         except Exception as e:  # noqa: BLE001 - an item left open is dismissed by hand, as before
             log.debug("Could not close the %s item: %s", key, e)
     return closed
@@ -1263,7 +1276,7 @@ def reads_refused(said: Any) -> bool:
 
 
 # the clean chat's own fields, for say()
-ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due", "slot", "matter")
+ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due", "slot", "matter", "ring")
 
 
 def say(send, text: str, **kw: Any) -> Any:
@@ -1382,13 +1395,17 @@ def hold_for_outage(db, topic_id: str, run_id: str) -> None:
     db.set_setting(OUTAGE_HOLD_PREFIX + topic_id, run_id)
 
 
-def outage_body(headline: str, late: bool, kept: str = "", capped: bool = False) -> str:
+def outage_body(headline: str, late: bool, kept: str = "", capped: bool = False, again: str = "") -> str:
     """A run an outage stopped, as its item and card say it: the cause, that the topic is not the problem, and the
     way back. Its work worth keeping: the topic waits for this run (never made twice), and Try again (Re-render)
     continues from where it stopped; else Try again starts the topic again. After OUTAGE_STOP_CAP stops in a row
-    the topic is set aside instead (M4), with the reason."""
+    the topic is set aside instead (M4), with the reason. `again`: what the bot does about it by itself, which is then
+    all that is said of the way back (rc103: "put it back in the queue" stood beside "it tries it again by itself")."""
     resume = (f"Re-render continues from where it stopped, keeping {kept}." if late and kept else
               "Re-render continues from where it stopped." if late else "")
+    if capped and again:
+        return (f"Nothing was posted. {headline}. The topic is set aside after {OUTAGE_STOP_CAP} outages in a row. "
+                f"{again} Nothing for you to do.")
     if capped:
         return (f"Nothing was posted. {headline}. The topic is set aside: {OUTAGE_CAP_REASON}."
                 + (f" {resume}" if resume else ""))

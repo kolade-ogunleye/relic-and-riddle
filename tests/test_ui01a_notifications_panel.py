@@ -1074,7 +1074,7 @@ def test_a_re_render_reply_that_does_not_say_its_outcome_keeps_the_item(db, monk
     item = _failure_item(db, bot, [{"text": "Re-render", "callback_data": "rerender:r1"}])
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'rerender:r1'})}",
         make_command_handler(db, lambda: "Mon 07:00", lambda: ""))
-    assert n.get(db, item["id"])["state"] == "open" and "daemon is running" in n.get(db, item["id"])["note"]
+    assert n.get(db, item["id"])["state"] == "open" and "bot is running" in n.get(db, item["id"])["note"]
     item = _failure_item(db, bot, [{"text": "Re-render", "callback_data": "rerender:r2"}], key="fail:r2")
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'rerender:r2'})}",
         lambda a, b: "🔁 <b>Petra</b> is being re-rendered.")
@@ -1162,7 +1162,7 @@ def test_a_held_carousel_is_one_needs_you_item_whose_redraw_closes_it_only_once_
     assert all("reply_markup" not in d and "Nothing was posted" not in d["text"] for d in fake.sends()[sends:])
     tap_and_confirm(bot, item, item["actions"][0], _redraw_handler(c.db))   # no daemon: refused, item open saying why
     after = n.get(c.db, item["id"])
-    assert after["state"] == "open" and "only works while the daemon is running" in after["note"]
+    assert after["state"] == "open" and "only works while the bot is running" in after["note"]
     c.contrast = None   # the cause is dealt with
     qf81._Frozen.now_value = qf81.ps.carousel_time(TUE.date()) + qf81.timedelta(hours=2)
     tap_and_confirm(bot, item, item["actions"][0], _redraw_handler(c.db, c))

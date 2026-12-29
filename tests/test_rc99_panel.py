@@ -209,6 +209,11 @@ def test_a_review_that_waits_is_not_overtaken_by_a_run_that_only_began(db):
 def test_a_held_post_closes_once_the_same_post_is_booked_again_or_out(db, key, later):
     _run(db, "colossi", "published")
     held = _post(db, "colossi", "carousel", "failed")
+    if key == "rehearsal:":   # rc103: it speaks of a post still to come, so it is over with this one already
+        n.post(db, n.NEEDS, f"{key}{held}", "Would not post", "x", run="colossi", now=T0)
+        notice_conditions.resolve_events(db)
+        assert not n.has_open(db, f"{key}{held}")
+        return
     n.post(db, n.NEEDS, f"{key}{held}", "Carousel held", "x", emoji="❌", subject="Colossi", run="colossi", now=T0)
     notice_conditions.resolve_events(db)
     _post(db, "colossi", "tiktok", later)                      # another kind says nothing of it
@@ -331,15 +336,15 @@ def test_every_kind_that_needs_you_was_looked_at():
     itself = {"cond:reviews", "cond:low-queue", "cond:empty-queue", "cond:disk", "cond:providers", "cond:unconfirmed:",
               "cond:notposted:", "cond:booking-unknown:", "cond:queued:", "cond:accounts",   # by their state
               "unlicensed:", "research-wait:", "no-video", "queue-empty", "run-skipped",
-              "standstill", "autopilot-stopped", "documentary-space-short", "posting-error", "accounts",
+              "standstill", "autopilot-stopped", "documentary-space-short", "posting-error",
               "voice-gate-off", "narrator-identity",
               "graph-dates", "gemini-models", "monetised-platforms", "ideas-low", "short:",
               "layout-repost", "credits-token", "meta-token", "service-state", "fbtext:", "fbphoto:", "fbweek"}
     yours = {"slide-fix:",   # look at the corrected slides and use them, keep the old ones, or cancel: each closes it
              "unconfirmed:", "unsafe:", "taps-interrupted", "policy:action", "short-",   # only your answer settles it
-             "posted:", "approved:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:", "credits-page:",
+             "posted:", "approved:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:",
              "sent-not-done:",
-             "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened
+             "facts-again:", "earlier:"}                               # or it says what happened
     loud = {k.key for k in message_table.TABLE if k.where in (message_table.RINGS, message_table.AS_TODAY)}
     assert loud - overtaken - itself - yours == set()
     assert not overtaken & itself and not overtaken & yours

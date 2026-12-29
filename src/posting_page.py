@@ -16,6 +16,7 @@ from .posting_view import (
     carousel_outlook,
     carousel_reach,
     load_line,
+    never_posts,
     no_slot_told,
     post_error,
     reel_failed_platforms,
@@ -48,6 +49,40 @@ def _fresh(p: dict[str, Any]) -> bool:
     return at is not None and datetime.now(UTC) - at < FRESH
 
 
+NO_WAY_ON = ("fb_text", "fb_photo", "tiktok")   # one that did not post is not sent again: history, nothing to do
+
+
+def _settled(db, p: dict[str, Any]) -> bool:
+    """rc103: whether a post that did not go out asks nothing of you: nothing can be done about it and its message is
+    gone, or you dismissed that. While the message is open Home and the pinned card count it, so it stands here too. One
+    held by its checks never goes out without you, so it stays."""
+    from .notifications import dismissed, has_open
+    key = f"post-failed:{p['id']}"
+    return p["status"] == "failed" and (
+        dismissed(db, key) or (_no_way_on(db, p) and not has_open(db, key))
+        or (p["kind"] == "reel" and dismissed(db, f"fail:{p['run_id']}")))
+
+
+def _no_way_on(db, p: dict[str, Any]) -> bool:
+    return p["kind"] in NO_WAY_ON or never_posts(db, p)
+
+
+def _said(db, run_id: str) -> list[str]:
+    """The open messages about this episode's posts that Home counts, a line each: what `trouble` finds no words for
+    itself, so that no counted post is missing here."""
+    from . import message_table
+    from . import notifications as notes
+
+    rows = []
+    for item in notes.open_items(db):
+        kind = message_table.find(item["dedupe_key"])
+        if item["section"] == notes.NEEDS and item.get("run_id") == run_id and kind and (
+                kind.page == "Posting" and kind.rule in (5, 6, 7)):
+            rows.append(f"{html.escape(item.get('emoji') or '❗')} {html.escape(item['title'])}\n"
+                        "Its message is on the pinned card")
+    return rows
+
+
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
     """What of this episode needs you, a line each (HTML): it may be out, it did not go out, or it has no free time."""
     from .notice_conditions import replaced
@@ -57,7 +92,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
         out.append(f"⚠️ It is booked, but {html.escape(why)}")
     run = db.get_run(run_id) or {}
     for p in posts:
-        if replaced(db, p):
+        if replaced(db, p) or _settled(db, p):
             continue
         what = _kind(p)
         partly = (p.get("detail") or {}).get("failed")
@@ -78,7 +113,8 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
             out.append(f"❓ {what}: {standing(db, p)}")
         elif p["status"] == "failed" and _fresh(p):
             why = post_error(p.get("detail") or {})
-            out.append(f"❌ {what}: did not go out" + (f"\n{html.escape(_short(why))}" if why else ""))
+            out.append(f"❌ {what}: did not go out" + (f"\n{html.escape(_short(why))}" if why else "")
+                       + ("\nNothing can be done: dismiss it on the pinned card" if _no_way_on(db, p) else ""))
         elif p["status"] == "waiting" and (wait := spacing_wait(db, p, outlook=outlook)):
             if no_slot_told(wait) and acts_offered(wait) and not wait["unconfirmed"]:
                 out.append(f"❓ {what}: no free time before {html.escape(home_page.moment(wait['deadline']))}")
@@ -87,7 +123,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
     short = short_state(db, run_id, reel) if recent else None
     if short and short[0] in ("❌", "❓", "⚠️"):
         out.append(f"{short[0]} YouTube Short: {html.escape(_short(short[1]))}")
-    return out
+    return out or _said(db, run_id)
 
 
 def _short(text: str) -> str:
@@ -175,6 +211,13 @@ def _is_over(posts) -> bool:
     return not any(p["status"] in ("pending", "waiting", "posting") for p in posts)
 
 
+def _last(posts: list[dict[str, Any]]) -> datetime:
+    """When the last of these went out, else when one last changed."""
+    out = [p for p in posts if p["status"] == "published"] or posts
+    times = (post_schedule._parse((p.get("detail") or {}).get("posted_at") or p.get("updated_at")) for p in out)
+    return max((t for t in times if t), default=datetime.min.replace(tzinfo=UTC))
+
+
 def _went(db, run_id: str, posts: list[dict[str, Any]]) -> str:
     """An episode that is over, in a line: its mark, its name, and what became of its posts."""
     from .local_time import show
@@ -197,7 +240,8 @@ def ordered(db) -> tuple[list, list, list, dict[str, Any]]:
     episodes, outlook = _episode_bookings(db), carousel_outlook(db)
     needs = [(run_id, posts, said) for run_id, posts in episodes if (said := trouble(db, run_id, posts, outlook))]
     asked = {run_id for run_id, _, _ in needs}
-    over = [(r, posts) for r, posts in episodes if _is_over(posts) and r not in asked]
+    over = sorted(((r, posts) for r, posts in episodes if _is_over(posts) and r not in asked),
+                  key=lambda e: (_last(e[1]), max(p["id"] for p in e[1])), reverse=True)   # rc103: the last out first
     return needs, upcoming(db, episodes, outlook), over, outlook
 
 
@@ -222,6 +266,13 @@ def _open(db, run_id: str, text: str) -> dict[str, str]:
 def _numbers(db, runs: list[str], number: dict[str, int]) -> list[list[dict[str, str]]]:
     row = [_open(db, r, str(number[r])) for r in sorted(runs, key=lambda r: number[r])]
     return [row[k : k + 5] for k in range(0, len(row), 5)]
+
+
+def _week_of(at: datetime | None) -> int | None:
+    """Which page of The week has this post (slots_screen: four of seven days each), or None."""
+    from .local_time import local
+    n = (local(at).date() - local(datetime.now(UTC)).date()).days // 7 if at else -1
+    return n if 0 <= n <= 3 else None
 
 
 def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
@@ -268,11 +319,13 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
             "",
             f"Next free time\n<b>{html.escape(home_page.moment(at))}</b>\nApprove a video and it gets it.",
         ]
+    week = None
     if rest := ahead[1:]:
         lines += ["", f"<b>After that</b> ({zone_label()})"]
         lines += [f"{number[r]}. {_line(db, at, r, p, outlook)}" for at, r, p in rest[:LATER]]
         if len(rest) > LATER:
-            lines.append(f"and {len(rest) - LATER} more: The week")
+            week = _week_of(rest[LATER][0])
+            lines.append(f"and {len(rest) - LATER} more" + (": The week" if week is not None else ", later"))
     notes = [x for x in (load_line(outlook), "" if dry or not ahead else home_page._reels(db)) if x]
     lines += ["", *notes] if notes else []
     if over:
@@ -280,7 +333,7 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     asked = {r for r, _, _ in needs}
     listed = [r for _, r, _ in ahead[: LATER + 1]] + [r for r, _ in over[:LATELY]]
     buttons += _numbers(db, [r for r in dict.fromkeys(listed) if r not in asked], number)
-    foot = [{"text": "🗓 The week", "callback_data": "cslots:"}]
+    foot = [{"text": "🗓 The week", "callback_data": f"cslots:{week or ''}"}]   # that of the first one not listed
     if len(over) > LATELY:
         foot.append({"text": "📚 Earlier", "callback_data": "cposts:1"})
     return "\n".join(lines), buttons + [foot]

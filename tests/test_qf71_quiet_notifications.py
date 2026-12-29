@@ -135,6 +135,6 @@ def test_a_batch_that_stopped_on_its_own_and_a_late_approvals_missed_slot_are_ne
                                        datetime(2026, 11, 16, 23, tzinfo=UTC), set(),
                                        lambda text, **k: said.append(text))
     assert said and said[0].startswith("⏰")
-    source = main.Path(main.__file__).read_text(encoding="utf-8")   # its sender in main: a Needs-you _notice
+    source = main.Path(main.__file__).read_text(encoding="utf-8")   # its sender in main: rings, needs nothing (rc103)
     call = source[source.index("worker_deadline.missed_slot_notice(self.db"):][:400]
-    assert '_notice(self, text, section="needs", key=f"missed:{run_id}"' in call
+    assert 'ring=notifications.LOUD, key=f"slot-moved:{run_id}"' in call

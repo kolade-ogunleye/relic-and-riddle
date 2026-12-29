@@ -1215,7 +1215,7 @@ def test_a_refused_post_anyway_keeps_the_item_saying_why_and_a_done_one_closes_i
     a_item, d_item = items[f"post-failed:{a['id']}"], items[f"post-failed:{d['id']}"]
     _item_tap(bot, a_item, "▶️ Post anyway", _spacing_handler(db))   # no daemon
     after = notifications.get(db, a_item["id"])
-    assert after["state"] == "open" and "only works while the daemon is running" in after["note"]
+    assert after["state"] == "open" and "only works while the bot is running" in after["note"]
     assert not _carousel(db, "r0")["detail"].get("spacing_override")
     _item_tap(bot, a_item, "▶️ Post anyway", _spacing_handler(db, carousel_week))
     assert notifications.get(db, a_item["id"])["state"] == "handled"

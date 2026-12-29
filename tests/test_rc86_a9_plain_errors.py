@@ -29,6 +29,7 @@ def _rig(db, monkeypatch, tmp_path):
     _pool(assets / db.list_all_topics()[0]["id"])
     bot, wire = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo, assets_dir=assets)
     panel = bot.show_dashboard("home")
     return bot, wire, handle, panel

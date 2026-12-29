@@ -206,6 +206,7 @@ class Review:
     short: str = ""  # its name in a few words ("Derinkuyu")
     place: str = ""  # "review 1 of 2": its number, the newest is 1 (review_order)
     first: str = ""  # another one's time is over first: which, and when
+    stays: str = ""  # until when it is renewed by itself (review_order.stays_open): its closing time closes nothing
     cost: str = ""
     refused: list[str] = field(default_factory=list)  # what the fact check refused in the last Edit text
     note: str = ""  # what was asked for, on a new version
@@ -508,7 +509,7 @@ def when_brief(r: Review) -> list[str]:
     return [
         (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
         *([r.effect] if r.effect else []),
-        *([f"Decide by {until}"] if until else []),
+        *([f"No hurry: it stays open until {r.stays}"] if r.stays else [f"Decide by {until}"] if until else []),
     ]
 
 
@@ -529,7 +530,8 @@ def when_line(r: Review) -> str:
         )
     until = moment(posted.get("closes"))
     note = f"⚠️ {posted['booking_note']}" if posted.get("booking_note") else ""
-    return "\n".join(x for x in (first, r.effect, f"Decide by {until}." if until else "", note) if x)
+    return "\n".join(x for x in (first, r.effect, f"No hurry: it stays open until {r.stays}." if r.stays else
+                                f"Decide by {until}." if until else "", note) if x)
 
 
 def moment(value: Any, brief: bool = False) -> str:

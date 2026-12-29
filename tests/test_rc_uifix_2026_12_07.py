@@ -99,6 +99,7 @@ def test_d04_a_typed_command_starts_the_back_trail_so_the_next_screen_goes_back_
     from src.telegram_ui import SCREENS
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())          # /status, /music: their jobs run at once
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
     handler = screens(lambda command, args: f"<b>{command}</b> {args}")
     press(bot, "chistory:", dash, handler, 1)                         # a screen tapped before the typed command
@@ -141,6 +142,7 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap(
     bot, fake = make_bot(db, monkeypatch)
     bot._heard_at = time.time()   # polling already: a started bot gives the review's Approve a new number (rc92)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
     root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_tile")
@@ -176,6 +178,7 @@ def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_la
     from src.telegram_layout import slot_message
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     monkeypatch.setattr(bot, "start_progress_ticker", lambda run_id: None)
     bot.layout.repost.sleep = lambda s: None
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
@@ -333,6 +336,7 @@ def test_d03_status_and_the_dashboard_count_the_same_reviews(db, tmp_path, monke
     from src.control import make_command_handler
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     a_pending_review(db, tmp_path, "run_waits", expires=1_900_000_000.0)
     a_pending_review(db, tmp_path, "run_lapsed", expires=1_900_000_000.0)
     assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
@@ -387,6 +391,7 @@ def test_d07_progress_opened_from_a_queue_page_has_one_way_to_the_queue(db, monk
     from src.control import make_command_handler
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     dash = bot.show_dashboard()
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
     press(bot, "qrefresh:", dash, handler, 60)
@@ -446,6 +451,7 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo, run_actions={
         "carpreview": lambda run_id: main.PipelineCoordinator.preview_carousel(coordinator, run_id)})
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "_pages", lambda: Inline())
     press(bot, f"rvx:{key}", mid, handler, 70)                             # 🖼 Preview carousel
     with db._conn() as conn:
         booked = [tuple(r) for r in conn.execute("SELECT task, run_id, stage FROM llm_usage")]
@@ -671,7 +677,7 @@ def test_p01_the_run_starts_and_says_the_fallback_voice_once_as_an_info_item(azu
     assert [item["key"] for _, item in items] == ["voice-fallback"]
     text, item = items[0]
     assert item["section"] == "info" and "Azure Speech rejected the key/region (HTTP 401)" in text
-    assert "runs continue on ElevenLabs" in text and "AZURE_SPEECH_KEY" in text
+    assert "runs continue on ElevenLabs" in text and "ask for it to be put right" in text
     state, _ = azure_rejected
     state["azure"] = 200                                                      # fixed: nothing more is said
     assert notifications.has_key(db, "voice-fallback") and not notifications.has_open(db, "voice-fallback")   # rc92

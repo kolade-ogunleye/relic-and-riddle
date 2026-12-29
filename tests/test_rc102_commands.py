@@ -35,6 +35,7 @@ def _rig(db, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     bot, fake, dash = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    monkeypatch.setattr(bot, "_pages", lambda: SyncPool())
     asked, mids = [], iter(range(5000, 6000))
 
     def handler(command, args):

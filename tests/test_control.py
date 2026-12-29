@@ -28,7 +28,7 @@ def test_pause_and_resume(db, handler):
 def test_status_next_help_and_unknown(db, handler):
     h, _ = handler
     assert "All in order" in h("status", "")[0] and "Mon 13 Oct" in h("v2.figures", "")[0]
-    assert "Topic" in h("next", "")[0] and "01_topic" not in h("next", "")[0]   # the title, not the internal id
+    assert "none is ready" in h("next", "")[0] and "01_topic" not in h("next", "")[0]   # the title, not the internal id
     assert "/pause" in h("help", "")
     assert "Unknown command" in h("selfdestruct", "")
 
@@ -168,7 +168,7 @@ def test_status_includes_voice_quota(db):
 
 def test_update_command_requires_daemon_and_delegates(db):
     h = make_command_handler(db, lambda: None, lambda: "")
-    assert "only be applied while the daemon" in h("upd", "apply")
+    assert "only be applied while the bot" in h("upd", "apply")
     h2 = make_command_handler(db, lambda: None, lambda: "", apply_updates=lambda: "applying")
     assert h2("upd", "apply") == "applying"
 

@@ -551,13 +551,48 @@ def leave_out(db: PipelineDatabase, slug: str, out: bool) -> None:
 
 
 def skip(db: PipelineDatabase, slug: str) -> None:
-    """Not for us: the waiting idea goes, and no card or search brings it again (ideas.decide)."""
+    """Not for us: the waiting idea goes, and no card or search brings it again (ideas.decide). What it had (its record,
+    its photo search, its pictures) is kept until the next one goes: bring_back (rc103)."""
+    from .idea_pool import remove_pictures
     from .ideas import NOT_FOR_US, decide
+    record, before = pending(db).get(slug), str(_put_away(db).get("slug") or "")
     for title in discard(db, slug):
         decide(db, title, NOT_FOR_US)
-        keep_spec(slug, None)
-        from .idea_pool import remove_pictures
-        remove_pictures(db, slug)
+        db.set_setting(PUT_AWAY, json.dumps({"slug": slug, "record": record}))
+        if before and before != slug and before not in pending(db) and not db.get_topic_by_id(before):
+            keep_spec(before, None)
+            remove_pictures(db, before)
+
+
+PUT_AWAY = "topic-put-away"   # {"slug", "record"} of the last idea that was not for us
+
+
+def _put_away(db: PipelineDatabase) -> dict[str, Any]:
+    try:
+        kept = json.loads(db.get_setting(PUT_AWAY) or "{}")
+    except ValueError:
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def bring_back(db: PipelineDatabase, slug: str) -> str:
+    """The Undo of the last `skip`: the idea waits for your word again, with all it had. Its title, "" if it cannot."""
+    from .ideas import decide
+    kept = _put_away(db)
+    if not slug or kept.get("slug") != slug or db.get_topic_by_id(slug) or not _return(db, slug, kept["record"]):
+        return ""
+    db.set_setting(PUT_AWAY, "")
+    decide(db, kept["record"]["title"], None)
+    return str(kept["record"]["title"])
+
+
+@serialized
+def _return(db: PipelineDatabase, slug: str, record: dict[str, Any]) -> bool:
+    store = pending(db)
+    if slug in store:
+        return False
+    db.set_setting(PENDING_KEY, json.dumps({slug: record, **store}))   # where it stood: first
+    return True
 
 
 def proposal_text(p: TopicProposal) -> str:

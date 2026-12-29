@@ -912,7 +912,7 @@ def screen(db: Any, post: dict[str, Any], send_photo: Any, back: list) -> bool:
     text, rows = card(db, post, photo=True)
     if shown_len(text) > CAPTION_LIMIT:   # the image with its slot and buttons; the words stay on its review card
         head, _ = card(db, dict(post, detail={k: v for k, v in post["detail"].items() if k != "text"}), photo=True)
-        text = head + chr(10) * 2 + "The caption, word for word, is on its review card (Needs you)."
+        text = head + chr(10) * 2 + "Its caption, word for word, is on Facebook week and on the page that asks you."
     # G10's entity-aware cut (cand14 review N4): never inside a tag or an entity, its open tags closed
     return bool(send_photo(path, truncate(text, CAPTION_LIMIT), rows + back))
 

@@ -40,6 +40,13 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
   equals the tree and only shrinks; findings, baselines and the legacy list are compared with the merge base with
   the landing branch, `LANDING_BRANCH` in the workflow); pyright basic on modules not in `.github/pyright_legacy.txt` (QF-27). `.pre-commit-config.yaml` runs
   the same ratchet locally.
+- CI `lint` job, rc104: two more ratchets, each holding a number the tree already has
+  (`docs/architecture-layers.md`). `scripts/size_ratchet.py check`: no file over 1,500 lines and no function over 150
+  grows past `.github/size_baseline.json`, and no new one passes those thresholds. `scripts/layer_ratchet.py check`:
+  the count of imports from a lower layer to a higher one does not rise above `.github/layer_baseline.json`, and
+  every module has its subsystem and layer in `.github/architecture_layers.json` (a new module gets a row there too).
+- One subsystem's tests: `python -m pytest $(python scripts/tests_for.py <subsystem> [--primary] [--fast]) -q`;
+  `scripts/tests_for.py fast` is every file measured under 3 s in CI, `summary` the sizes.
 - CI `windows` job (windows-latest): the msvcrt and ctypes (DXGI, secret-file DACL) paths and the backup and lock suites, the launcher
   adapter tests, and the Pester suites in `deployment/windows/tests` and `deployment/windows/runtime/tests/unit`.
 - Each quality-fix row's metric: `python docs/reviews/quality-fixes-2026-11/<ID>/measure.py <repo root>`; the ledger is

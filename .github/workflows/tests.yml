@@ -269,6 +269,12 @@ jobs:
           pip install --require-hashes -r "$RUNNER_TEMP/locked.txt"
       - name: No new ruff finding (the baseline ratchet)
         run: python scripts/lint_ratchet.py check
+      # rc104: two more ratchets of the same kind (docs/architecture-layers.md), standard library only. Each holds a
+      # number the tree already has and fails only when it rises; neither changes or reformats anything.
+      - name: No oversize file or function grew (the size ratchet)
+        run: python scripts/size_ratchet.py check
+      - name: No new upward import, every module placed (the layer ratchet)
+        run: python scripts/layer_ratchet.py check
       # Compared with HEAD's merge base with the landing branch (a pull request's base), so growth in any commit of
       # the push, or of an earlier push, is seen (ci1 review F1); no base found fails. Findings are compared tree with
       # tree, by file, rule and message, so a fixed finding does not make room for a new one (F2).

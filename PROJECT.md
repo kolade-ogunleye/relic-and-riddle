@@ -45,8 +45,13 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
   grows past `.github/size_baseline.json`, and no new one passes those thresholds. `scripts/layer_ratchet.py check`:
   the count of imports from a lower layer to a higher one does not rise above `.github/layer_baseline.json`, and
   every module has its subsystem and layer in `.github/architecture_layers.json` (a new module gets a row there too).
+  The mapping is held as well: the baseline records each module's placement, and a module added, removed or moved
+  fails the check until `scripts/layer_ratchet.py update` records it (a move to another layer only with
+  `--allow-move "<reason>"`); `update` prints what changed. Both baselines are also compared with the merge base's
+  (`since --base <commit>`): a rise or a move needs its reason recorded since.
 - One subsystem's tests: `python -m pytest $(python scripts/tests_for.py <subsystem> [--primary] [--fast]) -q`;
-  `scripts/tests_for.py fast` is every file measured under 3 s in CI, `summary` the sizes.
+  `scripts/tests_for.py fast` is every file measured under 3 s in CI (a file with no measured time is left out and
+  counted), `summary` the sizes.
 - CI `windows` job (windows-latest): the msvcrt and ctypes (DXGI, secret-file DACL) paths and the backup and lock suites, the launcher
   adapter tests, and the Pester suites in `deployment/windows/tests` and `deployment/windows/runtime/tests/unit`.
 - Each quality-fix row's metric: `python docs/reviews/quality-fixes-2026-11/<ID>/measure.py <repo root>`; the ledger is

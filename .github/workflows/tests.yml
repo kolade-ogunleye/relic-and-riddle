@@ -283,6 +283,17 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         run: python scripts/lint_ratchet.py gate --strict --landing "origin/$LANDING_BRANCH" --pr-base "$PR_BASE" --before "$BEFORE"
+      # rc104 review S4: `update` asks no reason of a baseline that is not there, so each new baseline is also
+      # compared with the same base's: a number that rose, or a module that changed layer, needs its reason
+      # recorded since. A base without the baseline (before the gates) compares as nothing to hold yet.
+      - name: Neither new baseline rose or moved without its reason since the merge base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(python scripts/lint_ratchet.py base --landing "origin/$LANDING_BRANCH" --pr-base "$PR_BASE" --before "$BEFORE")
+          python scripts/size_ratchet.py since --base "$base"
+          python scripts/layer_ratchet.py since --base "$base"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

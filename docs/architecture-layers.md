@@ -51,22 +51,45 @@ finer order inside a layer can follow when the count below is small.
 3. A module was NOT moved down only because lower modules import it. `notifications`, `operator_jobs` and
    `hold_advice` are operator interface and stay in `control`; the lower modules that reach for them are counted.
 
-A new module gets a row in the same commit that adds it (the check fails without one). Put it where its purpose
-says, not where its imports would look best.
+A new module gets a row in the same commit that adds it (the check fails without one), and
+`python scripts/layer_ratchet.py update` then records the row in the baseline (the check fails until it does). Put
+it where its purpose says, not where its imports would look best.
 
 ## The gate
 
 `scripts/layer_ratchet.py check` (CI's `lint` job) counts every upward import in the tree: at module level and
 inside functions alike, each statement once for each upward module it names. Imports under `if TYPE_CHECKING:` are
-not counted. `.github/layer_baseline.json` records the count per importing and imported module. The check fails when
+not counted. A module loaded by a name written out in the call (`importlib.import_module("src.config")`,
+`__import__("src.typography", ...)`) counts like an import statement; a name built at run time
+(`import_module(lane.hooks)`) cannot be read from the source and is not counted. `.github/layer_baseline.json`
+records the count per importing and imported module, and also where the mapping places every module and the order
+of the layers. The check fails when
 
 - the total is above the baseline's, or
-- a module has no row in the mapping, or the mapping has a row for a module that is gone.
+- a module has no row in the mapping, or the mapping has a row for a module that is gone, or
+- the mapping differs from the placement the baseline records: a module placed, removed, moved to another layer or
+  subsystem, or the layers in another order.
+
+The third rule is what makes the first one mean something. Without it the count could be lowered by lifting a
+module a layer instead of removing an import: with every module in `control`, nothing points upward.
 
 It never fails on the code as it stands, and one upward import may be swapped for another: only the total is held.
-After removing upward imports, run `python scripts/layer_ratchet.py update` and commit the lower baseline. `update`
-refuses a higher total unless `--allow-growth "<reason>"` is given, and the reason is kept in the baseline for the
-reviewer. Re-placing a module changes the count too and goes the same way.
+After removing upward imports, or adding, removing or re-placing a module, run
+`python scripts/layer_ratchet.py update` and commit the baseline. It prints every difference from the baseline it
+replaces: each pair of modules whose count changed, each module placed, removed, moved or regrouped. `update`
+refuses
+
+- a higher total unless `--allow-growth "<reason>"` is given, and
+- a module in another layer, or the layers in another order, unless `--allow-move "<reason>"` is given.
+
+Each reason is kept in the baseline (`growth`, `moves`) for the reviewer. A new module, a removed one and a module
+that only changes subsystem need no reason: none of them can lower the count of the modules already there.
+
+`update` asks no reason of a baseline that is not there, so the same CI job also compares the committed baseline
+with the one at the merge base (`python scripts/layer_ratchet.py since --base <commit>`; the size gate has the same
+command). A total that rose, or a module that changed layer, without a reason recorded since that commit fails
+there. Deleting the baseline and writing it again, or editing the numbers by hand, is caught by this step and not by
+`check`.
 
 ## Where the tree stands (v1.0.0-rc103)
 
@@ -99,7 +122,8 @@ What that says about the order of work:
 - `ai_label` and `content_ledger` are rules about what a post holds, read by the renderers. They may belong lower
   than `delivery`; decide that when they are next changed.
 - `db` imports topic rules (`topic_policy` 9 times). Those are the database reaching into content.
-- The four imports of `main` from `src/` all fetch one helper.
+- The five imports of `main` from `src/`, in four modules, all fetch one helper; four of them point upward (the
+  fifth is in `rehearsal`, which is `control` like `main`).
 
 ## Running one subsystem's tests
 
@@ -110,14 +134,20 @@ through the shared rigs that live in other test files) and looks the modules up 
 python scripts/tests_for.py summary                  # files per subsystem, fast files, CI seconds
 python scripts/tests_for.py graphics                 # every test file that imports a graphics module
 python scripts/tests_for.py graphics --primary       # only the files chiefly about graphics
-python scripts/tests_for.py fast                     # every file measured under 3 s in CI (276 files)
+python scripts/tests_for.py fast                     # every file measured under 3 s in CI
 python -m pytest $(python scripts/tests_for.py publishing --fast) -q
 ```
 
 Nearly every test imports `config` or `db`, so `platform` by any import is most of the suite; `--primary` keeps a
-file under the subsystem it imports the most modules of. The fast tier comes from `.github/ci_shard_timings.json`;
-a file with no measured row is left out of it until the timings are refreshed. A file that imports only `scripts/`
-or `deployment/` is listed under `tooling`, one that imports nothing of ours under `unassigned`.
+file under the subsystem it imports the most modules of. A file that imports only `scripts/` or `deployment/` is
+listed under `tooling`, one that imports nothing of ours under `unassigned`.
+
+The fast tier comes from `.github/ci_shard_timings.json`, which has a row only for the test files that existed when
+the timings were last refreshed. A file with no row is left out of the fast tier, because its time is not known. At
+rc103 that is 332 of the 858 test files: the fast tier is 276 of the 526 measured files, not 276 of the suite, and
+it says nothing about the newest tests, which are the ones without a row. `fast` prints the three numbers on
+stderr and `summary` has a `no time` column per subsystem. Refreshing the timings from a CI run
+(`scripts/ci_shards.py refresh`) is what widens the tier.
 
 ## The size gate
 
@@ -131,3 +161,17 @@ the same change. `python scripts/size_ratchet.py update` lowers the baseline aft
 number only with `--allow-growth "<reason>"`, and keeps the reason, the old size and the new size in the baseline.
 Moving a long function whole into a new file is such a case: the function is "new" there, and the reason says where
 it came from. `python scripts/size_ratchet.py report` lists the largest files and functions.
+
+A function is known to the gate by its file and qualified name, nothing else. So these also count as a new
+oversize function and need `--allow-growth "<reason>"`, although no code was added:
+
+- a function over 150 lines that is renamed, or whose class is renamed;
+- a function split into parts where a part is itself still over 150 lines (a part under 150 needs nothing, and the
+  shrunken original passes).
+
+That is accepted: the alternative is guessing which new function an old one became, and a wrong guess would let
+real growth through. The check's message says so when it meets a new unit. `update` prints each size it changed.
+
+As for the layer gate, CI compares the committed baseline with the merge base's
+(`python scripts/size_ratchet.py since --base <commit>`): a size that rose, a unit that was added or a raised
+threshold without a reason recorded since that commit fails.

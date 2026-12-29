@@ -263,14 +263,14 @@ def models_note(models: dict[str, Any]) -> str:
     writer = [str(m) for m in (models or {}).get("writer") or []]
     checker = [str(m) for m in (models or {}).get("second_check") or []]
     stood_in = [name for name, here in (("Claude", any(m.startswith("claude") for m in writer + checker)),
-                                        ("OpenAI", any(openai_llm.is_openai_model(m) for m in writer + checker)))
+                                        ("OpenAI", openai_llm.wrote(writer + checker)))
                 if here]
     own = claude_first.CHECKED_ITSELF if llm.same_model(writer, checker) else ""
     if not free_llm.enabled() or not (stood_in or own):
         return ""
 
     def named(ms: list[str]) -> str:
-        return ", ".join(openai_llm.label(m) if openai_llm.is_openai_model(m) else m for m in ms)
+        return ", ".join(openai_llm.label(m) if openai_llm.wrote([m]) else m for m in ms)
     said = "written by " + named(writer) if writer else ""
     if checker:
         said += ("; " if said else "") + "second check by " + named(checker)

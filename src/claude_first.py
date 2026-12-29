@@ -834,9 +834,9 @@ STILL_MISSING = (". ⏳ Second check still missing: only Claude has checked what
 
 def provider(model: str) -> str:
     """The company behind a model's name as the records have it."""
-    from .openai_llm import is_openai_model
+    from .openai_llm import wrote
     name = str(model).strip().lower()
-    return ("claude" if name.startswith("claude") else "openai" if name.startswith("gpt") or is_openai_model(name)
+    return ("claude" if name.startswith("claude") else "openai" if wrote([name])
             else name.split("-")[0].split(":")[0])
 
 

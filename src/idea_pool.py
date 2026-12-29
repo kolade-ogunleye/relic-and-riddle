@@ -370,7 +370,7 @@ def second_models(writers: Iterable[str] = ()) -> list[tuple[str, list[str]]]:
     with task(TASK):   # rc104: the model that answers it now (openai_tier.model_now), only a task OpenAI may take
         model = openai_tier.model_now(TASK)
         openai = ([model] if free_llm.openai_fallback_ready() and clean(model)
-                  and not any(openai_llm.is_openai_model(m) for m in wrote) else [])
+                  and not openai_llm.wrote(wrote) else [])
     first, then = (("gemini", gemini), ("claude", claude())) if free else (("claude", claude()), ("gemini", gemini))
     return [c for c in (first, then, ("openai", openai)) if c[1]]
 

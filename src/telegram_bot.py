@@ -1196,9 +1196,9 @@ def origin_label(origin: str, models: dict | None = None) -> str:
     named_on = [str(m) for m in (models or {}).get("writer_named") or []] if origin == "gemini-free" else []
     if (models or {}).get("asked_for_draft") and writers:   # rc97: asked for a draft, not standing in for an outage
         return " and ".join(named_on or writers)
-    stand_ins = [m for m in dict.fromkeys(writers) if m.startswith("claude") or openai_llm.is_openai_model(m)]
+    stand_ins = [m for m in dict.fromkeys(writers) if m.startswith("claude") or openai_llm.wrote([m])]
     if stand_ins:
-        named = " and ".join(openai_llm.label(m) if openai_llm.is_openai_model(m) else m for m in stand_ins)
+        named = " and ".join(openai_llm.label(m) if openai_llm.wrote([m]) else m for m in stand_ins)
         return (f"Gemini and {named}" if len(stand_ins) < len(set(writers)) else named) +             " (standing in while Gemini was unavailable)"
     if origin == "gemini-free" and named_on:   # what each call ran on, not what the settings would send there
         billed, free = (any(m.endswith(end) for m in named_on) for end in ("(billed)", "(free tier)"))

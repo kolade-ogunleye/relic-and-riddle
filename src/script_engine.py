@@ -326,19 +326,35 @@ PICTURES_EDIT_RULE = (_PICTURES_HEAD + "Only among the other facts, where a sent
                       "fact, prefer one these pictures can show." + _PICTURES_TAIL)
 
 
+_OTHER_EDITS = ("LENGTH:", "CAPTION:", "OPENING:", "PAYOFF:", "HEDGE:")
+
+
+def notes_hide_pictures(notes: str) -> bool:
+    """Whether a revision's notes ask for something the picture list has no part in: the length (a saved script that
+    runs long for its voice, a take that came out short), the caption or the opening. A fact check's rejection (it
+    counts its "claim(s)") never is one, whatever else it names."""
+    notes = notes or ""
+    if "claim(s)" in notes:
+        return False
+    return _is_length(notes) or any(k in notes for k in _OTHER_EDITS)
+
+
 def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_note: bool = True,
                        brief: str = "") -> str:
     """The picture list for a writer's prompt, or "" when there is none. `photos`: prevoice_lines.pool_descriptions'
-    rows. A caption is text from outside: each part is cleaned and cut on its own (prompt_fence.safe_caption: no
-    markup, no sentence that addresses the model), the photo review's reason first, and the list stands inside the
+    rows, with the photo's "caption" and the photo review's "reason" each in its own field (a row that has only
+    "text" is all caption). A caption is text from outside: each part is cleaned and cut on its own
+    (prompt_fence.safe_caption: no markup, no sentence that addresses the model), the photo review's reason first,
+    and the list stands inside the
     call's fence, like quoted evidence. `brief`: what the prompt already says to the writer; one that lists the
     photos itself (prevoice_lines.revision_note) gets no second list."""
-    from .prevoice_lines import PHOTOS_LEAD, description_parts
+    from .prevoice_lines import PHOTOS_LEAD
     if PHOTOS_LEAD in (brief or ""):
         return ""
     lines = []
     for p in list(photos or [])[:PICTURES_SHOWN]:
-        caption, reason = description_parts(p.get("text") if isinstance(p, dict) else "")
+        p = p if isinstance(p, dict) else {}
+        caption, reason = p.get("caption") if "caption" in p else p.get("text"), p.get("reason")
         said = [f"{name}: {words}" for name, words in (
             ("the photo review", prompt_fence.safe_caption(reason, PICTURE_REASON_CHARS)),
             ("its caption", prompt_fence.safe_caption(caption, PICTURE_CHARS))) if words != '""']
@@ -3760,6 +3776,8 @@ class ScriptEngine:
             self._damage_spent = False
             self._damage_kept = list((previous or {}).get("edit_damage") or [])
         self._second_look_spent = False   # _revised: one more short call at most, in one call of this
+        # a revision for the length, the caption or the opening: none of this call's prompts is shown the picture list
+        self._pictures_hidden = bool(revision_notes and previous is not None and notes_hide_pictures(revision_notes))
         self._damage_may_refuse, self._damage_refused = False, None   # this call's (never an older draft's edit)
         _length_history["on"], _length_history["thread"] = True, threading.get_ident()
         recall_kept_length(previous)
@@ -4194,13 +4212,20 @@ class ScriptEngine:
 
     def _revised_for_facts(self, previous: dict[str, Any], findings: str,
                            sheet: dict[str, Any]) -> ScriptPackage | None:
-        """_revised for a fact check's or the picture check's findings: the only edits that are shown the picture
-        list (picture_inventory). An edit for the length, the caption or the opening never is."""
+        """_revised for a run's revision notes or a final repair: the only edits that are shown the picture list
+        (_picture_list), and only when the notes are a fact check's or the picture check's. An edit for the length,
+        the caption or the opening never is: the script's own short edits call _revise_surgically or _revised, and
+        a revision whose notes ask for one of those hides the list for the whole call (generate_script,
+        notes_hide_pictures)."""
         self._edit_sees_pictures = True
         try:
             return self._revised(previous, findings, sheet)
         finally:
             self._edit_sees_pictures = False
+
+    def _picture_list(self) -> list[dict[str, str]]:
+        """What the run's photos show, for this call's writer: [] when none was given or the call hides it."""
+        return [] if self.__dict__.get("_pictures_hidden") else list(getattr(self, "picture_inventory", None) or [])
 
     def _revised(self, previous: dict[str, Any], findings: str, sheet: dict[str, Any]) -> ScriptPackage | None:
         """_revise_surgically for a length or fact finding, which may take a sentence out. The edit is told which
@@ -4248,7 +4273,7 @@ class ScriptEngine:
         Returns None if the edits can't be applied cleanly (the caller then rewrites the draft)."""
         draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
         mark = prompt_fence.new_token()
-        pictures = available_pictures(getattr(self, "picture_inventory", None), mark, PICTURES_EDIT_RULE,
+        pictures = available_pictures(self._picture_list(), mark, PICTURES_EDIT_RULE,
                                       brief=findings) if self.__dict__.get("_edit_sees_pictures") else ""
         result = _structured(
             REVISE_SYSTEM,
@@ -4944,7 +4969,7 @@ class ScriptEngine:
         )
         sheet = self._sheet(topic)
         mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
-        inventory = getattr(self, "picture_inventory", None)
+        inventory = self._picture_list()
         if sheet is not None:
             # Verify first, then write: the writer may use only the verified facts, with their hedges.
             notes, retrieved = self._sheet_context(sheet)

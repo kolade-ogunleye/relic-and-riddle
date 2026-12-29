@@ -48,7 +48,6 @@ STAGE = "picture_lines"
 RECORD_FILE = "picture_lines.json"
 NOTE_LABEL = "🖼 Lines no photo shows"
 POOL_MAX = 24          # image_review.MAX_PHOTOS: the pool a video can draw on
-REVIEW_LEAD = " (the photo review: "   # in a photo's description, before the photo review's reason (pool_descriptions)
 PHOTOS_LEAD = "The photos: "           # in the writer's brief, before the photos' descriptions (revision_note)
 
 
@@ -100,8 +99,9 @@ def sentences(narration: str) -> List[str]:
 
 
 def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]]:
-    """[{"file", "text"}] for each photo the video can use that has a record in the topic's credits.json: its
-    archive caption and the photo review's reason. Photos without a record (the shared suite, a clip) have
+    """[{"file", "text", "caption", "reason"}] for each photo the video can use that has a record in the topic's
+    credits.json: its archive caption and the photo review's reason, as one text for the line check and each on its
+    own for the writer's picture list. Photos without a record (the shared suite, a clip) have
     nothing to say and are left out; a prepared copy is resolved through checked source lineage."""
     from .credits import load_credits
     from .llm import verdict_reason
@@ -126,16 +126,10 @@ def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]
             continue
         seen.add(rec["file"])
         reason = verdict_reason((rec.get("vision_review") or {}).get("reason"))  # a stored stray note too
-        text = commons.caption(rec, 200) + (f"{REVIEW_LEAD}{reason})" if reason else "")
-        out.append({"file": rec["file"], "text": text})
+        caption = commons.caption(rec, 200)
+        text = caption + (f" (the photo review: {reason})" if reason else "")
+        out.append({"file": rec["file"], "text": text, "caption": caption, "reason": reason or ""})
     return out[:POOL_MAX]
-
-
-def description_parts(text: str) -> tuple[str, str]:
-    """(the archive caption, the photo review's reason or "") of one of pool_descriptions' texts."""
-    text = str(text or "")
-    caption, lead, rest = text.rpartition(REVIEW_LEAD)
-    return (caption, rest[:-1]) if lead and rest.endswith(")") else (text, "")
 
 
 def keys(narration: str, photos: List[Dict[str, str]]) -> Dict[str, Any]:

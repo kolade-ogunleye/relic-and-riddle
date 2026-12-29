@@ -12,8 +12,10 @@ keeps a file only under the subsystem it imports the most modules of (every one 
 chiefly about that subsystem.
 
 The fast tier is the files whose measured CI time in .github/ci_shard_timings.json is under `--max-seconds` (the
-file's summed test time on one Linux runner). A file with no measured row is left out of the fast tier and counted on
-stderr: its time is not known.
+file's summed test time on one Linux runner). A file with no measured row is left out of the fast tier: its time is
+not known. The timings hold a row only for the files that existed when they were last refreshed, so the fast tier is
+a share of the MEASURED files, not of the suite: stderr says how many of the selected files have no time, and
+`summary` has a column for them.
 
 Usage (standard library only, read-only, no network; prints one path per line, ready for pytest):
   python scripts/tests_for.py graphics                    every test file that imports a graphics module
@@ -58,8 +60,9 @@ def is_test(path: str) -> bool:
     return path.rsplit("/", 1)[-1].startswith("test_")
 
 
-def _helper_imports(tree: ast.AST, path: str, files: set[str]) -> set[str]:
-    """The other files under tests/ this one imports (`from tests.test_x import rig`, `from .support import y`)."""
+def _helper_imports(statements: list, path: str, files: set[str]) -> set[str]:
+    """The other files under tests/ this one imports (`from tests.test_x import rig`, `from .support import y`),
+    from the file's import statements."""
     package = path.split("/")[:-1]
     found: set[str] = set()
 
@@ -70,7 +73,7 @@ def _helper_imports(tree: ast.AST, path: str, files: set[str]) -> set[str]:
                     found.add(candidate)
                     return
 
-    for node in ast.walk(tree):
+    for node in statements:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 add(alias.name.split(".") if alias.name.startswith(TESTS + ".") else [TESTS, *alias.name.split(".")])
@@ -89,8 +92,8 @@ def _helper_imports(tree: ast.AST, path: str, files: set[str]) -> set[str]:
     return found
 
 
-def _tooling(tree: ast.AST) -> bool:
-    for node in ast.walk(tree):
+def _tooling(statements: list) -> bool:
+    for node in statements:
         names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
             [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
         if any(n.split(".")[0] in TOOL_PACKAGES for n in names):
@@ -104,11 +107,15 @@ def file_modules(sources: dict[str, str], names: set[str]) -> dict[str, tuple[se
     direct: dict[str, set[str]] = {}
     helpers: dict[str, set[str]] = {}
     tooling: dict[str, bool] = {}
+    paths = set(sources)
     for path, source in sources.items():
-        tree = ast.parse(source)
-        direct[path] = {t for t, _line, _lazy in layer_ratchet.imports(tree, names)}
-        helpers[path] = _helper_imports(tree, path, set(sources))
-        tooling[path] = _tooling(tree)
+        tree = ast.parse(source)                         # parsed once, and its statements read once, for all three
+        found = layer_ratchet.import_statements(tree)
+        statements = [node for node, _in_function, _type_only in found]
+        direct[path] = {t for t, _line, _lazy in layer_ratchet.imports(
+            tree, names, statements=found, dynamic=layer_ratchet.may_load_by_name(source))}
+        helpers[path] = _helper_imports(statements, path, paths)
+        tooling[path] = _tooling(statements)
 
     def reach(path: str, seen: set[str]) -> None:
         if path not in seen:
@@ -184,21 +191,25 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(table, indent=1, sort_keys=True))
         return 0
     if args.what == "summary":
-        print(f"{'subsystem':12} {'files':>6} {'primary':>8} {'fast':>6} {'CI seconds':>11}")
+        print(f"{'subsystem':12} {'files':>6} {'primary':>8} {'fast':>6} {'no time':>8} {'CI seconds':>11}")
         for sub in [*known, None]:
             paths = select(table, sub)
-            quick, _unknown = fast(paths, measured, args.max_seconds)
+            quick, unknown = fast(paths, measured, args.max_seconds)
             print(f"{sub or 'ALL':12} {len(paths):6} {len(select(table, sub, True)) if sub else len(paths):8} "
-                  f"{len(quick):6} {sum(measured.get(p, 0.0) for p in paths):11.0f}")
+                  f"{len(quick):6} {len(unknown):8} {sum(measured.get(p, 0.0) for p in paths):11.0f}")
+        print("fast: measured under the limit; no time: no row in the timings, so not in the fast tier and not in "
+              "the seconds")
         return 0
     if args.what != "fast" and args.what not in known:
         print(f"{args.what!r} is no subsystem. Known: {', '.join(known)}; or fast, summary, map.", file=sys.stderr)
         return 2
     paths = select(table, None if args.what == "fast" else args.what, args.primary)
     if args.fast or args.what == "fast":
+        selected = len(paths)
         paths, unknown = fast(paths, measured, args.max_seconds)
         if unknown:
-            print(f"{len(unknown)} files have no measured time and are left out of the fast tier", file=sys.stderr)
+            print(f"{len(unknown)} files have no measured time and are left out of the fast tier: {len(paths)} fast "
+                  f"of the {selected - len(unknown)} measured, {selected} files in all", file=sys.stderr)
     print("\n".join(paths))
     return 0
 

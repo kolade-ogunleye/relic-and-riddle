@@ -2302,12 +2302,13 @@ class TelegramApprovalBot:
         finished = [j for j in jobs if j not in running][:8]
         if finished:
             lines += ["", "<b>Recent</b>"]
-        for job in finished:
+        for position, job in enumerate(finished, 1):
             line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {called(job)}"
-            saved = topic_updates.saved_action(self.db, job)
+            saved = topic_updates.saved_action(self.db, job, position)
             if saved:
-                line += " · changes saved, Undo available"
-                buttons.append([saved])
+                summary, undo = saved
+                line += " · " + e(summary)
+                buttons.append([undo])
             elif job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == "interrupted":
@@ -5517,10 +5518,11 @@ class TelegramApprovalBot:
             if not jobs:
                 return
             names, saved = [], []
-            for job in jobs:
+            for position, job in enumerate(jobs, 1):
                 name = " · ".join(x for x in (str(job["title"]), job_names.of(self.db, job)[1]) if x)
-                if action := topic_updates.saved_action(self.db, job):
-                    name += " · changes saved, Undo available"
+                if result := topic_updates.saved_action(self.db, job, position):
+                    summary, action = result
+                    name += " · " + summary
                     saved.append(action)
                 names.append(name)
             again = [{"text": f"🔁 {job_names.of(self.db, job)[1] or job['title']}"[:28],

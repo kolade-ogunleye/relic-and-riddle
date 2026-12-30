@@ -11390,11 +11390,14 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         lost_videos.released(db, str(receipt.get("tag")))
     if startup:  # the restart that installed it ended any job that was running: say which, not silently
         try:
+            from src import topic_updates
             from src.operator_jobs import Jobs
             from src.telegram_bot import QUIET_PAGES
             jobs = Jobs(db)   # rc103: each is told once: not again by the bot's own look at its start
+            # A file can already be saved even if the worker never reported completion.
+            # Leave its result for the bot's startup notice, which can include its Undo.
             lost = [jobs.named(j["id"]) or j["title"] for j in jobs.interrupted(
-                datetime.now(UTC) - timedelta(hours=2), QUIET_PAGES)]
+                datetime.now(UTC) - timedelta(hours=2), (*QUIET_PAGES, topic_updates.RESOURCE))]
             if lost:
                 text += ("\n⏹ Interrupted by the restart: " + ", ".join(html.escape(t) for t in lost)
                          + ". Start them again from their screens.")

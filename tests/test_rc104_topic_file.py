@@ -1318,8 +1318,9 @@ def test_a_cancel_after_completion_cannot_reopen_the_job(files):
     assert attempts == [False] and json.loads(files.get_setting("operator_job:" + key))["state"] == "completed"
 
 
+@pytest.mark.parametrize("release", [False, True], ids=["ordinary", "release"])
 @pytest.mark.parametrize("at", ["write_updates", "finish_change", "deliver"])
-def test_a_restart_offers_only_the_actual_saved_file_undo(files, monkeypatch, at):
+def test_a_restart_offers_only_the_actual_saved_file_undo(files, monkeypatch, at, release, tmp_path):
     from src import config, telegram_bot
     from src.db import PipelineDatabase
 
@@ -1348,6 +1349,15 @@ def test_a_restart_offers_only_the_actual_saved_file_undo(files, monkeypatch, at
     fresh = _TopicPanel(db)
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    if release:
+        import main
+        from types import SimpleNamespace
+        receipt = tmp_path / "receipt.json"
+        receipt.write_text(json.dumps({"tag": "test-version", "outcome": "deployed", "at": "2026-12-30T00:00:00Z"}),
+                           encoding="utf-8")
+        monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+        notice = main.announce_release(db, SimpleNamespace(clear_chat=lambda: None), startup=True)
+        assert "test-version" in notice and "Start them again" not in notice
     bot = telegram_bot.TelegramApprovalBot
     bot._say_cut_off_jobs(fresh)
     assert len(fresh.notices) == 1
@@ -1407,3 +1417,57 @@ def test_an_interrupted_change_cannot_duplicate_a_newly_shipped_title(files, mon
     assert not topic(files, key) and topic(files)["title"] == "The Unfinished Tower"
     assert telegram_state.get(files, tu.FILE, token) and not telegram_state.get(files, tu.UNDO, token)
     assert key not in searches(files) and topic(files, "bridge")["title"] == name
+
+
+@pytest.mark.parametrize("mix", [False, True])
+def test_same_minute_undos_identify_the_file_and_its_topics_even_after_restart(files, monkeypatch, mix):
+    from src import config, telegram_bot
+    from src.db import PipelineDatabase
+
+    screen = _TopicPanel(files)
+    jobs = []
+    for i, (key, name) in enumerate([("spirit_of_st_louis", NEW["title"]), ("iron_lighthouse", "Iron Lighthouse")]):
+        rows = {"tower": {"hook": f"Why did they build tower number {i + 1}?"}} if mix else {}
+        token = send(files, {**rows, key: {**NEW, "title": name}})
+        identifier = screen.start(token)
+        job = json.loads(files.get_setting("operator_job:" + identifier))
+        job.pop("delivery", None)
+        job.update({"updated_at": "2026-12-30T18:29:00+00:00", "told": False})
+        files.set_setting("operator_job:" + identifier, json.dumps(job))
+        jobs.append((key, name, token, identifier))
+
+    db = PipelineDatabase(db_path=files.db_path, topic_bank_file=files.topic_bank_file)
+    restarted = _TopicPanel(db)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    bot = telegram_bot.TelegramApprovalBot
+    bot._say_cut_off_jobs(restarted)
+    assert len(restarted.notices) == 1
+    alert, details = restarted.notices[0]
+    panel, buttons = bot.jobs_view(restarted)
+    for text, actions in [(alert, details["actions"]), (panel, [b for row in buttons for b in row])]:
+        labels = {b["callback_data"]: b["text"] for b in actions if "v2.factsundo:" in b["callback_data"]}
+        assert len(labels) == len(set(labels.values())) == 2
+        for _key, name, token, _identifier in jobs:
+            label = labels["v2.factsundo:" + token]
+            assert len(label) <= 28
+            number = label.split("#", 1)[1]
+            assert number.isdecimal()
+            line = next(line for line in text.splitlines() if f"#{number} " in line)
+            assert name in line and ("Unfinished Tower" in line) == mix
+    older = jobs[0][2]
+    text, _ = files.handle("v2.factsundo", older)
+    assert not db.get_topic_by_id("spirit_of_st_louis") and db.get_topic_by_id("iron_lighthouse")
+    panel, buttons = bot.jobs_view(restarted)
+    assert NEW["title"] not in panel and "Iron Lighthouse" in panel
+    assert f"v2.factsundo:{jobs[1][2]}" in codes(buttons)
+    if mix:
+        # Only the addition was undone. The tower belongs to a later edit until that edit is undone.
+        assert "changed since" in text and f"v2.factsundo:{older}" in codes(buttons)
+        assert db.get_topic_by_id("tower")["hook"] == "Why did they build tower number 2?"
+        files.handle("v2.factsundo", jobs[1][2])
+        assert db.get_topic_by_id("tower")["hook"] == "Why did they build tower number 1?"
+        assert not db.get_topic_by_id("iron_lighthouse")
+        assert "Put back: 1 topic" in files.handle("v2.factsundo", older)[0]
+        assert db.get_topic_by_id("tower")["hook"] == "h"
+    assert f"v2.factsundo:{older}" not in codes(bot.jobs_view(restarted)[1])

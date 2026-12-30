@@ -484,8 +484,8 @@ def _never_run(db: Any, topic_id: str) -> str:
 Button = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def saved_action(db: Any, job: dict[str, Any]) -> dict[str, str] | None:
-    """Offer only the Undo actually committed by this job and still available on this host."""
+def saved_action(db: Any, job: dict[str, Any], position: int) -> tuple[str, dict[str, str]] | None:
+    """Match each short Undo label to the file's own audit number and visible topic names."""
     if job.get("resource") != RESOURCE or not job.get("id"):
         return None
     from .telegram_state import get_record
@@ -493,8 +493,23 @@ def saved_action(db: Any, job: dict[str, Any]) -> dict[str, str] | None:
     key = (result or {}).get("token")
     if not isinstance(key, str) or not key or not (changes := get_record(db, UNDO, key)):
         return None
-    return {"text": f"↩️ Undo {_topics(len(changes))} · {next(iter(changes))}"[:44],
-            "callback_data": f"v2.factsundo:{key}"}
+    number = (result or {}).get("number")
+    label = f"#{number}" if type(number) is int and number > 0 else f"file {position}"
+    added = [k for k, change in changes.items() if "added" in change]
+    edited = [k for k, change in changes.items() if "added" not in change]
+
+    def describe(kind: str, ids: list[str]) -> str:
+        names = []
+        for topic_id in ids[:2]:
+            record = changes[topic_id].get("added") or changes[topic_id].get("now") or {}
+            title = record.get("title") or (db.get_topic_by_id(topic_id) or {}).get("title") or topic_id
+            name = " ".join(str(title).split())
+            names.append(name if len(name) <= 35 else name[:34] + "…")
+        more = f" +{len(ids) - 2}" if len(ids) > 2 else ""
+        return f"{kind} {', '.join(names)}{more}"
+
+    details = " · ".join(describe(kind, ids) for kind, ids in (("Added", added), ("Edited", edited)) if ids)
+    return (f"Saved {label} · {details}", {"text": f"↩️ Undo {label}", "callback_data": f"v2.factsundo:{key}"})
 
 
 def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any]) -> None:
@@ -515,14 +530,14 @@ def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any]) ->
         raise Overtaken
     if button["after"]:
         put(db, UNDO, token, button["after"], conn=conn)
-    if preview is not None and button["after"] and button.get("job"):
-        put(db, "topic-file-result", button["job"], {"token": token}, conn=conn)
     changed = (list(button["after"] or {}) if preview is not None
                else [i for i in undo or {} if i not in (button["after"] or {})])
     if changed:
         action = "Topic file used" if preview is not None else "Topic file undone"
-        db.record_audit_event(user_id="", chat_id="", username="", event_type="setting", conn=conn,
-                              payload=f"{action}: {', '.join(changed)}"[:900], status="allowed")
+        number = db.record_audit_event(user_id="", chat_id="", username="", event_type="setting", conn=conn,
+                                       payload=f"{action}: {', '.join(changed)}"[:900], status="allowed")
+        if preview is not None and button.get("job"):
+            put(db, "topic-file-result", button["job"], {"token": token, "number": number}, conn=conn)
 
 
 def _title_conflict(bank: Path, changed: dict, applying: bool, entries: dict) -> bool:

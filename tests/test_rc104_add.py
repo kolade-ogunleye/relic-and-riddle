@@ -6,7 +6,7 @@ import pytest
 
 from src import unesco
 from src.config import TOPICS_DIR
-from src.unesco import UNESCOEngine, has_dataset, listed_id
+from src.unesco import UNESCOEngine, listed_id
 from tests import test_rc93_ideas as rc93
 
 # Rows of the official list as it names them (id, site, states, the first sentence of its description)
@@ -186,36 +186,49 @@ BANK_SITES = {
 }
 
 
-def real_list(test):
-    return pytest.mark.real_unesco(pytest.mark.skipif(
-        not has_dataset(), reason="UNESCO site list not downloaded (it is fetched on first use)")(test))
+@pytest.fixture(scope="module")
+def registries(shipped):
+    """Every runner checks all names. Also check the complete local XML when available, without downloading it."""
+    # World Heritage List, https://whc.unesco.org/en/list/xml/ (the 2026-12-29 matching review).
+    # The frozen index holds only ids, names and states in list order. The existing 40 case rows supply
+    # descriptive text for the part-name matches, such as Angkor Wat.
+    rows = json.loads(SHIPPED_ROWS.with_name("unesco_names_rc104.json").read_text(encoding="utf-8"))
+    cases = shipped.load_sites()
+    index = {i: unesco.UNESCOSite(id_number=i, site=name, states=states,
+                                short_description=cases[i].short_description if i in cases else "")
+             for i, name, states in rows}
+    assert len(index) == len(rows) == 1273 and cases.keys() <= index.keys()
+    engines = [UNESCOEngine(sites=index)]
+    if held := unesco.held_sites():
+        engines.append(UNESCOEngine(sites=held))
+    return engines
 
 
-@real_list
-def test_every_topic_of_the_bank_has_the_site_it_is_about_and_no_other():
-    real = UNESCOEngine()
-    bank = json.loads((TOPICS_DIR / "topic_bank.json").read_text(encoding="utf-8"))["topics"]
-    sites = {t["id"]: site.id_number for t in bank if (site := real.match_topic(t))}
-    assert sites == BANK_SITES
+@pytest.mark.real_unesco
+def test_every_topic_of_the_bank_has_the_site_it_is_about_and_no_other(registries):
+    for real in registries:
+        bank = json.loads((TOPICS_DIR / "topic_bank.json").read_text(encoding="utf-8"))["topics"]
+        sites = {t["id"]: site.id_number for t in bank if (site := real.match_topic(t))}
+        assert sites == BANK_SITES
 
 
-@real_list
-def test_the_two_topics_of_production_take_no_site_on_the_real_list():
-    real = UNESCOEngine()
-    assert real.find_site("Spirit of St. Louis") is None
-    assert real.find_site("The U-2 Photographs of Cuba, 1962") is None
-    assert real.find_site("Island of Saint-Louis").id_number == 956
+@pytest.mark.real_unesco
+def test_the_two_topics_of_production_take_no_site_on_the_real_list(registries):
+    for real in registries:
+        assert real.find_site("Spirit of St. Louis") is None
+        assert real.find_site("The U-2 Photographs of Cuba, 1962") is None
+        assert real.find_site("Island of Saint-Louis").id_number == 956
 
 
-@real_list
-def test_short_words_and_numbers_count_on_the_real_list_too():
-    real = UNESCOEngine()
-    for title in ("Apollo 11", "St Louis", "Louis XIV", "London Eye", "London Zoo", "Paris Gun", "Babylon 5",
-                  "Hiroshima Day", "Holy See", "Cologne War", "Warsaw Uprising", "Angkor Beer"):
-        assert real.find_site(title) is None, title
-    assert real.find_site("Angkor Wat").id_number == 668
-    assert real.match_topic({"title": "The Great Stink", "location": {
-        "name": "London", "latitude": 51.5, "longitude": -0.12}}) is None
+@pytest.mark.real_unesco
+def test_short_words_and_numbers_count_on_the_real_list_too(registries):
+    for real in registries:
+        for title in ("Apollo 11", "St Louis", "Louis XIV", "London Eye", "London Zoo", "Paris Gun", "Babylon 5",
+                      "Hiroshima Day", "Holy See", "Cologne War", "Warsaw Uprising", "Angkor Beer"):
+            assert real.find_site(title) is None, title
+        assert real.find_site("Angkor Wat").id_number == 668
+        assert real.match_topic({"title": "The Great Stink", "location": {
+            "name": "London", "latitude": 51.5, "longitude": -0.12}}) is None
 
 
 # ------------------------------------------------------------------ /add
@@ -415,15 +428,15 @@ def test_a_multiword_place_mentioned_in_a_site_is_not_an_identifier(title, wrong
     assert engine.find_site(wrong) == site
 
 
-@real_list
-def test_the_multiword_titles_do_not_point_to_unrelated_property_descriptions():
-    real = UNESCOEngine()
-    for title in ("San Francisco: The 1906 Earthquake", "Western Australia: The Emu War",
-                  "Ottoman Empire: The End"):
-        assert real.find_site(title) is None, title
-    assert real.find_site("Hiroshima Peace Memorial").id_number == 775
-    assert real.find_site("Abu Simbel: The Sunlit Statues").id_number == 88
-    assert real.find_site("Machu Picchu: The Citadel").id_number == 274
+@pytest.mark.real_unesco
+def test_the_multiword_titles_do_not_point_to_unrelated_property_descriptions(registries):
+    for real in registries:
+        for title in ("San Francisco: The 1906 Earthquake", "Western Australia: The Emu War",
+                      "Ottoman Empire: The End"):
+            assert real.find_site(title) is None, title
+        assert real.find_site("Hiroshima Peace Memorial").id_number == 775
+        assert real.find_site("Abu Simbel: The Sunlit Statues").id_number == 88
+        assert real.find_site("Machu Picchu: The Citadel").id_number == 274
 
 
 @pytest.mark.parametrize(("heading", "inscription"), [
@@ -443,13 +456,14 @@ def test_a_locality_and_a_shortened_place_name_cannot_claim_the_property(heading
     assert engine.match_topic({"title": heading, "location": {"unesco_id": 1}}) == site
 
 
-@real_list
-def test_the_short_city_prefixes_cannot_pin_the_wrong_site():
-    real = UNESCOEngine()
-    for title in ("Saint Louis: The 1904 Olympics in Missouri", "Saint Louis: The Spirit of Flight",
-                  "Saint Petersburg: The 1917 Revolution", "Warsaw: The Uprising", "Mexico City: The 1968 Olympics"):
-        assert real.find_site(title) is None, title
-    assert real.find_site("Island of Saint-Louis").id_number == 956
+@pytest.mark.real_unesco
+def test_the_short_city_prefixes_cannot_pin_the_wrong_site(registries):
+    for real in registries:
+        for title in ("Saint Louis: The 1904 Olympics in Missouri", "Saint Louis: The Spirit of Flight",
+                      "Saint Petersburg: The 1917 Revolution", "Warsaw: The Uprising",
+                      "Mexico City: The 1968 Olympics"):
+            assert real.find_site(title) is None, title
+        assert real.find_site("Island of Saint-Louis").id_number == 956
 
 
 @pytest.mark.parametrize("occupied", ["bank", "search"])

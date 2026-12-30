@@ -15,7 +15,6 @@ nothing before the button.
 """
 from __future__ import annotations
 
-import hashlib
 import html
 import json
 import logging
@@ -217,10 +216,8 @@ def _entry(base: dict[str, Any], held: Entry | None, now: dict[str, Any]) -> Ent
     if not new:
         return None
     # A region or care edit alone never invalidates a sheet, including one stamped by an older release.
-    research = {f: new[f] for f in topic_store.RESEARCHED if f in new}
-    said = json.dumps(research, sort_keys=True, ensure_ascii=False).encode("utf-8")
     stamp = (held["stamp"] if held and all(new.get(f) == previous.get(f) for f in topic_store.RESEARCHED)
-             else hashlib.sha256(said).hexdigest()[:16])
+             else topic_store.record_stamp({**base, **new}))
     return {"old": {f: base[f] for f in new if f in base}, "new": new, "stamp": stamp}
 
 
@@ -280,16 +277,21 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             for topic_id in changes:   # first: forgotten for nothing, it costs one more research at most
                 fact_sheet.forget_rebuild_refused(topic_id)
             agreed(changes)
-            topic_store.write_updates(bank, entries)
+            written = False
+
+            def before_sync(conn: sqlite3.Connection) -> None:
+                nonlocal written
+                if any(db.topic_untouched(topic_id, conn=conn) for topic_id in changes):
+                    raise Overtaken
+                topic_store.write_updates(bank, entries)
+                written = True
+
             try:
-                db._seed_topics_from_json()
+                db._seed_topics_from_json(before_sync=before_sync)
             except BaseException:
-                topic_store.write_updates(bank, stored)
+                if written:
+                    topic_store.write_updates(bank, stored)
                 raise
-            if any(db.topic_untouched(topic_id) for topic_id in changes):   # a review approved in this very moment
-                topic_store.write_updates(bank, stored)
-                db._seed_topics_from_json()
-                raise Overtaken
     return left, changes
 
 
@@ -323,8 +325,7 @@ def as_claimed(topics: Any, topic: dict[str, Any]) -> dict[str, Any]:
 
 def _version(topic: dict[str, Any]) -> str:
     """The version of a topic's record: whether a file changed it, and what its researched fields say."""
-    said = json.dumps([topic.get(f) or None for f in topic_store.RESEARCHED], sort_keys=True, ensure_ascii=False)
-    return f"{topic.get(topic_store.STAMP) or ''}:{hashlib.sha256(said.encode('utf-8')).hexdigest()[:16]}"
+    return f"{topic.get(topic_store.STAMP) or ''}:{topic_store.research_digest(topic)}"
 
 
 def kept_record(db: Any, run_id: str, topic: dict[str, Any]) -> None:

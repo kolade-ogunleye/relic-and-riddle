@@ -261,14 +261,13 @@ def _states_loaded(claim: str, statement: str, quotes: Sequence[str]) -> bool:
     """A match for a file must carry the claim itself, including its figures and qualifications. Require a single
     supporting passage in the evidence kept on the sheet. Two related sentences cannot supply each other's proof."""
     from . import claim_words, figures
-    from .claim_words import content_words
     from .fact_sheet import numbers_in
 
     def backed(text: str, by: str) -> bool:
-        return (_denials(text) == _denials(by) < 2 and content_words(text) <= content_words(by)
+        return (_denials(text) == _denials(by) < 2 and claim_words.same_assertion(text, by)
                 and not claim_words.adds(text, [by]) and not figures.truth_faults(text, [by]))
 
-    return (bool(content_words(claim)) and numbers_in(claim) == numbers_in(statement) and backed(claim, statement)
+    return (numbers_in(claim) == numbers_in(statement) and backed(claim, statement)
             and any(backed(statement, q[:600]) for q in quotes))
 
 

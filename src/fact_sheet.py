@@ -902,12 +902,14 @@ def used_sheet(topic_id: str, topic: dict[str, Any] | None = None, sheet: dict[s
     figure check and the illustrations all read this, so a left-out fact can support nothing anywhere; its card
     fields resting on a left-out fact are left out too (design cards are offered from offered_cards). `topic` is the
     topic's record (the bank's when not given).
-    None when there is no sheet. The file is never changed: its signed records keep binding its digest."""
+    None when there is no current sheet. The file is never changed: its signed records keep binding its digest."""
     if sheet is None:
         sheet = load(topic_id, max_age_days=max_age_days)
     if not sheet:
         return sheet
     topic = topic or topic_record(topic_id)
+    if topic and outdated(sheet, topic):
+        return None
     used = topic_subject.left_in(sheet, topic) if topic else sheet
     return _without_cards_on(used, _left_out_ids(sheet, used))
 
@@ -917,7 +919,7 @@ def offered_cards(topic_id: str, sheet: dict[str, Any], topic: dict[str, Any] | 
     signed check binds their hash (card_fields.verify_field), less the card fields resting on a fact used_sheet
     leaves out (a sheet built before the gate can hold them): such a card is never offered."""
     used = used_sheet(topic_id, topic, sheet)
-    return _without_cards_on(sheet, _left_out_ids(sheet, used)) if used is not None else sheet
+    return _without_cards_on(sheet, _left_out_ids(sheet, used)) if used is not None else {}
 
 
 def _left_out_ids(sheet: dict[str, Any], used: dict[str, Any]) -> set[str]:

@@ -8,6 +8,7 @@ the same id as one this host added is the release's.
 """
 from contextlib import contextmanager
 from functools import wraps
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -129,14 +130,31 @@ def write_updates(bank, entries: dict) -> None:
     host_state.write_json(Path(bank).with_name(UPDATES_FILE), entries)
 
 
+def research_digest(topic: dict) -> str:
+    """The effective research fields, including any for which a later release now wins."""
+    said = json.dumps([topic.get(f) or None for f in RESEARCHED], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(said.encode("utf-8")).hexdigest()[:16]
+
+
+def record_stamp(topic: dict) -> str:
+    """The prefix distinguishes full-record stamps from rc103's stamps of the changed fields alone."""
+    return "v2-" + research_digest(topic)
+
+
 def _updated(topic: dict, entry: dict | None) -> dict:
     """`topic` with its changed record. A field that no longer has the value the change was made to was changed by a
     release since: the release's stands."""
     if not entry:
         return topic
     new = {f: v for f, v in entry["new"].items() if topic.get(f) == entry["old"].get(f)}
-    return {**topic, **new, **({STAMP: entry["stamp"]} if set(new) & set(RESEARCHED) else {}),
-            **({LOADED: True} if "key_facts" in new else {})}
+    merged = {**topic, **new}
+    if set(new) & set(RESEARCHED):
+        stamp = entry["stamp"]
+        replaced = any(f in entry["new"] and f not in new for f in RESEARCHED)
+        merged[STAMP] = record_stamp(merged) if replaced or stamp.startswith("v2-") else stamp
+    if "key_facts" in new:
+        merged[LOADED] = True
+    return merged
 
 
 def _as_in_bank(topic: dict, entry: dict | None) -> dict:

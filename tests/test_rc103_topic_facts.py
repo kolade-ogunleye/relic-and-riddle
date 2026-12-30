@@ -195,9 +195,9 @@ def test_a_review_approved_in_that_very_moment_keeps_the_old_facts(desk, tmp_pat
     _review(desk, tmp_path)
     token, seed = send(desk, {"tower": RECORD, "lake": RECORD}), desk._seed_topics_from_json
 
-    def approved():
+    def approved(**kwargs):
         desk.update_run("r1", "approved")
-        seed()
+        seed(**kwargs)
     with monkeypatch.context() as now, pytest.raises(Refusal, match="Nothing was changed"):
         now.setattr(desk, "_seed_topics_from_json", approved)
         desk.handle("v2.factsok", token)
@@ -219,10 +219,10 @@ def test_a_decision_just_before_reseeding_rolls_back_the_whole_file(desk, tmp_pa
     _review(desk, tmp_path)
     token, seed = send(desk, {"tower": RECORD, "lake": RECORD}), desk._seed_topics_from_json
 
-    def decide_then_seed():
+    def decide_then_seed(**kwargs):
         if desk.get_approval("r1")["decision"] == "pending":
             assert desk.update_approval_decision("r1", "approved")
-        seed()
+        seed(**kwargs)
     with monkeypatch.context() as now, pytest.raises(Refusal, match="Nothing was changed"):
         now.setattr(desk, "_seed_topics_from_json", decide_then_seed)
         desk.handle("v2.factsok", token)
@@ -236,6 +236,49 @@ def test_a_late_decision_cannot_approve_the_preceding_record(desk, tmp_path):
     assert not desk.update_approval_decision("r1", "approved", decided_by="cli")
     assert desk.get_approval("r1")["decision"] == "pending"
     assert desk.update_approval_decision("r1", "rejected")
+
+
+@pytest.mark.parametrize("action", ["apply", "undo"])
+def test_a_decision_after_the_commit_keeps_the_record_it_just_approved(desk, tmp_path, monkeypatch, action):
+    if action == "undo":
+        _review(desk, tmp_path)
+    token = send(desk, {"tower": RECORD})
+    desk.handle("v2.factsok", token)
+    if action == "apply":
+        _review(desk, tmp_path)
+        tu.kept_record(desk, "r1", topic(desk))
+        desk.handle("v2.factsundo", token)
+        token = send(desk, {"tower": RECORD})
+    assert tu.other_record(desk, "r1")
+    seed = desk._seed_topics_from_json
+
+    def seed_then_decide(**kwargs):
+        seed(**kwargs)
+        if desk.get_approval("r1")["decision"] == "pending":
+            assert desk.update_approval_decision("r1", "approved")
+    monkeypatch.setattr(desk, "_seed_topics_from_json", seed_then_decide)
+    desk.handle("v2.factsok" if action == "apply" else "v2.factsundo", token)
+    assert desk.get_approval("r1")["decision"] == "approved" and not tu.other_record(desk, "r1")
+    assert topic(desk)["key_facts"] == (FACTS if action == "apply" else OLD["key_facts"])
+
+
+def test_the_file_is_written_with_decisions_locked_out(desk, monkeypatch):
+    import sqlite3
+    write = topic_store.write_updates
+    checked = []
+
+    def while_writing(bank, entries):
+        with desk._conn() as other:
+            other.execute("PRAGMA busy_timeout=0")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("BEGIN IMMEDIATE")
+        checked.append(True)
+        write(bank, entries)
+    monkeypatch.setattr(topic_store, "write_updates", while_writing)
+    token = send(desk, {"tower": RECORD})
+    desk.handle("v2.factsok", token)
+    desk.handle("v2.factsundo", token)
+    assert len(checked) == 2
 
 
 def test_a_stamp_kept_by_rc103_is_still_understood(desk, tmp_path):
@@ -395,6 +438,31 @@ def test_a_release_that_changes_the_same_field_wins(desk):
     assert topic(desk)["hook"] == now["hook"]   # the next edit must not restore the superseded opening
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_partial_release_invalidates_the_sheet_even_with_traps_still_in_force(desk, tmp_path, legacy):
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    if legacy:
+        entries = topic_store.stored_updates(desk.topic_bank_file)
+        entries["tower"]["stamp"] = "6789abcdef012345"
+        topic_store.write_updates(desk.topic_bank_file, entries)
+    before = topic(desk)
+    _review(desk, tmp_path)
+    if legacy:
+        desk.set_setting(tu.RUN_RECORD + "r1", before[topic_store.STAMP])
+    else:
+        tu.kept_record(desk, "r1", before)
+    bank = json.loads(desk.topic_bank_file.read_text(encoding="utf-8"))
+    bank["topics"][0]["key_facts"] = ["The tower had two more rooms."]
+    desk.topic_bank_file.write_text(json.dumps(bank), encoding="utf-8")
+    fresh = topic(desk)
+    assert fresh["traps"] == before["traps"] and not fresh.get(topic_store.LOADED)
+    assert fact_sheet.outdated(before, fresh) and tu.other_record(desk, "r1")
+    assert not fact_sheet.loaded_missing(fresh, [])
+    desk.handle("v2.factsok", send(desk, {"tower": {"region_group": "Oceania"}}))
+    assert not fact_sheet.outdated(fresh, topic(desk))
+    assert topic(desk)["key_facts"] == fresh["key_facts"]
+
+
 def test_adding_a_topic_never_writes_the_changes_into_the_bank(desk, tmp_path):
     desk.handle("v2.factsok", token := send(desk, {"tower": RECORD}))
     bank = desk.topic_bank_file
@@ -473,6 +541,75 @@ def test_a_file_with_only_traps_does_not_make_bank_notes_loaded_facts(desk):
     assert fact_sheet.loaded_missing(after, []) == list(range(1, len(FACTS) + 1))
     desk.handle("v2.factsundo", token)
     assert not fact_sheet.loaded_missing(tu.as_claimed(desk, after), [])
+
+
+@pytest.mark.parametrize("initial", ["sheet", "thin", "unavailable"])
+def test_regenerating_on_the_same_writer_reloads_research_after_change_and_undo(desk, monkeypatch, initial):
+    from src import script_engine
+    asked = []
+
+    def ensure(record, **kwargs):
+        asked.append(record.get(topic_store.STAMP))
+        if len(asked) == 1:
+            if initial == "thin":
+                raise fact_sheet.FactStarvedTopicError("too few")
+            if initial == "unavailable":
+                raise ValueError("offline")
+        return {**record, "facts": list(record["key_facts"])}
+    monkeypatch.setattr(script_engine, "_ready", lambda: True)
+    monkeypatch.setattr(fact_sheet, "ensure", ensure)
+    writer = script_engine.ScriptEngine()
+    original = topic(desk)
+    first = writer._sheet(original)
+    assert (first is not None) is (initial == "sheet")
+    writer._research_cache["tower"] = ("old notes", [])
+    token = send(desk, {"tower": RECORD})
+    desk.handle("v2.factsok", token)
+    now = topic(desk)
+    fresh = writer._sheet(now)
+    assert fresh and fresh["facts"] == FACTS and fresh["traps"] == RECORD["traps"]
+    assert "tower" not in writer._starved and "tower" not in writer._research_cache
+    assert writer._sheet(now) is fresh
+    desk.handle("v2.factsundo", token)
+    assert writer._sheet(topic(desk))["facts"] == OLD["key_facts"]
+    assert asked == [None, now[topic_store.STAMP], None]
+
+
+def test_an_outdated_sheet_cannot_supply_facts_or_cards(desk):
+    stale = {"topic_id": "tower", "facts": [], "cards": {"statements": [{"text": "Prior claim."}]},
+             "chapter_gates": [{"number": 1}]}
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    current = topic(desk)
+    assert fact_sheet.used_sheet("tower", current, stale) is None
+    offered = fact_sheet.offered_cards("tower", stale, current)
+    assert not offered.get("cards") and not offered.get("chapter_gates")
+    assert stale["cards"] and stale["chapter_gates"]
+
+
+def test_a_missing_current_sheet_stops_verification_before_any_checker(monkeypatch, curated_payload):
+    from src import script_engine
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda *a, **k: None)
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: False)
+    writer = script_engine.ScriptEngine()
+    monkeypatch.setattr(writer.fact_checker, "verify", lambda *a, **k: pytest.fail("unchecked fallback"))
+    payload = {**curated_payload, "topic_id": "tower", "fact_sheet": True}
+    ok, _, why = writer.verify_claims(payload, {"id": "tower", topic_store.STAMP: "revised"})
+    assert not ok and "fact sheet" in why and "outdated" in why
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_a_stale_sheet_cannot_back_a_final_copy_even_if_previously_checked(monkeypatch, tmp_path, checked):
+    import main
+    from src import fact_evidence, trace_check
+    file = tmp_path / "tower.json"
+    file.write_text(json.dumps({"topic_id": "tower", "facts": []}), encoding="utf-8")
+    monkeypatch.setattr(main, "fact_sheet_path", lambda _: file)
+    monkeypatch.setattr(fact_evidence, "current_fact_review", lambda _: checked)
+    monkeypatch.setattr(fact_evidence, "require_signing_key", lambda: None)
+    monkeypatch.setattr(trace_check, "check", lambda *a, **k: pytest.fail("checked against old facts"))
+    coordinator = object.__new__(main.PipelineCoordinator)
+    with pytest.raises(ValueError, match="outdated"):
+        coordinator._verify_final_copy({"fact_sheet": True}, {"id": "tower", topic_store.STAMP: "revised"})
 
 
 def test_the_writer_is_told_the_traps_and_only_then(monkeypatch):
@@ -648,7 +785,7 @@ def test_a_database_error_changes_nothing_and_the_button_works_again(desk, monke
     token = send(desk, {"tower": RECORD, "lake": RECORD})
     before = topic(desk), topic(desk, "lake")
 
-    def seed():
+    def seed(**kwargs):
         raise sqlite3.OperationalError("database is locked")
     with monkeypatch.context() as locked, pytest.raises(Refusal, match="Nothing was changed"):
         locked.setattr(desk, "_seed_topics_from_json", seed)
@@ -663,6 +800,20 @@ def test_a_database_error_changes_nothing_and_the_button_works_again(desk, monke
     assert topic(desk)["key_facts"] == topic(desk, "lake")["key_facts"] == FACTS
     assert "Put back: 2 topics" in desk.handle("v2.factsundo", token)[0]
     assert (topic(desk), topic(desk, "lake")) == before
+
+
+def test_an_error_on_the_second_row_restores_both_stores_and_the_confirmation(desk):
+    token = send(desk, {"tower": RECORD, "lake": RECORD})
+    with desk._conn() as conn:
+        conn.execute("""CREATE TRIGGER stop_lake BEFORE UPDATE OF key_facts_json ON topics WHEN NEW.id = 'lake'
+                        BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+    with pytest.raises(Refusal, match="Nothing was changed"):
+        desk.handle("v2.factsok", token)
+    assert not topic_store.updates(desk.topic_bank_file)
+    assert all(desk.get_topic_by_id(t)["key_facts"] == OLD["key_facts"] for t in ("tower", "lake"))
+    with desk._conn() as conn:
+        conn.execute("DROP TRIGGER stop_lake")
+    assert "Changed: 2 topics" in desk.handle("v2.factsok", token)[0]
 
 
 def test_a_stop_in_the_middle_leaves_all_changed_with_their_undo(desk, monkeypatch):
@@ -844,6 +995,26 @@ def test_matching_words_in_separate_quotes_do_not_prove_the_loaded_fact(research
         "The unfinished tower weighs 1,090 long tons.", "The bridge weighs 1,168 long tons.")]
     kept, _ = fact_sheet._apply_rules(draft.facts, quotes, key_facts=free_evidence.key_facts(record))
     assert fact_sheet.loaded_missing(record, kept) == [1]
+
+
+@pytest.mark.parametrize("quote_matches_draft", [True, False])
+@pytest.mark.parametrize(("claim", "source"), [
+    ("The Egyptians defeated the Romans in 30 BCE.", "The Romans defeated the Egyptians in 30 BCE."),
+    ("The obelisk was moved from Aswan to Rome in 30 BCE.", "The obelisk was moved from Rome to Aswan in 30 BCE."),
+    ("The obelisk was moved before the temple was built.", "The temple was built before the obelisk was moved."),
+    ("The obelisk is 41.75 meters high and 3.7 meters wide.", "The obelisk is 3.7 meters high and 41.75 meters wide."),
+    ("The temple was dedicated to Augustus by Cleopatra.", "The temple was dedicated to Cleopatra by Augustus."),
+    ("The troop went from Aswan to Rome.", "The troop went to Aswan from Rome."),
+    ("The stones were taken by the crew.", "The crew was taken by the stones."),
+])
+def test_a_reversed_claim_is_no_match_in_either_direction(research, claim, source, quote_matches_draft):
+    from src import free_evidence
+    record = loaded(key_facts=[claim])
+    draft = _draft([(source if quote_matches_draft else claim, 1, 1)])
+    quotes = [{"url": "https://www.britannica.com/obelisk", "quote": source}]
+    kept, _ = fact_sheet._apply_rules(draft.facts, quotes, key_facts=free_evidence.key_facts(record))
+    assert len(kept) == 1 and fact_sheet.loaded_missing(record, kept) == [1]
+    assert not fact_sheet.best_facts_note({"facts": kept})
 
 
 def test_a_follow_up_keeps_the_traps_and_quotes_the_title_as_data(research):

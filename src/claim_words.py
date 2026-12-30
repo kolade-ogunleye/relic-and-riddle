@@ -51,10 +51,33 @@ def content_stem(w: str) -> str:
     return w
 
 
-def content_words(text: str) -> set[str]:
-    """The names and other content words of a claim. No fonts or rendering assets needed to check a fact."""
-    return {content_stem(w) for w in re.findall(r"[^\W\d_]+(?:'[\w]+)?", _plain(text).casefold())
-            if w not in FUNCTION_WORDS}
+_PASSIVE = re.compile(r"(?P<object>[\w' -]+?) (?:was|were) (?P<verb>[a-z]+)"
+                      r"(?P<date> in \d{1,4}(?: (?:bce?|ce|ad))?)? by (?P<agent>[\w' -]+)")
+
+
+def same_assertion(left: str, right: str) -> bool:
+    """Conservative proof for a supplied fact. Keep the order of names, prepositions, quantities and units.
+    Allow a simple past passive with an explicit agent to match its active form, preserving both roles and the year.
+    A less literal paraphrase can still be a fact on the sheet, without attesting to this particular claim."""
+    def normalized(s: str) -> str:
+        s = " ".join(unicodedata.normalize("NFC", _plain(s)).casefold().split()).removesuffix(".")
+        return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)
+
+    a, b = normalized(left), normalized(right)
+    if not any(w not in FUNCTION_WORDS for w in re.findall(r"[^\W\d_]+", a)):
+        return False
+    if a == b:
+        return True
+    for passive, active in ((a, b), (b, a)):
+        m = _PASSIVE.fullmatch(passive)
+        if not m or not (m["verb"].endswith("ed") or m["verb"] in _IRREGULAR):
+            continue
+        start, end = m["agent"] + " ", " " + m["object"] + (m["date"] or "")
+        verb = active.removeprefix(start).removesuffix(end)
+        if (active == start + verb + end and verb.isalpha()
+                and (verb == m["verb"] or verb in _IRREGULAR and _IRREGULAR[verb] == _IRREGULAR.get(m["verb"]))):
+            return True
+    return False
 
 
 # How sure a sentence is of itself. "may" and "might" only in small letters: May is a month.

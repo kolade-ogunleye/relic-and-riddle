@@ -5376,17 +5376,21 @@ class PipelineCoordinator:
         from src.fact_evidence import current_fact_review
         from src import fact_sheet, trace_check
         alone = only is not None
-        if not alone and current_fact_review(payload):
-            return
-        # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
-        from src.fact_evidence import require_signing_key
-        require_signing_key()
+        checked = not alone and current_fact_review(payload)
+        if not checked:
+            # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
+            from src.fact_evidence import require_signing_key
+            require_signing_key()
         sheet_path = fact_sheet_path(topic["id"])   # this host's sheet (QF-111), the one the script was written on
         if not sheet_path.is_file():
             raise ValueError("Final package verification requires a fact sheet")
         # checked against the on-subject facts the writer was given (L2 round 3: a left-out fact supports nothing);
         # the signed review still binds the file's digest, a superset of the facts checked
         sheet = fact_sheet.used_sheet(topic["id"], topic, json.loads(sheet_path.read_text(encoding="utf-8")))
+        if sheet is None:
+            raise ValueError("Final package verification refused an outdated fact sheet. Research it again.")
+        if checked:
+            return
         prior, only = (None, only) if alone else _edit_review(approved, payload, sheet_path)
         scope = {} if only is None else {"only": only}
         # the models that ANSWERED go on the gate record, not the configured ones

@@ -15,9 +15,9 @@ nothing before the button.
 
 rc104: a record under an ID no topic has, with a title, ADDS that topic (the ruling of 2026-12-25: topics that passed
 every check may come in bulk). It needs the subject's page as its first source and passes what /add asks: no title too
-close to another's, a reason for care where its words speak of one, and it joins the queue only once the bot has
-proven its pictures and its facts (topic_intake), as every added topic. New topics are listed apart from changed
-ones, and Undo takes an added topic out again while nobody has touched it. A new record that cannot be read refuses
+close to another's and a reason for care where its words speak of one. The queue checks its pictures and facts
+before picking it. The preview lists additions separately from changes. Undo takes an added topic out again
+while nobody has touched it. A new record that cannot be read refuses
 the whole file: half a batch is not what was sent. A record may also correct a topic's place, its World Heritage
 site ("unesco_id": a number, or null for none), its theme and its hashtags.
 

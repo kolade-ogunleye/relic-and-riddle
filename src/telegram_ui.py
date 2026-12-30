@@ -174,6 +174,7 @@ OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
 STARTS = frozenset({
     "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
     "v2.srccheck",   # paid work, and it stands where its question was
+    "v2.factsok",    # a file with new topics starts a cancellable lookup job
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
     "v2.slideuse",   # the corrected slides post at their slot from then on
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
@@ -193,7 +194,7 @@ DECIDES = frozenset({
     "npqueue", "cancelpost", "carexpire", "requeue", "unqueue", "resend", "rsn", "upd", "v2.timeundo",
     "fbtskip", "fbtundo", "fbpskip", "fbpundo", "v2.weekskip", "v2.weekswap", "v2.feedplan", "v2.reelset",
     "runstopok", "pstopok", "jobcancel", "jobok", "nall", "nundo", "cpause", "cresume",
-    "v2.front", "v2.out", "v2.back", "qbump", "qdrop", "pickbump", "pickdrop", "v2.factsok", "v2.factsundo",
+    "v2.front", "v2.out", "v2.back", "qbump", "qdrop", "pickbump", "pickdrop", "v2.factsundo",
     "ptadd", "ptskip", "tadd", "tskip", "impok", "impno", "imprev", "v2.ideano", "v2.ideaback", "v2.idealeave",
     "v2.ideaall", "v2.ideabest", "v2.ideafill", "v2.idealimit",
     "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.claudeset",

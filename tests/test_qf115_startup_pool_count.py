@@ -81,7 +81,11 @@ def slow_pools(monkeypatch, tmp_path, proven_facts):
 def start(db, bot):
     """main.py's bot startup: the startup card, then the dashboard."""
     from src import control
-    build = lambda: control.startup_dashboard_card(db, mode="bot")
+    began = time.time()  # main captures the startup time once, even when a count ends in the next minute
+
+    def build():
+        return control.startup_dashboard_card(db, mode="bot", began=began)
+
     bot.startup_card = build
     getattr(control, "when_pools_counted", lambda listener: None)(getattr(bot, "pools_counted", None))
     text, buttons = build()
@@ -395,3 +399,19 @@ def test_two_processes_writing_the_record_lose_nothing(pool, tmp_path):
     saved = json.loads(record.read_text(encoding="utf-8"))["photos"]
     assert sorted(os.path.basename(k) for k in saved) == sorted(names[0] + names[1])
     assert not [p for p in record.parent.iterdir() if p.suffix == ".tmp"]
+
+
+def test_startup_redraw_keeps_the_original_minute(monkeypatch):
+    from types import SimpleNamespace
+
+    from src import control, home_page
+    minute = [1_800_000_059.0]
+    clock = SimpleNamespace(time=lambda: minute[0])
+    monkeypatch.setattr(home_page, "time", clock)
+    monkeypatch.setattr(control, "when_pools_counted", lambda callback: None)
+    monkeypatch.setattr(control, "dashboard_text_and_buttons", lambda *args, **kw: ("Home\n\nBody", []))
+    bot = SimpleNamespace(show_dashboard=lambda *args: None)
+    start(None, bot)
+    original = bot.startup_card()
+    minute[0] += 60
+    assert bot.startup_card() == original

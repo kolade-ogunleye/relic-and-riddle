@@ -136,6 +136,14 @@ def test_a_bad_photo_does_not_silence_motion_for_the_day(db, clips, monkeypatch,
     assert not motion.fallback_note([], True)
 
 
+@pytest.mark.parametrize("code", [1100, 1101, 1102, 1103])
+def test_only_the_two_payment_codes_mute_motion_without_explanatory_text(db, clips, monkeypatch, tmp_path, code):
+    reply = _Kling(403 if code == 1103 else 429, {"code": code})
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: reply)
+    assert motion.apply(db, [clips], tmp_path / "motion") == ([clips], [])
+    assert provider_status.asked_today("kling") == (code in (1101, 1102))
+
+
 def test_keep_the_first_known_day_even_across_the_upgrade_and_new_year(db, clips, monkeypatch):
     class Clock(datetime):
         @classmethod
@@ -161,3 +169,59 @@ def test_home_names_the_motion_fallback_once_and_ignores_disabled_motion(db, cli
     assert home.splitlines().count(line) == 1
     monkeypatch.setattr(config, "MOTION_MAX_CLIPS", 0)
     assert "Kling" not in home_page.home(db, tmp_path)[0]
+
+
+def test_clean_status_names_the_credit_problem_only_once(db, clips, monkeypatch):
+    from src import status_page
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    provider_status.note_capped("kling", "Account balance not enough")
+    notice_conditions.sync(db)
+    assert len(_quiet_items(db)) == 1
+    status = status_page.text(db, voice=[])
+    assert status.count("out of credit") == 1
+    assert provider_status.quiet_lines()[0] in status
+
+
+def test_same_date_next_year_can_report_a_fresh_refusal(db, clips, monkeypatch):
+    class Clock(datetime):
+        year_now = 2026
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls(cls.year_now, 10, 29, 18, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(provider_status, "datetime", Clock)
+    provider_status.note_capped("kling", "Insufficient balance")
+    notice_conditions.sync(db)
+    notifications.close_key(db, "cond:providers-quiet", notifications.DISMISSED)
+    Clock.year_now += 1
+    provider_status.note_capped("kling", "Insufficient balance")
+    notice_conditions.sync(db)
+    assert len(_quiet_items(db)) == 1
+
+
+@pytest.mark.parametrize("step,body", [
+    ("submit", {"error": {"message": "Insufficient balance"}}),
+    ("submit", {"code": "insufficient_balance"}),
+    ("submit", {"code": 1102, "message": "Insufficient available balance"}),
+    ("submit", {"code": 0, "message": "Insufficient balance", "data": "failed"}),
+    ("poll", {"message": "Payment required"}),
+    ("poll", {"message": "Account balance not enough", "data": [{"status": "failed"}]}),
+    ("poll", {"data": {"status": "failed", "message": "Insufficient balance"}}),
+    ("poll", {"data": [{"status": "failed", "task_status_msg": "Payment required"}]}),
+])
+def test_payment_reason_on_envelope_or_task_is_final(db, clips, monkeypatch, tmp_path, step, body):
+    from types import SimpleNamespace
+    sent, polled = [], []
+    # Bound a regression that would otherwise poll for several minutes.
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(motion, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None))
+    monkeypatch.setattr(motion, "TIMEOUT_SECONDS", 3)
+    first = _Kling(200, body if step == "submit" else {"data": {"id": "x"}})
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: sent.append(1) or first)
+    monkeypatch.setattr(motion.requests, "get", lambda *a, **kw: polled.append(1) or _Kling(200, body))
+    for number in range(2):
+        assert motion.apply(db, [clips], tmp_path / str(number) / "motion") == ([clips], [])
+    assert provider_status.asked_today("kling")
+    assert len(sent) == 1 and len(polled) == int(step == "poll")
+    assert media_budget.spent(db) == 0

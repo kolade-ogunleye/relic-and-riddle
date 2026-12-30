@@ -68,11 +68,11 @@ def note_capped(provider: str, message: str, until: Optional[str] = None) -> Non
     _save(data)
 
 
-def _day(entry: dict, key: str) -> str:
+def _day(entry: dict, key: str, *, year: bool = False) -> str:
     """The operator's day an entry's time fell on ("29 Oct"), "" when it has none."""
     at = entry.get(key) or (entry.get("at") if key == "since" else None)
     try:
-        return local(at).strftime("%d %b").lstrip("0") if at else ""
+        return local(at).strftime("%d %b %Y" if year else "%d %b").lstrip("0") if at else ""
     except (TypeError, ValueError, OverflowError):
         return ""
 
@@ -169,8 +169,8 @@ def quiet_notice() -> tuple[str, list[str]]:
     quiet = [p for p in shut if p in NAMES and used(p) and not matters(p, shut) and not shut[p].get("until")]
     lines = [f"{NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit"
              f"{' since ' + day if (day := _day(shut[p], 'since')) else ''}; it last refused on "
-             f"{_day(shut[p], 'at') or 'a day not recorded'}. Meanwhile {FALLBACKS[p]}." for p in quiet]
-    return "\n".join(lines), [f"{p} {_day(shut[p], 'at')}" for p in quiet]
+             f"{_day(shut[p], 'at', year=True) or 'a day not recorded'}. Meanwhile {FALLBACKS[p]}." for p in quiet]
+    return "\n".join(lines), [f"{p} {_day(shut[p], 'at', year=True)}" for p in quiet]
 
 
 def dashboard_lines() -> List[str]:

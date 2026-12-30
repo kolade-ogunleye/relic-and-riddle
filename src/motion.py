@@ -439,14 +439,14 @@ def passes_gates(clip: Path, keep: bool = True) -> bool:
 # ----------------------------------------------------------------- Kling
 _NO_CREDIT = re.compile(
     r"\b(?:payment required|top.?up|recharge|arrears|quota exceeded|out of credits?|"
-    r"(?:no|low|insufficient|not enough) (?:account )?(?:balance|credits?|money|funds)|"
+    r"(?:no|low|insufficient|not enough) (?:(?:account|available) )?(?:balance|credits?|money|funds)|"
     r"(?:balance|credits?) (?:is |are )?(?:not enough|insufficient|exhausted|depleted|too low|zero))\b",
     re.IGNORECASE)
 
 
 def out_of_credit(message: str) -> bool:
     """A provider's refusal for want of credit ("Account balance not enough"), not for the request."""
-    return bool(_NO_CREDIT.search(message or ""))
+    return bool(_NO_CREDIT.search(re.sub(r"[_\s-]+", " ", message or "")))
 
 
 def fallback_note(used: List[str], tried_paid: bool) -> str:
@@ -467,10 +467,20 @@ def kling_available() -> bool:
     return config.is_configured(config.KLING_API_KEY)
 
 
-def _kling_refusal(status: int, message: str) -> MotionError:
-    if status == 402 or out_of_credit(message):
+def _kling_problem(part: dict) -> str:
+    """Read error fields only, never a prompt or the URLs of generated clips."""
+    # https://kling.ai/document-api/api/get-started/error-codes
+    # 1101 is an overdue payment, 1102 an exhausted or expired pack. Other 429s can be rate limits.
+    if str(part.get("code")) in ("1101", "1102"):
+        return "Insufficient account balance"
+    return " ".join(str(part.get(key) or "") for key in (
+        "code", "message", "task_status_msg", "error", "detail")).strip()
+
+
+def _kling_check(status: int, words: str) -> None:
+    if status == 402 or out_of_credit(words):
         provider_status.note_capped("kling", "the account balance is not enough; top up Kling")
-    return MotionError(f"Kling rejected the request ({status}): {message[:300]}")
+        raise MotionError("Kling has no balance")
 
 
 def _kling_reply(response: requests.Response) -> dict:
@@ -479,9 +489,10 @@ def _kling_reply(response: requests.Response) -> dict:
         data = response.json()
     except ValueError:
         data = None
+    words = _kling_problem(data) if isinstance(data, dict) else response.text
+    _kling_check(response.status_code, words)
     if not isinstance(data, dict) or response.status_code >= 400 or data.get("code") not in (0, None):
-        message = data.get("message") if isinstance(data, dict) else ""
-        raise _kling_refusal(response.status_code, str(message or response.text))
+        raise MotionError(f"Kling rejected the request ({response.status_code}): {words[:300]}")
     return data
 
 
@@ -499,11 +510,12 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
     }
     resp = requests.post(f"{base}/image-to-video/kling-3.0", headers=headers, json=body, timeout=60)
     data = _kling_reply(resp)
-    task_id = (data.get("data") or {}).get("id")
+    submitted = data.get("data")
+    if isinstance(submitted, dict):
+        _kling_check(resp.status_code, _kling_problem(submitted))
+    task_id = submitted.get("id") if isinstance(submitted, dict) else None
     if not task_id:
-        if out_of_credit(str(data.get("message") or "")):
-            raise _kling_refusal(resp.status_code, str(data["message"]))
-        if data.get("code") == 0:
+        if data.get("code") == 0 and submitted == {}:
             provider_status.clear("kling")
         raise MotionError("Kling returned no task id")
     deadline = time.monotonic() + TIMEOUT_SECONDS
@@ -511,12 +523,18 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
         time.sleep(POLL_SECONDS)
         poll = requests.get(f"{base}/tasks", headers=headers, params={"task_ids": task_id}, timeout=30)
         q = _kling_reply(poll)
-        task = (q.get("data") or [{}])[0]
+        tasks = q.get("data")
+        task = tasks[0] if isinstance(tasks, list) and tasks else tasks
+        if not isinstance(task, dict):
+            raise MotionError("Kling returned no task status")
+        _kling_check(poll.status_code, _kling_problem(task))
         if task.get("status") == "failed":
-            raise _kling_refusal(poll.status_code, str(task.get("message") or "task failed"))
+            raise MotionError(f"Kling failed: {_kling_problem(task)[:300]}")
         if task.get("status") == "succeeded":
             provider_status.clear("kling")
-            video = next((o for o in task.get("outputs", []) if o.get("type") == "video" and o.get("url")), None)
+            outputs = task.get("outputs")
+            video = next((o for o in outputs if isinstance(o, dict) and o.get("type") == "video" and o.get("url")),
+                         None) if isinstance(outputs, list) else None
             if not video:
                 raise MotionError("Kling returned no video")
             if on_billed:

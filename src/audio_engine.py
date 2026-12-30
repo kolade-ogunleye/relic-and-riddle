@@ -587,25 +587,42 @@ NETWORK_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exception
 VOICE_TRY_PAUSES = (5.0, 20.0)   # seconds before the second and the third try: three tries in all
 
 
-def _voice_option_rejected(response: requests.Response) -> bool:
+def _voice_interrupted(error: BaseException) -> bool:
+    """A broken error body does not erase a refusal that already reached us."""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return isinstance(error, NETWORK_ERRORS) and not (isinstance(status, int) and status >= 400)
+
+
+def _voice_option_rejected(response: requests.Response) -> str:
     """Allow QF-08's alternative settings only when the service identifies an unsupported option.
 
     HTTP 400, 403 and 422 can also be final refusals, including exhausted quota.
     """
     if response.status_code not in (400, 403, 422):
-        return False
+        return ""
     try:
         data = response.json()
     except ValueError:
-        return False
-    if not isinstance(data, dict):
-        return False
-    detail = data.get("detail", data)
+        data = response.text
+    detail = data.get("detail", data) if isinstance(data, dict) else data
+    if isinstance(detail, list) and len(detail) == 1:
+        detail = detail[0]
+    if isinstance(detail, str):
+        detail = {"message": detail}
     if not isinstance(detail, dict):
-        return False
-    code = str(detail.get("status") or detail.get("code") or "").lower()
-    return code in {"output_format_not_allowed", "invalid_output_format", "unsupported_output_format",
-                    "model_not_found", "unsupported_model", "invalid_model", "invalid_voice_settings"}
+        return ""
+    # An unrelated status or code (e.g. quota_exceeded) wins over any option hint.
+    reasons = {str(obj[key]).strip().lower().replace(" ", "_")
+               for obj in (data, detail) if isinstance(obj, dict)
+               for key in ("status", "code") if obj.get(key)}
+    if not reasons:
+        message = str(detail.get("msg") or detail.get("message") or "").strip().rstrip(".")
+        reasons = {message.lower().replace(" ", "_")}
+    if reasons <= {"output_format_not_allowed", "invalid_output_format", "unsupported_output_format"}:
+        return "format"
+    if reasons <= {"model_not_found", "unsupported_model", "invalid_model", "invalid_voice_settings"}:
+        return "model"
+    return ""
 
 
 BROKEN_TIMINGS = "the voice's word timings came back broken twice; a new take is needed"
@@ -662,7 +679,7 @@ class AudioEngine:
                 return requests.post(url, headers={"xi-api-key": self.eleven_key},
                                      json=self.eleven_payload(text, model, self.speed), timeout=120)
             except NETWORK_ERRORS as e:
-                if wait is None:
+                if wait is None or not _voice_interrupted(e):
                     raise
                 log.warning("ElevenLabs did not answer (%s); asking again in %.0f s.", type(e).__name__, wait)
                 self.pause(wait)
@@ -694,12 +711,14 @@ class AudioEngine:
             previous_format = fmt
             url = f"{base}?output_format={fmt}"
             resp = self._ask_elevenlabs(url, text, ELEVENLABS_MODEL)
-            if resp.status_code in (400, 422) and has_fallback_model and _voice_option_rejected(resp):
+            option = _voice_option_rejected(resp)
+            if has_fallback_model and (option == "model" or (option == "format" and resp.status_code in (400, 422))):
                 # The model may not support timestamped output (or these settings).
                 log.warning("ElevenLabs %s rejected the request (HTTP %d); using %s.", ELEVENLABS_MODEL,
                             resp.status_code, ELEVENLABS_FALLBACK_MODEL)
                 resp = self._ask_elevenlabs(url, text, ELEVENLABS_FALLBACK_MODEL)
-            if not _voice_option_rejected(resp):
+                option = _voice_option_rejected(resp)
+            if option != "format":
                 break
         self.last_output_format = fmt
         resp.raise_for_status()
@@ -936,7 +955,7 @@ class AudioEngine:
                 status = getattr(getattr(e, "response", None), "status_code", None)
                 if isinstance(e, WordTimingError):
                     broken.append("ElevenLabs")
-                if isinstance(e, NETWORK_ERRORS):
+                if _voice_interrupted(e):
                     unreached.append("ElevenLabs")
                 reasons.append(f"ElevenLabs failed (HTTP {status})" if status else
                                f"ElevenLabs failed ({e if isinstance(e, WordTimingError) else type(e).__name__})")
@@ -1019,7 +1038,7 @@ class AudioEngine:
                     "used": int(j.get("character_count") or 0),
                     "limit": int(j.get("character_limit") or 0), "resets": j.get("next_character_count_reset_unix")}
         except Exception as e:
-            self.quota_unreached = isinstance(e, NETWORK_ERRORS)
+            self.quota_unreached = _voice_interrupted(e)
             log.warning("Could not read ElevenLabs quota: %s", e)
             return None
 

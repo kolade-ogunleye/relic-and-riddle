@@ -117,6 +117,60 @@ def test_a_refusal_is_not_a_model_or_format_negotiation(monkeypatch, tmp_path, s
     assert not (tmp_path / "voiceover.wav").exists()
 
 
+@pytest.mark.parametrize("status", [401, 402, 429])
+@pytest.mark.parametrize("stage", ["plan", "take"])
+def test_broken_refusal_body_cannot_undo_the_status(monkeypatch, tmp_path, status, stage):
+    response = requests.Response()
+    response.status_code = status
+    error = requests.exceptions.ChunkedEncodingError("read failed", response=response)
+    engine, sent, pauses = _voice(monkeypatch, [error, None], quota=None if stage == "plan" else PAID)
+    asked = []
+
+    def refuse(*args, **kwargs):
+        asked.append(1)
+        raise error
+
+    monkeypatch.setattr(audio_engine.requests, "get", refuse)
+    with pytest.raises(NoLicensedVoice):
+        engine.generate_narration(SCRIPT, tmp_path / "voiceover.wav", licensed_only=True)
+    assert not pauses and len(asked) == int(stage == "plan") and len(sent) == int(stage == "take")
+    assert not (tmp_path / "voiceover.wav").exists()
+
+
+@pytest.mark.parametrize("status,detail", [
+    (403, {"status": "unsupported_model"}),
+    (422, [{"loc": ["body", "model_id"], "msg": "Unsupported model", "type": "value_error"}]),
+    (422, {"message": "Unsupported model"}),
+])
+def test_unsupported_model_uses_the_alternate_model_not_a_new_format(monkeypatch, tmp_path, status, detail):
+    engine, _, pauses = _voice(monkeypatch, [])
+    attempts = []
+
+    def answer(url, **kwargs):
+        attempts.append((url, kwargs["json"]["model_id"]))
+        if len(attempts) > 1:
+            return _good(kwargs["json"])
+        response = _refusal(status)
+        response.json = lambda: {"detail": detail}
+        return response
+
+    monkeypatch.setattr(audio_engine.requests, "post", answer)
+    assert engine.generate_narration(SCRIPT, tmp_path / "voiceover.wav", licensed_only=True)
+    assert not pauses and attempts == [(attempts[0][0], audio_engine.ELEVENLABS_MODEL),
+                                       (attempts[0][0], audio_engine.ELEVENLABS_FALLBACK_MODEL)]
+
+
+def test_quota_reason_overrides_option_hint(monkeypatch, tmp_path):
+    engine, _, pauses = _voice(monkeypatch, [], quota={**PAID, "tier": "pro"})
+    response = _refusal(400)
+    response.json = lambda: {"detail": {"status": "invalid_output_format", "code": "quota_exceeded"}}
+    attempts = []
+    monkeypatch.setattr(audio_engine.requests, "post", lambda *a, **kw: attempts.append(1) or response)
+    with pytest.raises(NoLicensedVoice, match="HTTP 400"):
+        engine.generate_narration(SCRIPT, tmp_path / "voiceover.wav", licensed_only=True)
+    assert len(attempts) == 1 and not pauses
+
+
 def test_a_plan_the_network_hid_is_read_again_and_is_an_outage_too(monkeypatch, tmp_path):
     engine, sent, pauses = _voice(monkeypatch, [None], quota=None)
     asked = []

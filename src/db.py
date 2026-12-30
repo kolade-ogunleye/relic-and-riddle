@@ -17,7 +17,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
@@ -402,7 +402,9 @@ class PipelineDatabase:
     def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str):
         add_column(conn, table, column, decl)
 
-    def _seed_topics_from_json(self, *, before_sync: Callable[[sqlite3.Connection], None] | None = None):
+    def _seed_topics_from_json(
+        self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[None]] | None = None,
+    ):
         """
         Syncs the topic bank into the database: new topics are added, and edits to existing
         topics' content (title, hook, facts, hashtags...) are applied. Production state
@@ -411,14 +413,16 @@ class PipelineDatabase:
         from . import host_state
         from .topic_store import read_bank
         if not host_state.exists(self.topic_bank_file):
+            if before_sync:
+                raise FileNotFoundError(self.topic_bank_file)
             return
         from .topic_policy import editorial
-        with self._conn() as conn:
+        with self._conn() as conn, ExitStack() as pending:
             # Reserve the writer before checking a file change and reading its bank. No decision can see a
             # transient record and no concurrent startup can reseed an older copy after this change commits.
             conn.execute("BEGIN IMMEDIATE")
             if before_sync:
-                before_sync(conn)
+                pending.enter_context(before_sync(conn))
             topics = read_bank(self.topic_bank_file).get("topics", [])   # with this host's own topics (QF-111)
             now = _now()
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
@@ -450,6 +454,8 @@ class PipelineDatabase:
                     now,
                 ))
                 changed += cur.rowcount
+            # A failed read, statement or commit must restore the file before _conn releases the writer.
+            conn.commit()
         added = len({t["id"] for t in topics} - existing)
         if changed:
             log.info("Topic bank sync: %d new, %d updated (%s).", added, changed - added, self.topic_bank_file.name)

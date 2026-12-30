@@ -816,6 +816,70 @@ def test_an_error_on_the_second_row_restores_both_stores_and_the_confirmation(de
     assert "Changed: 2 topics" in desk.handle("v2.factsok", token)[0]
 
 
+@pytest.mark.parametrize("action", ["apply", "undo"])
+@pytest.mark.parametrize("failure", ["read", "commit"])
+def test_a_second_writer_cannot_seed_the_record_being_rolled_back(desk, monkeypatch, action, failure):
+    import sqlite3
+    token = send(desk, {"tower": RECORD})
+    if action == "undo":
+        desk.handle("v2.factsok", token)
+    before = desk.get_topic_by_id("tower")
+    button = "v2.factsok" if action == "apply" else "v2.factsundo"
+    read, write = topic_store.read_bank, topic_store.write_updates
+    writes, blocked = [], []
+    if failure == "commit":
+        with desk._conn() as conn:
+            conn.execute("CREATE TABLE stop_commit (id TEXT REFERENCES topics(id) DEFERRABLE INITIALLY DEFERRED)")
+            conn.execute("""CREATE TRIGGER fail_on_commit AFTER UPDATE OF key_facts_json ON topics
+                            BEGIN INSERT INTO stop_commit VALUES ('missing'); END""")
+
+    def stop_sync(*args, **kwargs):
+        if failure == "read" and len(writes) == 1:
+            raise OSError("interrupted after replacing the file")
+        return read(*args, **kwargs)
+
+    def while_restoring(bank, entries):
+        if writes:
+            with desk._conn() as other:
+                other.execute("PRAGMA busy_timeout=0")
+                try:
+                    other.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as exc:
+                    blocked.append("locked" in str(exc))
+                else:
+                    blocked.append(False)
+        write(bank, entries)
+        writes.append(entries)
+
+    with monkeypatch.context() as interrupted, pytest.raises(Refusal, match="Nothing was changed"):
+        interrupted.setattr(topic_store, "read_bank", stop_sync)
+        interrupted.setattr(topic_store, "write_updates", while_restoring)
+        desk.handle(button, token)
+    assert blocked == [True]
+    if failure == "commit":
+        with desk._conn() as conn:
+            conn.execute("DROP TRIGGER fail_on_commit")
+    assert desk.get_topic_by_id("tower") == topic(desk) == before
+    assert ("Changed: 1 topic" if action == "apply" else "Put back: 1 topic") in desk.handle(button, token)[0]
+
+
+def test_a_missing_bank_at_sync_cannot_report_success(desk, monkeypatch):
+    from src import host_state
+    token = send(desk, {"tower": RECORD})
+    seed = desk._seed_topics_from_json
+
+    def bank_gone(**kwargs):
+        with monkeypatch.context() as gone:
+            gone.setattr(host_state, "exists", lambda path: False)
+            seed(**kwargs)
+
+    with monkeypatch.context() as stop, pytest.raises(Refusal, match="Nothing was changed"):
+        stop.setattr(desk, "_seed_topics_from_json", bank_gone)
+        desk.handle("v2.factsok", token)
+    assert desk.get_topic_by_id("tower") == topic(desk) and not topic_store.updates(desk.topic_bank_file)
+    assert "Changed: 1 topic" in desk.handle("v2.factsok", token)[0]
+
+
 def test_a_stop_in_the_middle_leaves_all_changed_with_their_undo(desk, monkeypatch):
     token = send(desk, {"tower": RECORD, "lake": RECORD})
     written = topic_store.write_updates

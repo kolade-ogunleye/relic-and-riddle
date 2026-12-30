@@ -22,8 +22,8 @@ import secrets
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from typing import Any
 from urllib.parse import urlparse
 
@@ -277,21 +277,19 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             for topic_id in changes:   # first: forgotten for nothing, it costs one more research at most
                 fact_sheet.forget_rebuild_refused(topic_id)
             agreed(changes)
-            written = False
 
-            def before_sync(conn: sqlite3.Connection) -> None:
-                nonlocal written
+            @contextmanager
+            def before_sync(conn: sqlite3.Connection) -> Iterator[None]:
                 if any(db.topic_untouched(topic_id, conn=conn) for topic_id in changes):
                     raise Overtaken
                 topic_store.write_updates(bank, entries)
-                written = True
-
-            try:
-                db._seed_topics_from_json(before_sync=before_sync)
-            except BaseException:
-                if written:
+                try:
+                    yield
+                except BaseException:
                     topic_store.write_updates(bank, stored)
-                raise
+                    raise
+
+            db._seed_topics_from_json(before_sync=before_sync)
     return left, changes
 
 

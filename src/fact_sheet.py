@@ -31,7 +31,9 @@ from more evidence (DEEP_MAX_QUOTES quotes, free_evidence.DEEP_MAX_REFERENCES ci
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -368,6 +370,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
     """Research the topic, extract evidence-cited facts, apply the deterministic rules, save and return. `deep`: the
     documentary's sheet (doc-S2), from more evidence, saved to its own file (path_for(deep=True)). `least`: an idea's
     sheet is kept from idea_pool.SHORT_FACTS on (rc93); no run is ever made from one under MIN_VERIFIED_FACTS."""
+    _require_writable()
     from . import free_evidence
     from .topic_updates import traps_note
     loc = topic.get("location", {})
@@ -764,14 +767,45 @@ def current_path(topic_id: str, deep: bool = False) -> Path:
 def save(sheet: Dict[str, Any]) -> None:
     """To this host's copy, never the tracked data/fact_sheets/<topic>.json (QF-111: production rebuilt its sheets
     in place, so the deployer refused any release that shipped new research for the same topic)."""
+    _require_writable()
     from . import host_state
     sheet["rules_version"] = RULES_VERSION
     sheet["fact_schema"] = FACT_SCHEMA_VERSION
     host_state.write_json(_path(sheet["topic_id"], sheet.get("depth") == DEEP), sheet, indent=1)
 
 
+SheetCheck = Callable[[dict[str, Any] | None], dict[str, Any]]
+_read_only: ContextVar[tuple[str, SheetCheck] | None] = ContextVar("read_only_sheet", default=None)
+
+
+@contextmanager
+def read_only(topic_id: str, check: SheetCheck) -> Iterator[None]:
+    """Limit all reads in this job, including later claim checks, to the confirmed local sheet."""
+    token = _read_only.set((topic_id, check))
+    try:
+        yield
+    finally:
+        _read_only.reset(token)
+
+
+def _require_writable() -> None:
+    if _read_only.get() is not None:
+        raise RuntimeError("This comparison can only read its saved fact sheet.")
+
+
 def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS, deep: bool = False, *,
          seed_missing: bool = True) -> Optional[Dict[str, Any]]:
+    """A comparison may neither seed a host copy nor use the longer grace period for archived scripts."""
+    bound = _read_only.get()
+    if bound is None:
+        return _read_sheet(topic_id, max_age_days, deep, seed_missing)
+    expected, check = bound
+    if expected != topic_id or deep:
+        return check(None)
+    return check(_read_sheet(topic_id, min(FACT_SHEET_MAX_AGE_DAYS, max_age_days), False, False))
+
+
+def _read_sheet(topic_id: str, max_age_days: int, deep: bool, seed_missing: bool) -> dict[str, Any] | None:
     """The topic's sheet as today's rules read it, or None (missing, older rules, expired). `deep`: the documentary's
     deep sheet, which the script library never seeds (it ships the Reel's research only). Set seed_missing=False
     when comparing existing local research without copying any new records to this host."""
@@ -831,6 +865,7 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
     loop. Research a Wikimedia hold keeps from being made raises ResearchHeld. `report` tells the run's progress card
     that the research is being done again. `deep`: the documentary's deep sheet (doc-S2), kept and
     rebuilt the same way in its own file."""
+    _require_writable()
     from .script_library import reuses
     # the Reel's calls are made as they always were (deep=False is never passed on)
     cached = (load(topic["id"], deep=True) if deep else load(topic["id"])) if reuses("facts") else None

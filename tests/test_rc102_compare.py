@@ -15,8 +15,10 @@ from src.bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID
 from src.db import PipelineDatabase
 from src.operator_jobs import JobCancelled, NotNow, Refusal
 
-SHEET = {"facts": [{"id": f"F{i}", "statement": f"Gate {i} is 85 m deep.", "disputed": False,
-                    "hedge": "", "evidence": []} for i in range(1, 7)]}
+SHEET = {"sources": [{"title": "Survey", "url": "https://example.org/report", "tier": 1}],
+         "facts": [{"id": f"F{i}", "statement": f"Gate {i} is 85 m deep.", "disputed": False,
+                    "hedge": "", "evidence": [{"quote": f"Gate {i} is 85 m deep.", "url": "https://example.org/report"}]}
+                   for i in range(1, 7)]}
 TOPICS = [{"id": "a", "title": "The A"}, {"id": "b", "title": "The B"}]
 
 

@@ -166,25 +166,43 @@ def _allowed() -> None:
 _FACTS = "_comparison_facts"
 
 
-def _comparison_sheet(topic: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """A comparison can use its approved saved sheet only. Never send its writer a missing cache entry."""
+def _complete_facts(sheet: dict[str, Any]) -> bool:
+    """Reject an incomplete prompt, source list or evidence record before starting picture preparation."""
+    from .fact_sheet import MIN_VERIFIED_FACTS
+
+    def has(row: Any, *keys: str) -> bool:
+        return isinstance(row, dict) and all(isinstance(row.get(k), str) and row[k].strip() for k in keys)
+
+    sources, facts = sheet.get("sources"), sheet.get("facts")
+    if not (isinstance(sources, list) and sources and all(
+            has(s, "title", "url") and type(s.get("tier")) is int for s in sources)):
+        return False
+    if not isinstance(facts, list) or len(facts) < MIN_VERIFIED_FACTS:
+        return False
+    for f in facts:
+        if not (has(f, "id", "statement") and type(f.get("disputed")) is bool and isinstance(f.get("hedge"), str)
+                and (not f["disputed"] or f["hedge"].strip())
+                and isinstance(f.get("evidence"), list) and f["evidence"]
+                and all(has(e, "quote", "url") for e in f["evidence"])):
+            return False
+        if f.get("conflicts_with") and not (isinstance(f["conflicts_with"], list)
+                                            and all(isinstance(c, str) for c in f["conflicts_with"])):
+            return False
+    return len({f["id"] for f in facts}) == len(facts)
+
+
+def _approved_facts(topic: dict[str, Any], sheet: dict[str, Any] | None) -> tuple[dict[str, Any], str]:
     from . import fact_sheet
     from .checkpoints import fingerprint
     from .script_library import reuses
 
-    problem = f"The saved fact sheet for {topic['id']} is missing or changed. Start the comparison again."
+    problem = f"The saved fact sheet for {topic['id']} is missing, incomplete or changed. Start the comparison again."
     try:
-        if not reuses("facts"):
+        if (not reuses("facts") or not sheet or sheet.get("topic_id", topic["id"]) != topic["id"]
+                or not _complete_facts(sheet)):
             raise Refusal(problem)
-        sheet = fact_sheet.load(topic["id"], seed_missing=False)
-        facts = (sheet or {}).get("facts")
-        if (not sheet or sheet.get("topic_id", topic["id"]) != topic["id"]
-                or not isinstance(facts, list) or len(facts) < fact_sheet.MIN_VERIFIED_FACTS
-                or not all(isinstance(f, dict) and isinstance(f.get("statement"), str)
-                           and f["statement"].strip() for f in facts)):
-            raise Refusal(problem)
-        approved = fact_sheet.on_subject(sheet or {}, topic)
-        if not approved or fact_sheet.outdated(approved, topic):
+        approved = fact_sheet.on_subject(sheet, topic)
+        if not approved or fact_sheet.outdated(approved, topic) or not _complete_facts(approved):
             raise Refusal(problem)
         stamp = fingerprint([topic["id"], topic.get("title"), topic.get("key_facts"), approved])
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
@@ -192,6 +210,16 @@ def _comparison_sheet(topic: dict[str, Any]) -> tuple[dict[str, Any], str]:
     if _FACTS in topic and topic[_FACTS] != stamp:
         raise Refusal(problem)
     return approved, stamp
+
+
+def _comparison_sheet(topic: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """A comparison can use its approved saved sheet only. Never send its writer a missing cache entry."""
+    from . import fact_sheet
+    try:
+        saved = fact_sheet.load(topic["id"], seed_missing=False)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as err:
+        raise Refusal(f"The saved fact sheet for {topic['id']} is unreadable.") from err
+    return _approved_facts(topic, saved)
 
 
 def _bound(topics: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -430,9 +458,11 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
               pictures: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """One script by one arm, and what it took. A script that failed its checks is a result too. `pictures`: the
     topic's picture list (pictures_of), given to the writer of an arm that has it and to no other."""
+    from . import fact_sheet
     from .run_cost import run_context
     from .script_engine import ScriptEngine
-    sheet, _ = _comparison_sheet(topic)
+    sheet, stamp = _comparison_sheet(topic)
+    confirmed = {**topic, _FACTS: stamp}
     topic = {key: value for key, value in topic.items() if key != _FACTS}
     arm = NAMED[name]
     # The picture list is the arm's alone, whatever WRITER_PICTURE_INVENTORY says here (_write_and_check_script)
@@ -446,13 +476,26 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     worker.script_engine._sheets[topic["id"]] = sheet
     run_id = f"compare_{where.name}_{name}_{topic['id']}"
     began, waited, failed, out = time.perf_counter(), purse.waited, "", False
-    with claude_first.forced(arm.claude, arm.writer), run_context(run_id), purse.watched():
+    refused: list[Refusal] = []
+
+    def same_facts(saved: dict[str, Any] | None) -> dict[str, Any]:
+        try:
+            return _approved_facts(confirmed, saved)[0]
+        except Refusal as exc:
+            refused.append(exc)
+            raise
+
+    with (claude_first.forced(arm.claude, arm.writer), run_context(run_id), purse.watched(),
+          fact_sheet.read_only(topic["id"], same_facts)):
         try:   # the same seed for every arm: the hook's form is drawn from it
             worker._write_and_check_script(topic, f"compare_{topic['id']}", run_dir, True)
         except Exception as e:  # noqa: BLE001 - said in its row
             failed, out = str(e)[:400] or type(e).__name__, _provider_out(e, str(e))
     if purse.why is not None:
         raise purse.why
+    if refused:
+        raise refused[0]
+    _comparison_sheet(confirmed)
     made = run_dir / "script_metadata.json"
     payload = json.loads(made.read_text(encoding="utf-8")) if made.is_file() else {}
     writers = [str(m) for m in (payload.get("llm_models") or {}).get("writer") or []]

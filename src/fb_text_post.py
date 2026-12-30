@@ -771,10 +771,11 @@ def words(text: str) -> int:
 
 
 def _sentences(text: str) -> list[str]:
-    return [s.strip() for s in sentence_ends.split(text.replace("\n", " "), _SENTENCE_END) if s.strip()]
+    return sentence_ends.split_after(text.replace("\n", " "), _SENTENCE_END)
 
 
-_SENTENCE_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)]))\s+")
+# Even a missing space must not let one claim borrow another's hedge. Keep decimals and dotted initials intact.
+_SENTENCE_END = re.compile(r"""(?:[!?]|\.(?!\d|[A-Za-z]\.))[.!?]*["'”’)\]]*\s*""")
 # What makes a disputed fact's sentence hedged (review T2): that fact's own hedge words, or a real dispute marker. A
 # plain approximator ("about", "approximately", "up to") is not a hedge: many disputed statements already carry one.
 DISPUTE_MARKERS = re.compile(

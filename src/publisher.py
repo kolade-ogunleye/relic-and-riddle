@@ -757,7 +757,7 @@ def platform_words(record: Any) -> str:
     """A record's own reason (its error_message, message, error or detail) in plain words: its first two sentences
     (the cause is often the second: "Media upload failed. The aspect ratio is not supported."), with no link or
     e-mail address (the account's is in the same record), at most 300 characters."""
-    from .telegram_pages import SENTENCE_END
+    from .telegram_pages import sentence_stops
     if not isinstance(record, dict):
         return ""
     text = next((str(record[k]) for k in ("error_message", "message", "error", "detail")
@@ -765,7 +765,7 @@ def platform_words(record: Any) -> str:
     text = " ".join(_LEFT_OVER.sub("", _ADDRESS.sub("", text)).split())
     # a sentence that was only its link ("Visit www.x.com/help.") leaves its point behind: dropped (round 2)
     text = re.sub(r"(^|[.!?])(?:\s*[.!?,;:])+", r"\1", text).strip()
-    ends = [m.end() for m in SENTENCE_END.finditer(text + " ")]
+    ends = sentence_stops(text)
     return (text[:ends[1]] if len(ends) > 2 else text).strip()[:300]
 
 

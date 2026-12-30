@@ -104,3 +104,47 @@ def test_trace_preserves_square_bracket_after_ellipsis_across_lines():
     from src.trace_check import sentences
     assert sentences("[The note went on…] More followed.\nA new page") == [
         "[The note went on…]", "More followed.", "A new page"]
+
+
+@pytest.mark.parametrize("reason", ["Dr. Smith needs permission.", "T. rex exceeds the quota."])
+def test_platform_message_retains_the_complete_second_sentence_and_stops_there(reason):
+    from src.publisher import platform_words
+    said = "Upload failed. " + reason
+    assert platform_words({"error_message": f"{said} Retry later."}) == said
+
+
+def test_short_retry_notice_removes_a_reset_as_one_complete_sentence():
+    from src.posting_view import without_reset
+    assert without_reset("Upload failed. Dr. Smith resets the quota at midnight UTC. Try later.") == (
+        "Upload failed. Try later.")
+
+
+@pytest.mark.parametrize("question", [
+    "What happened to T. rex? 🦖", "Where is St. Paul’s?", "How old was J. P. Morgan?", "Why Dr. Smith?",
+    "What happened in A.D. 560?", "Was it 3.5 metres?", "“What happened to T. rex?” 🦖",
+])
+def test_question_moves_whole_in_the_caption_and_the_first_comment(question):
+    from src import platform_copy as pc
+    caption = f"Our hook.\n\nSome answer. {question} Some more."
+    for source in (caption, f"Our hook.\n\nSome answer. {question}"):
+        comments = pc.platform_first_comments("Another question?", source, "Museum")
+        assert comments[pc.YOUTUBE_SHORT] == question
+    assert pc.platform_captions(caption)[pc.FACEBOOK] == f"Our hook.\n\n{question}\n\nSome answer. Some more."
+
+
+@pytest.mark.parametrize("opening", [
+    "The inscription reads (“The date is disputed.”) ", "The date is disputed.", "Is the date disputed?",
+])
+def test_an_unrelated_hedge_cannot_cover_the_next_claim(opening):
+    from src import fb_text_post as ft
+    claim = "The king built the stone fortress."
+    fact = {"id": "fortress", "statement": claim, "disputed": True, "hedge": "Some historians say so."}
+    sel = ft.Selection(ft.FORMATS["F1"], "r", "topic", fact, [])
+    unhedged = [s for s in ft._sentences(opening + claim) if ft.states(s, fact, sel) and not ft.hedged(s, fact)]
+    assert unhedged == [claim]
+
+
+def test_facebook_hedge_reader_keeps_dotted_eras_and_decimal_figures_whole():
+    from src.fb_text_post import _sentences
+    assert _sentences("In A.D. 560 it measured 3.5 feet. No. 6 still stands.") == [
+        "In A.D. 560 it measured 3.5 feet.", "No. 6 still stands."]

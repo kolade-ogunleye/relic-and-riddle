@@ -1801,8 +1801,8 @@ _RESET_WORDS = re.compile(r"\bresets?\b|\bUTC\b|\bPacific Time\b", re.IGNORECASE
 def without_reset(words: str) -> str:
     """Upload-Post's words without its sentences on when the limit resets (in UTC): the card says the reset once, in
     the operator's zone (short_limit_line). Its words as they are when nothing else would be left."""
-    from .telegram_pages import SENTENCE_END
-    cuts = [0] + [m.end() for m in SENTENCE_END.finditer(words + " ")]
+    from .telegram_pages import sentence_stops
+    cuts = [0] + sentence_stops(words)
     parts = [words[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(words)], strict=True) if words[a:b].strip()]
     kept = [part for part in parts if not _RESET_WORDS.search(part)]
     return " ".join(kept) if kept else words

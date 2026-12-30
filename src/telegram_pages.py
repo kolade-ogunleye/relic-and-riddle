@@ -115,7 +115,12 @@ def truncate(text, room):
     return "".join(out) + "…" + _close(stack)
 
 
-SENTENCE_END = re.compile(r"[.!?][)\"'’”]*(?=\s)")   # where sentence_ends says it is one
+_SENTENCE_END = re.compile(r"[.!?][)\"'’”]*(?=\s)")
+
+
+def sentence_stops(text: str) -> list[int]:
+    """End offsets for complete sentences in a message, including their closing marks."""
+    return [m.end() for m in sentence_ends.breaks(text + " ", _SENTENCE_END)]
 
 
 def shorten_plain(text, room):
@@ -134,8 +139,8 @@ def shorten_plain(text, room):
             break
         head.append(char)
     head = "".join(head)
-    beyond = text[len(head):][:40] + " "
-    ends = [m.end() for m in sentence_ends.breaks(head + beyond, SENTENCE_END) if m.end() <= len(head)]
+    beyond = text[len(head):][:40]
+    ends = [end for end in sentence_stops(head + beyond) if end <= len(head)]
     if ends and ends[-1] * 2 >= len(head):
         return head[:ends[-1]] + " …"
     whole_word = text[len(head):len(head) + 1] == " "

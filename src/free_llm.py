@@ -36,7 +36,7 @@ from pydantic import BaseModel
 
 from . import claude_first, config, cost_ledger, gemini, slowdown
 from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, base_model,
-                  before_request, note_served, served_count)
+                  before_request, check_dispatch, note_served, served_count)
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -246,6 +246,7 @@ def _status(e: Exception) -> str:
 def _ask(key_name: str, *args, **kwargs):
     """gemini.structured, with the request's key ("free", "spare", "billed"), status and seconds noted."""
     gemini._set_usage(0, 0)   # what is booked after it is this request's own, also when `before` stops it
+    check_dispatch()
     if (before := before_request.get()) is not None:   # the most a billed answer may cost, its thinking included
         before(_most(kwargs.get("model") or "", *args[:2]) if key_name == "billed" else 0.0)
     started = time.perf_counter()
@@ -275,6 +276,7 @@ def _most(model: str, system="", prompt="") -> float:
 def _ask_billed(system, prompt, schema: type[T], model: str, task_class: str, **kwargs) -> T:
     """One request on the billed key: held against the cap at the most it may cost, and booked at what it did cost,
     also when nothing usable came back. Raises cost_ledger.DoesNotFit, before anything is asked."""
+    check_dispatch()
     key, answered = _hold(task_class, _most(model, system, prompt)), False
     try:
         result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY, **kwargs)
@@ -767,6 +769,7 @@ def _call(system: str, prompt, schema: type[T], role: str, task_class: str, inte
           claude_kwargs: dict) -> T:
     """call() from Gemini on."""
     from .llm import structured_call
+    check_dispatch()
     if enabled():
         if interactive:
             return structured(system, prompt, schema, role=role, task_class=task_class, attempts=2,
@@ -793,6 +796,7 @@ def _call(system: str, prompt, schema: type[T], role: str, task_class: str, inte
             log.warning("Gemini %s (%s); Claude (%s) takes this %s call.", "unavailable" if gemini_out else "failed",
                         e, chain, role)
             try:
+                check_dispatch()
                 return structured_call(system, prompt, schema, **claude_kwargs)
             except _TIER_FAILURES as c:   # rc-openai: Claude's cap or credit too, when OpenAI stands behind it
                 if openai_ok and openai_fallback_ready():
@@ -862,6 +866,7 @@ def _openai_takes(system, prompt, schema: type[T], role: str, task_class: str, f
     unavailable too, the call is an outage (ProviderUnavailable naming every tier, rc-llmfail's hold) only if each
     tier before it was unavailable or capped and at least one was unavailable; otherwise a plain LLMError."""
     from . import openai_llm
+    check_dispatch()
     names = [name for name, _ in failed]
     said = " ".join(f"{name}: {error}" for name, error in failed)
     log.warning("%s could not take this %s call (%s); OpenAI (%s) takes it.", " and ".join(names), role, said,

@@ -30,7 +30,7 @@ from typing import TypeVar
 from pydantic import BaseModel, ValidationError
 
 from . import config
-from .llm import CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, current_task, note_served
+from .llm import CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, check_dispatch, current_task, note_served
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -336,6 +336,7 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
               "store": False}   # not kept on OpenAI's side (the default keeps a response at least 30 days)
     if effort in EFFORTS:
         kwargs["reasoning"] = {"effort": effort}
+    check_dispatch()
     started = time.perf_counter()
     response, status = None, "ok"
     try:

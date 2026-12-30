@@ -44,7 +44,6 @@ import secrets
 import threading
 import time as _clock
 from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from collections.abc import Callable, Iterable, Iterator
@@ -54,6 +53,7 @@ from pydantic import BaseModel
 
 from . import config, feed_budget, feed_faults, feed_switch, post_schedule
 from .feed_budget import Unfinished
+from .llm import model_checkpoint as _between
 
 log = logging.getLogger(__name__)
 
@@ -1248,8 +1248,6 @@ def second_read(body: str, trace: list[dict[str, Any]], sel: Selection, wrote: l
 
 
 Checked = tuple[list[str], str, list[dict[str, Any]]]   # (problems, body, trace)
-# Check between the writer, both fact checks and the reader. Only a test job installs a listener.
-_between: ContextVar[Callable[[], None]] = ContextVar("fb_text_post_between", default=lambda: None)
 
 
 @contextmanager
@@ -1295,7 +1293,7 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
         by = "rules"
         try:
             problems, body, trace = check(draft, done)
-        except JobCancelled:
+        except (JobCancelled, feed_budget.WeekChanged):
             raise
         except Exception as e:
             raise kept(e) from e
@@ -1304,7 +1302,7 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
             _between.get()()
             try:
                 problems, scores = second_read(body, trace, sel, wrote)
-            except JobCancelled:
+            except (JobCancelled, feed_budget.WeekChanged):
                 raise
             except Exception as e:
                 raise kept(e) from e

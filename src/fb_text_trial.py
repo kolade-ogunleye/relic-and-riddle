@@ -358,8 +358,12 @@ def _one(db: Any, slot: datetime, offer: Any, clock: Callable[[], datetime], tri
                     def before_call() -> None:
                         checkpoint()
                         check_cost()
+                        if feed_budget.week_of(clock()) != week:
+                            raise feed_budget.WeekChanged
                     with ft.heard_between(before_call):
                         text, _, problems, scores = ft.write_copy(db, sel, sheet, run, POST_KEY)
+        except feed_budget.WeekChanged as exc:
+            raise Refusal("The week changed. Confirm the cost for the new week before trying again.") from exc
         except feed_budget.CostUncertain as exc:
             raise Refusal("The test stopped. Check the last draft’s cost before trying again.") from exc
         except JobCancelled:   # heard while it waited for its turn or between a draft's steps: never an outage

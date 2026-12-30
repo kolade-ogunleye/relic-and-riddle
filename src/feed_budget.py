@@ -120,6 +120,10 @@ def test_cost_problem(db: Any, now: datetime, *, recording: bool = False) -> str
     return "the weekly cost cannot be read safely"
 
 
+class WeekChanged(RuntimeError):
+    """A draft outlasted the week for which it was authorized."""
+
+
 class CostUncertain(RuntimeError):
     """Stop before buying another draft while the previous charge is unresolved."""
 

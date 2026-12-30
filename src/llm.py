@@ -391,6 +391,16 @@ before_request: contextvars.ContextVar[Callable[[float], None] | None] = context
     "llm_before_request", default=None)
 
 
+# A job can withdraw permission between requests, including retries and switches of model. This check never
+# reserves money. It is independent of before_request, which can be replaced by a particular checker's budget.
+model_checkpoint: contextvars.ContextVar[Callable[[], None]] = contextvars.ContextVar(
+    "llm_checkpoint", default=lambda: None)
+
+
+def check_dispatch() -> None:
+    model_checkpoint.get()()
+
+
 def _metered(send: Callable[[str], object], system, messages, max_tokens: int, searches: int = 0
              ) -> Callable[[str], object]:
     """`send`, with each request's most possible cost held against the cap before it goes out. While Claude first is
@@ -399,6 +409,7 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
     from . import claude_first
     if not claude_first.on():
         def estimated(model: str):
+            check_dispatch()
             started = time.monotonic()
             try:
                 return send(model)
@@ -415,6 +426,7 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
         return estimated
 
     def metered(model: str):
+        check_dispatch()
         tokens = claude_first.tokens_of(system, messages) + searches * 15_000   # what a search puts in the prompt
         in_price, out_price = _prices(model, tokens)
         read = tokens / 1e6 * in_price * 1.25 + searches * WEB_SEARCH_PRICE

@@ -95,7 +95,8 @@ def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care
     of them is offered as the reader, and one that answered all the same (the free checker when it wrote) is asked over
     again on Claude. `by_model`: filled with the model whose report this is, where it is known."""
     from . import config, free_llm
-    from .llm import LLMError, base_model, pass_on, second_check_pool, structured_call, task, watch_served
+    from .llm import (LLMError, base_model, check_dispatch, pass_on, second_check_pool, structured_call, task,
+                      watch_served)
     wrote = {base_model(m) for m in writers or []}
     others = second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": list(writers or [])}})
     asked = prompt(body, facts, free, fmt, care, wording or [])
@@ -107,6 +108,7 @@ def read(body: str, facts: list[dict[str, Any]], free: list[str], fmt: str, care
             if by and base_model(by[-1]) in wrote:
                 if others and free_llm.claude_fallback_ready():
                     with watch_served() as again:
+                        check_dispatch()
                         report = structured_call(SYSTEM, asked, ReaderReport, effort="medium", max_tokens=2000,
                                                  models=others)
                     pass_on(again)   # a watch around this read sees it, as before

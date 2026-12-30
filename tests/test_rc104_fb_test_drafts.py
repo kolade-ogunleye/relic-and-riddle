@@ -584,13 +584,25 @@ def test_the_job_s_own_spend_is_what_it_added_to_the_week_s_counter(dry, monkeyp
 
 
 # ------------------------------------------------------------------ 10: each draft asks the time anew
+def _monday_after_first_read(monkeypatch):
+    now = [SUNDAY]
+    read = ft.second_read
+
+    def finish(*args, **kwargs):
+        result = read(*args, **kwargs)
+        now[0] = SUNDAY + timedelta(days=1)
+        return result
+
+    monkeypatch.setattr(ft, "second_read", finish)
+    return lambda: now[0]
+
+
 def test_a_job_that_waits_past_monday_needs_fresh_consent_for_the_new_week(dry, monkeypatch):
     each = _paid(monkeypatch)
     old = {"week": "2026-12-28", "usd": feed_budget.WEEKLY_USD - 0.5 * each}     # one more draft fills the old week
     dry.set_setting(feed_budget.SPENT, json.dumps(old))
-    times = iter([SUNDAY, SUNDAY])                        # it begins and writes a day on Sunday; then it is Monday
     monday = SUNDAY + timedelta(days=1)
-    text, _ = trial.job(dry, lambda: next(times, monday))
+    text, _ = trial.job(dry, _monday_after_first_read(monkeypatch))
     assert "Test drafts: 1 written" in text and "week changed" in text
     assert feed_budget.spent(dry, SUNDAY) == pytest.approx(round(old["usd"] + each, 4))
     assert feed_budget.spent(dry, monday) == 0
@@ -945,8 +957,7 @@ def test_the_price_confirmation_cannot_cross_the_week_boundary(dry):
 
 def test_a_trial_cannot_consume_the_following_weeks_budget(dry, monkeypatch):
     each = _paid(monkeypatch)
-    times = iter([SUNDAY, SUNDAY])
-    text, _ = trial.job(dry, lambda: next(times, SUNDAY + timedelta(days=1)))
+    text, _ = trial.job(dry, _monday_after_first_read(monkeypatch))
     assert "Test drafts: 1 written" in text and "week" in text
     assert len(dry.models.prompts) == 1
     assert feed_budget.spent(dry, SUNDAY) == pytest.approx(each)
@@ -1018,3 +1029,129 @@ def test_the_live_callback_keeps_the_week_authorized_on_the_operator_screen(dry,
     assert len(jobs) == 1 and not seen
     jobs[0]()
     assert seen == [(dry, feed_budget.week_of(SUNDAY))]
+
+
+@pytest.mark.parametrize("scenario", ["reader", "outage"])
+@pytest.mark.parametrize("why", ["cancel", "price", "week", "allow"])
+def test_a_second_model_needs_its_own_confirmation_check(dry, monkeypatch, scenario, why):
+    calls, stop, now = [], threading.Event(), [SUNDAY]
+    monkeypatch.setattr(trial, "MOST", 1)
+    monkeypatch.setattr(config, "SECOND_CHECK_MODELS", ["another-model"])
+    _served(monkeypatch, dry.models, "gemini-3.7-flash", "gemini-3.8-flash")
+    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: True)
+    monkeypatch.setattr(free_llm, "enabled", lambda: True)
+
+    def first(system, prompt, schema, **kwargs):
+        if schema is not feed_reader.ReaderReport:
+            return dry.models.call(system, prompt, schema, **kwargs)
+        calls.append("first")
+        llm.note_served("gemini-3.8-flash")
+        if why == "cancel":
+            stop.set()
+        elif why == "price":
+            monkeypatch.setattr(feed_budget, "equivalent", lambda *args: float("nan"))
+            ops.record_llm_call("feed_reader", "unknown", 0.1, 3, 4)
+        elif why == "week":
+            now[0] += timedelta(days=1)
+        if scenario == "outage":
+            raise llm.ProviderUnavailable("offline reader")
+        return dry.models.call(system, prompt, schema, **kwargs)
+
+    def second(system, prompt, schema, **kwargs):
+        calls.append("second")
+        llm.note_served("another-model")
+        return dry.models.call(system, prompt, schema, **kwargs)
+
+    monkeypatch.setattr(llm, "structured_call", second)
+    if scenario == "outage":
+        monkeypatch.setattr(free_llm, "structured", first)
+        monkeypatch.setattr(free_llm, "call", lambda s, p, schema, **kw: free_llm._call(
+            s, p, schema, "checker", "heavy", False, False, {}))
+    else:
+        monkeypatch.setattr(free_llm, "call", first)
+    if why == "allow":
+        with operator_jobs.cancellable(stop):
+            assert "Test drafts: 1 written" in trial.job(dry, lambda: now[0])[0]
+    else:
+        with pytest.raises(operator_jobs.JobCancelled if why == "cancel" else operator_jobs.Refusal):
+            with operator_jobs.cancellable(stop):
+                trial.job(dry, lambda: now[0])
+                pytest.fail("the job returned normally before the cancellation context exited")
+    assert calls == (["first", "second"] if why == "allow" else ["first"])
+    assert not ft._planning.locked() and _rows(dry) == 0
+
+
+@pytest.mark.parametrize("switch", ["marker", "writer", "trace", "evidence"])
+def test_crossing_a_week_does_not_authorize_a_single_extra_charge(dry, monkeypatch, switch):
+    from src import trace_check
+    calls, now = [], [SUNDAY]
+    original = dry.set_setting
+
+    def save(key, value):
+        original(key, value)
+        if switch == "marker" and key == feed_budget.PENDING_TEST and value:
+            now[0] = SUNDAY + timedelta(days=1)
+
+    def trace(owner, name, label):
+        real = getattr(owner, name)
+
+        def wrapped(*args, **kwargs):
+            calls.append(label)
+            ops.record_llm_call("trial", "test", 0.1, 1, 2)
+            if label == switch:
+                now[0] = SUNDAY + timedelta(days=1)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapped)
+    monkeypatch.setattr(feed_budget, "equivalent", lambda *a: 0.25)
+    monkeypatch.setattr(dry, "set_setting", save)
+    trace(script_engine, "_structured", "writer")
+    trace(trace_check, "check", "trace")
+    trace(trace_check, "evidence_check", "evidence")
+    trace(ft, "second_read", "reader")
+    with pytest.raises(operator_jobs.Refusal, match="week"):
+        trial.job(dry, lambda: now[0])
+    assert calls == ["writer", "trace", "evidence"][:["marker", "writer", "trace", "evidence"].index(switch)]
+    assert feed_budget.spent(dry, SUNDAY) == 0.25 * len(calls)
+    assert feed_budget.spent(dry, now[0]) == 0 and not dry.get_setting(feed_budget.PENDING_TEST)
+
+
+@pytest.mark.parametrize("provider", ["gemini", "paid", "claude", "claude_first", "openai", "last_tier"])
+def test_dispatch_permission_is_checked_before_reserving_or_sending(provider, monkeypatch):
+    from src import claude_first, openai_llm
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a blocked request reached the provider or took a budget reservation")
+
+    monkeypatch.setattr(claude_first, "on", lambda: provider == "claude_first")
+    monkeypatch.setattr(claude_first, "hold", unexpected)
+    monkeypatch.setattr(free_llm, "_hold", unexpected)
+    monkeypatch.setattr(free_llm.gemini, "structured", unexpected)
+    monkeypatch.setattr(openai_llm, "_client", unexpected)
+    before = ft._between.get()
+    with pytest.raises(operator_jobs.JobCancelled), ft.heard_between(_cancel):
+        if provider == "gemini":
+            free_llm._ask("billed", "s", "p", feed_reader.ReaderReport)
+        elif provider == "paid":
+            free_llm._ask_billed("s", "p", feed_reader.ReaderReport, "test", "heavy")
+        elif provider == "openai":
+            openai_llm.structured("s", "p", feed_reader.ReaderReport)
+        elif provider == "last_tier":
+            monkeypatch.setattr(openai_llm, "structured", unexpected)
+            free_llm._openai_takes("s", "p", feed_reader.ReaderReport, "checker", "heavy", [], {})
+        else:
+            llm._metered(unexpected, "s", "p", 32)("model")
+    assert ft._between.get() is before
+
+
+def test_each_retry_checks_for_cancellation_but_other_jobs_are_unchanged(monkeypatch):
+    from src import claude_first
+    monkeypatch.setattr(claude_first, "on", lambda: False)
+    sent = []
+    send = llm._metered(sent.append, "s", "p", 32)
+    with ft.heard_between(lambda: _cancel() if sent else None):
+        send("first")
+        with pytest.raises(operator_jobs.JobCancelled):
+            send("again")
+    send("other job")
+    assert sent == ["first", "other job"]

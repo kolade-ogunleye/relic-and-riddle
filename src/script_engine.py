@@ -3268,7 +3268,7 @@ def shorten_graphic_text(pkg: ScriptPackage) -> ScriptPackage:
     return pkg
 
 
-_SENTENCE_END = re.compile(r"(?<=[.!?])[\"'”’)]*\s+")
+_SENTENCE_END = sentence_ends.BREAK
 
 # Direction cues (operator, 2026-10-28): "Whenever we're using the pointer emoji we need to be sure we are
 # pointing in the right direction". The posted Facebook carousel's 👉 pointed right while its caption sat above

@@ -645,7 +645,7 @@ def names_clip(sentence: str, clip_id: str, title: str, image: int | None) -> bo
     return image is not None and re.search(rf"\bimage\s+{int(image)}\b", low) is not None
 
 
-_BREAK = re.compile(r"(?<=[.;!?])\s+")
+_BREAK = re.compile(sentence_ends.after_stop(".;!?") + r"\s+")
 
 
 def _sentences(text: str) -> List[str]:

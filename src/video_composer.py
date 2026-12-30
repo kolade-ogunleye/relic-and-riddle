@@ -681,7 +681,7 @@ def reel_caption_span(width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> i
     return int(2 * min(cx - x0, x1 - cx))
 
 
-TERMINAL_PUNCT = re.compile(r"[\.\?!…]+[\"\'”’\)]*$")
+TERMINAL_PUNCT = re.compile(r"""[.?!…]+["'”’)\]]*$""")
 CLAUSE_PUNCT = re.compile(r"[,;:\-—–]+[\"\'”’\)]*$")
 
 

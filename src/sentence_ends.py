@@ -16,7 +16,21 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-BREAK = re.compile(r"(?<=[.!?])\s+")      # the plain break: white space after a sentence's mark
+_OPENING, _CLOSING = "\"'“‘([", "\"'”’)]"
+
+
+def after_stop(marks: str = ".!?") -> str:
+    """Match after a terminal mark or closing delimiter, preserving all closing punctuation."""
+    return rf"(?<=[{re.escape(marks + _CLOSING)}])"
+
+
+BREAK = re.compile(after_stop() + r"\s+")
+
+
+def _continues(word: str, following: str) -> bool:
+    """A bare closing delimiter and a quotation followed by lowercase attribution both continue."""
+    bare = word.rstrip(_CLOSING)
+    return not bare.endswith((".", "?", "!", "…")) or following.lstrip(_OPENING)[:1].islower()
 
 # Words that open a sentence and follow no initial or abbreviation as part of a name
 _STARTERS = frozenset("""the a an it its he she they his her their this that these those there then next now but and
@@ -39,12 +53,14 @@ _SMALL = frozenset("cpvbdrns")                                      # before a y
 _REGNAL = frozenset("IVX")                                          # "Elizabeth I. Parliament ..."
 _LETTERED = frozenset("""vitamin plan type hepatitis section group level class grade phase chamber tomb trench block
     room cave point site building layer area appendix""".split())
-_OPENING, _CLOSING = "\"'“‘([", "\"'”’)]"
 
 
 def inner(word: str, after: str, before: str = "", opens: bool = False) -> bool:
     """Whether the full stop at the end of `word` stands inside a sentence that goes on with the word `after`.
     `before`: the word before it; `opens`: `word` is its sentence's first. Without a word after it a stop is an end."""
+    last = word.strip()
+    if last.endswith(tuple(_CLOSING)):
+        return _continues(last, after.strip())
     core, nxt = word.strip().lstrip(_OPENING), after.strip().lstrip(_OPENING)
     if not nxt or not core.endswith(".") or core.endswith(".."):
         return False
@@ -118,6 +134,8 @@ def is_inside(text: str, at: int, start: int = 0) -> bool:
     """Whether the stop before this position belongs inside the current sentence."""
     left = max(start, at - 80)
     head, tail = text[left:at].rstrip(), text[at:at + 40]
+    if head.endswith(tuple(_CLOSING)):
+        return _continues(head, tail.lstrip())
     if not head.endswith("."):
         return False
     gap = text[left + len(head):at] + tail[:len(tail) - len(tail.lstrip())]

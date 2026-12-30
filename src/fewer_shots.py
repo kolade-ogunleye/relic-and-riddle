@@ -55,7 +55,7 @@ def _sentences(words: Sequence[Mapping[str, Any]]) -> list[int]:
     out, n, raw = [], 0, [str(w["word"]) for w in words]
     for k, word in enumerate(raw):
         out.append(n)
-        n += word.rstrip("\"')\u201d ")[-1:] in (".", "!", "?") and not sentence_ends.inner_at(raw, k)
+        n += word.rstrip("\"'’”)] ")[-1:] in (".", "!", "?", "…") and not sentence_ends.inner_at(raw, k)
     return out
 
 

@@ -103,6 +103,53 @@ def test_a_first_draft_with_instructions_uses_no_library_even_without_a_previous
     assert world.made["scripts"] == 1 and world.made["voices"] == 0
 
 
+@pytest.mark.parametrize("entry", ["voice", "retained", "picture revision"])
+@pytest.mark.parametrize("claim,block", [
+    ("The carved slabs in room No. 5 depict captured prisoners.", True),
+    ("The carved slabs in room No. 5 probably depict captured prisoners.", False),
+    ("Do the carved slabs in room No. 5 depict captured prisoners?", False),
+])
+def test_changed_boundaries_recheck_a_retained_dispute_without_another_writer(
+        tmp_path, monkeypatch, entry, claim, block):
+    from src import fact_evidence, trace_check
+    sheet = {"topic_id": "test", "facts": [
+        dict(id="F1", statement="The carved slabs depict captured prisoners.", conflicts_with=["F2"]),
+        dict(id="F2", statement="The carved slabs show founding chiefs.", conflicts_with=["F1"])]}
+    topic = {"id": "test", "title": "The slabs"}
+    path = tmp_path / "sheet.json"
+    path.write_text(json.dumps(sheet), encoding="utf-8")
+    monkeypatch.setattr(main, "fact_sheet_path", lambda *args: path)
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda *args, **kwargs: sheet)
+    monkeypatch.setattr(fact_evidence, "current_fact_review", lambda payload: True)
+    monkeypatch.setattr(trace_check, "check", lambda *a, **k: pytest.fail("unexpected paid check"))
+    final = {**copy(claim), "fact_review": {"check": {"ok": True}}}
+    saved = tmp_path / "verified_script.json"
+    saved.write_text("retained", encoding="utf-8")
+    caller = SimpleNamespace(_lines_against_pictures=lambda *a, **kw: final, _feedback=lambda: {})
+
+    def run():
+        if entry == "retained":
+            return main.PipelineCoordinator._verify_final_copy(caller, final, topic)
+        prior = final if entry == "voice" else {**final, "narration_script": "The slabs were carved."}
+        return main.PipelineCoordinator._script_for_voice(
+            caller, topic, "run", tmp_path, True, prior, [], Checkpoints(tmp_path), None, saved, lambda: {})
+
+    if block:
+        with pytest.raises(trace_check.FactCheckRefused, match="disputed reading") as caught:
+            run()
+        assert any(f["claim"] == claim and f["where"] == "narration" for f in caught.value.findings)
+        assert saved.read_text(encoding="utf-8") == "retained"
+        if entry == "retained":
+            # An edit that only moved sentences still retains the earlier verdict on each one.
+            monkeypatch.setattr(fact_evidence, "current_fact_review", lambda payload: False)
+            monkeypatch.setattr(fact_evidence, "require_signing_key", lambda: None)
+            monkeypatch.setattr(main, "_edit_review", lambda *a: ({}, []))
+            with pytest.raises(trace_check.FactCheckRefused, match="disputed reading"):
+                main.PipelineCoordinator._verify_final_copy(caller, final, topic, approved=final)
+    else:
+        run()
+
+
 def test_a_saved_check_from_before_the_scope_correction_is_repeated_once(tmp_path, monkeypatch):
     saved = tmp_path / "verified_script.json"
     saved.write_text("one", encoding="utf-8")

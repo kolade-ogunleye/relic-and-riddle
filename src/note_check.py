@@ -99,7 +99,8 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     """Reuse only a successful check of the same words, evidence, request and saved script."""
     if not (request := identity(fb)):
         return
-    inputs = {"version": 5, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    # Earlier decisions can cover a different opening or closing sentence on the same saved script.
+    inputs = {"version": 6, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)

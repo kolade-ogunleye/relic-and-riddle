@@ -71,7 +71,7 @@ def _is_command(sentence: str) -> bool:
     return bool(_COMMAND_START.search(sentence) or _ADDRESSES_MODEL.search(sentence))
 
 
-_PIECES = re.compile(r"((?<=[.!?;])\s+|\s+-\s+)")   # after a sentence, and around " - "
+_PIECES = re.compile(r"(" + sentence_ends.after_stop(".!?;") + r"\s+|\s+-\s+)")
 
 
 def _descriptive(caption: Any) -> str:

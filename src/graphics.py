@@ -359,7 +359,7 @@ def drawing_code() -> str:
     h = hashlib.sha256()
     for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py",
                  "moving_text.py", "beat_cues.py", "calm_place.py", "map_card.py", "map_layers.py", "number_card.py",
-                 "span_card.py"):
+                 "span_card.py", "sentence_ends.py", "line_policy.py"):
         f = here / name
         h.update(name.encode("ascii") + (f.read_bytes() if f.is_file() else b""))
     for f in landmark_files():
@@ -17357,6 +17357,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                         Path(__file__).with_name("beat_cues.py"), Path(__file__).with_name("calm_place.py"),
                         Path(__file__).with_name("map_card.py"), Path(__file__).with_name("map_layers.py"),
                         Path(__file__).with_name("number_card.py"), Path(__file__).with_name("span_card.py"),
+                        Path(__file__).with_name("sentence_ends.py"), Path(__file__).with_name("line_policy.py"),
                         Path(__file__).with_name("raster.py"),
                         Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]

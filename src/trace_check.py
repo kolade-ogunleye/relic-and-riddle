@@ -740,6 +740,18 @@ def _carried(sentence: str, fact: dict[str, Any], hit: set[str], name: set[str],
     return False
 
 
+def confirm_readings(payload: dict[str, Any], sheet: dict[str, Any] | None) -> None:
+    """Check retained copy against today's sentence boundaries without asking either model again."""
+    if not sheet:
+        raise FactCheckRefused("The reviewed copy needs its current fact sheet before it can be used.")
+    if not any(f.get("conflicts_with") for f in sheet.get("facts") or [] if isinstance(f, dict)):
+        return
+    from .reference_facts import with_reference_evidence
+    if findings := disputed_readings(surfaces(payload), with_reference_evidence(sheet, payload)):
+        summary = "; ".join(f"'{f['claim']}' ({f['where']}, {f['why']})" for f in findings)
+        raise FactCheckRefused("Final public copy failed fact verification: " + summary, findings)
+
+
 def disputed_readings(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> list[dict[str, str]]:
     """Each sentence of `pairs` that states one of two conflicting readings flatly (two of the words only that
     reading has, or its one such word, one of the words naming what both are readings of when they share any but

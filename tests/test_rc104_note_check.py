@@ -26,6 +26,26 @@ def no_network(monkeypatch):
     monkeypatch.setattr(notes.free_llm, "call", lambda *a, **k: pytest.fail("unexpected model call"))
 
 
+@pytest.mark.parametrize("text,banned", [
+    ("One was the family of T. rex, whose tiny arms still puzzle us all. Another hunted at night.", "tiny arms"),
+    ("A society of Polynesian origin settled here around A.D. 300. From then on it grew.", "300"),
+    ('“Who built this tower?” asked the archaeologist. The team returned.', "archaeologist"),
+])
+@pytest.mark.parametrize("resume", [False, True])
+def test_before_voice_rechecks_old_sentence_boundaries(tmp_path, text, banned, resume):
+    from src.checkpoints import Checkpoints
+    saved = tmp_path / "verified_script.json"
+    saved.write_text("saved", encoding="utf-8")
+    stages = Checkpoints(tmp_path)
+    instruction = request(f'Do not say "{banned}" in the first sentence.')
+    payload = copy(text)
+    if resume:
+        stages.complete("operator_note", {"version": 5, "request": notes.identity(instruction),
+                                          "copy": notes.trace_check.surfaces(payload), "sheet": SHEET}, [saved])
+    with pytest.raises(notes.NoteConflict):
+        notes.before_voice(instruction, payload, SHEET, stages, saved)
+
+
 def reply(monkeypatch, *rows):
     calls = []
 

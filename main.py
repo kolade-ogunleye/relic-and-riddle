@@ -2086,7 +2086,9 @@ class PipelineCoordinator:
                                       act_cuts=None, cover_photo=None):
         timer = StageTimer(run_dir)
         t0 = time.perf_counter()
-        cached_artifacts(run_dir, "caption_exports", {"words": words, "rules": file_inputs([Path("src/video_composer.py")])},
+        cached_artifacts(run_dir, "caption_exports", {"words": words,
+            "rules": file_inputs([Path("src/video_composer.py"), Path("src/sentence_ends.py"),
+                                  Path("src/line_policy.py")])},
             lambda: [self.video_composer.export_subtitles_srt(words, master_mp4.with_suffix(".srt")),
                      self.video_composer.export_subtitles_vtt(words, master_mp4.with_suffix(".vtt"))])
         from src import card_composition
@@ -2095,6 +2097,7 @@ class PipelineCoordinator:
                          "presentation": policy_inputs(extended_scenes),
                          "sources": file_inputs([*extended_scenes, vo_path, bed_path, words_path,
                          Path("src/video_composer.py"), Path("src/encoded_audio.py"), Path("src/encoding.py"),
+                         Path("src/sentence_ends.py"), Path("src/line_policy.py"),
                          Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py"),
                          Path("src/ai_label.py")]),   # rc87: which scenes carry the on-screen AI label
                          "durations": durations, "emphasis": topic.get("key_facts", [])[:5],
@@ -4956,11 +4959,15 @@ class PipelineCoordinator:
         # concrete line no photo shows goes back to the writer once, while it is still only words.
         checked = self._lines_against_pictures(topic, run_id, run_dir, dry_run, payload, scene_media,
                                                checkpoints, kept_words)
+        # A retained review binds the text, but a change in sentence boundaries can expose a dispute.
+        from src import fact_sheet
+        if checked.get("fact_review"):
+            from src import trace_check
+            trace_check.confirm_readings(checked, fact_sheet.used_sheet(topic["id"], topic))
         # QF-14 (operator ruling 2026-11-10): an opening that ships without an early signal is flagged on the review
         # card for the operator to judge; the flag follows the words the run will voice.
         # QF-15 (operator ruling 2026-11-10): likewise a payoff that names none of the opening's nouns.
         # QF-16 (ruling 2026-11-11): likewise an opening, payoff or loop that keeps a qualifier.
-        from src import fact_sheet
         from src.script_engine import hedge_note, hook_signal_note, payoff_note
         hedge_sheet = (fact_sheet.load(checked.get("topic_id") or topic.get("id") or "", max_age_days=3650)
                        if checked.get("fact_sheet") else None)
@@ -5484,8 +5491,11 @@ class PipelineCoordinator:
         if sheet is None:
             raise ValueError("Final package verification refused an outdated fact sheet. Research it again.")
         if checked:
+            trace_check.confirm_readings(payload, sheet)
             return
         prior, only = (None, only) if alone else _edit_review(approved, payload, sheet_path)
+        if only == [] and not alone:
+            trace_check.confirm_readings(payload, sheet)
         scope = {} if only is None else {"only": only}
         # the models that ANSWERED go on the gate record, not the configured ones
         from src.llm import watch_served
@@ -6407,6 +6417,7 @@ class PipelineCoordinator:
                             "rules": file_inputs([Path("src/visual_engine.py"), Path("src/multi_format.py"),
                                                   Path("src/typography.py"), Path("src/config.py"), Path("src/safe_zones.py"),
                                                   Path("src/script_engine.py"), Path("src/still_layout.py"),
+                                                  Path("src/sentence_ends.py"), Path("src/line_policy.py"),
                                                   Path("src/cover_design.py"), Path("src/photo_fitness.py")]),
                             "fonts": file_inputs([FONTS_DIR / name for name in (*FONT_FILES.values(),
                                                                                 *FALLBACK_FILES.values())])}
@@ -6906,7 +6917,8 @@ class PipelineCoordinator:
             payload["beat_times"] = [{"start": round(float(b["start"]), 2), "text": b["text"]}
                                      for b in render_beats]
             cached_artifacts(run_dir, "caption_exports", {"words": render_words,
-                "rules": file_inputs([Path("src/video_composer.py")])},
+                "rules": file_inputs([Path("src/video_composer.py"), Path("src/sentence_ends.py"),
+                                      Path("src/line_policy.py")])},
                 lambda rendered=render_words: [self.video_composer.export_subtitles_srt(rendered, master_mp4.with_suffix(".srt")),
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
             # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
@@ -6940,6 +6952,7 @@ class PipelineCoordinator:
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),
                                                    Path("src/still_camera.py"), Path("src/camera_motion.py"),
                                                    Path("src/graphic_timing.py"),
+                                                   Path("src/sentence_ends.py"), Path("src/line_policy.py"),
                                                    Path("src/ai_label.py")]),   # rc87: the on-screen AI label's rule
                              "fonts": packaging_inputs["fonts"]}
             self._check_cancel(run_id)

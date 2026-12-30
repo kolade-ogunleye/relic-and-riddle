@@ -34,6 +34,7 @@ from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar
 import anthropic
 from pydantic import BaseModel
 
+from . import sentence_ends
 from .config import (
     ANTHROPIC_API_KEY,
     CLAUDE_BUDGET_MODEL,
@@ -948,7 +949,6 @@ def current_task() -> str:
 # A model's own working notes left in a verdict's reason (production Derinkuyu, 2026-10-29: "Wait, make sure no
 # control tokens or formatting errors inside JSON." was logged as a picture check's reason). A sentence that talks
 # to itself or about the answer's format is not a reason; the verdict it came with stands.
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 # Run audit 2026-10-29 (production Derinkuyu): "Well alright, let's wrap this up...", "Done well done perfectly
 # done..." also came back as reasons; a sentence that opens by winding the answer up is working notes too.
 _SELF_TALK = re.compile(
@@ -1006,7 +1006,7 @@ def degenerate_reason(text: str, prompt: str = "") -> str:
     words = _reason_words(text)
     if _repetitive(words):
         return "its reason repeats itself"
-    if any(_SELF_TALK.match(s) or _FORMAT_TALK.search(s) for s in _SENTENCE_SPLIT.split(text)):
+    if any(_SELF_TALK.match(s) or _FORMAT_TALK.search(s) for s in sentence_ends.split(text)):
         return "its reason holds the model's working notes"
     if _FIELD_NAME.search(text):
         return "its reason names the answer's fields"
@@ -1029,7 +1029,7 @@ def verdict_reason(text: str) -> str:
     if not text:
         return ""
     kept, said = [], set()
-    for s in _SENTENCE_SPLIT.split(text):
+    for s in sentence_ends.split(text):
         key = " ".join(_reason_words(s))
         if s.strip() and not _SELF_TALK.match(s) and not _FORMAT_TALK.search(s) and key not in said:
             kept.append(s)

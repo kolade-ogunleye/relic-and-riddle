@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel
 
-from . import commons, config
+from . import commons, config, sentence_ends
 from .checkpoints import fingerprint
 from .llm import task as llm_task
 from .reconstruction import ReconstructionAssessment, prompt_fields
@@ -94,8 +94,7 @@ obligation to show an available exact photo."""
 
 def sentences(narration: str) -> List[str]:
     """The narration's sentences, split as the blocked-sentence trim splits them (src/script_engine.py)."""
-    import re
-    return [x for x in re.split(r"(?<=[.!?])\s+", (narration or "").strip()) if x.strip()]
+    return [x for x in sentence_ends.split((narration or "").strip()) if x.strip()]
 
 
 def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]]:

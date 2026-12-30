@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import re
 
+from . import sentence_ends
+
 INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK = "instagram", "facebook", "youtube_short", "tiktok"
 PLATFORMS = (INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK)
 NAMES = {INSTAGRAM: "Instagram", FACEBOOK: "Facebook", YOUTUBE_SHORT: "YouTube Short", TIKTOK: "TikTok"}
@@ -151,15 +153,18 @@ def _hook_split(body: list[str]) -> tuple[str, list[list[str]]] | None:
     hook, first_rest = paragraphs[0][0], paragraphs[0][1:]
     rest = ([first_rest] if first_rest else []) + paragraphs[1:]
     if not rest:
-        cut = _FIRST_SENTENCE.match(hook)
+        cut = next(iter(sentence_ends.breaks(hook, _SENTENCE_BREAK)), None)
         if cut is None:
             return None
-        hook, rest = cut.group(1).strip(), [[hook[cut.end():].strip()]]
+        # The match includes any closing quotes and emoji. Only its trailing spaces separate the sentences.
+        hook, rest = hook[:cut.end()].strip(), [[hook[cut.end():].strip()]]
     return hook, rest
 
 
 # The first sentence of a line that has more after it: ends after . ! ? (a closing quote and decorating emoji kept)
-_FIRST_SENTENCE = re.compile(r"(.+?[.!?][\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)\s+(?=\S)")
+# Never backtrack into the emoji at the end of a question and take it for a following sentence.
+_DECORATION = r"""["'”’)\]]*(?:\s*""" + _EMOJI.pattern + r")*+"
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])" + _DECORATION + r"\s+(?=\S)")
 
 
 def _body_first(body: list[str], tail: str, title: str) -> str | None:
@@ -170,8 +175,7 @@ def _body_first(body: list[str], tail: str, title: str) -> str | None:
     return _join(_flatten(rest[:1] + [[hook]] + rest[1:]), tail)
 
 
-_QUESTION = re.compile(r"(?:^|(?<=[.!?])[\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*\s+)"
-                       r"([^.!?\n]*\?[\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)(?=\s|$)")
+_QUESTION_END = re.compile(r"\?" + _DECORATION + r"$")
 
 
 def _question_at(paragraphs: list[list[str]]) -> tuple[int, int, int, int] | None:
@@ -182,9 +186,13 @@ def _question_at(paragraphs: list[list[str]]) -> tuple[int, int, int, int] | Non
         for j, line in enumerate(p):
             if (i, j) == (0, 0):
                 continue
-            for m in _QUESTION.finditer(line):
-                if m.group(1).strip():
-                    found = (i, j, m.start(1), m.end(1))
+            start = 0
+            stops = [m.end() for m in sentence_ends.breaks(line, _SENTENCE_BREAK)]
+            for stop in [*stops, len(line)]:
+                part = line[start:stop].rstrip()
+                if _QUESTION_END.search(part):
+                    found = (i, j, start, start + len(part))
+                start = stop
     return found
 
 

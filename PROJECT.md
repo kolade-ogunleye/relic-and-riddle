@@ -279,6 +279,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/script_edits.py` | Edits the narration by position and makes the repairs code does alone: closing the last sentence, dropping a spare one, and what an edit must keep (the rejected claims gone, the hedges and the headline's promise there). |
 | `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
 | `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
+| `src/sentence_ends.py` | Recognizes initials, titles, abbreviations and dates so captions keep names and figures together across line and timing breaks. |
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |

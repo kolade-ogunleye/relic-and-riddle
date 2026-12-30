@@ -50,7 +50,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import config, feed_budget, feed_faults, feed_switch, post_schedule
+from . import config, feed_budget, feed_faults, feed_switch, post_schedule, sentence_ends
 from .feed_budget import Unfinished
 
 log = logging.getLogger(__name__)
@@ -770,8 +770,12 @@ def words(text: str) -> int:
     return len(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", text))
 
 
-# A sentence ends at . ! ? (not a decimal point: "23.5 by 16.2" is one sentence; review T6)
-_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\d))+(?:[.!?]+[\"'”’)]*|$)")
+def _sentences(text: str) -> list[str]:
+    return sentence_ends.split_after(text.replace("\n", " "), _SENTENCE_END)
+
+
+# Even a missing space must not let one claim borrow another's hedge. Keep decimals and dotted initials intact.
+_SENTENCE_END = re.compile(r"""[.!?]+["'”’)\]]*\s*""")
 # What makes a disputed fact's sentence hedged (review T2): that fact's own hedge words, or a real dispute marker. A
 # plain approximator ("about", "approximately", "up to") is not a hedge: many disputed statements already carry one.
 DISPUTE_MARKERS = re.compile(
@@ -1012,8 +1016,7 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     if not fmt.min_words <= n <= fmt.max_words:
         problems.append(f"{n} words; {fmt.code} \"{fmt.name}\" runs {fmt.min_words}-{fmt.max_words}")
     first = body.strip().split("\n", 1)[0]
-    lead = _SENTENCE.match(first)
-    first_sentence = (lead.group(0) if lead else first).strip()
+    first_sentence = next(iter(_sentences(first)), "")
     if len(first_sentence) > FIRST_LINE_MAX:
         problems.append(f"the first line is {len(first_sentence)} characters; at most {FIRST_LINE_MAX} sit above "
                         "the fold")
@@ -1053,7 +1056,7 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     signed = [g for f in sel.facts for t in (f["statement"], f.get("hedge") or "") for g in figures.parse(t) if t]
     problems += [f"figure: {x}" for x in figure_faults(body, signed)]
     disputed = [f for f in sel.facts if f.get("disputed")]
-    for sentence in (s.group(0).strip() for s in _SENTENCE.finditer(body.replace("\n", " "))):
+    for sentence in _sentences(body):
         if not sentence:
             continue
         said = [f for f in disputed if states(sentence, f, sel)]
@@ -1066,7 +1069,7 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
         problems.append("line 1 must say that this is a legend, a belief or an earlier view, never state it as fact")
     cites = [(t["sentence"], set(t.get("fact_ids") or [])) for t in trace or []]
     problems += unmarked_beliefs(cites if trace is not None else [
-        (s.group(0).strip(), set()) for s in _SENTENCE.finditer(body.replace("\n", " "))], sel)
+        (s, set()) for s in _sentences(body)], sel)
     if (fmt is CORRECTION) != bool(_WE_SAID.search(body)):
         problems.append("a correction must say openly what we said (\"We said ...\")" if fmt is CORRECTION else
                         "it says that we said something: only a correction does")
@@ -1104,12 +1107,12 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
                 f = chosen[fid]
                 if f.get("disputed") and not hedged(t["sentence"], f):
                     problems.append(f"\"{t['sentence']}\" states disputed {fid} without its hedge")
-    for sentence in (s.group(0).strip() for s in _SENTENCE.finditer(body.replace("\n", " "))):
+    for sentence in _sentences(body):
         if sentence.endswith("?") and question_problem(sentence, sel):   # cited or not, a question asks, never claims
             problems.append(f"\"{sentence}\" cannot be the question ({question_problem(sentence, sel)})")
-    reused = {_norm(s.group(0)) for t in run_texts(run_payload) for s in _SENTENCE.finditer(t.replace("\n", " "))}
+    reused = {_norm(s) for t in run_texts(run_payload) for s in _sentences(t)}
     reused = {s for s in reused if len(s.split()) >= 6}
-    for sentence in (s.group(0) for s in _SENTENCE.finditer(body.replace("\n", " "))):
+    for sentence in _sentences(body):
         if _norm(sentence) in reused:
             problems.append(f"\"{sentence.strip()}\" repeats the run's own copy word for word")
     return list(dict.fromkeys(problems))

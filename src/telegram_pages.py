@@ -9,6 +9,7 @@ import hashlib
 import html
 import re
 
+from . import sentence_ends
 from .telegram_state import get, put
 
 _TOKEN = re.compile(r"(<[^>]*>|&#?[a-zA-Z0-9]+;)")
@@ -114,9 +115,12 @@ def truncate(text, room):
     return "".join(out) + "…" + _close(stack)
 
 
-# A sentence's end: not an abbreviation's point ("e.g.", "Mr.", "St.", an initial "J."; review round 1)
-SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bvs)(?<!\bNo)"
-                          r"(?<!\b[A-Z])[.!?][)\"'’”]*(?=\s)")
+_SENTENCE_END = re.compile(r"[.!?][)\"'’”]*(?=\s)")
+
+
+def sentence_stops(text: str) -> list[int]:
+    """End offsets for complete sentences in a message, including their closing marks."""
+    return [m.end() for m in sentence_ends.breaks(text + " ", _SENTENCE_END)]
 
 
 def shorten_plain(text, room):
@@ -135,7 +139,8 @@ def shorten_plain(text, room):
             break
         head.append(char)
     head = "".join(head)
-    ends = [m.end() for m in SENTENCE_END.finditer(head + " ")]
+    beyond = text[len(head):][:40]
+    ends = [end for end in sentence_stops(head + beyond) if end <= len(head)]
     if ends and ends[-1] * 2 >= len(head):
         return head[:ends[-1]] + " …"
     whole_word = text[len(head):len(head) + 1] == " "

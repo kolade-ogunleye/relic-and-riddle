@@ -16,6 +16,7 @@ from typing import List, Dict, Any, Tuple
 
 from PIL import Image, ImageOps
 
+from . import sentence_ends
 from .config import (
     ASSETS_DIR,
     MIN_SCENE_IMAGES,
@@ -1422,9 +1423,9 @@ def _attributed(text: str, f: Any, disputed: bool) -> str:
         return "a disputed fact's hedge"
     if f.lead_hedge:
         return f"the hedge is the sentence's lead ({f.hedge})"
-    starts = [0] + [m.end() for m in re.finditer(r"[.!?](?:\s+|$)", text[:f.start])]
-    stop = re.search(r"[.!?](?:\s|$)", text[f.end:])
-    sentence = text[starts[-1]:f.start] + " " + text[f.end:f.end + (stop.start() if stop else len(text))]
+    starts = [0] + [m.end() for m in sentence_ends.breaks(text) if m.end() <= f.start]
+    stop = next((m.start() for m in sentence_ends.breaks(text) if m.start() >= f.end), len(text))
+    sentence = text[starts[-1]:f.start] + " " + text[f.end:stop]
     m = ATTRIBUTION.search(sentence)
     return f"its sentence attributes it ({m.group(0).lower()!r})" if m else ""
 

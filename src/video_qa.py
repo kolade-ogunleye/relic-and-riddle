@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageStat
 
-from . import free_llm, hold_advice, prompt_fence
+from . import free_llm, hold_advice, prompt_fence, sentence_ends
 from .credits import sha256_file, text_sha256s
 from .config import TARGET_LUFS, TARGET_TRUE_PEAK, VIDEO_WIDTH, VIDEO_HEIGHT
 from .graphics import LayoutConstraintSolver
@@ -294,7 +294,7 @@ def scale_line(payload: dict[str, Any]) -> str:
     fact = payload.get("scale_fact") or {}
     value = fact.get("value")
     figure = f"{float(value):g}" if isinstance(value, (int, float)) else str(value or "")
-    for sentence in re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")):
+    for sentence in sentence_ends.split(str(payload.get("narration_script") or "")):
         if figure and re.search(rf"(?<![\d.]){re.escape(figure)}(?![\d])", sentence.replace(",", "")):
             return sentence.strip()
     return " ".join(str(p) for p in (fact.get("subject"), figure, fact.get("unit")) if p)

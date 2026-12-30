@@ -82,6 +82,7 @@ def test_the_detail_ground_mask_follows_the_1_10m_border() -> None:
 # ---------------------------------------------------------------- round 4: fail closed without the 1:10m ground
 @needs_data
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
+@pytest.mark.usefixtures("fresh_10m")   # the sea-label check can cache an empty layer for the next route
 def test_the_morocco_route_names_no_neighbour_without_the_1_10m_layer(tmp_path, monkeypatch, size) -> None:
     """The reviewer's probe: the layer made unavailable for the render (the path, nothing under tools/geo touched),
     the layout then judged by tests/geo_truth on the real file. Round 3 set ALGERIA on Morocco at 9:16."""

@@ -46,6 +46,7 @@ from functools import lru_cache
 from itertools import pairwise, product
 from typing import Any
 
+from . import sentence_ends
 from .figures import GLUED_SCALE, NUMBER_WORDS, SCALE_WORDS
 from .figures import _value as figure_value   # the one number reader (figures.py: commas, a sign, number words)
 
@@ -649,7 +650,7 @@ def loose_measures(text: str) -> list[str]:
     in two units with no "or" or bracket between, or a measure with a bare figure right after it. Only what cannot be
     read as sense (review of rc90: a false find refuses a sound edit, which is worse than a miss)."""
     out = []
-    for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+    for sentence in sentence_ends.split(text or ""):
         found = measures(sentence)
         for a, b in pairwise(found):
             one = _converts(a, b) and all(_within(x, y, b, a.unit) for x, y in zip(a.ends, b.ends, strict=True))

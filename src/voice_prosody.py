@@ -9,6 +9,8 @@ for astonishing archaeological measurements, and paragraph boundary resets.
 import re
 from typing import Optional
 
+from . import sentence_ends
+
 
 # Archaeological units indicating critical measurements or empirical claims
 MEASUREMENT_UNITS = (
@@ -47,6 +49,9 @@ MYSTERY_PHRASES = (
 )
 
 
+_SENTENCES = re.compile(r"([.?!]+[\s\n]+)")   # each sentence, then its end
+
+
 class VoiceProsody:
     """Pre-processes narration text into prosody-directed speech strings
     for Azure, ElevenLabs, and edge-tts synthesis engines."""
@@ -72,7 +77,7 @@ class VoiceProsody:
 
         # 2. Dramatic micro-pause before riddle sentences / questions
         # Insert a 350ms pause before a final rhetorical question or mystery statement
-        sentences = re.split(r"([.?!]+[\s\n]+)", out)
+        sentences = sentence_ends.split(out, _SENTENCES)
         processed_sentences = []
         for i in range(0, len(sentences), 2):
             s = sentences[i]
@@ -114,7 +119,7 @@ class VoiceProsody:
         out = MEASURE_PATTERN.sub(_measure_sub, out)
 
         # 2. Dramatic cadence before rhetorical questions / mystery statements
-        sentences = re.split(r"([.?!]+[\s\n]+)", out)
+        sentences = sentence_ends.split(out, _SENTENCES)
         processed_sentences = []
         for i in range(0, len(sentences), 2):
             s = sentences[i]

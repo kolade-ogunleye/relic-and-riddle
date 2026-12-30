@@ -23,6 +23,7 @@ import re
 import secrets
 from typing import Any
 
+from . import sentence_ends
 from .llm import LLMError
 
 CAPTION_MAX_CHARS = 120
@@ -70,14 +71,23 @@ def _is_command(sentence: str) -> bool:
     return bool(_COMMAND_START.search(sentence) or _ADDRESSES_MODEL.search(sentence))
 
 
+_PIECES = re.compile(r"((?<=[.!?;])\s+|\s+-\s+)")   # after a sentence, and around " - "
+
+
 def _descriptive(caption: Any) -> str:
     """The caption's descriptive sentences: its markup and every sentence that addresses the model left out."""
     text = re.sub(r"<[^>]*>", " ", str(caption or ""))   # markup describes no picture
     text = re.sub(r"\s+", " ", text).strip()
-    pieces = re.split(r"((?<=[.!?;])\s+|\s+-\s+)", text)   # sentences and " - " parts, each with its separator
+    pieces = sentence_ends.split(text, _PIECES)   # sentences and " - " parts, each with its separator
     kept = ""
     for i in range(0, len(pieces), 2):
         piece = pieces[i].strip()
+        # A name can end directly before an instruction. The sentence reader
+        # keeps initials with what follows, but a command starts a separate part.
+        for boundary in _PIECES.finditer(piece):
+            if _COMMAND_START.search(piece[boundary.end():]):
+                piece = piece[:boundary.start()]
+                break
         if piece and not _is_command(piece):
             kept += (pieces[i - 1] if kept and i else "") + piece
     return kept

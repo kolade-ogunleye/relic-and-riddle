@@ -17,10 +17,10 @@ Bridges the narrative script with visual archival assets:
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import sentence_ends
 from .config import ASSETS_DIR, TOPICS_DIR
 from .credits import load_credits, write_contact_sheet
 
@@ -62,7 +62,7 @@ def save_storyboard(topic_dir: Path, storyboard: List[Dict[str, Any]]) -> Path:
 def _split_narration_sentences(narration: str) -> List[str]:
     """Splits narration into clean complete sentences or clauses."""
     # Split on sentence terminals while keeping text clean
-    raw = re.split(r"(?<=[.!?])\s+", narration.strip())
+    raw = sentence_ends.split(narration.strip())
     sentences = [s.strip() for s in raw if len(s.strip()) > 10]
     return sentences
 

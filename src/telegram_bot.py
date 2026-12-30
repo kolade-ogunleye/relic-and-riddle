@@ -29,7 +29,7 @@ import requests
 from .asset_names import operator_text
 from .local_time import show as show_time
 from .telegram_images import topic_ref as photo_topic_ref
-from . import config
+from . import config, sentence_ends
 from .review_evidence import read_gate, valid_gate
 from .config import (
     TELEGRAM_APPROVER_IDS,
@@ -733,6 +733,9 @@ def _changed_lines(shown: str, posted: str) -> str:
     return said if parts and len(said) < len(posted) else ""
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n")
+
+
 def _as_changes(caption: str, text: str) -> str:
     """How a platform's own text (platform_copy) differs from the caption the card shows: "reordered to open with
     “...”" when it holds the same lines (or sentences) in another order and opens on another, "reordered: the same
@@ -750,7 +753,7 @@ def _as_changes(caption: str, text: str) -> str:
         return moved(lines, shown)
 
     def split(t: str) -> list[str]:
-        return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip()]
+        return [s.strip() for s in sentence_ends.split(t, _SENTENCE_BREAK) if s.strip()]
     if lines and Counter(split(text)) == Counter(split(caption)):
         return moved(split(text), split(caption))
     changes = _changed_lines(caption, text)

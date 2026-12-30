@@ -387,7 +387,7 @@
    "UP045": 5
   },
   "src/env_sync.py": {
-   "E501": 6,
+   "E501": 5,
    "UP017": 1
   },
   "src/fact_checker.py": {

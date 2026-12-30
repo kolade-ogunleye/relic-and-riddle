@@ -59,7 +59,7 @@ SECRET = re.compile(r"(KEY|KEY_SPARE|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_
 NAME = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 # A setting's line as src/config.read_env_file reads it, the name strict: capitals, digits and underscores, nothing
 # else before the "=" but "export " (which config takes off). Matched against the whole stripped line.
-SETTING = re.compile(r"(?:export +)?([A-Z][A-Z0-9_]*)\s*=(.*)", re.DOTALL)
+SETTING = re.compile(r"(?:export \s*)?([A-Z][A-Z0-9_]*)\s*=(.*)", re.DOTALL)
 # A name the template does not have is shown only when it is built as every name of the template is: words joined
 # by underscores, no longer than NAME_LENGTH (the template's longest is 34). A run of capitals and digits without
 # one ("MZXW6YTBOI======", the end of a wrapped base32 secret) is a value's piece by every sign there is.
@@ -99,6 +99,7 @@ def _parsed(path: Path, known: Collection[str] | None) -> tuple[list[tuple[int, 
     text = _text(path)
     bom = text.startswith(BOM)
     settings, unread = [], 0
+    quote = ""
     for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         line = raw.strip()
         behind_bom = bom and number == 1
@@ -107,10 +108,22 @@ def _parsed(path: Path, known: Collection[str] | None) -> tuple[list[tuple[int, 
         if not line or line.startswith("#"):
             continue
         m = SETTING.fullmatch(line)
+        # A wrapped value can itself look exactly like OLD_NAME=. The loader handles physical lines,
+        # so keep counting real template settings, but disclose no unknown names inside open quotes.
+        continuation = bool(quote)
+        if known is not None:
+            if quote:
+                if quote in re.sub(r"\\.", "", line):
+                    quote = ""
+            else:
+                value = line.partition("=")[2].lstrip()
+                if value.startswith(("'", '"')) and value[0] not in re.sub(r"\\.", "", value[1:]):
+                    quote = value[0]
         if not m or behind_bom:
             unread += 1
         elif known is not None and m.group(1) not in known and (
-                len(m.group(1)) > NAME_LENGTH or not LIKE_A_NAME.fullmatch(m.group(1)) or m.group(2).startswith("=")):
+                continuation or len(m.group(1)) > NAME_LENGTH or not LIKE_A_NAME.fullmatch(m.group(1))
+                or m.group(2).startswith("=")):
             unread += 1
         else:
             settings.append((number, m.group(1), m.group(2)))
@@ -184,7 +197,7 @@ def is_secret(name: str) -> bool:
     return bool(SECRET.search(name))
 
 
-def check_names(env_path: Path = None, example_path: Path = None) -> dict:
+def check_names(env_path: Path | None = None, example_path: Path | None = None) -> dict:
     """The setting NAMES of an environment's .env against the template's, and nothing but names (rc104: the
     template is the mirror for development's .env and then production's):
       missing     the template has it as a setting and .env does not (in the template's order);
@@ -196,8 +209,8 @@ def check_names(env_path: Path = None, example_path: Path = None) -> dict:
     Every name in the result passed setting_lines(), so nothing here can show a value or a piece of one. An .env
     that is not there counts as empty. NotText when a file is not UTF-8. It changes nothing; plan() and apply()
     decide what may be written in."""
-    root = globals()["ROOT"]  # read at the call: tests point it at a sandbox, never the checkout's own .env
-    env_path, example_path = env_path or root / ".env", example_path or root / ".env.example"
+    env_path = env_path or ROOT / ".env"
+    example_path = example_path or ROOT / ".env.example"
     wanted = names_in(example_path, None)
     optional = {m.group(1) for line in _text(example_path).splitlines() for m in [COMMENTED.match(line)] if m}
     read = setting_lines(env_path, set(wanted) | optional) if env_path.is_file() else Lines([], 0, False)
@@ -362,7 +375,8 @@ def placed(text: str, entries: dict[str, tuple[str, list[str]]], adding: list[st
     return "".join(out)
 
 
-def apply(env_path: Path, missing: list[tuple[str, str]], blanks: list[str] = (), example_path: Path = None) -> Path:
+def apply(env_path: Path, missing: list[tuple[str, str]], blanks: Collection[str] = (),
+          example_path: Path | None = None) -> Path:
     """Backs .env up, then writes the missing settings in where the template has them (placed()), or appends them
     under a dated comment when there is no template or no setting of the template before them; a credential in
     `blanks` is written empty. Returns the backup's path."""
@@ -416,7 +430,7 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
         message = f"{tmp.name} is beside {path.name} and cannot be deleted; delete it and try again"
         e = (OSError(stuck.errno, message, None, stuck.winerror) if sharing_violation(stuck)
              else FileExistsError(17, message))
-        e.left = [tmp.name]
+        vars(e)["left"] = [tmp.name]
         raise e
     try:
         if not path.exists():  # nothing to protect yet: a new file, and an empty backup as before
@@ -438,7 +452,7 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
         made = [tmp] + ([backup] if not had_backup and path.exists() else [])   # never the original's only copy
         left = [f.name for f in made if _discard(f)]
         if isinstance(e, OSError):
-            e.left = left
+            vars(e)["left"] = left
         raise
 
 
@@ -567,7 +581,7 @@ def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "Check setting names.").splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="Add the missing settings that change nothing (after a backup)")
     parser.add_argument("--include-changes", nargs="*", metavar="NAME", default=None,
                         help="With --apply: also add the named missing settings whose template value differs from "
@@ -613,7 +627,8 @@ def main(argv=None) -> int:
         print(f"{k} already matches what runs now: --apply writes it in with the others." if k in dict(missing)
               else f"{k} is not a missing setting of the template: nothing taken for it.")
     adding = missing + changes
-    blanks = blank_credentials(secrets, plan.__defaults__[0]) if args.apply else []  # the plan's own view of what runs now
+    running = (plan.__defaults__ or (running_value,))[0]   # the plan's own view of what runs now
+    blanks = blank_credentials(secrets, running) if args.apply else []
     if args.apply and (adding or blanks):
         try:
             backup = apply(args.env, adding, blanks, args.example)
@@ -636,14 +651,14 @@ def main(argv=None) -> int:
     return 0
 
 
-def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
+def sync_on_start(env_path: Path | None = None, example_path: Path | None = None) -> str:
     """At each daemon start (so after every release install): writes in the missing settings that change nothing,
     and returns what the operator should hear (empty when there is nothing new): what was added, by name; what
     would change behaviour, with both values; which credentials are missing, by name. Never raises. A message over
     MESSAGE_LIMIT (the bot cuts a longer one) lists the long groups by name only, then the first names of each."""
     import html
-    root = globals()["ROOT"]  # read at the call: tests point it at a sandbox, never the checkout's own .env
-    env_path, example_path = env_path or root / ".env", example_path or root / ".env.example"
+    env_path = env_path or ROOT / ".env"
+    example_path = example_path or ROOT / ".env.example"
     try:
         safe, differ, secrets, _ = plan(env_path, example_path)
     except Exception as e:
@@ -742,7 +757,7 @@ NAMES_SHOWN = 10                # names of a group listed on All figures; the co
 NAMES_COMMAND = "python scripts/env_reconcile.py --names"
 
 
-def record_names(db, env_path: Path = None, example_path: Path = None) -> None:
+def record_names(db, env_path: Path | None = None, example_path: Path | None = None) -> None:
     """Once at each start of the bot or the daemon (after sync_on_start has written in what it may): what
     check_names() finds, kept for Status. Names and counts only. Never raises."""
     try:
@@ -767,14 +782,22 @@ def _recorded(db) -> dict | None:
         return None
     if not isinstance(kept, dict):
         return None
-    out: dict = {key: [x for x in (kept.get(key) if isinstance(kept.get(key), list) else [])
-                       if isinstance(x, str) and len(x) <= NAME_LENGTH and LIKE_A_NAME.fullmatch(x)]
-                 for key, _ in NAMES_HEADINGS}
+    out: dict = {}
+    for key, _ in NAMES_HEADINGS:
+        names = kept.get(key)
+        out[key] = list(dict.fromkeys(x for x in (names if isinstance(names, list) else [])
+                                     if isinstance(x, str) and len(x) <= NAME_LENGTH and LIKE_A_NAME.fullmatch(x)))
     unread = kept.get("unread")
     out["unread"] = unread if isinstance(unread, int) and not isinstance(unread, bool) and unread > 0 else 0
     out["bom"] = kept.get("bom") is True
     fault = kept.get("fault")
     out["fault"] = fault if isinstance(fault, str) and re.fullmatch(r"[A-Za-z_]{1,40}", fault) else ""
+    # Missing, damaged or filtered fields must never turn into a successful comparison.
+    complete = (set(kept) == set(out) - {"fault"} and type(unread) is int and unread >= 0
+                and type(kept.get("bom")) is bool)
+    for key, _ in NAMES_HEADINGS:
+        complete = complete and kept.get(key) == out[key]
+    out["incomplete"] = not complete
     return out
 
 
@@ -794,8 +817,11 @@ def names_line(db) -> str:
     parts = [f"lacks {_count(len(found['missing']), 'template name')}" if found["missing"] else "",
              f"{_count(len(found['unknown']), 'unknown name')}" if found["unknown"] else "",
              f"{len(found['duplicated'])} written twice" if found["duplicated"] else "",
-             f"{_count(found['unread'], 'line')} not readable" if found["unread"] else ""]
+             f"{_count(found['unread'], 'line')} not readable" if found["unread"] else "",
+             "byte-order mark" if found["bom"] else ""]
     said = " · ".join(x for x in parts if x)
+    if found["incomplete"]:
+        return "⚠️ Settings: saved check incomplete" + (f" · .env {said}" if said else "")
     return f"⚙️ Settings: .env {said}" if said else "⚙️ Settings: .env has every template name, none unknown"
 
 
@@ -809,6 +835,8 @@ def names_lines(db) -> list[str]:
     out = ["", "<b>Settings</b> (.env beside the template, as read at start)"]
     if found["fault"]:
         return out + ["• ⚠️ Not compared" + (": .env is not UTF-8 text" if found["fault"] == "not_text" else "")]
+    if found["incomplete"]:
+        out.append("• ⚠️ The saved settings check is incomplete.")
     cut = False
     for key, heading in (("missing", "Template names not in .env"), ("unknown", "Names the template does not have"),
                          ("duplicated", "Written twice")):

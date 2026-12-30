@@ -350,7 +350,7 @@ def test_what_status_reads_back_is_shown_only_when_it_is_a_name_or_a_number():
         "unknown": f"OLD={V[3]}", "duplicated": [[V[4]], {"B_FLAG": V[5]}], "unread": V[6], "bom": V[7],
         "fault": f"{V[0]} {V[1]}"})
     said = "\n".join([env_sync.names_line(db), *env_sync.names_lines(db)])
-    assert env_sync.names_line(db) == "⚙️ Settings: .env lacks 1 template name"
+    assert env_sync.names_line(db) == "⚠️ Settings: saved check incomplete · .env lacks 1 template name"
     assert "<code>D_CAP</code>" in said
     for value in V:
         assert [piece for piece in _pieces(value) if piece in said] == []

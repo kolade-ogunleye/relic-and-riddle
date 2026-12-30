@@ -845,3 +845,232 @@ def test_recovery_of_mixed_writes_finishes_the_same_button_once(files, monkeypat
     else:
         assert "already: 2 topics" in files.handle("v2.factsok", token)[0]
         assert "Put back: 1 topic" in files.handle("v2.factsundo", token)[0]
+
+
+def test_a_reserved_search_appearing_during_preview_stays_with_its_idea(files):
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW})
+    path = files.topic_bank_file.with_name(tu.QUERIES_NAME)
+    path.write_text(json.dumps({key: {"queries": ["A pending idea"]}}), encoding="utf-8")
+    before = state(files)
+    assert "picture search" in files.handle("v2.factsok", token)[0]
+    assert state(files) == before and topic(files, key) is None
+    files.asked.clear()
+    another = send(files, {key: NEW})
+    assert "picture search" in files.handle("v2.facts", another)[0]
+    assert not files.asked
+
+
+def test_a_subject_correction_after_import_stays_with_its_topic_on_undo(files):
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    files.handle("v2.factsok", token)
+    path = files.topic_bank_file.with_name(tu.QUERIES_NAME)
+    corrected = {key: {**searches(files)[key], "wikidata_title": "A correction under Pictures"}}
+    path.write_text(json.dumps(corrected), encoding="utf-8")
+    message, keys = files.handle("v2.factsundo", token)
+    assert "picture search" in message and f"v2.factsundo:{token}" in codes(keys)
+    assert topic(files, key) and searches(files) == corrected
+    assert topic(files)["key_facts"] == rc103.OLD["key_facts"]
+
+
+def test_two_overlapping_title_previews_cannot_commit_the_same_title(files):
+    title = "The Rain Gauge of Korea"
+    first = send(files, {"bridge": {"title": title}})
+    second = send(files, {"tower": {"title": title}})
+    files.handle("v2.factsok", first)
+    assert "too close" in files.handle("v2.factsok", second)[0]
+    assert topic(files, "bridge")["title"] == title and topic(files)["title"] == "The Unfinished Tower"
+
+
+@pytest.mark.parametrize("new", [True, False])
+def test_invalid_brackets_in_a_source_are_explained_in_the_chat(files, new):
+    record = {"sources": [{"title": "Archive", "url": "https://["}]}
+    if new:
+        assert "public https" in refusal(files, {"flight": {**NEW, **record}})
+    else:
+        token = send(files, {"tower": record})
+        assert "public https" in files.handle("v2.facts", token)[0]
+    assert not files.asked and not topic_store.updates(files.topic_bank_file)
+
+
+@pytest.mark.parametrize("undo", [False, True])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_restart_retains_a_review_protected_after_a_crash(files, monkeypatch, tmp_path, undo, mixed):
+    class PowerCut(BaseException):
+        pass
+
+    rc103._review(files, tmp_path)
+    records = {"tower": RECORD}
+    key = "spirit_of_st_louis"
+    if mixed:
+        records[key] = NEW
+    token = send(files, records)
+    if undo:
+        files.handle("v2.factsok", token)
+        tu.kept_record(files, "r1", topic(files))
+    before = state(files)
+    store = topic_store.write_updates
+
+    def after_replace(*args):
+        store(*args)
+        raise PowerCut
+
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "write_updates", after_replace)
+        files.handle("v2.factsundo" if undo else "v2.factsok", token)
+    assert files.update_approval_decision("r1", "approved")
+    assert topic(files)["key_facts"] == (FACTS if undo else rc103.OLD["key_facts"])
+    assert state(files) == before
+    assert files.get_approval("r1")["decision"] == "approved"
+    assert bool(topic(files, key)) == (mixed and undo)
+
+
+def test_restart_does_not_consume_the_journal_if_the_updates_cannot_be_read(files, monkeypatch):
+    class PowerCut(BaseException):
+        pass
+
+    token = send(files, {"tower": RECORD, "spirit_of_st_louis": NEW})
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsok", token)
+    updates = files.topic_bank_file.with_name(topic_store.UPDATES_FILE)
+    original = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path == updates:
+            raise OSError("Cannot read back the new facts.")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as outage, pytest.raises(OSError):
+        outage.setattr(Path, "read_text", read)
+        topic(files)
+    assert topic_store.interrupted(files.topic_bank_file)
+    assert files.get_topic_by_id("tower")["key_facts"] == rc103.OLD["key_facts"]
+    assert topic(files)["key_facts"] == FACTS
+    assert not topic_store.interrupted(files.topic_bank_file)
+
+
+def test_a_preview_with_new_facts_cannot_switch_to_a_different_source(files):
+    files.handle("v2.factsok", send(files, {"tower": {"sources": RECORD["sources"]}}))
+    token = send(files, {"tower": RECORD})
+    other = [{"title": "Another archive", "url": "https://library.example.org/unrelated"}]
+    files.handle("v2.factsok", send(files, {"tower": {"sources": other}}))
+    assert "changed since" in files.handle("v2.factsok", token)[0]
+    assert topic(files)["sources"] == other and topic(files)["key_facts"] == rc103.OLD["key_facts"]
+
+
+def test_a_late_cancellation_is_never_reported_as_undone_when_it_could_not_be(files, monkeypatch):
+    stop = threading.Event()
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    apply = tu._changed
+
+    def after_commit(db, token):
+        result = apply(db, token)
+        stop.set()
+        return result
+
+    with monkeypatch.context() as wait, pytest.raises(Refusal, match="Undo"), operator_jobs.cancellable(stop):
+        wait.setattr(tu, "_changed", after_commit)
+        wait.setattr(tu, "_undone", raises(Refusal(tu.NOT_WRITTEN)))
+        tu.job(files, token)
+    assert topic(files, "spirit_of_st_louis") and topic(files)["key_facts"] == FACTS
+    assert "Put back: 1 topic" in files.handle("v2.factsundo", token)[0]
+
+
+def test_priority_won_after_undo_interruption_preserves_the_topic_and_search(files, monkeypatch):
+    class PowerCut(BaseException):
+        pass
+
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    files.handle("v2.factsok", token)
+    before = state(files)
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsundo", token)
+    with files._conn() as conn:
+        conn.execute("UPDATE topics SET priority = 4 WHERE id = ?", (key,))
+    assert topic(files, key)["priority"] == 4 and state(files) == before
+    assert topic(files, key)["priority"] == 4 and topic(files)["key_facts"] == FACTS
+
+
+def test_a_damaged_journal_cannot_report_a_successful_add(files, monkeypatch):
+    class PowerCut(BaseException):
+        pass
+
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsok", token)
+    journal = files.topic_bank_file.with_suffix(".transaction.json")
+    original = journal.read_bytes()
+    assert b"Spirit of St. Louis" in original
+    journal.write_bytes(original.replace(b"Spirit of St. Louis", b"A different topic", 1))
+    with pytest.raises((ValueError, OSError)):
+        topic(files)
+    assert journal.exists() and files.get_topic_by_id(key) is None
+    journal.write_bytes(original)
+    assert topic(files, key)["title"] == NEW["title"]
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_restart_can_finish_a_rollback_interrupted_after_a_sqlite_failure(files, monkeypatch, undo):
+    class PowerCut(BaseException):
+        pass
+
+    from src import host_state
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    if undo:
+        files.handle("v2.factsok", token)
+    before = state(files)
+    with files._conn() as conn:
+        conn.execute("""CREATE TRIGGER rejected BEFORE UPDATE OF key_facts_json ON topics
+                        BEGIN SELECT RAISE(ABORT, 'rejected for test'); END""")
+    original = host_state.write_bytes
+
+    def cut_restore(path, data):
+        if path == files.topic_bank_file and data == before[0][path.name]:
+            raise PowerCut
+        return original(path, data)
+
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(host_state, "write_bytes", cut_restore)
+        files.handle("v2.factsundo" if undo else "v2.factsok", token)
+    with files._conn() as conn:
+        conn.execute("DROP TRIGGER rejected")
+    assert topic(files)["key_facts"] == (FACTS if undo else rc103.OLD["key_facts"])
+    assert state(files) == before
+    assert ("Put back: 1 topic" if undo else "New: 1 topic") in files.handle(
+        "v2.factsundo" if undo else "v2.factsok", token)[0]
+
+
+@pytest.mark.parametrize("broken", ["topic_bank.json", "image_queries.json"])
+def test_a_search_for_another_idea_cannot_overwrite_an_unreadable_copy(files, monkeypatch, broken):
+    from src import topic_proposer
+    bank = files.topic_bank_file
+    files.handle("v2.factsok", send(files, {"spirit_of_st_louis": NEW}))
+    before = state(files)
+    read = Path.read_text
+
+    def unavailable(path, *args, **kwargs):
+        if path == bank.with_name(broken):
+            raise OSError("temporarily unreadable")
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as hold, pytest.raises(OSError):
+        hold.setattr(topic_proposer, "BANK", bank)
+        hold.setattr(topic_proposer, "QUERIES", bank.with_name(tu.QUERIES_NAME))
+        hold.setattr(Path, "read_text", unavailable)
+        topic_proposer.keep_spec("other_idea", {"queries": ["A separate proposal"]})
+    assert state(files) == before
+
+
+def test_an_edit_cannot_be_journaled_without_its_confirmation(files):
+    bank = files.topic_bank_file
+    before = state(files)
+    with pytest.raises(ValueError, match="confirmation"):
+        topic_store.commit(bank, bank.with_name(tu.QUERIES_NAME), None, None, entries={})
+    assert state(files) == before
+    assert not topic_store.interrupted(bank)

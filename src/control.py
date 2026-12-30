@@ -422,7 +422,7 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
         unesco_context=unesco_desc,
     )
     from .topic_store import read_queries
-    queries = read_queries(topic_proposer.QUERIES)   # with this host's own topics' searches (QF-111)
+    queries = read_queries(topic_proposer.QUERIES, strict=True)   # include all of this host's searches
     queries[topic_id] = {
         "queries": decomp["queries"],
         "keywords": decomp["keywords"],

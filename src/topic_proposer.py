@@ -156,7 +156,7 @@ def near_duplicate(title: str, existing: list[str]) -> Optional[str]:
 def _bank() -> dict:
     from .topic_store import read_bank, transaction
     with transaction(BANK):
-        return read_bank(BANK)   # the shipped bank with this host's own topics (QF-111)
+        return read_bank(BANK, strict=True)   # writers must have the shipped and local topics
 
 
 def pending(db: PipelineDatabase) -> dict[str, dict]:
@@ -456,7 +456,7 @@ def keep_spec(slug: str, spec: dict[str, Any] | None) -> None:
     """Keeps an idea's photo search on this host before it is a topic (its pictures are looked for first), or takes
     it away (None) with an idea that is dropped."""
     from .topic_store import commit, read_queries
-    queries = read_queries(QUERIES)
+    queries = read_queries(QUERIES, strict=True)
     if spec is None:
         if slug not in queries:
             return
@@ -474,7 +474,7 @@ def add_many(db: PipelineDatabase, slugs: list[str], via: str = "", allow: tuple
     open questions you answered on its card."""
     from .idea_pool import gate, taken
     from .topic_store import commit, read_queries
-    store, bank, queries = pending(db), _bank(), read_queries(QUERIES)
+    store, bank, queries = pending(db), _bank(), read_queries(QUERIES, strict=True)
     have = {t["id"] for t in bank["topics"]}
     take = [slug for slug in dict.fromkeys(slugs) if slug in store and slug not in have]
     known = taken(db)
@@ -520,7 +520,7 @@ def take_back(db: PipelineDatabase, records: dict[str, dict[str, Any]]) -> list[
     bank["topics"] = [t for t in bank["topics"] if t["id"] not in free]
     bank["total"] = len(bank["topics"])
     db.set_setting(PENDING_KEY, json.dumps(store | {slug: records[slug] for slug in free}))
-    commit(BANK, QUERIES, bank, read_queries(QUERIES))
+    commit(BANK, QUERIES, bank, read_queries(QUERIES, strict=True))
     with db._conn() as conn:
         conn.executemany("DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL",
                          [(slug,) for slug in free])
@@ -538,7 +538,7 @@ def set_subject_page(topic_id: str, page: str, found: dict, previous: dict | Non
     from .topic_store import commit, read_queries, shipped_ids
     if topic_id in shipped_ids(QUERIES):
         raise ValueError("This topic's photo searches come with the release, so its subject page is set there")
-    queries = read_queries(QUERIES)
+    queries = read_queries(QUERIES, strict=True)
     if not isinstance(queries.get(topic_id), dict):
         raise ValueError("This topic has no photo searches yet: upload your own photos")
     bank = _bank()

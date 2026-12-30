@@ -209,7 +209,15 @@ def _with(value: dict, entries: dict, change) -> dict:
 def read_bank(bank, updated: bool = True, *, strict=False) -> dict:
     """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship), each with
     the record a file changed on this host (`updated`)."""
-    return _with(_merged(bank, "bank" if strict else None), updates(bank) if updated else {}, updated_topic)
+    base = _merged(bank, "bank" if strict else None)
+    if not updated:
+        return base
+    if strict:
+        try:
+            return _with(base, readable_updates(bank, stored_updates(bank)), updated_topic)
+        except UpdatesUnreadable as exc:
+            raise OSError(str(exc)) from exc
+    return _with(base, updates(bank), updated_topic)
 
 
 def read_back(bank, original: dict, entries: dict) -> dict:
@@ -307,42 +315,121 @@ def _destinations(bank, changes):
             raise ValueError("Invalid topic transaction destination")
 
 
+def _save_journal(bank, changes, *, rollback=False):
+    # A location check alone cannot tell whether valid JSON lost part of the confirmed import.
+    body = {"changes": changes, "rollback": rollback}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    host_state.write_json(_journal(bank), {**body, "digest": digest})
+
+
+def _read_journal(bank, path):
+    held = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_distinct)
+    if isinstance(held, list):   # pre-rc104, searches and bank only
+        _destinations(bank, held)
+        if len(held) != 2:
+            raise ValueError("Incomplete topic journal")
+        return {"changes": held, "rollback": False}
+    if not isinstance(held, dict):
+        raise ValueError("Unreadable topic journal")
+    digest = held.pop("digest", None)
+    if digest != hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest():
+        raise ValueError("The topic journal changed. Nothing was replayed.")
+    _destinations(bank, held.get("changes"))
+    return held
+
+
+def _write(bank, changes):
+    for entry in changes:
+        target = Path(entry["path"])
+        if target.name == UPDATES_FILE:
+            write_updates(bank, entry["value"])
+            continue
+        kind = "bank" if target.resolve() == Path(bank).resolve() else "queries"
+        in_place = host_state.host_copy(target) == target
+        value = entry["value"]
+        host_state.write_json(target, value if in_place else _own_part(target, value, kind))
+
+
 def recover(bank, *, syncing=False) -> dict:
-    # A journal left beside the tracked bank by code before QF-111 is finished the same way (into this host's copies).
+    # A journal left beside the tracked bank by code before QF-111 also goes to this host's copies.
     for journal in dict.fromkeys((_journal(bank), Path(bank).with_suffix(".transaction.json"))):
-        if journal.is_file():
-            changes = json.loads(journal.read_text(encoding="utf-8"), object_pairs_hook=_distinct)
-            _destinations(bank, changes)
-            pending = {k: changes[-1][k] for k in ("removed", "button") if changes[-1].get(k)}
-            if pending and (not syncing or journal != _journal(bank)):
+        if not journal.is_file():
+            continue
+        held = _read_journal(bank, journal)
+        changes = held["changes"]
+        if changes[-1].get("button") or changes[-1].get("removed") or held["rollback"]:
+            if not syncing or journal != _journal(bank):
                 raise ValueError("A topic change needs the database to finish first.")
-            for entry in changes:
-                target = Path(entry["path"])
-                if target.name == UPDATES_FILE:
-                    write_updates(bank, entry["value"])
-                    continue
-                kind = "bank" if target.resolve() == Path(bank).resolve() else "queries"
-                value = entry["value"]
-                in_place = host_state.host_copy(target) == target   # outside the checkout: the file is the whole store
-                host_state.write_json(target, value if in_place else _own_part(target, value, kind))
-            if pending:
-                # A normal seed cannot infer a deletion or which button completed.
-                # Retain that intent until SQLite has committed both.
-                return pending
-            journal.unlink()
+            # The database must rule out intervening decisions before any file changes.
+            return {"replay": held}
+        _write(bank, changes)
+        journal.unlink()
     return {}
 
 
-def commit(bank, queries, bank_value, query_value, *, entries=None, removed=None, button=None):
-    """Write the searches, bank and any simultaneous edits through one restart journal.
+def _remember(entry):
+    target = host_state.host_copy(Path(entry["path"]))
+    marker = target.with_name(target.name + host_state.SHIPPED_SUFFIX)
+    entry["marked"] = marker.is_file()
+    try:
+        entry["before"] = target.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        entry["before"] = None
 
-    A file import supplies the unedited bank plus its edits. Other callers hand back the
-    visible bank, so strip only the edits, preserving facts supplied at creation.
-    """
+
+def _restore(bank, changes):
+    for entry in changes:
+        target = host_state.host_copy(Path(entry["path"]))
+        was = entry["before"]
+        if was is None:
+            target.unlink(missing_ok=True)
+            if not entry["marked"]:
+                target.with_name(target.name + host_state.SHIPPED_SUFFIX).unlink(missing_ok=True)
+        elif not target.is_file() or target.read_bytes() != was.encode("utf-8"):
+            host_state.write_bytes(target, was.encode("utf-8"))
+
+
+def rollback(bank, *, stored=None):
+    """Journal the direction before restoring. A second interruption finishes the same rollback."""
+    path = _journal(bank)
+    if not path.is_file():
+        return
+    changes = _read_journal(bank, path)["changes"]
+    _save_journal(bank, changes, rollback=True)
+    if stored is not None:
+        write_updates(bank, stored)
+    _restore(bank, changes)
+    path.unlink()
+
+
+def replay_files(bank, held, *, conflict=False, completed=False):
+    """Replay with SQLite locked. Verify files before accepting the changes or retiring the journal."""
+    changes = held["changes"]
+    if held["rollback"] or conflict:
+        if not held["rollback"]:
+            _save_journal(bank, changes, rollback=True)
+        _restore(bank, changes)
+        return read_bank(bank, strict=True)
+    if not completed:
+        _write(bank, changes)
+    if len(changes) == 3:
+        if read_queries(Path(changes[0]["path"]), strict=True) != changes[0]["value"]:
+            raise OSError("Could not verify the recovered searches.")
+        expected = changes[1]["value"]
+    else:
+        expected = read_bank(bank, updated=False, strict=True)
+    return read_back(bank, expected, changes[-1]["value"])
+
+
+def commit(bank, queries, bank_value, query_value, *, entries=None, removed=None, button=None):
+    """Write searches, local topics, and edits together. A Telegram change keeps its journal until SQL commits."""
+    if entries is not None and not button:
+        raise ValueError("A topic edit needs its confirmation record.")
     if entries is None:
-        held = updates(bank)
+        held = readable_updates(bank, stored_updates(bank))
         if held:
-            originals = {t["id"] for t in read_bank(bank, updated=False)["topics"] if t.get(LOADED)}
+            raw = read_bank(bank, updated=False, strict=True)
+            originals = {t["id"] for t in raw["topics"] if t.get(LOADED)}
             bank_value = _with(bank_value, held, _as_in_bank)
             for topic in bank_value["topics"]:
                 if topic["id"] in originals:
@@ -354,41 +441,21 @@ def commit(bank, queries, bank_value, query_value, *, entries=None, removed=None
         changes.append({"path": str(Path(bank).with_name(UPDATES_FILE).resolve()), "value": entries,
                         "removed": removed or {}, "button": button})
     _destinations(bank, changes)
-    host_state.write_json(_journal(bank), changes)
-    recover(bank, syncing=True)
+    for entry in changes:
+        _remember(entry)
+    _save_journal(bank, changes)
+    _write(bank, changes)
+    if not button and not removed:
+        _journal(bank).unlink()
 
 
 @contextmanager
 def all_or_none(bank, queries):
-    """Inside a transaction: when the block fails, this host's bank, its searches and its changed records stand
-    again byte for byte as they stood before it, and a journal the block left is taken away. rc104: a write that
-    failed half way (the searches written, the bank refused; the bank written, the changed records refused) left a
-    topic on disk that the answer called not added, or a journal whose recovery added it at the next start.
-
-    A process that is stopped in the block (KeyboardInterrupt, SystemExit) is no failure of a write: nothing is put
-    back, and the next start finishes what was begun, as after a power cut (recover; the database is synced from
-    the files at every start)."""
-    paths = [host_state.host_copy(Path(p)) for p in (bank, queries, Path(bank).with_name(UPDATES_FILE))]
-    marks = [p.with_name(p.name + host_state.SHIPPED_SUFFIX) for p in paths]
-    held = [p.read_bytes() if p.is_file() else None for p in paths]
-    marked = [m.is_file() for m in marks]
+    """An ordinary error rolls back before releasing the SQLite writer. A crash leaves a restart journal."""
     try:
         yield
     except Exception:
-        try:   # first: a journal that stays would finish, at the next start, what was refused
-            _journal(bank).unlink(missing_ok=True)
-        except OSError as e:
-            log.error("The journal of a refused topic change could not be taken away: %s", e)
-        for path, mark, was, had_mark in zip(paths, marks, held, marked, strict=True):
-            try:
-                if was is None:
-                    path.unlink(missing_ok=True)
-                    if not had_mark:
-                        mark.unlink(missing_ok=True)
-                elif not path.is_file() or path.read_bytes() != was:
-                    host_state.write_bytes(path, was)
-            except OSError as e:
-                log.error("%s could not be put back as it stood before a refused topic change: %s", path.name, e)
+        rollback(bank)
         raise
 
 

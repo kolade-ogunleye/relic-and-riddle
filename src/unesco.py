@@ -70,7 +70,7 @@ GENERIC_WORDS = {
     "related", "property", "properties", "complex", "group", "groups", "remains", "ruins", "archaeological",
     "cultural", "landscape", "region", "province", "valley", "river", "lake", "structure", "mystery", "secret",
     "paradox", "anomaly", "event", "miracle", "incident", "heist", "self", "healing", "concrete", "steel",
-    "monolith", "manuscript", "mechanism", "headquarters", "peninsula", "shipwreck", "plain", "plateau",
+    "monolith", "manuscript", "mechanism", "headquarters", "peninsula", "shipwreck", "plain", "plateau", "sanctuary",
 }
 
 
@@ -134,13 +134,20 @@ def _named(name: str, site: "UNESCOSite", whole: bool = False) -> set:
     hits = words - GENERIC_WORDS
     if not hits:
         return set()
-    if len(said) == 1 and known - said:
-        return set()   # A city in a longer site name is not that site ("London", "Tower of London").
     if not said <= own:
         part = not whole and known and own <= said and f" {_phrase(name)} " in f" {_phrase(site.short_description)} "
         return known if part else set()
     if whole and not own <= said:
         return set()
+    if known - said:
+        # A region in a property's name is not an alias, even if it has
+        # several words. Accept a complete main name before a qualifier
+        # or an explicitly named endpoint in a "from X to Y" inscription.
+        main = _HEAD.split(site.site, maxsplit=1)[0].split(",", 1)[0]
+        main = re.split(r"\s+at\s+", main, maxsplit=1, flags=re.I)[0]
+        route = re.search(r"\bfrom\s+(.+?)\s+to\s+(.+)$", main, re.I)
+        if _tokens(main) != said and not (route and any(_tokens(end) == said for end in route.groups())):
+            return set()
     if hits <= _words(site.states) and not known <= words:
         return set()
     return hits

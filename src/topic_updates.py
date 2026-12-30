@@ -124,9 +124,16 @@ def _bare_site(source: dict[str, str]) -> bool:
     (topic_subject.head_terms): "www.nps.gov" would make "nps" and "gov" the subject, and facts about the real one
     would be thrown away as being about something else."""
     title = source["title"].casefold().removeprefix("www.").rstrip("/")
-    host = (urlparse(source["url"]).hostname or "").casefold().removeprefix("www.")
+    host = _host(source["url"]).casefold().removeprefix("www.")
     return "." in title and " " not in title and (host == title or host.endswith("." + title)
                                                   or title.endswith("." + host))
+
+
+def _host(url: str) -> str:
+    try:
+        return urlparse(url).hostname or ""
+    except ValueError:
+        return ""
 
 
 def _text(value: Any, most: int = MOST_CHARS) -> bool:
@@ -171,6 +178,8 @@ def _shape_problems(record: dict[str, Any]) -> list[str]:
                 s["url"], MOST_URL) for s in record["sources"])):
         said.append(f"Sources: each needs a title (at most {MOST_TITLE} characters) and a url (at most {MOST_URL}), "
                     "and nothing else")
+    elif "sources" in record and any(not _host(s["url"]) for s in record["sources"]):
+        said.append("Sources: not a public https page")
     return said
 
 
@@ -266,7 +275,10 @@ def _listed(record: dict[str, Any]) -> int | None:
 def _wiki_page(url: str) -> str:
     """The English Wikipedia page a source is, as its title; "" for any other page."""
     from urllib.parse import unquote
-    at = urlparse(url)
+    try:
+        at = urlparse(url)
+    except ValueError:
+        return ""
     page = unquote(at.path.removeprefix("/wiki/")).replace("_", " ").strip()
     known = (at.hostname or "").lower() in ("en.wikipedia.org", "en.m.wikipedia.org") and at.path.startswith("/wiki/")
     return page if known and page and ":" not in page else ""
@@ -390,6 +402,7 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     from .topic_policy import UNASSESSED
     bank, sites = _by_id(db), _list()
     fresh = [i for i, r in records.items() if i not in bank and "title" in r]   # without a title: a wrong ID
+    reserved = topic_store.read_queries(db.topic_bank_file.with_name(QUERIES_NAME)) if fresh else {}
     if len(fresh) > MOST_NEW:
         raise Refusal(f"At most {MOST_NEW} new topics in one file; this one has {len(fresh)}")
     for topic_id in fresh:
@@ -412,6 +425,8 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             row["why"] = problems({"sensitivity": [UNASSESSED]}, record, titles, new=True, sites=sites)
             if not row["why"] and db.get_topic_by_id(topic_id):
                 row["why"] = ["a topic had this ID before"]
+            if not row["why"] and topic_id in reserved:
+                row["why"] = ["a picture search already uses this ID"]
             continue
         if topic is None:
             row["why"] = ["no topic has this ID"]
@@ -421,6 +436,9 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         row["now"] = {f: v for f, v in _change(topic, record).items() if topic.get(f) != v}
         row["was"] = {f: topic.get(f) for f in row["now"]}
+        # Validation can depend on unchanged fields, including the sources
+        # which were already present when a set of facts was shown.
+        row["checked"] = {f: topic.get(f) for f in FIELDS}
         if row["now"] and (busy := db.topic_untouched(topic_id)):
             row["why"] = [busy]
         elif set(row["now"]) & set(topic_store.RESEARCHED) and db.reviews_of(topic_id):
@@ -462,10 +480,10 @@ def _never_run(db: Any, topic_id: str) -> str:
     return "" if free else "a video of it was started or it was moved up"
 
 
-Button = Callable[[dict[str, Any]], dict[str, Any] | None]
+Button = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any], *, recovering: bool) -> None:
+def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any]) -> None:
     """Consume exactly this preview or Undo in the same SQLite commit as its topics.
 
     On restart the journal can outlive that commit. In that case the expected result
@@ -475,8 +493,6 @@ def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any], *,
     token = button["token"]
     preview = get(db, FILE, token, conn=conn)
     undo = get(db, UNDO, token, conn=conn)
-    if recovering and preview is None and undo == button["after"]:
-        return
     if preview != button["preview"] or undo != button["undo"]:
         raise Overtaken
     namespace = FILE if preview is not None else UNDO
@@ -485,6 +501,46 @@ def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any], *,
         raise Overtaken
     if button["after"]:
         put(db, UNDO, token, button["after"], conn=conn)
+
+
+def recover_change(db: Any, conn: sqlite3.Connection, journal: dict[str, Any]) -> tuple[dict, dict]:
+    """Finish a confirmed file only if its topics still allow it, under the writer lock."""
+    from .telegram_state import get
+    bank = db.topic_bank_file
+    if journal["rollback"]:
+        return topic_store.replay_files(bank, journal), {}
+    last = journal["changes"][-1]
+    button = last["button"]
+    token = button["token"]
+    preview = get(db, FILE, token, conn=conn)
+    undo_saved = get(db, UNDO, token, conn=conn)
+    if preview is None and undo_saved == button["after"]:
+        # The commit finished before the interruption. Neither reapply it nor
+        # reverse a later decision just because the journal still exists.
+        return topic_store.replay_files(bank, journal, completed=True), {}
+    if preview != button["preview"] or undo_saved != button["undo"]:
+        return topic_store.replay_files(bank, journal, conflict=True), {}
+    if preview is not None:
+        changed = button["after"]
+    elif isinstance(undo_saved, dict):
+        changed = {k: v for k, v in undo_saved.items() if k not in (button["after"] or {})}
+    else:
+        return topic_store.replay_files(bank, journal, conflict=True), {}
+    for key, change in changed.items():
+        if preview is not None and "added" in change:
+            conflict = conn.execute("SELECT 1 FROM topics WHERE id = ?", (key,)).fetchone() is not None
+        else:
+            conflict = bool(db.topic_untouched(key, conn=conn))
+        if conflict:
+            return topic_store.replay_files(bank, journal, conflict=True), {}
+    removed = last["removed"]
+    if removed:
+        try:
+            db._withdraw_unstarted(conn, removed, set(), check_only=True)
+        except OSError:
+            return topic_store.replay_files(bank, journal, conflict=True), {}
+    confirm_button(db, conn, button)
+    return topic_store.replay_files(bank, journal), removed
 
 
 def _replace(db: Any, makes: dict[str, Make], agreed: Button,
@@ -543,36 +599,66 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
                 entries.pop(topic_id, None)
                 entries.update({topic_id: entry} if entry else {})
                 changes[topic_id] = {"before": held, "now": entry}
-        titles = [t["title"] for t in stands.values()]
+        # A second preview may have changed a different title, or one of
+        # this file's proposed edits may now be blocked. Resolve the final
+        # set again, including names restored by a partial Undo.
+        titles_by_id = {i: t["title"] for i, t in stands.items()}
+        for i in changes:
+            titles_by_id[i] = topic_store.updated_topic(base[i], entries.get(i))["title"]
+        renamed = [i for i in changes if titles_by_id[i] != stands[i]["title"]]
+        while renamed:
+            for i in renamed:
+                if other := near_duplicate(titles_by_id[i], [t for k, t in titles_by_id.items() if k != i]):
+                    left[i] = f"the title is too close to another topic's: {other}"
+                    titles_by_id[i] = stands[i]["title"]
+                    old = changes.pop(i)["before"]
+                    if old is None:
+                        entries.pop(i, None)
+                    else:
+                        entries[i] = old
+                    renamed.remove(i)
+                    break
+            else:
+                break
+        titles = list(titles_by_id.values())
+        kept = bank.with_name(QUERIES_NAME)
+        searches_shown = topic_store.read_queries(kept, strict=True) if adds or takes else {}
         for topic_id, (topic, _) in adds.items():
             if topic_id in left:
                 continue
             if topic_id in stands or topic_id in stored or db.get_topic_by_id(topic_id):
                 left[topic_id] = "a topic has this ID now"
+            elif topic_id in searches_shown:
+                left[topic_id] = "a picture search already uses this ID"
             elif other := near_duplicate(topic["title"], titles):
                 left[topic_id] = f"the title is too close to another topic's: {other}"
             else:
-                changes[topic_id] = {"added": topic}
+                changes[topic_id] = {"added": topic, "search": adds[topic_id][1]}
                 titles.append(topic["title"])
-        for topic_id, topic in takes.items():
+        for topic_id, added in takes.items():
             if topic_id in left:
                 continue
             if busy := _never_run(db, topic_id):
                 left[topic_id] = busy
-            elif stands.get(topic_id) != topic or topic_id in stored:
+            elif stands.get(topic_id) != added["added"] or topic_id in stored:
                 left[topic_id] = "it was changed since"
+            elif (not added.get("search") or searches_shown.get(topic_id) != added["search"]
+                  or topic_id in topic_store.shipped_ids(kept)):
+                left[topic_id] = "its picture search changed since"
             else:
-                changes[topic_id] = {"removed": topic}
+                changes[topic_id] = {"removed": added["added"]}
         if changes:
             for topic_id in changes:   # first: forgotten for nothing, it costs one more research at most
                 fact_sheet.forget_rebuild_refused(topic_id)
             button = agreed(changes)
             come = {i: c["added"] for i, c in changes.items() if "added" in c}
             gone = {i: c["removed"] for i, c in changes.items() if "removed" in c}
-            kept = bank.with_name(QUERIES_NAME)
 
             @contextmanager
             def before_sync(conn: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+                from .operator_jobs import checkpoint
+                if adds:
+                    checkpoint()
                 try:
                     if (topic_store.read_bank(bank, updated=False, strict=True) != original
                             or topic_store.stored_updates(bank) != stored):
@@ -588,12 +674,13 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
                     elif db.topic_untouched(topic_id, conn=conn):
                         raise Overtaken
                 if not come and not gone:
+                    saved = False
                     try:
                         topic_store.commit(bank, kept, None, None, entries=entries, button=button)
+                        saved = True
                         yield topic_store.read_back(bank, original, entries)
                     except Exception:
-                        topic_store.finish_change(bank)
-                        topic_store.write_updates(bank, stored)
+                        topic_store.rollback(bank, stored=stored if saved else None)
                         raise
                     return
                 # Build the saved bank from the originals, never from the visible
@@ -604,6 +691,8 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
                     if "total" in expected:
                         expected["total"] = len(topics)
                     existing = topic_store.read_queries(kept, strict=True)
+                    if existing != searches_shown:
+                        raise Overtaken
                     searches = {k: v for k, v in existing.items() if k not in gone}
                     searches.update({i: adds[i][1] for i in come})
                     topic_store.commit(bank, kept, expected, searches, entries=entries, removed=gone, button=button)
@@ -617,7 +706,7 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
     return left, changes
 
 
-def apply(db: Any, rows: list[dict[str, Any]], agreed: Button = lambda changes: None
+def apply(db: Any, rows: list[dict[str, Any]], agreed: Button
           ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     """Changes what `rows` (plan's, as they were shown) say, and adds their new topics: the rows with what came of
     each, what undoes it, and the topics added with their names not checked (searches). Every name is asked for
@@ -625,8 +714,9 @@ def apply(db: Any, rows: list[dict[str, Any]], agreed: Button = lambda changes: 
     from .operator_jobs import checkpoint
 
     def make(row: dict[str, Any]) -> Make:
-        return lambda held, topic, base: (all(topic.get(f) == v for f, v in row["was"].items()),
-                                          _entry(base, held, row["now"]))
+        return lambda held, topic, base: (
+            all(topic.get(f) == v for f, v in row.get("checked", row["was"]).items()),
+            _entry(base, held, row["now"]))
     use = [r for r in rows if r["now"] and not r["why"]]
     adds, unsearched, unchecked = searches(use)
     checkpoint()
@@ -636,7 +726,7 @@ def apply(db: Any, rows: list[dict[str, Any]], agreed: Button = lambda changes: 
             [i for i in unchecked if i in changes])
 
 
-def undo(db: Any, changes: dict[str, Any], agreed: Button = lambda changes: None
+def undo(db: Any, changes: dict[str, Any], agreed: Button
          ) -> tuple[list[str], dict[str, str]]:
     """Puts each topic's record back as it stood before a file, while it is still as that file left it, and takes a
     topic the file added out of the queue again while nobody touched it: (the topics put back or taken out, {the
@@ -644,7 +734,7 @@ def undo(db: Any, changes: dict[str, Any], agreed: Button = lambda changes: None
     def make(change: dict[str, Any]) -> Make:
         return lambda held, topic, base: (held == change["now"], change["before"])
     left, back = _replace(db, {i: make(c) for i, c in changes.items() if "added" not in c}, agreed,
-                          takes={i: c["added"] for i, c in changes.items() if "added" in c})
+                          takes={i: c for i, c in changes.items() if "added" in c})
     return list(back), left
 
 
@@ -749,7 +839,7 @@ def _brief(row: dict[str, Any]) -> str:
         from .topic_policy import UNASSESSED
         topic = row["topic"]
         site, care = topic["location"]["unesco_id"], topic["sensitivity"]
-        return (f"🆕 {name}: {_line(urlparse(topic['sources'][0]['url']).hostname or '', 80)}, "
+        return (f"🆕 {name}: {_line(_host(topic['sources'][0]['url']), 80)}, "
                 + (f"World Heritage site #{site}" if site else "no World Heritage site")
                 + (", care not assessed" if UNASSESSED in care else
                    f". {NAMES['sensitivity']}: " + (_line("; ".join(care), 200) if care else NO_CARE)))
@@ -770,7 +860,7 @@ def _shown(field: str, value: Any) -> list[str]:
             said.append("World Heritage site: " + (f"#{site}" if site is not None else "none"))
         return said
     if field == "sources":
-        return [f"{s.get('title') or ''} ({urlparse(str(s.get('url'))).hostname})" for s in value or []]
+        return [f"{s.get('title') or ''} ({_host(str(s.get('url')))})" for s in value or []]
     return [str(v) for v in value or []] if isinstance(value, list) else [str(value)] if value else []
 
 
@@ -899,11 +989,13 @@ def job(db: Any, token: str) -> Screen:
             raise
         return f"⛔ <b>{html.escape(NOT_WRITTEN)}</b>", [
             [{"text": "📄 Back to the file", "callback_data": f"v2.facts:{token}"}], QUEUE, [HOME]]
-    if unused and cancel_asked():
+    if unused and cancel_asked() and get(db, UNDO, token):
         try:
             _undone(db, token)
-        except Refusal as e:   # nothing had been written
-            log.info("A cancelled topic file had nothing to take out: %s", e)
+        except Refusal as exc:
+            raise Refusal("The file was saved before cancellation. Use its Undo button to check it.") from exc
+        if get(db, UNDO, token):
+            raise Refusal("Some changes remain after cancellation. Use the file’s Undo to check them.")
     return text, [*buttons, [HOME]]
 
 

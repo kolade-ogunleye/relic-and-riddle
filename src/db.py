@@ -412,6 +412,7 @@ class PipelineDatabase:
     def _seed_topics_from_json(
         self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[dict[str, Any]]] | None = None,
         removed: dict[str, dict[str, Any]] | None = None, button: dict[str, Any] | None = None,
+        replay: dict[str, Any] | None = None,
     ):
         """
         Syncs the topic bank into the database: new topics are added, and edits to existing
@@ -420,7 +421,7 @@ class PipelineDatabase:
         """
         from . import host_state
         from .topic_store import read_bank
-        if not host_state.exists(self.topic_bank_file):
+        if not replay and not host_state.exists(self.topic_bank_file):
             if before_sync or removed or button:
                 raise FileNotFoundError(self.topic_bank_file)
             return
@@ -429,11 +430,16 @@ class PipelineDatabase:
             # Reserve the writer before checking a file change and reading its bank. No decision can see a
             # transient record and no concurrent startup can reseed an older copy after this change commits.
             conn.execute("BEGIN IMMEDIATE")
-            if button:
-                from .topic_updates import confirm_button
-                confirm_button(self, conn, button, recovering=before_sync is None)
-            bank = (pending.enter_context(before_sync(conn)) if before_sync
-                    else read_bank(self.topic_bank_file, strict=bool(removed or button)))
+            if replay:
+                from .topic_updates import recover_change
+                bank, removed = recover_change(self, conn, replay)
+            elif before_sync:
+                if button:
+                    from .topic_updates import confirm_button
+                    confirm_button(self, conn, button)
+                bank = pending.enter_context(before_sync(conn))
+            else:
+                bank = read_bank(self.topic_bank_file)
             topics = bank.get("topics", [])   # with this host's own topics (QF-111)
             now = _now()
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
@@ -468,6 +474,9 @@ class PipelineDatabase:
                 ))
                 changed += cur.rowcount
             # A failed read, statement or commit must restore the file before _conn releases the writer.
+            if button and button["preview"] is not None:
+                from .operator_jobs import checkpoint
+                checkpoint()
             conn.commit()
         added = len({t["id"] for t in topics} - existing)
         if changed:
@@ -475,7 +484,7 @@ class PipelineDatabase:
 
     # ------------------------------------------------------------------ topics
     def _withdraw_unstarted(self, conn: sqlite3.Connection, removed: dict[str, dict[str, Any]],
-                            in_bank: set[str]) -> None:
+                            in_bank: set[str], *, check_only: bool = False) -> None:
         """Undo only an untouched file addition, with the same writer lock as the bank sync."""
         for topic_id, expected in removed.items():
             if topic_id in in_bank:
@@ -485,8 +494,12 @@ class PipelineDatabase:
                 continue
             actual = self._topic_from_row(row)
             if (self.topic_untouched(topic_id, conn=conn) or not expected.get("added")
+                    or row["status"] != "queued" or row["last_run_id"] is not None or row["priority"]
+                    or conn.execute("SELECT 1 FROM runs WHERE topic_id = ?", (topic_id,)).fetchone()
                     or any(actual.get(k) != value for k, value in expected.items())):
                 raise OSError("The added topic has changed since the file was confirmed.")
+            if check_only:
+                continue
             taken = conn.execute(
                 "DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL "
                 "AND COALESCE(priority, 0) = 0 AND NOT EXISTS (SELECT 1 FROM runs WHERE topic_id = topics.id)",

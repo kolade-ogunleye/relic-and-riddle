@@ -397,3 +397,30 @@ def test_the_planners_instructions_fit_the_u2_subject(monkeypatch):
     prompts = (seen["system"] + seen["prompt"]).lower()
     assert "u-2" in prompts and "1962" in prompts and "camera on an aircraft" in prompts
     assert not any(term in prompts for term in ("ancient", "ruins", "chamber", "excavation", "relic"))
+
+
+@pytest.mark.parametrize(("title", "wrong"), [
+    ("San Francisco", "Rock Paintings of the Sierra de San Francisco"),
+    ("Western Australia", "Shark Bay, Western Australia"),
+    ("Ottoman Empire", "Bursa and Cumalıkızık: the Birth of the Ottoman Empire"),
+    ("New York", "Statue of Liberty, New York"),
+    ("South Africa", "Fossil Hominid Sites of South Africa"),
+])
+def test_a_multiword_place_mentioned_in_a_site_is_not_an_identifier(title, wrong):
+    site = unesco.UNESCOSite(id_number=1, site=wrong, states="Several countries")
+    engine = UNESCOEngine(sites={1: site})
+    assert engine.find_site(title) is None
+    for separator in (": ", " (", " — "):
+        assert engine.find_site(title + separator + "The story") is None
+    assert engine.find_site(wrong) == site
+
+
+@real_list
+def test_the_multiword_titles_do_not_point_to_unrelated_property_descriptions():
+    real = UNESCOEngine()
+    for title in ("San Francisco: The 1906 Earthquake", "Western Australia: The Emu War",
+                  "Ottoman Empire: The End"):
+        assert real.find_site(title) is None, title
+    assert real.find_site("Hiroshima Peace Memorial").id_number == 775
+    assert real.find_site("Abu Simbel: The Sunlit Statues").id_number == 88
+    assert real.find_site("Machu Picchu: The Citadel").id_number == 274

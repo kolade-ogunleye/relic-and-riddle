@@ -14,7 +14,7 @@ import itertools
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 import logging
 import threading
 import time
@@ -181,14 +181,13 @@ def _segmented(words: list[dict[str, Any]], total: float, wholes: Mapping[int, t
 
 def _worded(beats: list[dict[str, Any]], words: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The beats with what a graphic is cued by (beat_cues): each one's words and times, the few after it, its sentence
-    before it, and for the second the hook."""
+    before it, and from beat_cues.MAP_EARLIEST_S on the narration before it (a place named there: the map's)."""
     for b in beats:
         first, end = b["word_span"]
         b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
         b["after"] = [w["word"] for w in words[end:end + AFTER_WORDS]]
         b["before"] = list(sentence_before([str(w["word"]) for w in words], first))
-    if len(beats) > 1:
-        beats[1]["hook"] = beats[0]["text"]
+        b["earlier"] = ("" if beat_cues.map_early(b["start"]) else " ".join(str(w["word"]) for w in words[:first]))
     return beats
 
 
@@ -469,8 +468,8 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
     and labels, as whole words; see src/graphic_match.py), best matches first, one graphic per beat.
     Beat 0 is the hook and keeps its photo or video.
 
-    The map is placed first (map_beat): on the beat that names the place most strongly, the earliest of equals,
-    or the beat after the hook when that is the hook."""
+    The map is placed first (map_beat), on a beat that names its place; one no free beat names is placed last, on a
+    beat left free that follows the naming. A Reel's map never stands before beat_cues.MAP_EARLIEST_S."""
     from . import card_composition
     locked: Dict[int, Path] = {}
     placed: set = set()
@@ -485,22 +484,17 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
     # Production Derinkuyu, 2026-10-29: "in Cappadocia, Turkey" (beat 2) and the last line ("Derinkuyu ... between
     # Greece and Turkey") named the place equally; ties went to the latest beat, the graphics cap then dropped the
     # latest locked graphic (the map), and the scale graphic followed the hook onto the place's words instead.
-    for gi, g in enumerate(graphics):
-        if graphic_match.kind_of(g) == "map":
-            at = map_beat(beats, g)
-            if at in locked:
-                # A chapter's authored start cannot move. The locator may use
-                # another actual naming beat, never overwrite the heading.
-                candidates = [(graphic_match.on_beat(g, b), i)
-                              for i, b in enumerate(beats) if i > at and i not in locked]   # never before its words
-                candidates.sort(key=lambda item: (-item[0], item[1]))
-                at = (candidates[0][1] if candidates and candidates[0][0] >= graphic_match.THRESHOLD else None)
-            if at is not None:
-                locked[at] = g
-                placed.add(gi)
-            break
+    the_map = next((gi for gi, g in enumerate(graphics) if graphic_match.kind_of(g) == "map"), None)
+
+    def place_map(carried: bool) -> None:
+        at = None if the_map is None or the_map in placed else map_beat(beats, graphics[the_map], locked, carried)
+        if at is not None:
+            locked[at] = graphics[the_map]
+            placed.add(the_map)
+    place_map(False)
     pairs = sorted(((graphic_match.on_beat(g, b), idx, gi)
                     for gi, g in enumerate(graphics) if Path(g).stem.startswith("graphic_") and gi not in placed
+                    and gi != the_map
                     for idx, b in enumerate(beats) if idx > 0
                     and (not card_composition.is_card(g) or card_composition.matches(g, b))), reverse=True)
     # rc88 (video.text_mismatch): a graphic shows its words no earlier than the beat that says them most (the earliest
@@ -515,39 +509,69 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
         if idx not in locked and gi not in placed and idx >= said_at[gi]:
             locked[idx] = graphics[gi]
             placed.add(gi)
-    # A graphic that only the hook names (Richat's script opened with its location, so the map had
-    # no beat) follows the hook on the next beat, while the narration is still on that subject.
+    # A graphic that only the hook names follows the hook on the next beat, while the narration is still on that
+    # subject (never the map: map_beat).
     if len(beats) > 1 and 1 not in locked:
         for gi, g in enumerate(graphics):
-            if (gi not in placed and not card_composition.is_card(g) and Path(g).stem.startswith("graphic_")
+            if (gi not in placed and gi != the_map and not card_composition.is_card(g)
+                    and Path(g).stem.startswith("graphic_")
                     and graphic_match.score(g, beats[0].get("text", "")) >= graphic_match.THRESHOLD
                     and graphic_match.carries(g, beats[1])):
                 locked[1] = g
                 break
+    place_map(True)       # last: the beats another graphic's own words are said on are theirs
     return locked
 
 
-def map_beat(beats: List[Dict[str, Any]], graphic: Path) -> Optional[int]:
-    """The beat the locator map belongs on: the one whose words name its place (the site, region or country it
-    declares) most strongly, the earliest of equals, since the map belongs where the place is introduced; the
-    beat after the hook when that strongest naming is the hook's (the opening shot is a picture). None when no
-    beat names the place, or there is no beat after the hook."""
+def map_beat(beats: List[Dict[str, Any]], graphic: Path, taken: Collection[int] = (),
+             carried: bool = True) -> Optional[int]:
+    """The beat (never the hook, never one of `taken`) the locator map belongs on.
+
+    A Reel's (its beats carry their words' times): the first beat that starts at or after beat_cues.MAP_EARLIEST_S
+    and names its place (the site, city, region or country it declares; its sentence may, around the cut); with
+    none and `carried`, the first such beat that follows the narration which named it. None: no free beat from
+    MAP_EARLIEST_S on can carry it (map_note says so on the review card).
+
+    Cuts with no word times (a documentary's): the one whose words name its place most strongly, the earliest of
+    equals, the cut after the opening when that is the opening's; with that one taken (a chapter's authored start
+    cannot move), the strongest free cut after it, never before its words."""
     if len(beats) < 2:
         return None
-    scored = [(graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats)]
-    if beats[1].get("words"):      # the hook names the place: the map follows it, where its words can be read there
-        named = beat_cues.place_said(graphic_match.place_of(graphic), beats[0]["text"])
-        if named and scored[1][0] >= graphic_match.THRESHOLD:
-            return 1
-        scored = scored[1:]
-    best, neg = max(scored)
+    if beats[1].get("words"):
+        free = [k for k in range(1, len(beats)) if k not in taken]       # (on_beat: 0 before MAP_EARLIEST_S)
+        named = (k for k in free
+                 if graphic_match.on_beat(graphic, {**beats[k], "earlier": ""}) >= graphic_match.THRESHOLD)
+        after = (k for k in free if carried and graphic_match.on_beat(graphic, beats[k]) >= graphic_match.THRESHOLD)
+        return next(named, next(after, None))
+    best, neg = max((graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats))
     if best < graphic_match.THRESHOLD:
         return None
-    return max(1, -neg)
+    at = max(1, -neg)
+    if at in taken:
+        best, neg = max(((graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats)
+                         if idx > at and idx not in taken), default=(0, 0))
+        return -neg if best >= graphic_match.THRESHOLD else None
+    return at
 
 
 def _is_map(p: Path) -> bool:
     return Path(p).stem.startswith("graphic_") and graphic_match.kind_of(p) == "map"
+
+
+def map_note(beats: list[dict[str, Any]], scenes: list[Path], pool: Iterable[Path]) -> str:
+    """The review card's one line when a Reel has a locator map and does not show it ("" otherwise)."""
+    made = next((Path(p) for p in pool if _is_map(Path(p))), None)
+    if made is None or any(_is_map(Path(s)) for s in scenes) or len(beats) < 2 or not beats[1].get("words"):
+        return ""
+    floor = f"{beat_cues.MAP_EARLIEST_S:g} s"
+    if all(beat_cues.map_early(b["start"]) for b in beats):
+        why = f"No line starts at or after {floor}, and the map never comes earlier."
+    elif map_beat(beats, made) is None:
+        why = (f"No line from {floor} on can carry it: its place is not said by then, or the line is too short to "
+               "read it.")
+    else:
+        why = f"The lines from {floor} on that could carry it went to other pictures."
+    return f"🗺️ Map: not shown. {why}"
 
 
 def keep_if_it_matches(pick: Path, beat: Mapping[str, Any], fallback: Path) -> Path:
@@ -813,7 +837,8 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     approved: dict[int, Path] = {}
     for g in graphics if notes == STORYBOARD_NOTES else []:
         at = [(graphic_match.on_beat(g, beats[k]), graphic_match.score(g, beats[k]["text"]), -k)
-              for k, i in enumerate(order) if k and options[i] == g]        # its sentence may be more than one beat
+              for k, i in enumerate(order) if k and options[i] == g        # its sentence may be more than one beat
+              and not (_is_map(g) and beats[k].get("words") and beat_cues.map_early(beats[k]["start"]))]
         if g.stem.startswith("graphic_") and at and max(at)[1] >= graphic_match.THRESHOLD:
             approved[-max(at)[2]] = g
     locked = lock_narrative_graphics(beats, [g for g in graphics if g not in approved.values()])
@@ -3669,7 +3694,8 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
             prev_start = float(beats[k - 1]["start"])
             said = [float(w["start"]) + float(w.get("dur", 0.0)) for w in words
                     if prev_start - 1e-6 <= float(w["start"]) < start - 1e-6]
-            floor = max([prev_start + min_beat, *(t + HOLD_CUT_MARGIN for t in said)])
+            floor = max([prev_start + min_beat, *(t + HOLD_CUT_MARGIN for t in said),
+                         *([beat_cues.MAP_EARLIEST_S] if _is_map(clip) else [])])
             earlier = max(0.0, min(short, start - floor))
         if earlier > 1e-6:
             durations[k] += earlier

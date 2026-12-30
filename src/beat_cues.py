@@ -37,6 +37,10 @@ NUMBER_IN_S = 8 / 30    # s: a number card's figure comes in over this and is in
 NUMBER_HOLD_S = 2.2    # s: and stands at least this long after it
 LATE_S = 1.2           # s: a figure said in the beat's last LATE_S is not shown (the last word's rest)
 WORD_SAID_BY = 1.0     # s: a spelled number's words are one number while each follows the last within this
+# s: a Reel's locator map is never on screen before this (operator, 28 Dec 2026; production had it at 3 to 5 s, on
+# the beat after the hook, in 10 of 11 runs). A beat that starts later may show a place the narration named before it.
+MAP_EARLIEST_S = 10.0
+MAP_EARLY = f"its beat starts before {MAP_EARLIEST_S:g} s"
 _ERA_BC = re.compile(r"^b\.?\s?c", re.IGNORECASE)
 _ERA = re.compile(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
 _ERA_AD = re.compile(r"^(?:a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
@@ -62,13 +66,13 @@ class Said:
 @dataclass(frozen=True)
 class Beat:
     """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, the few words said after
-    its cut (an era or a unit: "400 | BCE"), the words of its sentence said before it began and, for the beat straight
-    after the hook alone, the hook's words: a place the hook names may lead on that beat."""
+    its cut (an era or a unit: "400 | BCE"), the words of its sentence said before it began and, for a beat that starts
+    at or after MAP_EARLIEST_S alone, the narration before it: a map may show there a place that was named earlier."""
     seconds: float
     words: tuple[tuple[str, float], ...] = ()
     after: tuple[str, ...] = ()
     before: tuple[str, ...] = ()
-    hook: str = ""
+    earlier: str = ""
 
     @classmethod
     def of(cls, beat: Mapping[str, Any]) -> Beat | None:
@@ -78,18 +82,19 @@ class Beat:
             return None
         start = float(beat["start"])
         return cls(float(beat["end"]) - start, tuple((str(w), float(t) - start) for w, t in said),
-                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()), str(beat.get("hook") or ""))
+                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()), str(beat.get("earlier") or ""))
 
     @classmethod
-    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float, second: bool = False) -> Beat:
-        """The beat of `seconds` from `start` of a narration's words (words.json); `second`: the one after the hook."""
+    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float, carried: bool = False) -> Beat:
+        """The beat of `seconds` from `start` of a narration's words (words.json); `carried`: with the narration
+        before it (a map's beat that starts at or after MAP_EARLIEST_S)."""
         end = start + seconds
         inside = [w for w in words if start - 1e-3 <= float(w["start"]) < end - 1e-3]
         spoken = [str(w["word"]) for w in words]
         first = sum(float(w["start"]) < start - 1e-3 for w in words)
         return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside),
                    tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first),
-                   " ".join(spoken[:first]) if second else "")
+                   " ".join(spoken[:first]) if carried else "")
 
 
 AFTER_WORDS = 4
@@ -546,8 +551,15 @@ def map_clock(seconds: float) -> MapClock:
     return MapClock(min(MAP_MOVE_S[1], max(MAP_MOVE_S[0], 1.0 + 0.28 * (seconds - 3.0))))
 
 
+def map_early(start: float) -> bool:
+    """Whether a Reel's beat that starts at `start` is too early for the map: its first frame, on the composer's frame
+    grid, would be on screen before MAP_EARLIEST_S."""
+    return float(start) < MAP_EARLIEST_S - 1e-3
+
+
 def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
-    """The map on a beat that names its place, or a part of it (the country it stands in): it points at the topic's own
+    """The map on a beat that names its place, or a part of it (the country it stands in), or that follows the narration
+    which named it (beat.earlier, from MAP_EARLIEST_S on): it points at the topic's own
     place and names it, whatever part of it the cut left in the beat. Where the beat has no time to read all of it even
     after the shortest flight: its name over its country, its name alone, the part of its own name the voice says
     ("Ellora Caves"), its city where that is said; else the photograph. Never a region's name or a country's on a
@@ -555,7 +567,7 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
     from .geo import place_kind
     text, before, after = " ".join(w for w, _t in beat.words), " ".join(beat.before), " ".join(beat.after)
     levels = ("site", "city", "region", "country")
-    lines = [(text, before, after), *([(beat.hook, "", "")] if beat.hook else [])]
+    lines = [(text, before, after), *([(beat.earlier, "", "")] if beat.earlier else [])]
     heard = next(((got, line) for line in lines if (got := _place_heard(place, *line, levels))), None)
     if heard is None:
         return Plan(beat, why="its beat does not name the place")

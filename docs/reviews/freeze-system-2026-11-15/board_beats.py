@@ -158,16 +158,17 @@ def run_beats(run: Path) -> dict[str, Any] | None:
     return {"run": run.name, "scenes": scenes, "seconds": seconds, "lines": lines, "source": source,
             "clip_durs": composer_clip_durs(seconds, total), "total": total, "words": words,
             "scene_paths": list(rec.get("scenes") or {}),
-            "beats": [_worded({"start": s, "end": s + d, "text": ln}, words, k)
-                      for k, (s, d, ln) in enumerate(zip(starts, seconds, lines, strict=True))]}
+            "beats": [_worded({"start": s, "end": s + d, "text": ln}, words)
+                      for s, d, ln in zip(starts, seconds, lines, strict=True)]}
 
 
-def _worded(beat: dict[str, Any], words: list[dict[str, Any]], index: int) -> dict[str, Any]:
-    """The beat with the words segment_beats gives it (their times, the few after, its sentence before, the hook)."""
-    from src.beat_cues import Beat
-    cut = Beat.cut(words, beat["start"], beat["end"] - beat["start"], second=index == 1)
+def _worded(beat: dict[str, Any], words: list[dict[str, Any]]) -> dict[str, Any]:
+    """The beat with the words segment_beats gives it (their times, the few after, its sentence before and, from
+    beat_cues.MAP_EARLIEST_S on, the narration before it)."""
+    from src.beat_cues import Beat, map_early
+    cut = Beat.cut(words, beat["start"], beat["end"] - beat["start"], carried=not map_early(beat["start"]))
     return {**beat, "words": [(w, t + beat["start"]) for w, t in cut.words], "after": list(cut.after),
-            "before": list(cut.before), "hook": cut.hook}
+            "before": list(cut.before), "earlier": cut.earlier}
 
 
 def replan(run: Path, index: int, clip: Path) -> dict[str, Any]:
@@ -197,7 +198,9 @@ def _cue_plan(run: Path, index: int, clip: Path, start: float, seconds: float, w
     if not kind or kind == "route":
         return None
     spec = said.get("place") if kind == "map" else (said.get("payload") or {}).get(graphic_match.SPEC_KEYS.get(kind, ""))
-    plan = beat_cues.plan(kind, spec, beat_cues.Beat.cut(words, start, seconds, second=index == 1),
+    if kind == "map" and beat_cues.map_early(start):
+        return None
+    plan = beat_cues.plan(kind, spec, beat_cues.Beat.cut(words, start, seconds, carried=kind == "map"),
                           graphic_timing.read(clip))
     return plan if plan.holds else None
 

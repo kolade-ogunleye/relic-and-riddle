@@ -17121,8 +17121,10 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         if name is None:
             continue
         rec = graphic_timing.read(clip)
-        beat = beat_cues.Beat.cut(words, start, seconds, second=index == 1)
-        plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
+        early = name == "map" and beat_cues.map_early(start)      # the planner gives the map no such beat
+        beat = beat_cues.Beat.cut(words, start, seconds, carried=name == "map" and not early)
+        plan = (beat_cues.Plan(beat, why=beat_cues.MAP_EARLY) if early else
+                beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec))
         row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "start": round(start, 3),
                                "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)

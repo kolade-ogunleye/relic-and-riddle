@@ -1,0 +1,242 @@
+"""rc104 (improvement rows 54 and 7, the map half): a Reel's locator map is never on screen before 10.0 s.
+
+Production, 27 to 29 Dec: the map stood on the beat after the hook, at 3 to 5 s, in 10 of the 11 run folders read
+(scene_planner.map_beat took the strongest naming beat whatever its time, and the beat after the hook when the hook
+named the place). The rule now reads the beats' start times: the first beat from 10.0 s on that names the place (or
+whose sentence does), else the first free beat from 10.0 s on once the place has been named, else no map and one
+line on the review card saying why.
+
+tests/fixtures/rc104_map_runs.json holds what the placement reads of those eleven runs and nothing else: the words
+and their times (words.json), the beats' starts (script_metadata.json "beat_times"), the topic's place, the beats
+the other graphics held and where the map was. No model, network or repository write.
+"""
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from src import config, graphic_match, scene_planner as sp
+from src.lineage import record_graphic
+
+RUNS = json.loads((Path(__file__).parent / "fixtures" / "rc104_map_runs.json").read_text(encoding="utf-8"))
+# beat (1-based) and first frame's time of the map under the rule. cal, sph and san3 have a beat from 10 s on that
+# names the place; the others take the first free beat from 10 s on (ob, ob2, ob3 and hal: after another graphic's)
+NOW = {"ob": (5, 19.6), "ob2": (5, 17.4), "ob3": (5, 17.4), "ob4": (4, 11.433), "gw": (4, 13.533),
+       "san2": (4, 12.167), "baal2": (4, 12.867), "cal": (8, 34.633), "hal": (5, 18.233), "sph": (6, 19.233),
+       "san3": (6, 17.6)}
+NAMED = {"cal", "sph", "san3"}
+
+
+def _graphic(folder: Path, name: str, inputs: dict) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    code, g = folder / "draw.py", folder / name
+    code.write_bytes(b"drawing code")
+    g.write_bytes(b"graphic")
+    Image.new("RGB", (32, 32), (0, 0, 120)).save(g.with_suffix(".jpg"))
+    record_graphic(g, code, inputs)
+    return g
+
+
+def _map(folder: Path, location: dict) -> Path:
+    """The run's map as graphics.map_place declares it: the topic's own point, with its region and city."""
+    place = {"lat": 10.0, "lon": 10.0, "qid": "", "label": location["name"], "country": location["country"],
+             "approximate": False, "matched": "name", **{k: location[k] for k in ("region", "city") if k in location}}
+    return _graphic(folder, "graphic_map.mp4", {"builder": "map", "payload": {}, "place": place})
+
+
+def _words(run: dict) -> list[dict]:
+    return [{"word": w, "start": s, "dur": d} for w, s, d in run["words"]]
+
+
+def _beats(words: list[dict], starts: list[float], seconds: float) -> list[dict]:
+    """The beats as the run cut them (segment_beats' shape), from its recorded starts."""
+    beats = []
+    for k, start in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else seconds
+        first = sum(w["start"] < start - 1e-3 for w in words) if k else 0
+        last = sum(w["start"] < end - 1e-3 for w in words) if k + 1 < len(starts) else len(words)
+        beats.append({"start": start, "end": end, "text": " ".join(w["word"] for w in words[first:last]),
+                      "word_span": [first, last]})
+    return sp._worded(beats, words)
+
+
+def _run(tmp_path: Path, name: str) -> tuple[list[dict], Path, set[int]]:
+    run = RUNS[name]
+    beats = _beats(_words(run), run["beat_starts"], run["seconds"])
+    return beats, _map(tmp_path / name, run["location"]), {b - 1 for b in run["other_graphics"].values()}
+
+
+def _on_screen(beats: list[dict], at: int) -> float:
+    """The first frame of beat `at` as the composer cuts it (graphic_timing.clip_seconds: cuts on the frame grid)."""
+    return round(round(float(beats[at]["start"]) * config.VIDEO_FPS) / config.VIDEO_FPS, 3)
+
+
+def _said(lines: list[tuple[float, str]], step: float = 0.3) -> list[dict]:
+    return [{"word": w, "start": round(t0 + k * step, 3), "dur": 0.2}
+            for t0, line in lines for k, w in enumerate(line.split())]
+
+
+# ---------------------------------------------------------------- the production runs
+
+@pytest.mark.parametrize("name", sorted(RUNS))
+def test_the_map_of_a_production_run_is_never_before_ten_seconds(tmp_path, name):
+    beats, place, taken = _run(tmp_path, name)
+    assert RUNS[name]["map_was"]["start"] == _on_screen(beats, RUNS[name]["map_was"]["beat"] - 1)   # the replay's clock
+    at = sp.map_beat(beats, place, taken)
+    assert at is not None and at not in taken
+    assert (sp.map_beat(beats, place, taken, carried=False) == at) == (name in NAMED)
+    assert _on_screen(beats, at) >= 10.0
+    assert (at + 1, _on_screen(beats, at)) == NOW[name]
+    assert graphic_match.cued(place, beats[at])            # read on its beat: its place is said there or before it
+
+
+def test_a_map_already_after_ten_seconds_keeps_its_beat(tmp_path):
+    beats, place, taken = _run(tmp_path, "san3")
+    assert (RUNS["san3"]["map_was"]["beat"], RUNS["san3"]["map_was"]["start"]) == (6, 17.6)
+    at = sp.map_beat(beats, place, taken)
+    assert (at + 1, _on_screen(beats, at)) == (6, 17.6)
+    assert "Sichuan, China" in beats[at]["text"]           # the beat that names it, not the first from 10 s on (beat 4)
+    assert beats[3]["start"] >= 10.0
+
+
+def test_the_lock_never_puts_the_map_before_ten_seconds_and_a_number_card_keeps_its_beat(tmp_path):
+    """ob: "Aswan, Egypt" is said at 5.6 s (beat 2) and never again; the first beat from 10 s on (beat 4, 12.56 s)
+    says the number card's figure, so the card keeps it and the map takes the next."""
+    run = RUNS["ob"]
+    beats, place, _ = _run(tmp_path, "ob")
+    numbers = _graphic(tmp_path / "ob", "graphic_numbers.mp4",
+                       {"builder": "numbers", "payload": {"stat_cards": run["stat_cards"]}})
+    locked = sp.lock_narrative_graphics(beats, [place, numbers])
+    assert locked == {3: numbers, 4: place}
+    assert all(beats[k]["start"] >= 10.0 for k, g in locked.items() if g == place)
+
+
+@pytest.mark.parametrize("name", sorted(RUNS))
+def test_no_graphic_lock_of_a_production_run_shows_the_map_early(tmp_path, name):
+    beats, place, _ = _run(tmp_path, name)
+    for k, g in sp.lock_narrative_graphics(beats, [place]).items():
+        assert g != place or _on_screen(beats, k) >= 10.0
+
+
+# ---------------------------------------------------------------- the rule, on made-up lines
+
+PLACE = {"name": "Stone City", "city": "Harlow", "region": "North Vale", "country": "Freedonia"}
+LINES = [(0.0, "Why was the Stone City in Freedonia left unfinished?"), (4.0, "Workers cut the first blocks by hand."),
+         (8.0, "Then the quarry flooded."), (11.0, "Nobody came back for a century."),
+         (15.0, "Today the Stone City stands in Freedonia."), (19.0, "And the question stays open.")]
+
+
+def _made(tmp_path: Path, lines: list[tuple[float, str]]) -> tuple[list[dict], list[dict], Path]:
+    words = _said(lines)
+    return _beats(words, [t for t, _ in lines], lines[-1][0] + 4.0), words, _map(tmp_path, PLACE)
+
+
+def test_the_first_beat_from_ten_seconds_that_names_the_place_wins(tmp_path):
+    beats, _, place = _made(tmp_path, LINES)
+    assert sp.map_beat(beats, place) == 4                   # 15.0 s: named there; not 4.0 s, not 11.0 s
+    assert sp.map_beat(beats, place, {4}) == 3              # that beat taken: the first free one from 10 s on
+    assert sp.map_beat(beats, place, {3, 4}) == 5
+
+
+def test_a_place_named_only_before_ten_seconds_is_shown_on_the_first_beat_from_ten(tmp_path):
+    lines = [*LINES[:4], (15.0, "Today it stands empty."), LINES[5]]
+    beats, _, place = _made(tmp_path, lines)
+    assert sp.map_beat(beats, place) == 3 and beats[3]["start"] == 11.0
+    assert graphic_match.on_beat(place, beats[1]) == 0 and not graphic_match.carries(place, beats[1])   # 4.0 s
+    assert graphic_match.on_beat(place, beats[2]) == 0                                                  # 8.0 s
+    assert graphic_match.on_beat(place, beats[3]) >= graphic_match.THRESHOLD
+
+
+def test_no_beat_from_ten_seconds_or_a_place_never_named_gives_no_map_and_one_line_saying_why(tmp_path):
+    beats, _, place = _made(tmp_path, LINES[:3])                       # the last beat starts at 8.0 s
+    photos = [tmp_path / "photo.jpg"] * 6
+    assert sp.map_beat(beats, place) is None
+    assert sp.map_note(beats, photos[:3], [photos[0], place]) == (
+        "🗺️ Map: not shown. No line starts at or after 10 s, and the map never comes earlier.")
+    unnamed = [(t, line.replace("Stone City", "site").replace("in Freedonia", "there")) for t, line in LINES]
+    beats, _, _ = _made(tmp_path, unnamed)
+    assert sp.map_beat(beats, place) is None
+    assert sp.map_note(beats, photos, [photos[0], place]) == (
+        "🗺️ Map: not shown. No line from 10 s on can carry it: its place is not said by then, or the line is too "
+        "short to read it.")
+    beats, _, _ = _made(tmp_path, LINES)
+    assert sp.map_note(beats, photos, [photos[0], place]) == (
+        "🗺️ Map: not shown. The lines from 10 s on that could carry it went to other pictures.")
+    assert sp.map_note(beats, [*photos[:4], place, photos[0]], [photos[0], place]) == ""    # it is on screen
+    assert sp.map_note(beats, photos, photos) == ""                                         # no map was made
+
+
+def test_the_planner_cannot_put_the_map_before_ten_seconds(tmp_path, monkeypatch):
+    """The picture planner's own pick of the map for the beat after the hook (it names the place) becomes a photo
+    there; the map stands once, on the beat from 10 s on that names it."""
+    beats, _, place = _made(tmp_path, LINES)
+    photos = []
+    for i in range(6):
+        photos.append(tmp_path / f"p{i}.jpg")
+        Image.new("RGB", (64, 64), (i * 40, 0, 0)).save(photos[-1])
+    monkeypatch.setattr(sp, "claude_available", lambda: True)
+    monkeypatch.setattr(sp.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(sp, "structured_call", lambda *a, **k: sp.ScenePlan(images=[1, 7, 2, 3, 4, 5], notes="planner"))
+    scenes, _, _ = sp.plan_scenes(beats, [*photos, place], use_storyboard=False)
+    assert [k for k, s in enumerate(scenes) if s == place] == [4]
+    early = [dict(b) for b in beats[:3]]                    # a Reel with no beat from 10 s on: the pick is refused
+    monkeypatch.setattr(sp, "structured_call", lambda *a, **k: sp.ScenePlan(images=[1, 7, 2], notes="planner"))
+    scenes, _, _ = sp.plan_scenes(early, [*photos, place], use_storyboard=False)
+    assert place not in scenes
+
+
+def test_a_cut_is_never_moved_to_start_the_map_before_ten_seconds(tmp_path, monkeypatch):
+    """fit_graphic_beats lengthens a graphic's beat into the pause before it: for the map, not past 10.0 s."""
+    lines = [(0.0, "Why was the Stone City in Freedonia left unfinished?"), (4.0, "Workers cut blocks."),
+             (10.4, "Nobody came back."), (14.0, "And the question stays open.")]
+    beats, words, place = _made(tmp_path, lines)
+    scenes = [tmp_path / "a.jpg", tmp_path / "b.jpg", place, tmp_path / "c.jpg"]
+    durations = [b["end"] - b["start"] for b in beats]
+    monkeypatch.setattr(graphic_match, "cued", lambda clip, beat: True)
+    monkeypatch.setattr(graphic_match, "early", lambda clip, beat: 2.0)        # it asks for 2 s more
+    numbers = tmp_path / "graphic_numbers.mp4"
+    nb, nd, moves = sp.fit_graphic_beats(beats, [*scenes[:2], numbers, scenes[3]], durations, words)
+    assert nb[2]["start"] == pytest.approx(8.4)             # any other graphic takes the pause it asks for
+    nb, nd, moves = sp.fit_graphic_beats(beats, scenes, durations, words)
+    assert nb[2]["start"] == pytest.approx(10.0) and nd[2] == pytest.approx(4.0) and sum(nd) == pytest.approx(18.0)
+    assert [(m["cut"], m["seconds"] if m["cut"] == "earlier" else m["short_s"]) for m in moves] == [
+        ("earlier", pytest.approx(0.4)), ("kept", pytest.approx(1.6))]
+
+
+def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
+    """graphics.draw_for_beats cuts its beats from the words: a map on a beat from 10 s on is worded by the place
+    said before it; one left on a beat before 10 s (the planner gives it none) is not drawn for it, and its row and
+    the review card say why."""
+    from src import graphics
+    run = RUNS["ob"]
+    words, clip = _words(run), _map(tmp_path, run["location"])
+    starts = run["beat_starts"]
+    durations = [b - a for a, b in zip(starts, [*starts[1:], run["seconds"]], strict=True)]
+    asked = []
+
+    def fake(payload, topic, work_dir, beat=None, **kw):
+        asked.append(beat)
+        return []
+    monkeypatch.setattr(graphics, "make_all", fake)
+    monkeypatch.setattr(graphics, "map_place", lambda topic: dict(graphic_match.place_of(clip)))
+
+    def draw(at: int) -> tuple[dict, dict]:
+        asked.clear()
+        payload: dict = {}
+        scenes = [clip if k == at else tmp_path / f"p{k}.jpg" for k in range(len(starts))]
+        _scenes, rows = graphics.draw_for_beats(scenes, durations, run["seconds"], words, payload, {}, tmp_path)
+        return rows[0], payload
+    row, payload = draw(4)                                   # 19.6 s, "weighing around 1,200 short tons, ..."
+    plan = asked[0][2]
+    assert plan is not None and plan.place["name"] == "Aswan Granite Quarries" and row["start"] == 19.6
+    row, payload = draw(1)                                   # 4.4 s, "In the stone quarries of Aswan, Egypt, ..."
+    assert [b[2] for b in asked] == [None] and row["start"] == 4.4          # (the stub draws nothing: asked once)
+    assert "map graphic stays on beat 2, but its beat starts before 10 s" in payload["scene_plan_note"]
+    # with nothing said before it, a beat from 10 s on that does not name the place cannot carry it
+    elsewhere = {**graphic_match.place_of(clip), "label": "Stone City", "city": "Harlow", "region": "Vale",
+                 "country": "Ruritania"}
+    monkeypatch.setattr(graphics, "map_place", lambda topic: elsewhere)
+    row, payload = draw(4)
+    assert [b[2] for b in asked] == [None]
+    assert "map graphic stays on beat 5, but its beat does not name the place" in payload["scene_plan_note"]

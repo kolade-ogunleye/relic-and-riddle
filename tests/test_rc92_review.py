@@ -136,12 +136,20 @@ def _map_on(monkeypatch, place, text):
 ASWAN = {"label": "Unfinished Obelisk", "city": "Aswan", "region": "Upper Egypt", "country": "Egypt"}
 
 
-def test_a_place_the_hook_names_is_shown_on_the_next_beat(monkeypatch):
+def test_a_place_the_hook_names_is_shown_on_the_first_beat_from_ten_seconds(monkeypatch):
+    """rc104: never on the beat after the hook (3 to 5 s in production); the first beat that starts at or after 10 s
+    shows the place the narration named before it."""
     at, beats = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk of Aswan abandoned in its bed? Workers cut "
-                        "deep trenches around it by hand for months. Then they burned and wedged away the upper rock.")
-    assert at == 1 and "Aswan" in beats[0]["text"] and "Aswan" not in beats[1]["text"]
-    plan = beat_cues.plan("map", ASWAN, beat_cues.Beat.of(beats[1]))
+                        "deep trenches around it by hand for months. Then they burned and wedged away the upper rock. "
+                        "A crack ran through the granite. So the carvers walked away from it.")
+    first = next(k for k, b in enumerate(beats) if b["start"] >= 10.0)
+    assert at == first > 1 and "Aswan" in beats[0]["text"] and all("Aswan" not in b["text"] for b in beats[1:])
+    plan = beat_cues.plan("map", ASWAN, beat_cues.Beat.of(beats[at]))
     assert plan.holds and plan.place == {"name": "Aswan", "level": "city"}
+    assert not beat_cues.plan("map", ASWAN, beat_cues.Beat.of(beats[1])).holds
+    short, _ = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk of Aswan abandoned in its bed? Workers cut "
+                       "deep trenches around it by hand for months.")
+    assert short is None                                    # no beat from 10 s on: no map
 
 
 def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):

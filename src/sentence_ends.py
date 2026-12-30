@@ -114,12 +114,20 @@ def joined(words: Sequence[str]) -> set[int]:
     return out
 
 
-def is_inside(text: str, at: int) -> bool:
-    """Whether the stop just before `at` (white space on either side) stands inside a sentence of `text`."""
-    head, tail = text[max(0, at - 80):at].rstrip(), text[at:at + 40]
+def is_inside(text: str, at: int, start: int = 0) -> bool:
+    """Whether the stop before this position belongs inside the current sentence."""
+    left = max(start, at - 80)
+    head, tail = text[left:at].rstrip(), text[at:at + 40]
     if not head.endswith("."):
         return False
-    gap = text[max(0, at - 80) + len(head):at] + tail[:len(tail) - len(tail.lstrip())]
+    gap = text[left + len(head):at] + tail[:len(tail) - len(tail.lstrip())]
+    if not gap:
+        # A missing separator may be a typo. Only a digit on each side makes
+        # a decimal point, and only a single letter on each side joins A.D.
+        if head[-2:-1].isdigit() and tail[:1].isdigit():
+            return True
+        if re.search(r"\b[A-Za-z]\.$", head) and re.match(r"[A-Za-z]\.", tail):
+            return True
     said, rest = head.split(), tail.split()
     if not rest or "\n" in gap and not rest[0][:1].islower():
         return False   # a line of its own
@@ -129,7 +137,15 @@ def is_inside(text: str, at: int) -> bool:
 
 def breaks(text: str, pattern: re.Pattern[str] = BREAK) -> list[re.Match[str]]:
     """The matches of `pattern` in `text` that are really a sentence's end."""
-    return [m for m in pattern.finditer(text) if not is_inside(text, m.end())]
+    out = []
+    start = 0
+    for match in pattern.finditer(text):
+        if not is_inside(text, match.end(), start):
+            out.append(match)
+            # Without a space, the preceding sentence would become part of
+            # the next name ("disputed.Dr." instead of "Dr.").
+            start = match.end()
+    return out
 
 
 def split(text: str, pattern: re.Pattern[str] = BREAK) -> list[str]:

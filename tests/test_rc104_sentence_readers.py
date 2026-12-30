@@ -148,3 +148,13 @@ def test_facebook_hedge_reader_keeps_dotted_eras_and_decimal_figures_whole():
     from src.fb_text_post import _sentences
     assert _sentences("In A.D. 560 it measured 3.5 feet. No. 6 still stands.") == [
         "In A.D. 560 it measured 3.5 feet.", "No. 6 still stands."]
+
+
+@pytest.mark.parametrize("claim", [
+    "1200 builders built the stone fortress.", "T. rex lived here.", "J. P. Morgan paid for it.",
+    "A.D. 560 was the year.", "In 210 B.C. they came.", "Dr. Smith found it.", "No. 6 shows this.",
+])
+def test_missing_space_does_not_hide_a_new_claim_starting_with_a_number_or_name(claim):
+    from src.fb_text_post import _sentences
+    prior = "The date is disputed."
+    assert _sentences(prior + claim) == [prior, claim]

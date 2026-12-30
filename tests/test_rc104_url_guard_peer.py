@@ -300,7 +300,7 @@ def test_a_redirect_to_a_hop_that_is_not_allowed_is_refused_before_it_is_asked(s
 
 @pytest.mark.parametrize("tls", [False, True], ids=["plain", "tls"])
 def test_an_answer_that_was_not_streamed_is_not_judged_and_is_handed_on(served, tls):
-    """The HEAD before a cited page (free_evidence): read to its end by the library, its peer not known."""
+    """A non-streamed HEAD releases its connection. The cited-page reader now requests a streamed HEAD."""
     base, session, asked = served(tls=tls)
     head = url_guard.follow(base + "/page", lambda u, **kw: session.head(u, timeout=10, **kw), allowed=everywhere)
     assert head.status_code == 200 and url_guard.peer_address(head) is None

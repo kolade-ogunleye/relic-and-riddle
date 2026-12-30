@@ -141,8 +141,9 @@ def _page_text(url: str, until: float) -> Optional[str]:
     headers = dict(PLAIN_HEADERS)   # a cited page: no contact
 
     def head_of(link: str, **kw):   # a Wikimedia host only through the shared 429 hold (rc89): a GET, left unread
-        return commons.get(link, stream=True, **kw) if commons.is_wikimedia(
-            urlparse(link).hostname or "") else requests.head(link, **kw)
+        request = commons.get if commons.is_wikimedia(urlparse(link).hostname or "") else requests.head
+        # Keep the connection until follow has checked the peer, including for a bodyless HEAD.
+        return request(link, stream=True, **kw)
     try:
         head = url_guard.follow(url, head_of, headers=headers, timeout=20)
         kind = head.headers.get("Content-Type") if head.status_code == 200 else ""

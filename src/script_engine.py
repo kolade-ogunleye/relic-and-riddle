@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from typing import Callable, Dict, Any, List, NamedTuple, Optional, Tuple
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError, create_model
 
@@ -1103,6 +1104,18 @@ _JSON_PAIR = re.compile(r'"(\w+)"\s*:\s*("(?:[^"\\]|\\.)*("?)|-?\d+(?:\.\d+)?|tr
 _JSON_SYNTAX = re.compile(r'[\s,{}\[\]":]+')
 
 
+def _source_label(url: Any) -> str:
+    """A short label when cleaning removed a page's entire title. Never use the raw title as a fallback."""
+    try:
+        location = urlsplit(str(url or ""))
+        host = location.hostname or ""
+    except ValueError:
+        return "Source"
+    if location.scheme in ("http", "https") and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", host):
+        return host
+    return "Source"
+
+
 def shown_draft(draft: dict[str, Any]) -> dict[str, Any]:
     """`draft` as a writer is shown it again (the reviser's <draft>, <previous_draft>, the other writer's
     <best_draft>): the same package, its sources' titles as plain words. A draft is the writer's own text except
@@ -1112,8 +1125,14 @@ def shown_draft(draft: dict[str, Any]) -> dict[str, Any]:
     sources = draft.get("sources")
     if not isinstance(sources, list):
         return draft
-    return {**draft, "sources": [{**s, "title": prompt_fence.plain_caption(s.get("title"), SOURCE_TITLE_CHARS)}
-                                 if isinstance(s, dict) else s for s in sources]}
+
+    def shown(source):
+        if not isinstance(source, dict):
+            return source
+        title = prompt_fence.plain_caption(source.get("title"), SOURCE_TITLE_CHARS)
+        return {**source, "title": title or _source_label(source.get("url"))}
+
+    return {**draft, "sources": [shown(source) for source in sources]}
 
 
 SOURCE_TITLE_CHARS = 300   # of a shown source's title; a page's title is far shorter

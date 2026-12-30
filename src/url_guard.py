@@ -25,11 +25,11 @@ What that does and does not close (audit of rc103, security-6):
   stays). Measured on loopback against the pinned requests and urllib3, plain and over TLS, in
   tests/test_rc104_url_guard_peer.py. That covers every answer that is handed on with a body to read, which is
   how every body is fetched here (a streamed GET: free_evidence.page_text, the image downloads, the credits page);
-- NOT judged: a redirect's own answer (any 3xx) and an answer that was not streamed (the HEAD before a cited
-  page). The library has read those to their end and let go of the socket before follow() sees them, so their
-  peer cannot be known. Of a redirect only the Location is used, and only as the next hop: that hop is checked
-  before it is asked, and its answer is judged like any other. The HEAD's Content-Type only decides whether the
-  streamed GET is made, and that GET is judged;
+- The HEAD before a cited page is streamed too, so the attached connection can still identify its peer.
+  If the server closed a bodyless response there may be no socket left to check.
+- The library can also release the connection before follow() sees a redirect or a non-streamed response.
+  Only the redirect's Location is used, and only as the next hop. Each hop is checked before it is asked,
+  and its answer is judged like any other.
 - NOT judged: anything through a proxy (HTTP, CONNECT or SOCKS). The peer is the proxy there, so it says nothing;
 - a peer that cannot be known is "not known" (None), never a refusal: the answer is handed on as before rc104.
 Connecting to the checked address itself (an adapter that pins it and keeps the name for the certificate) would

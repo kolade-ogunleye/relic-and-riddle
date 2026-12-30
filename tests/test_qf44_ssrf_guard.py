@@ -72,10 +72,15 @@ class _Net:
         return resp
 
     def install(self, monkeypatch):
+        self.head_streams = []
+
+        def head(url, params=None, headers=None, timeout=None, allow_redirects=False, stream=False):
+            self.head_streams.append(stream)
+            return self.request("HEAD", url, allow_redirects)
+
         monkeypatch.setattr(requests, "get", lambda url, params=None, headers=None, timeout=None, stream=False,
                             allow_redirects=True: self.request("GET", url, allow_redirects))
-        monkeypatch.setattr(requests, "head", lambda url, params=None, headers=None, timeout=None,
-                            allow_redirects=False: self.request("HEAD", url, allow_redirects))
+        monkeypatch.setattr(requests, "head", head)
         monkeypatch.setattr(commons.time, "sleep", lambda s: None)
         return self
 
@@ -133,6 +138,13 @@ def test_page_text_heads_first_and_skips_what_is_not_a_page(monkeypatch):
     net = _Net({"https://cited.example.org/f.pdf": (200, {"Content-Type": "application/pdf"}, b"%PDF")}).install(monkeypatch)
     assert free_evidence.page_text("https://cited.example.org/f.pdf") is None
     assert net.seen == [("HEAD", "https://cited.example.org/f.pdf")]
+
+
+def test_cited_page_keeps_the_head_connection_available_for_the_peer_check(monkeypatch):
+    net = _Net({"https://cited.example.org/a": (302, {"Location": "/b"}, b""),
+                "https://cited.example.org/b": (200, {"Content-Type": "text/html"}, PAGE)}).install(monkeypatch)
+    assert "4,700 tonnes" in free_evidence.page_text("https://cited.example.org/a")
+    assert net.head_streams == [True, True]
 
 
 def test_page_text_stops_after_too_many_redirects(monkeypatch):

@@ -16,6 +16,7 @@ prompt; a call added anywhere fails it until it is read and named.
 import ast
 import json
 import re
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -396,6 +397,20 @@ def test_a_draft_without_sources_is_shown_as_it_is():
         assert script_engine.shown_draft(draft) == draft
 
 
+@pytest.mark.parametrize("title", ["Return of the king", "Follow the river", "<span></span>"])
+def test_a_shown_draft_names_the_host_when_cleaning_leaves_no_page_title(title):
+    item = {"title": title, "url": "https://museum.example.org/exhibits/stone?id=35"}
+    shown = script_engine.shown_draft({"sources": [item]})
+    assert shown["sources"] == [{**item, "title": "museum.example.org"}]
+    assert item["title"] == title
+
+
+@pytest.mark.parametrize("url", [None, "not a URL", "https://[bad", "https://an invalid host/title"])
+def test_a_missing_source_host_still_leaves_a_plain_label(url):
+    draft = {"sources": [{"title": "Return of the king", "url": url}]}
+    assert script_engine.shown_draft(draft)["sources"][0]["title"] == "Source"
+
+
 def test_the_reviser_is_shown_the_draft_with_plain_source_titles(monkeypatch):
     seen = {}
 
@@ -424,10 +439,7 @@ def test_every_draft_put_into_a_writers_prompt_goes_through_shown_draft():
 # The ways a module asks a model: called, or handed on under another name (`call = free_llm.call if ... else ...`).
 ASKS = {"free_llm": {"call", "billed", "structured", "direct", "_openai_takes"}, "gemini": {"structured", "research"},
         "llm": {"structured_call", "research", "research_with_evidence"}, "claude_first": {"ask", "write"},
-        "check_call": {"ask"}}
-# The same functions under their bare names, where a module imports them (a local `ask` or `research` is not one)
-IMPORTED = {"llm": {"structured_call", "research", "research_with_evidence"}, "check_call": {"ask"},
-            "script_engine": {"_structured"}}
+        "check_call": {"ask"}, "openai_llm": {"structured"}, "script_engine": {"_structured"}}
 
 # They pass a caller's prompt on and write none of their own
 PLUMBING = {"llm", "free_llm", "gemini", "claude_first", "check_call"}
@@ -533,7 +545,7 @@ SITES = {
     "trace_check.trace_act": (1, own(SHEET_ONLY + "one act's own narration")),
     "trace_check._by_another": (3, passes("trace_check.trace_act")),
     "trace_check.evidence_check": (2, fence("evidence_check")),
-    "trace_check._second_check": (3, passes("trace_check.evidence_check")),
+    "trace_check._second_check": (4, passes("trace_check.evidence_check")),
     "trace_check._evidence_on_claude": (1, passes("trace_check.evidence_check")),
     "trace_check._evidence_on_openai": (1, passes("trace_check.evidence_check")),
     "video_qa.review_scale_still": (2, fence("_source_words", "review_scale_still")),
@@ -545,17 +557,38 @@ def call_sites(text: str) -> dict[str, int]:
     """{function: how many times it names a way to ask a model}, a function being a module's own or a class's
     method (what is nested inside one counts for it)."""
     tree = ast.parse(text)
-    names: set[str] = set()
+    # Count references as well as calls so a writer passed to another function is still inventoried.
+    # Track every binding conservatively, even if a local name has a different meaning elsewhere.
+    names = {(module, entry) for module, entries in ASKS.items() for entry in entries}
+    names.update(("src", module, entry) for module, entries in ASKS.items() for entry in entries)
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module in IMPORTED:
-            names |= {a.asname or a.name for a in node.names if a.name in IMPORTED[node.module]}
-    names |= {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_structured"}
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname and alias.name.startswith("src."):
+                    names.update((alias.asname, entry) for entry in ASKS.get(alias.name[4:], ()))
+        elif isinstance(node, ast.ImportFrom):
+            package = node.module or ""
+            if node.level == 0 and package != "src" and not package.startswith("src."):
+                continue
+            module = package.removeprefix("src.")
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if package in ("", "src"):
+                    names.update((bound, entry) for entry in ASKS.get(alias.name, ()))
+                elif alias.name in ASKS.get(module, ()):
+                    names.add((bound,))
+    names.update((n.name,) for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and n.name == "_structured")
     found: dict[str, int] = {}
 
     def asks(node: ast.AST) -> bool:
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            return node.attr in ASKS.get(node.value.id, ())
-        return isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names
+        if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load):
+            return False
+        attrs = []
+        while isinstance(node, ast.Attribute):
+            attrs.append(node.attr)
+            node = node.value
+        return isinstance(node, ast.Name) and (node.id, *reversed(attrs)) in names
 
     def walk(node: ast.AST, where: str, depth: int) -> None:
         for child in ast.iter_child_nodes(node):
@@ -572,19 +605,35 @@ def call_sites(text: str) -> dict[str, int]:
     return found
 
 
+@cache
 def functions(text: str) -> dict[str, str]:
     """{name: source} of a module's functions and its classes' methods."""
     tree, out = ast.parse(text), {}
+    # AST columns count UTF-8 bytes. Index lines once instead of splitting a whole module for every method.
+    data = text.encode("utf-8")
+    starts = [0, 0, *(m.end() for m in re.finditer(b"\n", data))]
+
+    def segment(node):
+        return data[starts[node.lineno] + node.col_offset:starts[node.end_lineno] + node.end_col_offset].decode()
+
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out[node.name] = ast.get_source_segment(text, node) or ""
+            out[node.name] = segment(node)
         elif isinstance(node, ast.ClassDef):
             for inner in node.body:
                 if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    out[f"{node.name}.{inner.name}"] = ast.get_source_segment(text, inner) or ""
+                    out[f"{node.name}.{inner.name}"] = segment(inner)
     return out
 
 
+def test_inventory_preserves_source_boundaries():
+    text = "def one(): return 'café'  # comment\nclass Two:\n    async def three(self):\n        return '🗓'\n"
+    tree = ast.parse(text)
+    assert functions(text) == {"one": ast.get_source_segment(text, tree.body[0]),
+                               "Two.three": ast.get_source_segment(text, tree.body[1].body[0])}
+
+
+@cache
 def _sources() -> dict[str, str]:
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted((ROOT / "src").glob("*.py"))}
 
@@ -644,6 +693,22 @@ def test_the_detector_sees_a_call_however_it_is_made():
     assert got == {"direct": 1, "handed_on": 2, "nested": 1, "through_the_purse": 1, "Writer.write": 1,
                    "not_a_call": 2}          # a parameter that hides an imported name still counts: read it
     assert call_sites("def research(job):\n    return job\n\ndef answer(research):\n    return research(1)\n") == {}
+
+
+@pytest.mark.parametrize(("imports", "ref"), [
+    ("from . import openai_llm", "openai_llm.structured"),
+    ("from . import gemini as provider", "provider.structured"),
+    ("from src import claude_first as writer", "writer.write"),
+    ("import src.free_llm as engine", "engine.call"),
+    ("import src.openai_llm", "src.openai_llm.structured"),
+    ("from src.llm import structured_call as writer", "writer"),
+    ("from src.check_call import ask", "ask"),
+    ("from .openai_llm import structured as write", "write"),
+    ("from src.script_engine import _structured as write", "write"),
+])
+def test_the_call_inventory_includes_module_and_function_aliases(imports, ref):
+    text = f"{imports}\nasync def describe():\n    selected = {ref}\n    return selected('prompt')\n"
+    assert call_sites(text) == {"describe": 1}
 
 
 def test_no_module_is_left_unread():

@@ -168,10 +168,21 @@ def _with_thinking(prompt: int, answer: int, thinking: int, other: int, total: i
     return answer if total and total == prompt + answer + other and thinking else answer + thinking
 
 
+def _reported(usage: object = None, prompt: str = "total_input_tokens", output: str = "total_output_tokens",
+              *extra: str) -> None:
+    """Tell an active cost check before missing fields default to zero or malformed values raise."""
+    from .ops import incomplete_usage, record_llm_charge
+    fields = usage if isinstance(usage, dict) else {}
+    if incomplete_usage(fields.get(prompt), fields.get(output), *(fields.get(k) for k in extra)):
+        record_llm_charge(None)
+
+
 def _interaction_used(data: dict[str, Any]) -> Used:
     """An Interactions reply's usage. What a search put into the prompt (total_tool_use_tokens) is not billed
     ("Search Grounding (retrieved tokens excluded)", /pricing); each search query is."""
     said = data.get("usage") or {}
+    _reported(said, "total_input_tokens", "total_output_tokens", "total_thought_tokens",
+              "total_cached_tokens", "total_tool_use_tokens", "total_tokens")
     prompt = _n(said.get("total_input_tokens"))
     counted = sum(_n(c.get("count")) for c in said.get("grounding_tool_count") or []
                   if isinstance(c, dict) and c.get("type") == "google_search")
@@ -198,6 +209,11 @@ def _content_used(body: dict[str, Any]) -> Used:
     end = str(first.get("finishReason") or "")
     if end not in (*_BILLED_ENDS, "SAFETY"):
         return Used()
+    if end == "SAFETY":  # only the prompt is billed
+        _reported(said, "promptTokenCount", "promptTokenCount")
+    else:
+        _reported(said, "promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount",
+                  "cachedContentTokenCount", "toolUsePromptTokenCount", "totalTokenCount")
     prompt = _n(said.get("promptTokenCount"))
     out = 0 if end == "SAFETY" else _with_thinking(
         prompt, _n(said.get("candidatesTokenCount")), _n(said.get("thoughtsTokenCount")),
@@ -257,10 +273,14 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
     try:
         data = resp.json()
     except ValueError:
+        if resp.status_code == 200:
+            _reported()
         raise GeminiError(f"Gemini returned HTTP {resp.status_code} with no JSON.")
     if isinstance(data, list):  # some errors arrive as a one-element list, [{"error": {...}}] (2026-10-24: the
         data = next((d for d in data if isinstance(d, dict)), {"error": data})  # billed key's failure read as AttributeError)
     if not isinstance(data, dict):
+        if resp.status_code == 200:
+            _reported()
         raise GeminiError(f"Gemini error HTTP {resp.status_code}: {str(data)[:300]}")
     if not resp.ok or data.get("errors"):
         raise GeminiError(f"Gemini error HTTP {resp.status_code}: {data.get('errors') or data.get('error') or data}")
@@ -468,6 +488,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
             body_json = resp.json()
             _add_usage(_content_used(body_json))
         except (AttributeError, ValueError) as e:
+            _reported()
             raise GeminiError(f"Gemini vision reply was not JSON: {e}") from e
         # The answer's text parts, a thought part aside; a reply with none says why (it was logged only as
         # "did not match the schema: 'parts'", run audit 2026-10-29).

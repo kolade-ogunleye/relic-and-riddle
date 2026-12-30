@@ -510,24 +510,33 @@ def _record_estimate(model: str, tokens_in: int, usd: float, *, held: str | None
         log.warning("Could not record Claude usage: %s", e)
 
 
-def _record(response) -> None:
-    held, written = _hold.get(), _record_answer(response)
+def _record(response):
+    """Book the response before summary logging. Return usable counts for the call record."""
+    from .ops import incomplete_usage
+    usage = getattr(response, "usage", None)
+    if usage is not None and any(
+            incomplete_usage(getattr(part, "input_tokens", None), getattr(part, "output_tokens", None),
+                             getattr(part, "cache_creation_input_tokens", None),
+                             getattr(part, "cache_read_input_tokens", None))
+            for _, part in _attempts(getattr(response, "model", CLAUDE_MODEL), usage)):
+        usage = None
+    held, written = _hold.get(), _record_answer(response, usage)
     if held is None:
-        return
+        return usage
     from . import claude_first
     _hold.set(None)
     key, model, tokens, most = held
     if written:
         claude_first.release(key)
-    elif getattr(response, "usage", None) is None:   # an answer that tells no usage: the most it may have cost
+    elif usage is None:   # an answer that tells no usage: the most it may have cost
         _record_estimate(model, tokens, most, held=key)
     # else the ledger could not be written: the hold stays, and is booked at the most when it runs out
+    return usage
 
 
-def _record_answer(response) -> bool:
+def _record_answer(response, usage) -> bool:
     """Whether the answer's cost is in the ledger."""
     from .ops import record_llm_charge
-    usage = getattr(response, "usage", None)
     record = _record_usage
     if record is None and _hold.get():   # a process that wired no ledger (a script): the cap still counts it
         from .db import PipelineDatabase
@@ -988,10 +997,9 @@ def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, 
             record_llm_call(current_task(), "claude", _time.perf_counter() - started, outcome=type(e).__name__,
                             metered_attempts=True)
             raise
-    usage = getattr(response, "usage", None)
+    usage = _record(response)
     record_llm_call(current_task(), model_used, _time.perf_counter() - started, metered_attempts=True,
                     tokens_in=sum(_input_parts(usage)), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
-    _record(response)
     _check_stop(response)
     if response.parsed_output is None:
         raise LLMError(f"No structured output returned (stop_reason={response.stop_reason}).")

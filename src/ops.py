@@ -518,6 +518,18 @@ def on_llm_call(count, *, charge=None):
         _meters.reset(token)
 
 
+def incomplete_usage(inputs: object, outputs: object, *extra: object) -> bool:
+    """Only request-level meters need to distinguish a missing price from a real zero.
+
+    A successfully answered request must have both counts and some tokens. Separate cache
+    or thinking counts are optional. Refusals before a provider answers are handled separately.
+    """
+    if not any(charge is not None for _, charge in _meters.get()):
+        return False
+    counts = [inputs, outputs, *(n for n in extra if n is not None)]
+    return any(type(n) is not int or n < 0 for n in counts) or not (inputs or outputs)
+
+
 def record_llm_attempt(model: str, tokens_in: int, tokens_out: int) -> None:
     """A retried request can consume tokens even when it returns no usable text."""
     for count, charge in _meters.get():

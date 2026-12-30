@@ -308,6 +308,9 @@ class Jobs:
                 with cancellable(event):
                     with drawn:
                         with self.lock:
+                            if job_names.split(job["resource"])[0] == "fb-test-drafts":
+                                from . import fb_text_trial
+                                fb_text_trial.reset_spend(self.db)
                             job["state"] = "running"
                             job["running_at"] = datetime.now(UTC).isoformat()   # what a cancel would lose
                             self._kept(job)

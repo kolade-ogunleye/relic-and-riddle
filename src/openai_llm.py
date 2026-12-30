@@ -344,7 +344,7 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
                effort: str | None = "high", max_tokens: int = 16000, request_timeout: float | None = None) -> T:
     """One request on OPENAI_MODEL whose answer must validate against `schema`. Raises OpenAIUnavailable (an
     outage: 429, 5xx, timeout, unreachable), OpenAICreditExhausted, or LLMError. The caller checks ready() first."""
-    from .ops import record_llm_call
+    from .ops import incomplete_usage, record_llm_call
     model = config.OPENAI_MODEL
     kwargs = {"model": model, "instructions": system, "input": [{"role": "user", "content": _content(prompt)}],
               "text": text_format(schema), "max_output_tokens": int(max_tokens) + REASONING_RESERVE_TOKENS,
@@ -354,7 +354,7 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
         kwargs["reasoning"] = {"effort": effort}
     check_dispatch()
     started = time.perf_counter()
-    response, status = None, "ok"
+    usage, status = None, "ok"
     try:
         try:
             create = _client().responses.create
@@ -373,18 +373,20 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
                 raise translated from e
             raise translated from None   # a rejected key's message is not chained into the traceback
         usage = getattr(response, "usage", None)
+        details = getattr(usage, "input_tokens_details", None)
+        if incomplete_usage(getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None),
+                            getattr(details, "cached_tokens", None), getattr(details, "cache_write_tokens", None)):
+            usage = None
         _record_spend(model, usage, task_class)
         result = _answer(response, schema)
     except Exception as e:
         status = status if status != "ok" else type(e).__name__
-        usage = getattr(response, "usage", None)
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
                         tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
                         tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
                         metered_attempts=True, attempts=[{"key": "openai", "status": status,
                                    "seconds": round(time.perf_counter() - started, 2)}])
         raise
-    usage = getattr(response, "usage", None)
     record_llm_call(current_task(), model, time.perf_counter() - started, role=role, metered_attempts=True,
                     tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
                     tokens_out=int(getattr(usage, "output_tokens", 0) or 0),

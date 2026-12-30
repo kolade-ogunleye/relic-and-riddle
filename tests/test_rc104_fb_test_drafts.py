@@ -1432,3 +1432,97 @@ def test_last_tier_checks_after_client_setup_and_counts_an_unanswered_request(dr
     assert trial.spent_by(dry) == pytest.approx(round(sum(ledger), 4))
     assert feed_budget.spent(dry, SUNDAY) == pytest.approx(round(7.99 + sum(ledger), 4))
     assert _rows(dry) == 0
+
+
+@pytest.mark.parametrize("provider", ["gemini", "claude", "openai"])
+@pytest.mark.parametrize("counts", [None, {}, {"input_tokens": 100}, {"output_tokens": 100},
+                                    {"input_tokens": 0, "output_tokens": 0},
+                                    {"input_tokens": "bad", "output_tokens": 1},
+                                    {"input_tokens": -10, "output_tokens": 200},
+                                    {"input_tokens": True, "output_tokens": 10},
+                                    {"input_tokens": 20_000, "output_tokens": 1_000}])
+def test_billed_answer_without_reliable_usage_blocks_the_next_draft(dry, monkeypatch, provider, counts):
+    from types import SimpleNamespace as Box
+    from src import claude_first, gemini, openai_llm, provider_status
+
+    monkeypatch.setattr(trial, "MOST", 2)
+    monkeypatch.setattr(provider_status, "clear", lambda *_: None)
+    dry.set_setting(feed_budget.SPENT, json.dumps({"week": feed_budget.week_of(SUNDAY), "usd": 7.99}))
+    calls = []
+    usage = Box(**counts) if counts is not None else None
+
+    if provider == "gemini":
+        model = "gemini-3.8-flash"
+        monkeypatch.setattr(config, "GEMINI_API_KEY", "offline")
+        monkeypatch.setattr(gemini, "is_configured", lambda *_: True)
+        monkeypatch.setattr(free_llm, "_hold", lambda *_: "held")
+        monkeypatch.setattr(free_llm.cost_ledger, "book", lambda *a, **kw: None)
+
+        def post(url, **kwargs):
+            calls.append(provider)
+            prompt = kwargs["json"]["input"]
+            text = dry.models.write("system", prompt, ft.TextPostDraft).model_dump_json()
+            answer = {"status": "completed",
+                      "steps": [{"type": "model_output", "content": [{"type": "text", "text": text}]}]}
+            if counts is not None:
+                answer["usage"] = {"total_" + k: v for k, v in counts.items()}
+            return Box(status_code=200, ok=True, json=lambda: answer)
+        monkeypatch.setattr(gemini.requests, "post", post)
+
+        def ask(s, p, schema, **kw):
+            token = free_llm._attempts.set([])
+            try:
+                return free_llm._ask_billed(s, p, schema, model, "light")
+            finally:
+                free_llm._attempts.reset(token)
+    elif provider == "claude":
+        model = "claude-opus-5-5"
+        monkeypatch.setattr(claude_first, "on", lambda: False)
+        monkeypatch.setattr(llm, "model_chain", lambda _: [model])
+        monkeypatch.setattr(llm, "_record_usage", lambda **kwargs: None)
+        monkeypatch.setattr(llm, "RETRY_PAUSE_SECONDS", 0)
+
+        def transport(**kwargs):
+            calls.append(provider)
+            value = dry.models.write("system", kwargs["messages"][0]["content"], ft.TextPostDraft)
+            return Box(usage=usage, model=model, stop_reason="end_turn", parsed_output=value)
+        monkeypatch.setattr(llm, "_client", lambda: Box(beta=Box(messages=Box(parse=transport))))
+        ask = llm.structured_call
+    else:
+        monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.2-astra")
+        monkeypatch.setattr(openai_llm, "_db", lambda: dry)
+
+        def create(**kwargs):
+            calls.append(provider)
+            return Box(usage=usage)
+        monkeypatch.setattr(openai_llm, "_client", lambda: Box(responses=Box(create=create)))
+
+        def ask(s, p, schema, **kw):
+            monkeypatch.setattr(openai_llm, "_answer", lambda *_: dry.models.write(s, p, schema))
+            return openai_llm.structured(s, p, schema)
+    monkeypatch.setattr(script_engine, "_structured", ask)
+    if counts and counts.get("input_tokens") == 20_000:
+        trial.job(dry, SUNDAY)
+        assert feed_budget.spent(dry, SUNDAY) >= 8.0 and trial.spent_by(dry) > 0
+        assert not dry.get_setting(feed_budget.PENDING_TEST)
+    else:
+        with pytest.raises(operator_jobs.Refusal, match="cost"):
+            trial.job(dry, SUNDAY)
+        assert dry.get_setting(feed_budget.PENDING_TEST)
+        with pytest.raises(operator_jobs.Refusal, match="cost"):
+            trial.job(dry, SUNDAY)
+    assert calls == [provider] and not _rows(dry)
+
+
+def test_announce_never_displays_the_prior_jobs_spend(dry, monkeypatch):
+    from types import SimpleNamespace as Box
+    each = _paid(monkeypatch)
+    jobs = operator_jobs.Jobs(dry)
+    announced, completed = [], []
+    for _ in range(2):
+        jobs.submit(Box(submit=lambda run: run()), "Writing test drafts", lambda: trial.job(dry, SUNDAY),
+                    lambda job, result: completed.append(job["state"]), resource=trial.RESOURCE,
+                    announce=lambda job: announced.append(jobs.stakes(job["id"])["spent"]))
+        assert trial.spent_by(dry) == pytest.approx(3 * each)
+    assert completed == ["completed", "completed"]
+    assert announced == [0, 0]

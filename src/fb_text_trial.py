@@ -213,6 +213,11 @@ def _turn() -> Iterator[None]:
 _spending: dict[str, float] = {}   # {database: what the job running on it has cost so far, at list prices}
 
 
+def reset_spend(db: Any) -> None:
+    """A new job has no spend, including while its starting screen is drawn."""
+    _spending[str(db.db_path)] = 0.0
+
+
 def spent_by(db: Any) -> float:
     """What the test drafts' job of this process has cost so far, the draft being written included: its own model
     calls at the prices the week's limit counts them at (feed_budget.equivalent), so it is what the job has added to
@@ -251,7 +256,7 @@ def job(db: Any, now: datetime | Callable[[], datetime] | None = None, *, confir
     if why := held_up(db, began):
         raise Refusal(why[:1].upper() + why[1:])
     made_at = datetime.now(UTC).isoformat()
-    _spending[str(db.db_path)] = 0.0
+    reset_spend(db)
     drafts: list[dict[str, Any]] = []
     with supply.dry_runs_count(), on_llm_call(_count(db), charge=lambda usd: _charge(db, usd)):
         days = _days(db, began)

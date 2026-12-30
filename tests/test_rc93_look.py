@@ -146,6 +146,8 @@ def test_no_button_or_line_carries_a_second_count(db):
         b["text"]
         for b in flat(rows + pinned)
         if re.search(r"\d", b["text"]) and "Make" not in b["text"] and "Try" not in b["text"]
+        # rc104: the button that opens one review names it, by its number on the list and its name: no count
+        and not str(b.get("callback_data", "")).startswith("rvshow:")
     ] == []
 
 

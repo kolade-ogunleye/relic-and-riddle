@@ -165,6 +165,7 @@ def hold_seconds(retry_after, host: str) -> int:
 # rc104: a host whose first 429 is final, whatever wait it names: nothing is waited out and asked again, the host is
 # held at once (the US National Archives catalogue, src/national_archives.py: its searches and its picture files).
 STOP_AT_429 = frozenset({archives_hold.HOST})
+_archives_lock = threading.Lock()
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
 HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
 DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
@@ -250,7 +251,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     RATE_LIMIT_HOLD_MAX (rc89: hold_seconds). A host in STOP_AT_429 is held at its first 429, never waited on.
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
-    host = (urlparse(str(url or "")).hostname or "").lower()
+    host = (urlparse(str(url or "")).hostname or "").lower().rstrip(".")
     if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
         raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     if _searches(params) and time.monotonic() < _search_rests_until.get(host, 0):
@@ -300,9 +301,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         raise requests.RequestException("Wikimedia's search is too busy; try again later.")
     if resp.status_code == 429:
         hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
-        _held_until[host] = time.monotonic() + hold
+        until = time.monotonic() + hold
         if host == archives_hold.HOST:
+            with _archives_lock:
+                _held_until[host] = max(until, _held_until.get(host, 0.0))
             archives_hold.keep(hold)
+        else:
+            _held_until[host] = until
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
         if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
             from datetime import UTC, datetime, timedelta
@@ -315,12 +320,16 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     return resp
 
 
+def uses_shared_hold(url: str) -> bool:
+    """The hosts whose 429 ends a request for all callers, including reference or evidence lookups."""
+    host = (urlparse(str(url or "")).hostname or "").lower().rstrip(".")
+    return host == archives_hold.HOST or is_wikimedia(host)
+
+
 def get(url: str, headers: dict | None = None, max_wait: int = 30, **kwargs) -> requests.Response:
-    """requests.get for a caller that may reach any host (rc89): a Wikimedia host only through _get, so it is asked
-    nothing while a hold lasts and a 429 it answers is held by every process; any other host as requests.get, with
-    `headers` (default: headers_for), its 429 left to the caller and never a hold on Wikimedia. The host is read per
-    call, so per redirect hop through url_guard.follow."""
-    if is_wikimedia(urlparse(str(url or "")).hostname or ""):
+    """Use the shared rate limit for Wikimedia and the National Archives at each redirect hop.
+    Other hosts keep their caller's headers and handle their own 429 responses."""
+    if uses_shared_hold(url):
         return _get(url, max_wait=max_wait, **kwargs)   # its own headers: the contact, no caller's credentials
     return requests.get(url, headers=headers_for(url) if headers is None else headers, **kwargs)
 

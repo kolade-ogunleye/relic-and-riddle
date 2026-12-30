@@ -210,6 +210,72 @@ def test_archives_ambiguous_provenance_is_not_silently_discarded(change):
     assert na.refusal(record) and na.candidate(record) is None
 
 
+@pytest.mark.parametrize("mode", ["process", "file", "429"])
+@pytest.mark.parametrize("route", ["reference", "article", "shared"])
+def test_every_archives_route_respects_the_same_hold(net, tmp_path, monkeypatch, mode, route):
+    from src import free_evidence, image_gen
+
+    file = tmp_path / "hold.json"
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", file)
+    heads = []
+    monkeypatch.setattr(commons.requests, "head", lambda *a, **kw: heads.append(a) or _Reply(status=404))
+    if mode == "process":
+        commons._held_until[na.HOST] = na.time.monotonic() + 3600
+    elif mode == "file":
+        archives_hold.keep(3600)
+
+    class Refusal(_Reply):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    net.replies = [Refusal(status=429, headers={"Retry-After": "7200"})]
+    url = f"https://{na.HOST}/medialz/f.jpg"
+    for _ in range(2):
+        if route == "reference":
+            record = {"download_url": url, "provider": "nara"}
+            assert image_gen._download_reference(record, tmp_path) is None
+        elif route == "article":
+            assert free_evidence._page_text(url, na.time.monotonic() + 10) is None
+        else:
+            with pytest.raises(commons.RateLimited):
+                commons.get(f"https://{na.HOST.upper()}./id/15", headers={"X-Caller": "irrelevant"})
+        if mode == "429":
+            commons._held_until.clear()   # the next caller may be another process
+    assert heads == []
+    assert len(net.seen) == (1 if mode == "429" else 0)
+    if net.seen:
+        assert net.seen[0]["headers"] == commons.PLAIN_HEADERS
+        assert (archives_hold.held_until() - datetime.now(UTC)).total_seconds() > 7100
+
+
+def test_a_shorter_overlapping_archives_reply_keeps_the_later_expiry(net, tmp_path, monkeypatch):
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
+
+    def another_reply(_):
+        # An earlier request is already in flight when a concurrent one records this longer hold.
+        commons._held_until[na.HOST] = na.time.monotonic() + 7200
+        archives_hold.keep(7200)
+        return _Reply(status=429, headers={"Retry-After": "1"})
+
+    net.replies = [another_reply]
+    with pytest.raises(commons.RateLimited):
+        commons.download_jpeg(f"https://{na.HOST}/medialz/file.jpg", tmp_path / "photo.png", provider="nara")
+    assert len(net.seen) == 1
+    assert commons._held_until[na.HOST] - na.time.monotonic() > 7100
+    assert (archives_hold.held_until() - datetime.now(UTC)).total_seconds() > 7100
+
+
+@pytest.mark.parametrize("seconds", [(7200, 600), (600, 7200)])
+def test_saved_archives_hold_keeps_the_longest_active_deadline(tmp_path, monkeypatch, seconds):
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
+    for value in seconds:
+        archives_hold.keep(value)
+    assert (archives_hold.held_until() - datetime.now(UTC)).total_seconds() > 7100
+
+
 # ------------------------------------------------------------------ which records are taken
 def test_the_fixture_holds_one_record_of_each_kind():
     assert set(_records()) == TAKEN | set(REFUSED)

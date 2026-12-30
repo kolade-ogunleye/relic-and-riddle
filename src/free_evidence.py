@@ -140,13 +140,14 @@ def _page_text(url: str, until: float) -> Optional[str]:
     local name). A HEAD first turns away what says it is not a page before its body is asked for."""
     headers = dict(PLAIN_HEADERS)   # a cited page: no contact
 
-    def head_of(link: str, **kw):   # a Wikimedia host only through the shared 429 hold (rc89): a GET, left unread
-        return commons.get(link, stream=True, **kw) if commons.is_wikimedia(
-            urlparse(link).hostname or "") else requests.head(link, **kw)
+    def head_of(link: str, **kw):
+        if commons.uses_shared_hold(link):
+            return commons.get(link, stream=True, **kw)   # an unread GET also observes the shared hold
+        return requests.head(link, **kw)
     try:
         head = url_guard.follow(url, head_of, headers=headers, timeout=20)
         kind = head.headers.get("Content-Type") if head.status_code == 200 else ""
-        head.close()   # a Wikimedia one is a GET whose body is left unread
+        head.close()
         if kind and not _html(kind):
             return None
         with url_guard.follow(url, commons.get, headers=headers, timeout=20, stream=True) as r:

@@ -26,7 +26,14 @@ def held_until() -> datetime | None:
 def keep(seconds: int) -> None:
     """Keeps a hold's end where the next process reads it. A file that cannot be written holds this process alone."""
     from .atomic_files import write_json
+    from .publication_lock import publication_lock
+
+    ends = datetime.now(UTC) + timedelta(seconds=seconds)
     try:
-        write_json(Path(HOLD_FILE), {"until": (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()})
+        # Lock only this cache entry. Separate downloads may finish in the opposite order to their requests.
+        with publication_lock(HOLD_FILE, "national-archives-hold", wait=5):
+            current = held_until()
+            if current is None or ends > current:
+                write_json(Path(HOLD_FILE), {"until": ends.isoformat()})
     except (OSError, ValueError, TypeError) as e:
         log.warning("The National Archives hold could not be kept for other processes: %s", e)

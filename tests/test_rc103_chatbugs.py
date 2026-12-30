@@ -104,10 +104,12 @@ def test_homes_review_button_opens_the_one_that_is_yours(db, monkeypatch):
     a_review(db, 0)
     a_review(db, 1)
     not_yours(monkeypatch, "run_1")   # the newest
-    button = home_page._review_button(db)
-    assert button["callback_data"] == f"rvshow:{db.run_key('run_0')}" and button["text"] == "🎬 Open the review"
+    button, said = home_page._review_button(db)
+    # rc104: named, with its number, and the newer one it passed over is said
+    assert button == {"text": f"🎬 Open 2 · {db.run_name('run_0')}", "callback_data": f"rvshow:{db.run_key('run_0')}"}
+    assert said == f"🚫 Newer: 1 · {db.run_name('run_1')} cannot be approved: needs a new version"
     not_yours(monkeypatch, "run_0", "run_1")
-    assert home_page._review_button(db) is None
+    assert home_page._review_button(db) == (None, "")
 
 
 def test_the_days_message_counts_the_topics_a_run_can_take_now(works, monkeypatch):

@@ -88,8 +88,9 @@ def _reviews(db) -> list[dict[str, Any]]:
     from .review_evidence import MADE_BEFORE_NOTE, made_before_release
     states = review_state.states(db)
     # by their numbers: the newest first. One that is only now being put on record is named, and rings, once it is
-    everyone = [w for w in review_order.reviews(db) if not review_state.recording(db, w.run_id)]
-    out = [_blocked_item(db, w, states[w.run_id]) for w in everyone
+    numbered = review_order.reviews(db)
+    everyone = [w for w in numbered if not review_state.recording(db, w.run_id)]
+    out = [_blocked_item(db, w, states[w.run_id], numbered) for w in everyone
            if w.run_id in states and not states[w.run_id].yours]
     waiting = [w for w in everyone if w.run_id not in states or states[w.run_id].yours]
     if not waiting:
@@ -114,6 +115,8 @@ def _reviews(db) -> list[dict[str, Any]]:
         body += f"\nand {len(waiting) - 3} more" if len(waiting) > 3 else ""
         if soonest and soonest not in waiting[:3]:   # not among the ones named
             body += f"\n⏰ {e(review_order.closes_first(db, waiting))}"
+    if newer := review_order.passed_over(db, first.run_id, everyone, states):   # rc104: its button opens no number 1
+        body = f"{body}\n{e(newer, quote=False)}".strip()
     # D: its title and its ring say what comes first; one that an earlier release recorded is renewed by itself
     found = states.get(first.run_id)
     before = found.words if found and not made_before_release(db, first.run_id) else ""
@@ -127,14 +130,15 @@ def _reviews(db) -> list[dict[str, Any]]:
                 "run": first.run_id if one else "", "body": body, "count": len(waiting),
                 "alert": ring + db.run_name_within(first.run_id, 38 - len(ring)),
                 "due": first_at,   # the panel's order: deadline first
-                "actions": [_reviews_action(db, first.run_id, len(waiting))]})
+                "actions": [review_order.open_button(db, first.run_id, numbered)]})
     return out
 
 
-def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
+def _blocked_item(db, waiting: Any, state: Any, numbered: list) -> dict[str, Any]:
     """The line of a review that nothing of yours makes approvable: not one of the things that need you, not hidden, and
     with its closing time. One that needs a new version rings once for its run, with why: it is finished, and no other
     message says that it cannot go out."""
+    from . import review_order
     from .review_state import NEW
     do = "Open it for a new version, or reject it." if state.way == NEW else html.escape(
         state.do[:1].upper() + state.do[1:], quote=False)
@@ -146,7 +150,7 @@ def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
             "title": f"Cannot be approved: {state.words}", "subject": db.run_name(waiting.run_id),
             "run": waiting.run_id, "count": 1,
             "body": f"{html.escape(state.why.rstrip('.'), quote=False)}.\n{do}".strip(),
-            "due": waiting.closes, "actions": [_reviews_action(db, waiting.run_id)], **loud}
+            "due": waiting.closes, "actions": [review_order.open_button(db, waiting.run_id, numbered)], **loud}
 
 
 def _proposals(db) -> list[dict[str, Any]]:
@@ -433,12 +437,6 @@ def _panel(db) -> bool:
     """Whether the clean chat's review panel is in use (UI-01e): the switch is on."""
     from . import config
     return bool(getattr(config, "TELEGRAM_CLEAN_CHAT", False))
-
-
-def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
-    """Opens the newest review, the one it was drawn for, in one tap (rc93)."""
-    return {"text": "🎬 Open the review" if waiting == 1 else "🎬 Open the newest review",
-            "callback_data": f"rvshow:{db.run_key(run_id)}"}
 
 
 def proposals_item(ready: list[dict[str, Any]]) -> dict[str, Any]:

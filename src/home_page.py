@@ -241,8 +241,12 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
             batch_waits(db)) if x) if paused else "",
         *_today(db, active, paused),
     )
+    reviews, review_said = _review_button(db)
     blocks = [
-        "\n".join(x for x in (head, stopped, needs(db, looks, pages) if clean else "", said if wrong else "") if x)
+        "\n".join(
+            x for x in (head, stopped, needs(db, looks, pages) if clean else "",
+                        html.escape(review_said, quote=False), said if wrong else "")
+            if x)
     ]
     if not clean:
         blocks += earlier_chat_needs(db, queued, states, active)
@@ -258,7 +262,6 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         blocks.append(motion)
 
     top: list[list[dict[str, str]]] = []
-    reviews = _review_button(db)
     if paused:
         top.append([{"text": "▶️ Resume", "callback_data": "cresume:"}])
     if reviews:
@@ -304,21 +307,22 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     return "\n\n".join(b for b in blocks if b), top + rows + ([[make]] if make else []) + [last]
 
 
-def _review_button(db) -> dict[str, str] | None:
-    """Opens the newest review that is yours to decide on (as Home counts them and the pinned card opens them), the one
-    it was drawn for, in one tap. rc103: it opened one that cannot be approved, beside "1 review needs you"."""
+def _review_button(db) -> tuple[dict[str, str] | None, str]:
+    """(the button, one line about it). It opens the newest review that is yours to decide on (as Home counts them and
+    the pinned card opens them), the one it was drawn for, in one tap, and names it (review_order.open_button). rc103:
+    it opened one that cannot be approved, beside "1 review needs you". The line (rc104): which newer review it passed
+    over, or the step of yours that comes before the approval of the one it opens."""
     from . import review_order, review_state
 
-    mine = set(review_state.yours(db))
-    waiting = [w for w in review_order.reviews(db) if w.run_id in mine]
-    return (
-        {
-            "text": "🎬 Open the review" if len(waiting) == 1 else "🎬 Open the newest review",
-            "callback_data": f"rvshow:{db.run_key(waiting[0].run_id)}",
-        }
-        if waiting
-        else None
-    )
+    states, everyone = review_state.states(db), review_order.reviews(db)
+    first = next((w for w in everyone if w.run_id in states and states[w.run_id].yours), None)
+    if not first:
+        return None, ""
+    from .review_evidence import made_before_release   # such a card is renewed by itself: no step of yours
+    step = "" if made_before_release(db, first.run_id) else states[first.run_id].words
+    return review_order.open_button(db, first.run_id, everyone), review_order.passed_over(
+        db, first.run_id, everyone, states
+    ) or (f"{first.number} · {db.run_name_within(first.run_id, 24)} cannot be approved yet: {step}" if step else "")
 
 
 # --------------------------------------------------------------- without a pinned card (TELEGRAM_CLEAN_CHAT off)

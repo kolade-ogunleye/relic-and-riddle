@@ -54,3 +54,33 @@ def closes_first(db, waiting: list[Waiting]) -> str:
     if not first or first.number == 1:
         return ""
     return f"Closes first: {first.number} · {db.run_name_within(first.run_id, 24)} · {show(first.closes, '%a %H:%M')}"
+
+
+def open_button(db, run_id: str, waiting: list[Waiting] | None = None) -> dict[str, str]:
+    """The button that opens this review in one tap, on Home and on the pinned card. While more than one waits it names
+    the one it opens, by its number and its name ("🎬 Open 2 · Sue the T. rex"): "Open the newest review" named none,
+    and stood on a button that opened another than number 1 (operator, 2026-12-28)."""
+    from .telegram_ui import BUTTON_LIMIT
+
+    waiting = reviews(db) if waiting is None else waiting
+    number = next((w.number for w in waiting if w.run_id == run_id), None)
+    head = f"🎬 Open {number} · "
+    return {
+        "text": head + db.run_name_within(run_id, BUTTON_LIMIT - len(head))
+        if number and len(waiting) > 1
+        else "🎬 Open the review",
+        "callback_data": f"rvshow:{db.run_key(run_id)}",
+    }
+
+
+def passed_over(db, run_id: str, waiting: list[Waiting], states: dict) -> str:
+    """One line beside the button that opens `run_id` while a newer review waits that is not yours to decide on
+    (review_state): which one, and why it cannot be approved; "" while the button opens the newest."""
+    opened = next((w.number for w in waiting if w.run_id == run_id), 0)
+    newer = [w for w in waiting if w.number < opened and w.run_id in states and not states[w.run_id].yours]
+    if not newer:
+        return ""
+    name = f"{newer[0].number} · {db.run_name_within(newer[0].run_id, 24)}"
+    if len(newer) > 1:
+        return f"🚫 {len(newer)} newer cannot be approved; the newest: {name}"
+    return f"🚫 Newer: {name} cannot be approved: {states[newer[0].run_id].words}"

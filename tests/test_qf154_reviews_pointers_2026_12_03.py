@@ -50,6 +50,12 @@ def _callbacks(buttons):
     return [b["callback_data"] for row in buttons for b in row]
 
 
+def _named(db, run_id, icon="🚀"):
+    """The pointer's label: the episode and the day of its label (rc104; it was "Newest dry run")."""
+    from src.local_time import local
+    return f"{icon} {db.run_name_within(run_id, 17)} · {local(db.get_run(run_id)['created_at']).strftime('%d %b')}"
+
+
 def _handler(db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     return make_command_handler(db, lambda: None, lambda: "")
@@ -113,7 +119,7 @@ def test_old_dry_runs_are_pointed_to_history(db, tmp_path, monkeypatch):
     assert lines[0] == EMPTY and "2 finished dry runs · in 📚 History" in lines and "⛔" not in text
     labels = [ln for ln in lines if ln.startswith("  • ")]
     assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_d2", "run_d1")]   # newest first
-    assert buttons == [[{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key('run_d2')}"}],
+    assert buttons == [[{"text": _named(db, "run_d2"), "callback_data": f"chist:{db.run_key('run_d2')}"}],
                        [HISTORY_BUTTON], [HOME]]
     # one inside the window is a post candidate, as before; the old ones trail the candidate list (review S3)
     _old_dry(db, tmp_path, "run_new", hours=3, n=2)
@@ -227,7 +233,8 @@ def test_the_pointers_trail_a_non_empty_reviews_list(db, tmp_path, monkeypatch):
     assert "Post candidates" in text and "⛔ 1 blocked at the release gate · their Details say why" in lines
     assert _callbacks(buttons) == [f"postreal:{db.run_key('run_new')}", f"chist:{db.run_key('run_g')}", "chistory:",
                                    HOME["callback_data"]]
-    # a review waiting: its list, then the same pointers; the candidate it does not list is named under History
+    # a review waiting: its list, then the same lines; the candidate it does not list is named under History, and
+    # no button under the reviews opens a run whose page offers Post for real (rc104): 📚 Review history keeps it
     _run(db, tmp_path, "run_wait", "pending_approval", 1, n=2)
     db.record_approval("run_wait", db.get_run("run_wait")["topic_id"])
     text, buttons = h("creviews", "")
@@ -236,5 +243,5 @@ def test_the_pointers_trail_a_non_empty_reviews_list(db, tmp_path, monkeypatch):
     assert "⛔ 1 blocked at the release gate · their Details say why" in lines
     assert "1 finished dry run · in 📚 History" in lines
     assert _callbacks(buttons) == [f"rvshow:{db.run_key('run_wait')}", f"chist:{db.run_key('run_g')}",
-                                   f"chist:{db.run_key('run_new')}", "chistory:", HOME["callback_data"]]
+                                   "chistory:", HOME["callback_data"]]
     assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in ("approve", "promote", "postnow", "simpub")]

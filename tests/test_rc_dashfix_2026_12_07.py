@@ -60,7 +60,8 @@ def _startup_home(db, tmp_path, monkeypatch):
     deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_nazca"), "run_nazca", open_=False)
     bot.layout.tick(force=True)
     dash = bot._current_panel(dash)
-    assert "🎬 Open the newest review" in [b["text"] for row in _rows(fake, dash) for b in row]
+    opens = [b for row in _rows(fake, dash) for b in row if b["text"].startswith("🎬 Open 1 · ")]   # rc104: named
+    assert [b["callback_data"] for b in opens] == [f"rvshow:{db.run_key('run_nazca')}"]
     return bot, fake, dash, timed_out
 
 

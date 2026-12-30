@@ -416,6 +416,7 @@ def _brief(draft: dict[str, Any]) -> str:
 def result(db: Any) -> Screen:
     """The job's last screen: each day in a line (a day without a draft with the rules it failed), and the way to the
     drafts and to the reasons word for word."""
+    from .telegram_ui import HOME
     held = _stored(db)
     drafts = held.get("drafts") or []
     n = sum(bool(d.get("text")) for d in drafts)
@@ -432,7 +433,8 @@ def result(db: Any) -> Screen:
     if kept:
         lines += ["", f"The {len(kept)} test draft{'' if len(kept) == 1 else 's'} written {_when(when)} "
                       f"{'is' if len(kept) == 1 else 'are'} kept."]
-    return "\n".join(lines), [*([[SEE]] if _to_see(held) else []), [BACK]]
+    # The job uses its own resource, so the bot delivers this keyboard directly.
+    return "\n".join(lines), [*([[SEE]] if _to_see(held) else []), [BACK], [HOME]]
 
 
 def _card(db: Any, d: dict[str, Any]) -> list[str]:

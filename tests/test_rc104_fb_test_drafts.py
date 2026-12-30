@@ -193,7 +193,7 @@ def test_the_planner_finds_nothing_on_a_dry_run_bot_and_the_test_writes_three(dr
     text, rows = trial.job(dry, SUNDAY)
     assert "Test drafts: 3 written" in text and text.count("passed 6 checks") == 3 and text.count("TEST · ") == 3
     assert "would not have written" not in text                          # Monday to Wednesday are days of the plan
-    assert _codes(rows) == [trial.ASK + ":show", "v2.week:"]
+    assert _codes(rows) == [trial.ASK + ":show", "v2.week:", "cdash:"]
     assert len(dry.models.prompts) == 3 and len(dry.models.reads) == 3    # the writer and the second reader, each
     text, rows = trial.answer(dry, trial.ASK, "show", None, SUNDAY)
     assert text.count("🧪 TEST · ") == 3 and "TEST drafts" in text and day.QUESTION in text
@@ -460,7 +460,7 @@ def test_a_test_that_writes_nothing_leaves_the_drafts_before_it(dry, monkeypatch
 def test_a_result_without_a_draft_names_the_failed_rules_and_leads_to_them(dry):
     dry.models.scores = [{"pulls": 1}] * 40
     text, rows = trial.job(dry, SUNDAY)
-    assert "Test drafts: 0 written" in text and _codes(rows) == [trial.ASK + ":show", "v2.week:"]
+    assert "Test drafts: 0 written" in text and _codes(rows) == [trial.ASK + ":show", "v2.week:", "cdash:"]
     assert text.count("failed the checks: second reader: pulls to the last line 1/5 (at least 4 each)") == 3
     shown = trial.shown(dry)[0]
     assert shown.count("• second reader: pulls to the last line 1/5") == 3 and "<b>Fact " in shown
@@ -470,7 +470,7 @@ def test_a_result_without_a_draft_names_the_failed_rules_and_leads_to_them(dry):
     dry.models.down = True                                # nothing to show: no button to nothing
     with dry._conn() as conn:
         conn.execute("DELETE FROM settings WHERE key = ?", (trial.STORE,))
-    assert _codes(trial.job(dry, SUNDAY)[1]) == ["v2.week:"]
+    assert _codes(trial.job(dry, SUNDAY)[1]) == ["v2.week:", "cdash:"]
 
 
 # ------------------------------------------------------------------ 5: a cancel is a cancel
@@ -812,3 +812,47 @@ def test_s12_the_first_line_is_short_and_cites_a_fact(one_day, monkeypatch, chan
     text, problems = _failed_on(one_day)
     assert "Test drafts: 0 written" in text and rule in problems
     assert rule in trial.shown(one_day)[0]
+
+
+def test_finished_drafts_keep_one_home_on_the_real_job_panel_and_never_replay(dry):
+    """A background job does not pass through the navigation wrapper of the page that started it."""
+    from src.telegram_bot import TelegramApprovalBot
+
+    calls = []
+    bot = TelegramApprovalBot(db=dry, bot_token="123:example", chat_id="555", approver_ids={"555"})
+    bot.DRAIN_SECONDS = 90  # allow the background test worker to finish under load before inspecting its panel
+
+    def record(method, **kwargs):
+        calls.append((method, kwargs.get("data") or {}))
+        return {"message_id": 900 + len(calls)}
+
+    bot._api = record
+
+    def start():
+        bot.start_operator_job("Writing test drafts", lambda: trial.job(dry, SUNDAY),
+                               resource=trial.RESOURCE, late=True, subject="up to 3 Facebook text posts")
+
+    handle = control.make_command_handler(dry, lambda: None, lambda *a: "", run_actions={trial.GO: start})
+    bot.show_dashboard("home", [[telegram_ui.HOME]])
+    panel = int(dry.get_setting("telegram_dashboard_id"))
+
+    def tap(n, code):
+        bot._process_update({"update_id": n, "callback_query": {
+            "id": str(n), "data": code, "from": {"id": 555},
+            "message": {"message_id": panel, "chat": {"id": 555}}}}, handle)
+        bot.drain()
+        reply = next(data for method, data in reversed(calls) if method in {"sendMessage", "editMessageText"})
+        rows = json.loads(reply.get("reply_markup") or "{}").get("inline_keyboard", [])
+        return reply["text"], _codes(rows)
+
+    assert trial.ASK + ":" in tap(1, "v2.week:")[1]
+    _, confirmation = tap(2, trial.ASK + ":")
+    assert confirmation.count("cdash:") == 1
+    go = next(code for code in confirmation if code.startswith(trial.GO + ":"))
+    text, result = tap(3, go)
+    assert "Test drafts: 3 written" in text
+    assert trial.ASK + ":show" in result and result.count("v2.week:") == 1
+    assert result.count("cdash:") == 1
+    tap(4, go)
+    assert len(dry.models.prompts) == 3 and _rows(dry) == 0
+    assert tap(5, trial.ASK + ":show")[1].count("cdash:") == 1

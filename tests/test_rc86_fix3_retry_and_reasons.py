@@ -67,6 +67,7 @@ def _buttons(message):
 # test below fails until it is decided.
 DECIDED = {
     "src.operator_jobs.Refusal": False,             # the base: a sentence that needs the operator, unless a class says
+    "src.operator_jobs.RefusalWithAction": False,   # interrupted topic update needs the operator to inspect Undo
     "src.db.QueueEmpty": False,                     # nothing to make: new topics or a restore are needed
     "src.llm.LLMRefusal": False,                    # no or rejected Claude key
     "src.llm.CreditExhausted": False,               # Anthropic credit spent; the usage limit (until its date)

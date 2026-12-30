@@ -518,7 +518,8 @@ def recover_change(db: Any, conn: sqlite3.Connection, journal: dict[str, Any]) -
         # The commit finished before the interruption. Neither reapply it nor
         # reverse a later decision just because the journal still exists.
         return topic_store.replay_files(bank, journal, completed=True), {}
-    if preview != button["preview"] or undo_saved != button["undo"]:
+    if (preview != button["preview"] or undo_saved != button["undo"]
+            or topic_store.release_conflict(bank, journal["changes"])):
         return topic_store.replay_files(bank, journal, conflict=True), {}
     if preview is not None:
         changed = button["after"]
@@ -599,13 +600,28 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
                 entries.pop(topic_id, None)
                 entries.update({topic_id: entry} if entry else {})
                 changes[topic_id] = {"before": held, "now": entry}
+        kept = bank.with_name(QUERIES_NAME)
+        searches_shown = topic_store.read_queries(kept, strict=True) if adds or takes else {}
+        for topic_id, added in takes.items():
+            if topic_id in left:
+                continue
+            if busy := _never_run(db, topic_id):
+                left[topic_id] = busy
+            elif stands.get(topic_id) != added["added"] or topic_id in stored:
+                left[topic_id] = "it was changed since"
+            elif (not added.get("search") or searches_shown.get(topic_id) != added["search"]
+                  or topic_id in topic_store.shipped_ids(kept)):
+                left[topic_id] = "its picture search changed since"
+            else:
+                changes[topic_id] = {"removed": added["added"]}
         # A second preview may have changed a different title, or one of
         # this file's proposed edits may now be blocked. Resolve the final
         # set again, including names restored by a partial Undo.
-        titles_by_id = {i: t["title"] for i, t in stands.items()}
+        titles_by_id = {i: t["title"] for i, t in stands.items() if "removed" not in changes.get(i, {})}
         for i in changes:
-            titles_by_id[i] = topic_store.updated_topic(base[i], entries.get(i))["title"]
-        renamed = [i for i in changes if titles_by_id[i] != stands[i]["title"]]
+            if i in titles_by_id:
+                titles_by_id[i] = topic_store.updated_topic(base[i], entries.get(i))["title"]
+        renamed = [i for i in changes if i in titles_by_id and titles_by_id[i] != stands[i]["title"]]
         while renamed:
             for i in renamed:
                 if other := near_duplicate(titles_by_id[i], [t for k, t in titles_by_id.items() if k != i]):
@@ -621,8 +637,6 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
             else:
                 break
         titles = list(titles_by_id.values())
-        kept = bank.with_name(QUERIES_NAME)
-        searches_shown = topic_store.read_queries(kept, strict=True) if adds or takes else {}
         for topic_id, (topic, _) in adds.items():
             if topic_id in left:
                 continue
@@ -635,18 +649,6 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Button,
             else:
                 changes[topic_id] = {"added": topic, "search": adds[topic_id][1]}
                 titles.append(topic["title"])
-        for topic_id, added in takes.items():
-            if topic_id in left:
-                continue
-            if busy := _never_run(db, topic_id):
-                left[topic_id] = busy
-            elif stands.get(topic_id) != added["added"] or topic_id in stored:
-                left[topic_id] = "it was changed since"
-            elif (not added.get("search") or searches_shown.get(topic_id) != added["search"]
-                  or topic_id in topic_store.shipped_ids(kept)):
-                left[topic_id] = "its picture search changed since"
-            else:
-                changes[topic_id] = {"removed": added["added"]}
         if changes:
             for topic_id in changes:   # first: forgotten for nothing, it costs one more research at most
                 fact_sheet.forget_rebuild_refused(topic_id)
@@ -977,7 +979,7 @@ def job(db: Any, token: str) -> Screen:
     nothing written, then the one write. A cancel that arrives during that write is honoured as well: what was added
     is taken out again. A write the computer did not take is said with the way back to the file, whose button works
     again."""
-    from .operator_jobs import cancel_asked
+    from .operator_jobs import RefusalWithAction, cancel_asked
     from .telegram_state import get, initialize
     from .telegram_ui import HOME
     initialize(db)
@@ -990,12 +992,15 @@ def job(db: Any, token: str) -> Screen:
         return f"⛔ <b>{html.escape(NOT_WRITTEN)}</b>", [
             [{"text": "📄 Back to the file", "callback_data": f"v2.facts:{token}"}], QUEUE, [HOME]]
     if unused and cancel_asked() and get(db, UNDO, token):
+        action = f"v2.factsundo:{token}"
         try:
             _undone(db, token)
         except Refusal as exc:
-            raise Refusal("The file was saved before cancellation. Use its Undo button to check it.") from exc
+            raise RefusalWithAction("The file was saved before cancellation. Use Undo to check it.",
+                                    "↩️ Undo", action) from exc
         if get(db, UNDO, token):
-            raise Refusal("Some changes remain after cancellation. Use the file’s Undo to check them.")
+            raise RefusalWithAction("Some changes remain after cancellation. Use Undo to check them.",
+                                    "↩️ Undo", action)
     return text, [*buttons, [HOME]]
 
 
@@ -1003,6 +1008,14 @@ QUEUE = [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
 
 
 NOT_WRITTEN = "Nothing was changed: the computer did not take it. Try again in a minute."
+
+
+def _write_error(db: Any, error: Exception) -> Refusal:
+    if isinstance(error, topic_store.DirectionUnknown):
+        return Refusal("The result is uncertain. Check the saved topics after recovery before trying again.")
+    if topic_store.restoring(db.topic_bank_file):
+        return Refusal("The change was refused. Restore space and let recovery finish before trying again.")
+    return Refusal(NOT_WRITTEN)
 
 
 def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
@@ -1021,7 +1034,7 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
         done, changes, unchecked = apply(db, rows, agreed)
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not used: %s", e)
-        raise Refusal(NOT_WRITTEN) from e
+        raise _write_error(db, e) from e
     refused = [r for r in done if r["why"]]
     if not changes:
         return _joined(["⛔ <b>Nothing was changed</b>", "", *map(_brief, refused)]), [QUEUE]
@@ -1056,7 +1069,7 @@ def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
         back, left = undo(db, held, agreed)
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not undone: %s", e)
-        raise Refusal(NOT_WRITTEN) from e
+        raise _write_error(db, e) from e
     _logged(db, "Topic file undone", back)
     names = _by_id(db)
     out = [i for i in back if "added" in held[i]]

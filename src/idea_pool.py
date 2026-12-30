@@ -596,7 +596,7 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
     from . import asset_pipeline as ap
     from . import topic_intake
     from .photo_queries import with_categories
-    from .topic_proposer import NotChecked, bank_topic, keep_spec, photo_spec
+    from .topic_proposer import NotChecked, NotProven, bank_topic, keep_spec, photo_spec
     record = work["record"]
 
     def enough() -> bool:
@@ -608,7 +608,8 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
             if work.get("looked"):
                 raise TooFewPictures("No exact Wikipedia page names it, so its pictures cannot be checked.")
             return "look"   # the look-up names its page
-        keep_spec(record["slug"], spec)
+        if keep_spec(record["slug"], spec) is False:
+            raise NotProven("This topic already has its own pictures.")
         work["spec"] = True
     if not enough():
         ap.ensure_pool(bank_topic(record), refresh=True)
@@ -946,9 +947,10 @@ def _drop(db: Any, slug: str, idea: dict[str, Any], why: str) -> None:
         return
     ideas.decide(db, idea["title"], f"{NOT_PROVEN}: {why}")
     topic_proposer.discard(db, slug, idea.get("slug") or slug)
-    topic_proposer.keep_spec(slug, None)
+    may_remove = topic_proposer.keep_spec(slug, None)
     _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
-    remove_pictures(db, slug)
+    if may_remove is not False:
+        remove_pictures(db, slug)
     log.info("Idea dropped: %s: %s", idea["title"], why)
 
 

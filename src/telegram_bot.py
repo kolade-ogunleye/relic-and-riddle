@@ -2217,7 +2217,8 @@ class TelegramApprovalBot:
                 # and with no Try again (the same request is refused the same way). A temporary refusal is not
                 # "refused" (operator_jobs.final_refusal): it is a failure below, its sentence with Try again
                 text = f"⚠️ <b>{html.escape(title)}</b>: not done.{about}\n{html.escape(job_said(job))}"
-                buttons = [*up, [DONE_BUTTON]]
+                action = [[result]] if isinstance(result, dict) and result.get("callback_data") else []
+                buttons = [*action, *up, [DONE_BUTTON]]
             else:
                 sign = "⏹" if job["state"] == "cancelled" else "⚠️"
                 text = f"{sign} <b>{html.escape(title)}</b>: {job['state']}.{about}"

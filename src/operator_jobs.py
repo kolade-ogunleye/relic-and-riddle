@@ -43,6 +43,14 @@ class Refusal(RuntimeError):
     temporary = False
 
 
+class RefusalWithAction(Refusal):
+    """A saved change needs a specific recovery button on the current job's result screen."""
+
+    def __init__(self, message: str, text: str, callback: str):
+        super().__init__(message)
+        self.button = {"text": text, "callback_data": callback}
+
+
 class NotNow(Refusal, ValueError):
     """rc97: nothing is wrong with what was asked: a service is busy or holds us off, or a run holds the topic. Time
     alone mends it, so it is offered Try again and what was typed for it does not stay in the chat. Still a ValueError,
@@ -330,6 +338,8 @@ class Jobs:
                 from .telegram_bot import _MASKER
                 job["error_detail"] = _MASKER.mask(str(exc))[:400]
                 job["said"] = _MASKER.mask(failure_words(exc))[:400]   # rc86 A9: what the operator is told
+                if isinstance(exc, RefusalWithAction):
+                    result = exc.button   # delivered once, not persisted with the job
                 job["refused"] = bool(final_refusal(exc))   # fix round 3: a temporary one keeps Try again
                 # fix round 1, R7: "Its log has the details" is said only of a failure the log has. One record a
                 # failed job: its type, its masked text and where it was raised (no values: a traceback's own last

@@ -452,18 +452,22 @@ def photo_spec(record: dict[str, Any]) -> dict[str, Any]:
 
 
 @serialized
-def keep_spec(slug: str, spec: dict[str, Any] | None) -> None:
+def keep_spec(slug: str, spec: dict[str, Any] | None) -> bool:
     """Keeps an idea's photo search on this host before it is a topic (its pictures are looked for first), or takes
-    it away (None) with an idea that is dropped."""
+    it away (None) with an idea that is dropped. False if the topic now owns it."""
     from .topic_store import commit, read_queries
+    bank = _bank()   # the caller's earlier check can predate a permanent addition
+    if any(t["id"] == slug for t in bank["topics"]):
+        return False
     queries = read_queries(QUERIES, strict=True)
     if spec is None:
         if slug not in queries:
-            return
+            return True
         queries.pop(slug)
     else:
         queries[slug] = spec
-    commit(BANK, QUERIES, _bank(), queries)
+    commit(BANK, QUERIES, bank, queries)
+    return True
 
 
 @serialized
@@ -587,8 +591,8 @@ def skip(db: PipelineDatabase, slug: str) -> None:
         decide(db, title, NOT_FOR_US)
         db.set_setting(PUT_AWAY, json.dumps({"slug": slug, "record": record}))
         if before and before != slug and before not in pending(db) and not db.get_topic_by_id(before):
-            keep_spec(before, None)
-            remove_pictures(db, before)
+            if keep_spec(before, None) is not False:
+                remove_pictures(db, before)
 
 
 PUT_AWAY = "topic-put-away"   # {"slug", "record"} of the last idea that was not for us

@@ -1074,3 +1074,174 @@ def test_an_edit_cannot_be_journaled_without_its_confirmation(files):
         topic_store.commit(bank, bank.with_name(tu.QUERIES_NAME), None, None, entries={})
     assert state(files) == before
     assert not topic_store.interrupted(bank)
+
+
+@pytest.mark.parametrize("undo", [False, True])
+@pytest.mark.parametrize(("mixed", "write_number"), [(False, 1), (True, 1), (True, 3)])
+def test_an_out_of_space_refusal_cannot_turn_into_a_commit_at_restart(files, monkeypatch, undo, mixed, write_number):
+    import errno
+    from src import host_state, telegram_state
+
+    records = {"tower": RECORD}
+    key = "spirit_of_st_louis"
+    if mixed:
+        records[key] = NEW
+    token = send(files, records)
+    if undo:
+        files.handle("v2.factsok", token)
+    snapshot = state(files)
+    write = host_state.write_bytes
+    count = 0
+
+    def full(path, data):
+        nonlocal count
+        count += 1
+        if count > write_number:   # the journal fits, all later writes from this point fail
+            raise OSError(errno.ENOSPC, "full")
+        return write(path, data)
+
+    command = "v2.factsundo" if undo else "v2.factsok"
+    with monkeypatch.context() as disk, pytest.raises(Refusal, match="Nothing was changed|change was refused"):
+        disk.setattr(host_state, "write_bytes", full)
+        files.handle(command, token)
+    assert count > write_number
+    assert topic(files)["key_facts"] == (FACTS if undo else rc103.OLD["key_facts"])
+    assert state(files) == snapshot and not topic_store.interrupted(files.topic_bank_file)
+    assert telegram_state.get(files, tu.UNDO if undo else tu.FILE, token)
+    assert ("Put back" if undo else "Changed") in files.handle(command, token)[0]
+
+
+def test_if_even_renaming_the_journal_fails_the_screen_must_say_the_result_is_unknown(files, monkeypatch):
+    from src import host_state
+    token = send(files, {"tower": RECORD})
+    write = host_state.write_bytes
+    journal = topic_store._journal(files.topic_bank_file)
+    replace = Path.replace
+
+    def full(path, data):
+        if journal.is_file():
+            raise OSError("no space")
+        return write(path, data)
+
+    def failed(path, target):
+        if path == journal:
+            raise OSError("rename unavailable")
+        return replace(path, target)
+
+    with monkeypatch.context() as disk, pytest.raises(Refusal, match="uncertain"):
+        disk.setattr(host_state, "write_bytes", full)
+        disk.setattr(Path, "replace", failed)
+        files.handle("v2.factsok", token)
+    assert topic_store.interrupted(files.topic_bank_file)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("overlap", ["unrelated", "addition", "edit", "search"])
+def test_recovery_distinguishes_an_unrelated_release_from_a_collision(files, monkeypatch, committed, overlap):
+    from src import host_state, telegram_state
+
+    class PowerCut(BaseException):
+        pass
+
+    bank = files.topic_bank_file
+    own = bank.parent / "local"
+    own.mkdir()
+    queries = bank.with_name(tu.QUERIES_NAME)
+    queries.write_text("{}", encoding="utf-8")
+
+    previous = host_state.host_copy
+
+    def local(path):
+        p = Path(path)
+        return own / p.name if p.parent == bank.parent and p.suffix == ".json" else previous(path)
+
+    monkeypatch.setattr(host_state, "host_copy", local)
+    assert local(bank).is_relative_to(own)
+    assert local(Path("data/unrelated.json")) == previous(Path("data/unrelated.json"))
+    key = "spirit_of_st_louis"
+    token = send(files, {"tower": RECORD, key: NEW})
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "finish_change" if committed else "write_updates", raises(PowerCut()))
+        files.handle("v2.factsok", token)
+    assert topic_store.interrupted(bank)
+    shipped = json.loads(bank.read_bytes())
+    shipped["topics"][1]["title"] = "A Changed Bridge"
+    if overlap == "addition":
+        shipped["topics"].append({"id": key, "title": "A Different Story", **rc103.OLD})
+        shipped["total"] += 1
+    elif overlap == "edit":
+        shipped["topics"][0]["title"] = "Replaced In Release"
+    elif overlap == "search":
+        queries.write_text(json.dumps({key: {"queries": ["shipped words"]}}), encoding="utf-8")
+    bank.write_text(json.dumps(shipped), encoding="utf-8")
+    current_release = bank.read_bytes(), queries.read_bytes()
+    for _ in range(2):
+        topic(files)
+        assert not topic_store.interrupted(bank)
+        assert (bank.read_bytes(), queries.read_bytes()) == current_release
+        by = {t["id"]: t for t in topic_store.read_bank(bank)["topics"]}
+        assert by["bridge"]["title"] == "A Changed Bridge"
+        finished = committed or overlap == "unrelated"
+        assert bool(telegram_state.get(files, tu.UNDO, token)) == finished
+        assert bool(telegram_state.get(files, tu.FILE, token)) != finished
+        assert bool(by.get(key)) == (finished or overlap == "addition")
+        if overlap == "addition":
+            assert by[key]["title"] == "A Different Story"
+        if overlap == "search":
+            assert searches(files)[key] == {"queries": ["shipped words"]}
+        if overlap == "unrelated":
+            assert by["tower"]["key_facts"] == FACTS and searches(files)[key]["queries"]
+        elif not committed:
+            assert by["tower"]["key_facts"] == rc103.OLD["key_facts"]
+        if local(bank).is_file():
+            assert {t["id"] for t in json.loads(local(bank).read_bytes())["topics"]} <= {key}
+
+
+def test_one_undo_restores_a_title_reused_in_the_same_file(files):
+    old = topic(files)["title"]
+    token = send(files, {"tower": {"title": "An Iron Spire"}, "second_tower": {**NEW, "title": old}})
+    text, _ = files.handle("v2.factsok", token)
+    assert "Changed: 1 topic" in text and "New: 1 topic" in text
+    text, _ = files.handle("v2.factsundo", token)
+    assert "Put back: 1 topic" in text and topic(files)["title"] == old
+    assert topic(files, "second_tower") is None and "second_tower" not in searches(files)
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_the_failed_cancellation_panel_offers_the_working_undo(files, monkeypatch, partial):
+    import time
+    from src import config
+    from tests.test_rc86_a19_authorise_first import _rig
+
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    bot, fake, dash, *_ = _rig(files, monkeypatch)
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    apply = tu._changed
+
+    def after_save(db, key):
+        result = apply(db, key)
+        next(iter(bot.jobs.active.values()))[1].set()
+        return result
+
+    with monkeypatch.context() as wait:
+        wait.setattr(tu, "_changed", after_save)
+        if partial:
+            wait.setattr(tu, "_never_run", lambda *_: "temporarily busy")
+        else:
+            wait.setattr(tu, "_undone", raises(Refusal(tu.NOT_WRITTEN)))
+        bot.start_operator_job(tu.JOB_TITLE, lambda: tu.job(files, token), resource=tu.RESOURCE,
+                               navigation=(dash, False, bot._panel_revisions.get(dash, 0)))
+        bot.drain()
+        for _ in range(100):
+            if not bot.jobs.active:
+                break
+            time.sleep(0.05)
+    panel = fake.messages[dash]
+    assert "Undo" in panel["text"] and topic(files, key)
+    actions = codes(json.loads(panel["reply_markup"])["inline_keyboard"])
+    callback = next(code for code in actions if code.startswith("v2.factsundo:"))
+    command, args = callback.split(":", 1)
+    assert args == token
+    assert "Out of the queue again: 1 topic" in files.handle(command, args)[0]
+    assert not topic(files, key) and topic(files)["key_facts"] == rc103.OLD["key_facts"]

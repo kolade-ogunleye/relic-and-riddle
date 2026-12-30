@@ -289,14 +289,23 @@ def _journal(bank) -> Path:
     return host_state.host_copy(Path(bank).with_suffix(".transaction.json"))
 
 
+def _rollback_journal(bank) -> Path:
+    return _journal(bank).with_suffix(".rollback.json")
+
+
+def restoring(bank) -> bool:
+    return _rollback_journal(bank).is_file()
+
+
 def interrupted(bank) -> bool:
-    return _journal(bank).is_file() or Path(bank).with_suffix(".transaction.json").is_file()
+    return restoring(bank) or _journal(bank).is_file() or Path(bank).with_suffix(".transaction.json").is_file()
 
 
 def finish_change(bank) -> None:
     """The database has committed both the topic changes and the button state."""
     try:
         _journal(bank).unlink(missing_ok=True)
+        _rollback_journal(bank).unlink(missing_ok=True)
     except OSError as exc:
         log.warning("Could not retire the completed topic change. Startup will check it again: %s", exc)
 
@@ -338,6 +347,44 @@ def _read_journal(bank, path):
     return held
 
 
+def _release(bank, changes):
+    """Only the shipped rows this confirmed change concerns. Other rows can change in a later release."""
+    button = changes[-1].get("button")
+    if not button or host_state.host_copy(bank) == Path(bank):
+        return None
+    before, after = button.get("undo") or {}, button.get("after") or {}
+    touched = set(before) ^ set(after)
+    shipped = _shipped(bank, "bank") or {}
+    topics = ({t["id"]: t for t in shipped.get("topics", []) if t["id"] in touched}
+              if isinstance(shipped, dict) else {})
+    searches = {}
+    if len(changes) == 3:
+        queries = Path(changes[0]["path"])
+        if host_state.host_copy(queries) != queries:
+            given = _shipped(queries, "queries") or {}
+            if isinstance(given, dict):
+                searches = {k: given[k] for k in touched if k in given}
+    return hashlib.sha256(json.dumps([topics, searches], sort_keys=True).encode()).hexdigest()
+
+
+def release_conflict(bank, changes) -> bool:
+    final = changes[-1]
+    return "release" in final and final["release"] != _release(bank, changes)
+
+
+def _keep_local(bank, changes):
+    # Save the exact host files, not a merged copy of a release which may be different at startup.
+    if (version := _release(bank, changes)) is not None:
+        changes[-1]["release"] = version
+    if len(changes) < 2:
+        return
+    for entry, kind in zip(changes[:2], ("queries", "bank"), strict=True):
+        target = Path(entry["path"])
+        if host_state.host_copy(target) != target:
+            entry["value"] = _own_part(target, entry["value"], kind)
+            entry["local"] = True
+
+
 def _write(bank, changes):
     for entry in changes:
         target = Path(entry["path"])
@@ -347,18 +394,25 @@ def _write(bank, changes):
         kind = "bank" if target.resolve() == Path(bank).resolve() else "queries"
         in_place = host_state.host_copy(target) == target
         value = entry["value"]
-        host_state.write_json(target, value if in_place else _own_part(target, value, kind))
+        if entry.get("local") and in_place:
+            raise OSError("The location of the host topic store changed.")
+        host_state.write_json(target, value if in_place or entry.get("local") else _own_part(target, value, kind))
 
 
 def recover(bank, *, syncing=False) -> dict:
     # A journal left beside the tracked bank by code before QF-111 also goes to this host's copies.
-    for journal in dict.fromkeys((_journal(bank), Path(bank).with_suffix(".transaction.json"))):
+    reverse = _rollback_journal(bank)
+    if reverse.is_file() and _journal(bank).is_file():
+        raise ValueError("Two topic journals need attention. Neither was replayed.")
+    for journal in dict.fromkeys((reverse, _journal(bank), Path(bank).with_suffix(".transaction.json"))):
         if not journal.is_file():
             continue
         held = _read_journal(bank, journal)
+        if journal == reverse:
+            held["rollback"] = True
         changes = held["changes"]
         if changes[-1].get("button") or changes[-1].get("removed") or held["rollback"]:
-            if not syncing or journal != _journal(bank):
+            if not syncing or journal not in (reverse, _journal(bank)):
                 raise ValueError("A topic change needs the database to finish first.")
             # The database must rule out intervening decisions before any file changes.
             return {"replay": held}
@@ -389,13 +443,24 @@ def _restore(bank, changes):
             host_state.write_bytes(target, was.encode("utf-8"))
 
 
+class DirectionUnknown(OSError):
+    """Even the change of recovery direction failed. The next startup may complete the original write."""
+
+
+def _reverse(bank) -> Path:
+    # The journal already holds the originals. A second full write can itself fail on a full disk.
+    try:
+        return _journal(bank).replace(_rollback_journal(bank))
+    except OSError as exc:
+        raise DirectionUnknown("Could not mark this topic change for rollback.") from exc
+
+
 def rollback(bank, *, stored=None):
     """Journal the direction before restoring. A second interruption finishes the same rollback."""
-    path = _journal(bank)
-    if not path.is_file():
+    if not _journal(bank).is_file():
         return
+    path = _reverse(bank)
     changes = _read_journal(bank, path)["changes"]
-    _save_journal(bank, changes, rollback=True)
     if stored is not None:
         write_updates(bank, stored)
     _restore(bank, changes)
@@ -407,17 +472,22 @@ def replay_files(bank, held, *, conflict=False, completed=False):
     changes = held["changes"]
     if held["rollback"] or conflict:
         if not held["rollback"]:
-            _save_journal(bank, changes, rollback=True)
+            _reverse(bank)
         _restore(bank, changes)
         return read_bank(bank, strict=True)
     if not completed:
         _write(bank, changes)
     if len(changes) == 3:
-        if read_queries(Path(changes[0]["path"]), strict=True) != changes[0]["value"]:
-            raise OSError("Could not verify the recovered searches.")
-        expected = changes[1]["value"]
-    else:
-        expected = read_bank(bank, updated=False, strict=True)
+        for entry, kind in zip(changes[:2], ("queries", "bank"), strict=True):
+            target = Path(entry["path"])
+            if entry.get("local"):
+                saved = _own(target, kind)
+            else:   # an in-place file or an older journal of the merged bank
+                saved = (read_queries(target, strict=True) if kind == "queries"
+                         else read_bank(bank, updated=False, strict=True))
+            if saved != entry["value"]:
+                raise OSError(f"Could not verify the recovered {kind}.")
+    expected = read_bank(bank, updated=False, strict=True)
     return read_back(bank, expected, changes[-1]["value"])
 
 
@@ -441,6 +511,7 @@ def commit(bank, queries, bank_value, query_value, *, entries=None, removed=None
         changes.append({"path": str(Path(bank).with_name(UPDATES_FILE).resolve()), "value": entries,
                         "removed": removed or {}, "button": button})
     _destinations(bank, changes)
+    _keep_local(bank, changes)
     for entry in changes:
         _remember(entry)
     _save_journal(bank, changes)

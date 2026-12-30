@@ -352,6 +352,12 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
         raise ValueError(f"Duplicate detected! Matches existing topic: {dup}")
     slug = topic_proposer._slugify(title)
     topic_id = slug
+    from .topic_store import read_queries
+    queries = read_queries(topic_proposer.QUERIES, strict=True)
+    if not topic_id or any(t["id"] == topic_id for t in bank["topics"]):
+        raise ValueError("This title needs a different topic ID")
+    if topic_id in queries:
+        raise ValueError("A picture search already uses this topic ID")
 
     from .unesco import UNESCOEngine, listed_id
     unesco_engine = UNESCOEngine()
@@ -421,8 +427,6 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
         context_facts=new_topic["key_facts"],
         unesco_context=unesco_desc,
     )
-    from .topic_store import read_queries
-    queries = read_queries(topic_proposer.QUERIES, strict=True)   # include all of this host's searches
     queries[topic_id] = {
         "queries": decomp["queries"],
         "keywords": decomp["keywords"],

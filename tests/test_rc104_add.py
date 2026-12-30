@@ -424,3 +424,59 @@ def test_the_multiword_titles_do_not_point_to_unrelated_property_descriptions():
     assert real.find_site("Hiroshima Peace Memorial").id_number == 775
     assert real.find_site("Abu Simbel: The Sunlit Statues").id_number == 88
     assert real.find_site("Machu Picchu: The Citadel").id_number == 274
+
+
+@pytest.mark.parametrize(("heading", "inscription"), [
+    ("Saint Louis", "Island of Saint-Louis"),
+    ("Saint Petersburg", "Historic Centre of Saint Petersburg and Related Groups of Monuments"),
+    ("Mexico City", "Historic Centre of Mexico City and Xochimilco"),
+    ("Warsaw", "Historic Centre of Warsaw"),
+    ("Notre Dame", "Cathedral of Notre-Dame"),
+    ("Santa Maria", "Church of Santa Maria"),
+])
+def test_a_locality_and_a_shortened_place_name_cannot_claim_the_property(heading, inscription):
+    site = unesco.UNESCOSite(id_number=1, site=inscription, states="Several countries")
+    engine = UNESCOEngine(sites={1: site})
+    for heading_only in (heading, heading + ": A Journey", heading + " — The Flight"):
+        assert engine.find_site(heading_only) is None
+    assert engine.find_site(inscription) == site
+    assert engine.match_topic({"title": heading, "location": {"unesco_id": 1}}) == site
+
+
+@real_list
+def test_the_short_city_prefixes_cannot_pin_the_wrong_site():
+    real = UNESCOEngine()
+    for title in ("Saint Louis: The 1904 Olympics in Missouri", "Saint Louis: The Spirit of Flight",
+                  "Saint Petersburg: The 1917 Revolution", "Warsaw: The Uprising", "Mexico City: The 1968 Olympics"):
+        assert real.find_site(title) is None, title
+    assert real.find_site("Island of Saint-Louis").id_number == 956
+
+
+@pytest.mark.parametrize("occupied", ["bank", "search"])
+def test_a_title_add_checks_ownership_before_looking_up_the_site_or_planning(db, add, monkeypatch, occupied):
+    from src import control, topic_proposer as tp
+    slug = "spirit_of_st_louis"
+    if occupied == "bank":
+        bank = tp._bank()
+        bank["topics"].append({"id": slug, "title": "A Different Subject"})
+        tp.BANK.write_text(json.dumps(bank), encoding="utf-8")
+    else:
+        tp.QUERIES.write_text(json.dumps({slug: {"queries": ["kept for a proposal"]}}), encoding="utf-8")
+    snapshot = tp.BANK.read_bytes(), tp.QUERIES.read_bytes()
+    monkeypatch.setattr(UNESCOEngine, "find_site", lambda *a: pytest.fail("looked up an occupied slug"))
+    with pytest.raises(ValueError, match="ID"):
+        control._add_topic_to_bank(db, "Spirit of St. Louis")
+    assert not db.asked and (tp.BANK.read_bytes(), tp.QUERIES.read_bytes()) == snapshot
+
+
+@pytest.mark.parametrize("late", [None, {"queries": ["expired proposal"]}])
+def test_a_delayed_idea_cannot_change_a_permanent_search(db, add, late):
+    from src import topic_proposer as tp
+    add("Spirit of St. Louis")
+    previous = tp.QUERIES.read_bytes()
+    tp.keep_spec("spirit_of_st_louis", late)
+    assert tp.QUERIES.read_bytes() == previous
+    tp.keep_spec("still_waiting", {"queries": ["provisional"]})
+    assert "still_waiting" in json.loads(tp.QUERIES.read_bytes())
+    tp.keep_spec("still_waiting", None)
+    assert "still_waiting" not in json.loads(tp.QUERIES.read_bytes())

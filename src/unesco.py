@@ -139,14 +139,17 @@ def _named(name: str, site: "UNESCOSite", whole: bool = False) -> set:
         return known if part else set()
     if whole and not own <= said:
         return set()
-    if known - said:
-        # A region in a property's name is not an alias, even if it has
-        # several words. Accept a complete main name before a qualifier
-        # or an explicitly named endpoint in a "from X to Y" inscription.
+    if own - said:
+        # An omitted place type can change the subject ("Saint Louis" is not "Island of Saint-Louis").
+        # Use a complete main name or an endpoint explicitly named by a route. Only remove formal
+        # designations that leave a name in its own right, never the generic place words as a group.
         main = _HEAD.split(site.site, maxsplit=1)[0].split(",", 1)[0]
         main = re.split(r"\s+at\s+", main, maxsplit=1, flags=re.I)[0]
         route = re.search(r"\bfrom\s+(.+?)\s+to\s+(.+)$", main, re.I)
-        if _tokens(main) != said and not (route and any(_tokens(end) == said for end in route.groups())):
+        short = re.sub(r"^(?:historic sanctuary|palace and park) of | national (?:monument|park)$",
+                       "", _phrase(main))
+        names = [main, short, *(route.groups() if route else ())]
+        if not any(_tokens(part) == said for part in names):
             return set()
     if hits <= _words(site.states) and not known <= words:
         return set()

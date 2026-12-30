@@ -1245,3 +1245,165 @@ def test_the_failed_cancellation_panel_offers_the_working_undo(files, monkeypatc
     assert args == token
     assert "Out of the queue again: 1 topic" in files.handle(command, args)[0]
     assert not topic(files, key) and topic(files)["key_facts"] == rc103.OLD["key_facts"]
+
+
+class _TopicPanel:
+    """The bot's actual Jobs, result and restart handlers with a synchronous worker and no Telegram transport."""
+    _panel_origin = {}
+
+    def __init__(self, db):
+        self.db, self.jobs = db, operator_jobs.Jobs(db)
+        self.replies, self.notices = [], []
+
+    def _current_panel(self, mid):
+        return mid
+
+    def _background(self):
+        return self
+
+    def submit(self, work):
+        work()
+
+    def update_navigation_target(self, target, text, buttons):
+        self.replies.append((text, buttons))
+        return True
+
+    def notify(self, text, **kwargs):
+        self.notices.append((text, kwargs))
+        return 5
+
+    def start(self, token):
+        from src.telegram_bot import TelegramApprovalBot
+        return TelegramApprovalBot.start_operator_job(self, tu.JOB_TITLE, lambda: tu.job(self.db, token),
+                                                      resource=tu.RESOURCE, navigation=(9, False, 0), subject="file")
+
+
+def test_a_cancel_at_the_last_checkpoint_cannot_hide_the_saved_result(files, monkeypatch):
+    doc = send(files, {"tower": RECORD, "spirit_of_st_louis": NEW})
+    screen, cancel = _TopicPanel(files), []
+    run, check = tu.job, operator_jobs.checkpoint
+    finished = []
+
+    def returned(*args):
+        result = run(*args)
+        finished.append(True)
+        return result
+
+    def late_cancel():
+        if finished and not cancel:
+            cancel.append(screen.jobs.cancel(next(iter(screen.jobs.active))))
+        check()
+
+    monkeypatch.setattr(tu, "job", returned)
+    monkeypatch.setattr(operator_jobs, "checkpoint", late_cancel)
+    key = screen.start(doc)
+    assert cancel and json.loads(files.get_setting("operator_job:" + key))["state"] == "completed"
+    text, rows = screen.replies[-1]
+    assert "saved" in text and f"v2.factsundo:{doc}" in codes(rows)
+    assert "Put back: 1 topic" in files.handle("v2.factsundo", doc)[0]
+
+
+def test_a_cancel_after_completion_cannot_reopen_the_job(files):
+    screen = _TopicPanel(files)
+    attempts = []
+    finish = screen.update_navigation_target
+
+    def during_delivery(target, text, buttons):
+        if "v2.factsundo:" in " ".join(codes(buttons)):
+            attempts.append(screen.jobs.cancel(next(iter(screen.jobs.active))))
+        return finish(target, text, buttons)
+
+    screen.update_navigation_target = during_delivery
+    key = screen.start(send(files, {"spirit_of_st_louis": NEW}))
+    assert attempts == [False] and json.loads(files.get_setting("operator_job:" + key))["state"] == "completed"
+
+
+@pytest.mark.parametrize("at", ["write_updates", "finish_change", "deliver"])
+def test_a_restart_offers_only_the_actual_saved_file_undo(files, monkeypatch, at):
+    from src import config, telegram_bot
+    from src.db import PipelineDatabase
+
+    class PowerCut(BaseException):
+        pass
+
+    old = send(files, {"lake": {"region_group": "Asia"}})
+    files.handle("v2.factsok", old)
+    doc = send(files, {"tower": RECORD, "spirit_of_st_louis": NEW})
+    screen = _TopicPanel(files)
+    reply = screen.update_navigation_target
+
+    def cut(target, text, buttons):
+        if f"v2.factsundo:{doc}" in codes(buttons):
+            raise PowerCut
+        return reply(target, text, buttons)
+
+    with monkeypatch.context() as power, pytest.raises(PowerCut):
+        if at == "deliver":
+            power.setattr(screen, "update_navigation_target", cut)
+        else:
+            power.setattr(topic_store, at, raises(PowerCut()))
+        screen.start(doc)
+    db = PipelineDatabase(db_path=files.db_path, topic_bank_file=files.topic_bank_file)
+    assert db.get_topic_by_id("spirit_of_st_louis") and db.get_topic_by_id("tower")["key_facts"] == FACTS
+    fresh = _TopicPanel(db)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    bot = telegram_bot.TelegramApprovalBot
+    bot._say_cut_off_jobs(fresh)
+    assert len(fresh.notices) == 1
+    text, details = fresh.notices[0]
+    expected = f"v2.factsundo:{doc}"
+    assert "saved" in text.lower() and expected in codes([details["actions"]])
+    bot._say_cut_off_jobs(fresh)
+    assert len(fresh.notices) == 1
+    panel, buttons = bot.jobs_view(fresh)
+    assert "saved" in panel.lower() and expected in codes(buttons) and f"v2.factsundo:{old}" not in codes(buttons)
+    assert "Put back: 1 topic" in files.handle("v2.factsundo", doc)[0]
+    assert expected not in codes(bot.jobs_view(fresh)[1])
+    assert not topic(files, "spirit_of_st_louis")
+    assert len([r for r in db.list_audit_logs() if "spirit_of_st_louis" in r["payload"]]) == 2
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_an_audit_failure_leaves_the_file_and_its_button_unchanged(files, monkeypatch, undo):
+    import sqlite3
+    token = send(files, {"tower": RECORD, "spirit_of_st_louis": NEW})
+    if undo:
+        files.handle("v2.factsok", token)
+    snapshot = state(files)
+    command = "v2.factsundo" if undo else "v2.factsok"
+    with monkeypatch.context() as broken, pytest.raises(Refusal, match="Nothing was changed"):
+        broken.setattr(files, "record_audit_event", raises(sqlite3.OperationalError("audit unavailable")))
+        files.handle(command, token)
+    assert state(files) == snapshot
+    assert ("Put back" if undo else "Changed") in files.handle(command, token)[0]
+
+
+@pytest.mark.parametrize("name", [NEW["title"], "The Iron Spire"])
+def test_an_interrupted_change_cannot_duplicate_a_newly_shipped_title(files, monkeypatch, name):
+    from src import host_state, telegram_state
+
+    class PowerCut(BaseException):
+        pass
+
+    bank = files.topic_bank_file
+    own = bank.parent / "own"
+    own.mkdir()
+    previous = host_state.host_copy
+
+    def local(path):
+        p = Path(path)
+        return own / p.name if p.parent == bank.parent and p.suffix == ".json" else previous(path)
+
+    monkeypatch.setattr(host_state, "host_copy", local)
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": {"title": "The Iron Spire"}})
+    with monkeypatch.context() as power, pytest.raises(PowerCut):
+        power.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsok", token)
+    released = json.loads(bank.read_bytes())
+    released["topics"][1]["title"] = name
+    bank.write_text(json.dumps(released), encoding="utf-8")
+    assert not topic(files, key) and topic(files)["title"] == "The Unfinished Tower"
+    assert telegram_state.get(files, tu.FILE, token) and not telegram_state.get(files, tu.UNDO, token)
+    assert key not in searches(files) and topic(files, "bridge")["title"] == name

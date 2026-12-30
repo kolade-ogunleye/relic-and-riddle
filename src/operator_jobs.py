@@ -6,12 +6,25 @@ import json
 import logging
 import os
 import threading
+from typing import NamedTuple
 from uuid import uuid4
 
 from . import job_names
 
 log = logging.getLogger(__name__)
 _CANCEL = ContextVar("operator_cancel", default=None)
+_CURRENT_ID = ContextVar("operator_job_id", default="")
+
+
+def current_id() -> str:
+    """The durable job record to which a saved result belongs, or an empty string outside Jobs."""
+    return _CURRENT_ID.get()
+
+
+class SavedResult(NamedTuple):
+    """The work has committed. Even a late Cancel must deliver its result and recovery actions."""
+    text: str
+    buttons: list[list[dict[str, str]]]
 
 
 # Jobs whose resource names a run (<prefix>:<run key>[:<page>]): their work runs under that run, so its spend is booked
@@ -328,7 +341,11 @@ class Jobs:
                             self._kept(job)
                         if announce:
                             announce(job)
-                    result = work()
+                    active = _CURRENT_ID.set(job["id"])
+                    try:
+                        result = work()
+                    finally:
+                        _CURRENT_ID.reset(active)
                 state = "completed"
             except JobCancelled:
                 state = "cancelled"
@@ -349,7 +366,13 @@ class Jobs:
             with self.lock:
                 job.pop("typed", None)   # its answer comes now
                 job["ended_at"] = datetime.now(UTC).isoformat()
-                job["state"] = "cancelled" if state == "completed" and event.is_set() else state
+                if isinstance(result, SavedResult):
+                    job["saved_result"] = True
+                    job["state"] = "completed"
+                    if event.is_set():
+                        result = SavedResult("The file was saved before cancellation.\n" + result.text, result.buttons)
+                else:
+                    job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._kept(job)
             try:
                 delivered = complete(job, result)
@@ -391,6 +414,8 @@ class Jobs:
             if key not in self.active:
                 return False
             job, event = self.active[key]
+            if job["state"] in ENDED_STATES:
+                return False   # the action finished, even if its screen is still being delivered
             event.set()
             job["state"] = "cancelling"
             self._kept(job)
@@ -469,7 +494,9 @@ class Jobs:
         marks = ("queued", "running", "cancelling")
         with self.db._conn() as conn:
             rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' AND json_valid(value) AND "
-                                f"json_extract(value,'$.state') IN ({','.join('?' * len(marks))}) ORDER BY updated_at",
+                                f"(json_extract(value,'$.state') IN ({','.join('?' * len(marks))}) OR "
+                                "(json_extract(value,'$.saved_result') = 1 AND "
+                                "json_extract(value,'$.delivery') IS NULL)) ORDER BY updated_at",
                                 marks).fetchall()
         out = []
         for row in rows:

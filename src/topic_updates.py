@@ -37,6 +37,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -483,6 +484,19 @@ def _never_run(db: Any, topic_id: str) -> str:
 Button = Callable[[dict[str, Any]], dict[str, Any]]
 
 
+def saved_action(db: Any, job: dict[str, Any]) -> dict[str, str] | None:
+    """Offer only the Undo actually committed by this job and still available on this host."""
+    if job.get("resource") != RESOURCE or not job.get("id"):
+        return None
+    from .telegram_state import get_record
+    result = get_record(db, "topic-file-result", job["id"])
+    key = (result or {}).get("token")
+    if not isinstance(key, str) or not key or not (changes := get_record(db, UNDO, key)):
+        return None
+    return {"text": f"↩️ Undo {_topics(len(changes))} · {next(iter(changes))}"[:44],
+            "callback_data": f"v2.factsundo:{key}"}
+
+
 def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any]) -> None:
     """Consume exactly this preview or Undo in the same SQLite commit as its topics.
 
@@ -501,6 +515,33 @@ def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any]) ->
         raise Overtaken
     if button["after"]:
         put(db, UNDO, token, button["after"], conn=conn)
+    if preview is not None and button["after"] and button.get("job"):
+        put(db, "topic-file-result", button["job"], {"token": token}, conn=conn)
+    changed = (list(button["after"] or {}) if preview is not None
+               else [i for i in undo or {} if i not in (button["after"] or {})])
+    if changed:
+        action = "Topic file used" if preview is not None else "Topic file undone"
+        db.record_audit_event(user_id="", chat_id="", username="", event_type="setting", conn=conn,
+                              payload=f"{action}: {', '.join(changed)}"[:900], status="allowed")
+
+
+def _title_conflict(bank: Path, changed: dict, applying: bool, entries: dict) -> bool:
+    """A release may have given a different ID a title the interrupted file is about to install."""
+    from .topic_proposer import near_duplicate
+    base = topic_store.read_bank(bank, updated=False, strict=True)
+    readable = topic_store.readable_updates(bank, entries)
+    titles = {t["id"]: topic_store.updated_topic(t, readable.get(t["id"]))["title"] for t in base["topics"]}
+    check = []
+    for key, change in changed.items():
+        if "added" in change:
+            if applying:
+                titles[key] = change["added"]["title"]
+                check.append(key)
+            else:
+                titles.pop(key, None)
+        elif key in titles and any("title" in (change.get(when) or {}).get("new", {}) for when in ("before", "now")):
+            check.append(key)
+    return any(near_duplicate(titles[key], [t for k, t in titles.items() if k != key]) for key in check)
 
 
 def recover_change(db: Any, conn: sqlite3.Connection, journal: dict[str, Any]) -> tuple[dict, dict]:
@@ -534,6 +575,8 @@ def recover_change(db: Any, conn: sqlite3.Connection, journal: dict[str, Any]) -
             conflict = bool(db.topic_untouched(key, conn=conn))
         if conflict:
             return topic_store.replay_files(bank, journal, conflict=True), {}
+    if _title_conflict(bank, changed, preview is not None, last["value"]):
+        return topic_store.replay_files(bank, journal, conflict=True), {}
     removed = last["removed"]
     if removed:
         try:
@@ -979,7 +1022,7 @@ def job(db: Any, token: str) -> Screen:
     nothing written, then the one write. A cancel that arrives during that write is honoured as well: what was added
     is taken out again. A write the computer did not take is said with the way back to the file, whose button works
     again."""
-    from .operator_jobs import RefusalWithAction, cancel_asked
+    from .operator_jobs import RefusalWithAction, SavedResult, cancel_asked
     from .telegram_state import get, initialize
     from .telegram_ui import HOME
     initialize(db)
@@ -1001,6 +1044,8 @@ def job(db: Any, token: str) -> Screen:
         if get(db, UNDO, token):
             raise RefusalWithAction("Some changes remain after cancellation. Use Undo to check them.",
                                     "↩️ Undo", action)
+    elif any(b.get("callback_data") == f"v2.factsundo:{token}" for row in buttons for b in row):
+        return SavedResult(text, [*buttons, [HOME]])
     return text, [*buttons, [HOME]]
 
 
@@ -1029,7 +1074,8 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     rows = _file(db, token)
 
     def agreed(changes: dict[str, Any]) -> dict[str, Any]:
-        return {"token": token, "preview": held, "undo": None, "after": changes}
+        from .operator_jobs import current_id
+        return {"token": token, "preview": held, "undo": None, "after": changes, "job": current_id()}
     try:
         done, changes, unchecked = apply(db, rows, agreed)
     except (sqlite3.Error, OSError) as e:
@@ -1038,7 +1084,6 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     refused = [r for r in done if r["why"]]
     if not changes:
         return _joined(["⛔ <b>Nothing was changed</b>", "", *map(_brief, refused)]), [QUEUE]
-    _logged(db, "Topic file used", list(changes))
     added = [i for i, c in changes.items() if "added" in c]
     lines = [f"✅ <b>New: {_topics(len(added))}</b>", "Each joins the queue once the bot has proven its pictures and "
              "its facts; a nightly check looks for them."] if added else []
@@ -1070,7 +1115,6 @@ def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not undone: %s", e)
         raise _write_error(db, e) from e
-    _logged(db, "Topic file undone", back)
     names = _by_id(db)
     out = [i for i in back if "added" in held[i]]
     again = [[{"text": "↩️ Try the rest again", "callback_data": f"v2.factsundo:{token}"}]] if left else []
@@ -1089,9 +1133,3 @@ def _joined(lines: list[str]) -> str:
         if size > PAGE_CHARS:
             return "\n".join([*lines[:n], f"… and {len(lines) - n} more"])
     return "\n".join(lines)
-
-
-def _logged(db: Any, what: str, topic_ids: list[str]) -> None:
-    if topic_ids:
-        db.record_audit_event(user_id="", chat_id="", username="", event_type="setting",
-                              payload=f"{what}: {', '.join(topic_ids)}"[:900], status="allowed")

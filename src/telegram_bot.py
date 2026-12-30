@@ -2266,7 +2266,7 @@ class TelegramApprovalBot:
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
-        from . import job_names
+        from . import job_names, topic_updates
         from .operator_jobs import NOT_STARTED
         from .telegram_ui import TYPED_SCREENS
         e = html.escape
@@ -2304,7 +2304,11 @@ class TelegramApprovalBot:
             lines += ["", "<b>Recent</b>"]
         for job in finished:
             line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {called(job)}"
-            if job["state"] == "cancelled":
+            saved = topic_updates.saved_action(self.db, job)
+            if saved:
+                line += " · changes saved, Undo available"
+                buttons.append([saved])
+            elif job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == "interrupted":
                 line += " (cut off by a restart)"
@@ -5506,20 +5510,26 @@ class TelegramApprovalBot:
 
     def _say_cut_off_jobs(self) -> None:
         """Once a process: the work a tap had started and a restart cut off, with its way to start again (rc103)."""
-        from . import job_names
+        from . import job_names, topic_updates
         from . import notifications as notes
         try:
             jobs = self.jobs.interrupted(quiet=QUIET_PAGES)
             if not jobs:
                 return
-            names = [" · ".join(x for x in (str(job["title"]), job_names.of(self.db, job)[1]) if x) for job in jobs]
+            names, saved = [], []
+            for job in jobs:
+                name = " · ".join(x for x in (str(job["title"]), job_names.of(self.db, job)[1]) if x)
+                if action := topic_updates.saved_action(self.db, job):
+                    name += " · changes saved, Undo available"
+                    saved.append(action)
+                names.append(name)
             again = [{"text": f"🔁 {job_names.of(self.db, job)[1] or job['title']}"[:28],
                       "callback_data": job["resource"]}
                      for job in jobs if job_names.split(job.get("resource") or "")[0] in ("fetchimages", "filmfind")]
             notes.say(self.notify, "⏹ <b>Cut off by the restart</b>\n\n" + "\n".join(
                 f"• {html.escape(name)}" for name in names) + ("\n\nStart it again below." if again else ""),
                 group="info", section="info", key="jobs-cut-off", replace=True,
-                actions=[*again[:3], {"text": "🧰 Jobs", "callback_data": "jobs:"}])
+                actions=[*(saved + again)[:3], {"text": "🧰 Jobs", "callback_data": "jobs:"}])
         except Exception as e:  # noqa: BLE001 - Jobs says it of each
             log.warning("The jobs a restart cut off could not be said: %s", _MASKER.mask(str(e)))
 

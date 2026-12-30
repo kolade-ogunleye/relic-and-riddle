@@ -2403,12 +2403,13 @@ class PipelineDatabase:
 
     def record_audit_event(self, user_id: str, username: Optional[str] = None, action: str = "command",
                            payload: Optional[str] = None, status: str = "allowed",
-                           chat_id: Optional[str] = None, event_type: Optional[str] = None, **kwargs: Any) -> int:
+                           chat_id: Optional[str] = None, event_type: Optional[str] = None, *,
+                           conn: sqlite3.Connection | None = None, **kwargs: Any) -> int:
         act = event_type or action
         now = _now()
         username = "agent" if self.agent_until() else username   # rc92: its taps are counted apart from the operator's
-        with self._conn() as conn:
-            cur = conn.execute(
+        with (self._conn() if conn is None else nullcontext(conn)) as connection:
+            cur = connection.execute(
                 "INSERT INTO audit_log (user_id, username, action, payload, status, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (str(user_id), username or "", act, payload or "", status, now)

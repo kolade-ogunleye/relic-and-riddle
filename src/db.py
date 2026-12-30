@@ -679,24 +679,33 @@ class PipelineDatabase:
         going = {"producing": "a video of it is being made", "approved": "a video of it is approved",
                  "scheduled": "a video of it is booked"}
         with self._conn() as conn:
-            row = conn.execute("SELECT status, times_published FROM topics WHERE id = ?", (topic_id,)).fetchone()
-            runs = {r["status"] for r in conn.execute("SELECT status FROM runs WHERE topic_id = ?", (topic_id,))}
+            row = conn.execute("SELECT status, times_published, last_run_id FROM topics WHERE id = ?",
+                               (topic_id,)).fetchone()
+            runs = dict(conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ?", (topic_id,)))
+            # The decision is effective before the waiting worker updates the run.
+            approved = conn.execute("SELECT 1 FROM approvals WHERE topic_id = ? AND decision = 'approved' LIMIT 1",
+                                    (topic_id,)).fetchone()
             posted = conn.execute("SELECT 1 FROM publications WHERE topic_id = ? "
                                   "AND status IN ('published', 'unknown') LIMIT 1", (topic_id,)).fetchone()
+            protected = (*self._OPEN_KEPT, self.POSTING_BOOKING, "published", "unknown")
+            marks = ",".join("?" * len(protected))
             booked = conn.execute("SELECT 1 FROM scheduled_posts s JOIN runs r ON r.run_id = s.run_id "
-                                  "WHERE r.topic_id = ? AND s.status IN ('pending', 'waiting', ?) LIMIT 1",
-                                  (topic_id, self.GALLERY_BOOKED)).fetchone()
+                                  f"WHERE r.topic_id = ? AND s.status IN ({marks}) LIMIT 1",
+                                  (topic_id, *protected)).fetchone()
         if row is None:
             return "it is not in the queue"
-        if posted or row["times_published"] or "published" in {row["status"], *runs}:
+        statuses = {row["status"], *runs.values()}
+        if posted or row["times_published"] or "published" in statuses:
             return "it was posted already"
-        if self.unanswered_upload(topic_id):
+        if row["status"] in self.UPLOAD_HELD_STATUSES or self.unanswered_upload(topic_id):
             return "it is not known whether a post of it went out"
         if booked:
             return "a post of it is booked"
-        if held := next((said for status, said in going.items() if status in runs), ""):
-            return held
-        return going.get(row["status"], "")
+        if approved:
+            return going["approved"]
+        if row["status"] == "in_production" and row["last_run_id"] not in runs:
+            return going["producing"]
+        return next((said for status, said in going.items() if status in statuses), "")
 
     def reviews_of(self, topic_id: str) -> list[str]:
         """The runs of a topic whose review can still be decided or opened again."""
@@ -1476,6 +1485,12 @@ class PipelineDatabase:
     def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""
         with self._conn() as conn:
+            if decision == "approved":
+                # As on the review panel, recheck under the write lock. A file can be applied after the CLI gate.
+                from .topic_updates import other_record
+                conn.execute("BEGIN IMMEDIATE")
+                if other_record(self, run_id):
+                    return False
             cur = conn.execute("""
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'

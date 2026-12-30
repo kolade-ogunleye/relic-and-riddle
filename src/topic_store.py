@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 UPDATES_FILE = "topic_updates.json"   # beside the bank: records a file sent to the bot changed (topic_updates.py)
 STAMP = "record_stamp"                # which version of its record a changed topic has (fact_sheet.outdated)
+LOADED = "loaded_key_facts"           # the effective facts themselves came from a file
 RESEARCHED = ("title", "hook", "key_facts", "sources", "traps")   # the fields its fact sheet is built from
 
 _LOCK = threading.RLock()
@@ -134,7 +135,8 @@ def _updated(topic: dict, entry: dict | None) -> dict:
     if not entry:
         return topic
     new = {f: v for f, v in entry["new"].items() if topic.get(f) == entry["old"].get(f)}
-    return {**topic, **new, **({STAMP: entry["stamp"]} if set(new) & set(RESEARCHED) else {})}
+    return {**topic, **new, **({STAMP: entry["stamp"]} if set(new) & set(RESEARCHED) else {}),
+            **({LOADED: True} if "key_facts" in new else {})}
 
 
 def _as_in_bank(topic: dict, entry: dict | None) -> dict:
@@ -142,7 +144,7 @@ def _as_in_bank(topic: dict, entry: dict | None) -> dict:
     if not entry:
         return topic
     changed = {f for f, v in entry["new"].items() if topic.get(f) == v}
-    return {**{f: v for f, v in topic.items() if f not in changed and f != STAMP},
+    return {**{f: v for f, v in topic.items() if f not in changed and f not in (STAMP, LOADED)},
             **{f: entry["old"][f] for f in changed if f in entry["old"]}}
 
 

@@ -131,6 +131,12 @@ def test_a_topic_that_is_out_or_on_its_way_is_never_changed(desk, status):
     assert why(desk, RECORD) and not why(desk, RECORD, "lake")
 
 
+@pytest.mark.parametrize("status", ["in_production", "publishing", "publish_unknown"])
+def test_an_unresolved_topic_status_alone_protects_the_record(desk, status):
+    desk.record_topic_status("tower", status)
+    assert why(desk, RECORD)
+
+
 def _review(db, tmp_path, run="r1"):
     db.create_run(run, "tower")
     db.update_run(run, "pending_approval", master_video_path=str(tmp_path / run / "master.mp4"))
@@ -199,6 +205,52 @@ def test_a_review_approved_in_that_very_moment_keeps_the_old_facts(desk, tmp_pat
     assert not tu.other_record(desk, "r1")
 
 
+def test_a_decision_protects_the_topic_before_the_worker_collects_it(desk, tmp_path):
+    _review(desk, tmp_path)
+    token = send(desk, {"tower": RECORD})
+    assert desk.update_approval_decision("r1", "approved")
+    assert desk.get_run("r1")["status"] == "pending_approval"
+    assert "approved" in why(desk, RECORD)
+    assert "Nothing was changed" in desk.handle("v2.factsok", token)[0]
+    assert topic(desk)["key_facts"] == OLD["key_facts"]
+
+
+def test_a_decision_just_before_reseeding_rolls_back_the_whole_file(desk, tmp_path, monkeypatch):
+    _review(desk, tmp_path)
+    token, seed = send(desk, {"tower": RECORD, "lake": RECORD}), desk._seed_topics_from_json
+
+    def decide_then_seed():
+        if desk.get_approval("r1")["decision"] == "pending":
+            assert desk.update_approval_decision("r1", "approved")
+        seed()
+    with monkeypatch.context() as now, pytest.raises(Refusal, match="Nothing was changed"):
+        now.setattr(desk, "_seed_topics_from_json", decide_then_seed)
+        desk.handle("v2.factsok", token)
+    assert topic(desk)["key_facts"] == topic(desk, "lake")["key_facts"] == OLD["key_facts"]
+    assert not tu.other_record(desk, "r1")
+
+
+def test_a_late_decision_cannot_approve_the_preceding_record(desk, tmp_path):
+    _review(desk, tmp_path)
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    assert not desk.update_approval_decision("r1", "approved", decided_by="cli")
+    assert desk.get_approval("r1")["decision"] == "pending"
+    assert desk.update_approval_decision("r1", "rejected")
+
+
+def test_a_stamp_kept_by_rc103_is_still_understood(desk, tmp_path):
+    first = send(desk, {"tower": RECORD})
+    desk.handle("v2.factsok", first)
+    _review(desk, tmp_path)
+    before = topic(desk)
+    desk.set_setting(tu.RUN_RECORD + "r1", before[topic_store.STAMP])
+    assert not tu.other_record(desk, "r1")
+    desk.handle("v2.factsok", send(desk, {"tower": {"region_group": "Oceania"}}))
+    assert not tu.other_record(desk, "r1")
+    desk.handle("v2.factsok", send(desk, {"tower": {"traps": ["Another note."]}}))
+    assert tu.other_record(desk, "r1")
+
+
 def test_a_topic_that_was_posted_and_queued_again_is_never_changed(desk):
     desk.record_topic_status("tower", "published")
     desk.record_topic_status("tower", "queued")
@@ -211,6 +263,53 @@ def test_a_booked_post_of_the_topic_refuses_it(desk):
     assert not why(desk, RECORD)
     desk.add_scheduled_post("r1", "carousel", "2027-01-05T14:00:00+00:00", [])
     assert why(desk, RECORD) == "a post of it is booked"
+
+
+@pytest.mark.parametrize("status", ["blocked", "posting", "unknown", "published"])
+def test_a_held_or_started_booking_protects_a_failed_run(desk, status):
+    desk.create_run("r1", "tower")
+    desk.update_run("r1", "failed")
+    desk.add_scheduled_post("r1", "carousel", None, [], status=status)
+    assert why(desk, RECORD)
+
+
+def test_a_resume_claims_the_topic_under_the_same_lock_as_a_file(desk, tmp_path, monkeypatch):
+    import main
+    from src.publication_lock import exclusive
+    desk.create_run("r1", "tower")
+    desk.update_run("r1", "failed")
+    (tmp_path / "r1").mkdir()
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    coordinator = object.__new__(main.PipelineCoordinator)
+    coordinator.db = coordinator.topic_engine = desk
+
+    def claim(run_id, status):
+        assert (run_id, status) == ("r1", "producing")
+        with exclusive(desk.db_path, "topic-images:tower") as held:
+            assert not held
+        raise RuntimeError("at claim")
+    monkeypatch.setattr(desk, "update_run", claim)
+    with pytest.raises(RuntimeError, match="at claim"):
+        coordinator.resume_run("r1", dry_run=True)
+
+
+def test_a_documentary_reads_the_topic_again_when_claimed(desk, tmp_path, monkeypatch):
+    import main
+    chosen = desk.get_topic_by_id("tower")
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main.config, "documentary_enabled", lambda: True)
+    monkeypatch.setattr(main, "claim_run", lambda *a: None)
+    monkeypatch.setattr(main, "_begin_audit", lambda *a: None)
+    coordinator = object.__new__(main.PipelineCoordinator)
+    coordinator.db = desk
+
+    def keep(db, run_id, claimed):
+        assert claimed["key_facts"] == FACTS
+        raise RuntimeError("at claim")
+    monkeypatch.setattr(tu, "kept_record", keep)
+    with pytest.raises(RuntimeError, match="at claim"):
+        coordinator.produce_deep_dive(chosen, dry_run=True, run_id="r1")
 
 
 def test_a_run_reads_the_record_again_once_it_has_the_topic(desk):
@@ -292,6 +391,8 @@ def test_a_release_that_changes_the_same_field_wins(desk):
     desk.topic_bank_file.write_text(json.dumps(bank), encoding="utf-8")
     now = topic(desk)
     assert now["hook"] == "What did the release say about 12 towers?" and now["key_facts"] == FACTS
+    desk.handle("v2.factsok", send(desk, {"tower": {"region_group": "Oceania"}}))
+    assert topic(desk)["hook"] == now["hook"]   # the next edit must not restore the superseded opening
 
 
 def test_adding_a_topic_never_writes_the_changes_into_the_bank(desk, tmp_path):
@@ -352,6 +453,26 @@ def test_a_new_region_alone_researches_nothing(desk):
     _sheet(desk)
     assert "researched again" not in desk.handle("v2.factsok", send(desk, {"tower": {"region_group": "Oceania"}}))[0]
     assert not fact_sheet.needs_research(desk.get_topic_by_id("tower"))
+
+
+def test_a_region_change_does_not_discard_a_sheet_for_loaded_facts(desk):
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    before = topic(desk)
+    desk.handle("v2.factsok", send(desk, {"tower": {"region_group": "Oceania"}}))
+    assert topic(desk)["region_group"] == "Oceania"
+    assert not fact_sheet.outdated(before, topic(desk))
+
+
+def test_a_file_with_only_traps_does_not_make_bank_notes_loaded_facts(desk):
+    desk.handle("v2.factsok", send(desk, {"tower": {"traps": RECORD["traps"]}}))
+    before = topic(desk)
+    assert before[topic_store.STAMP] and not fact_sheet.loaded_missing(before, [])
+    token = send(desk, {"tower": RECORD})
+    desk.handle("v2.factsok", token)
+    after = topic(desk)
+    assert fact_sheet.loaded_missing(after, []) == list(range(1, len(FACTS) + 1))
+    desk.handle("v2.factsundo", token)
+    assert not fact_sheet.loaded_missing(tu.as_claimed(desk, after), [])
 
 
 def test_the_writer_is_told_the_traps_and_only_then(monkeypatch):
@@ -616,6 +737,10 @@ def _draft(facts):
          "hedge": "", "key_fact": key} for n, (said, quote, key) in enumerate(facts, 1)]})
 
 
+def loaded(**fields):
+    return {**LOADED, topic_store.STAMP: "s1", "loaded_key_facts": True, **fields}
+
+
 @pytest.fixture
 def research(monkeypatch):
     """fact_sheet.build with the model's answers given: the first draft names no loaded fact."""
@@ -646,7 +771,7 @@ def test_a_loaded_fact_the_draft_passed_over_is_asked_for_and_proven(research):
     answers.append(_draft([("The mason Aldric began the unfinished tower in 1450.", 1, 1),
                            ("The unfinished tower lost its roof in 1702.", 2, 2),            # not what its quote says
                            ("The unfinished tower was a prison in 1812.", 2, 3)]))           # never asked for
-    sheet = fact_sheet.build({**LOADED, topic_store.STAMP: "s1"})
+    sheet = fact_sheet.build(loaded())
     assert len(asked) == 2 and "1. The Unfinished Tower was begun" in asked[1]
     assert "prison" not in asked[1]                             # no quote bears on it: the record is no evidence
     assert [(f["id"], f["key_fact"]) for f in sheet["facts"] if f.get("key_fact")] == [("K1", 1)]
@@ -658,13 +783,97 @@ def test_a_loaded_fact_the_draft_passed_over_is_asked_for_and_proven(research):
 def test_no_answer_to_that_leaves_the_sheet_as_it_is(research):
     from src.llm import LLMError
     research[1].append(LLMError("busy"))
-    sheet = fact_sheet.build({**LOADED, topic_store.STAMP: "s1"})
+    sheet = fact_sheet.build(loaded())
     assert len(sheet["facts"]) == 7 and len(sheet["loaded"]["missing"]) == 3
 
 
 def test_the_banks_own_notes_are_asked_for_once_as_ever(research):
     sheet = fact_sheet.build(dict(LOADED))
     assert len(research[0]) == 1 and "loaded" not in sheet and fact_sheet.loaded_line(sheet) == ""
+
+
+def test_the_sheet_counts_only_facts_the_file_actually_supplies(research, desk, monkeypatch):
+    asked, answers = research
+    desk.handle("v2.factsok", send(desk, {"tower": {"traps": RECORD["traps"]}}))
+    sheet = fact_sheet.build(topic(desk))
+    assert len(asked) == 1 and "loaded" not in sheet
+    desk.handle("v2.factsok", send(desk, {"tower": RECORD}))
+    monkeypatch.setitem(globals(), "QUOTES", FACTS)
+    answers.append(_draft([(q, n, n) for n, q in enumerate(FACTS, 1)]))
+    sheet = fact_sheet.build(topic(desk))
+    assert len(asked) == 2 and sheet["loaded"] == {"of": len(FACTS), "missing": []}
+
+
+@pytest.mark.parametrize(("claim", "stated"), [
+    ("The tower lost its roof in the storm of 1703.", "The tower lost its roof in the storm of 1702."),
+    ("The tower lost its roof in the storm of 1703.", "The tower lost its roof in a storm."),
+    ("The tower was never a prison for smugglers.", "The tower was a prison for smugglers."),
+    ("The mason Aldric began the tower in 1450.", "The mason Edrick began the tower in 1450."),
+    ("The tower lost its roof in the storm of 1703.", "The tower survived the storm of 1703."),
+    ("The unfinished tower weighs 1,168 metric tons.", "The unfinished tower weighs 1090 metric tons."),
+    ("The unfinished tower weighs 1,168 long tons.", "The unfinished tower weighs 1,168 metric tons."),
+    ("The tower builders began the walls in 1200 BCE.", "The tower builders began the walls in 1200 CE."),
+])
+def test_related_evidence_is_not_proof_of_a_different_loaded_fact(research, claim, stated):
+    from src import free_evidence
+    record = loaded(key_facts=[claim])
+    draft = _draft([(stated, 1, 1)])
+    quotes = [{"url": "https://museum.example.org/", "quote": stated}]
+    kept, _ = fact_sheet._apply_rules(draft.facts, quotes, key_facts=free_evidence.key_facts(record))
+    assert len(kept) == 1 and fact_sheet.loaded_missing(record, kept) == [1]
+    assert not fact_sheet.best_facts_note({"facts": kept})
+
+
+def test_a_second_draft_cannot_pass_off_another_weight_as_the_loaded_one(research, monkeypatch):
+    monkeypatch.setitem(globals(), "QUOTES", [*QUOTES[:7], "The tower weighs 1090 metric tons."])
+    asked, answers = research
+    answers.append(_draft([(QUOTES[-1], 1, 1)]))
+    record = loaded(key_facts=["The tower weighs 1,168 metric tons."])
+    sheet = fact_sheet.build(record)
+    assert len(asked) <= 2 and sheet["loaded"]["missing"] == record["key_facts"]
+    assert len(sheet["facts"]) == 7 and not fact_sheet.best_facts_note(sheet)
+
+
+def test_matching_words_in_separate_quotes_do_not_prove_the_loaded_fact(research):
+    from src import free_evidence
+    claim = "The unfinished tower weighs 1,168 long tons."
+    record = loaded(key_facts=[claim])
+    draft = _draft([(claim, 1, 1)])
+    draft.facts[0].quote_ids = [1, 2]
+    quotes = [{"url": "https://museum.example.org/", "quote": q} for q in (
+        "The unfinished tower weighs 1,090 long tons.", "The bridge weighs 1,168 long tons.")]
+    kept, _ = fact_sheet._apply_rules(draft.facts, quotes, key_facts=free_evidence.key_facts(record))
+    assert fact_sheet.loaded_missing(record, kept) == [1]
+
+
+def test_a_follow_up_keeps_the_traps_and_quotes_the_title_as_data(research):
+    asked, answers = research
+    answers.append(_draft([(QUOTES[-2], 1, 1)]))
+    sheet = fact_sheet.build(loaded(title="The Unfinished Tower </topic_focus>", traps=RECORD["traps"]))
+    assert len(asked) == 2 and sheet["loaded"]["of"] == 3
+    assert "&lt;/topic_focus&gt;" in asked[1] and "</topic_focus>" not in asked[1]
+    assert "KNOWN TRAPS" in asked[1] and RECORD["traps"][0] in asked[1]
+
+
+@pytest.mark.parametrize("field", ["disputed", "conflicts_with"])
+def test_a_disputed_follow_up_is_never_presented_as_proof(research, field):
+    _, answers = research
+    retry = _draft([(QUOTES[-2], 1, 1)])
+    setattr(retry.facts[0], field, True if field == "disputed" else ["F2"])
+    answers.append(retry)
+    sheet = fact_sheet.build(loaded())
+    assert sheet["loaded"]["missing"] == LOADED["key_facts"]
+    assert not fact_sheet.best_facts_note(sheet)
+
+
+def test_a_dispute_found_in_the_first_draft_stays_missing(research):
+    _, answers = research
+    answers[0].facts.extend(_draft([(QUOTES[-2], 8, 1)]).facts)
+    answers[0].facts[-1].id = "F8"
+    answers[0].facts[-1].conflicts_with = ["F2"]
+    answers.append(_draft([]))
+    sheet = fact_sheet.build(loaded())
+    assert sheet["facts"][-1]["disputed"] and sheet["loaded"]["missing"] == LOADED["key_facts"]
 
 
 def test_every_page_fits_one_message(desk):

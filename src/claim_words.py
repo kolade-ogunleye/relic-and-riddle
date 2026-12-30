@@ -17,6 +17,46 @@ from collections.abc import Iterable
 
 from .narrative_hedges import values
 
+
+FUNCTION_WORDS = frozenset(
+    "a an the of in on at to by for from with and or but nor is are was were be been being am it its it's this "
+    "that these those as into onto than then so such has have had do does did he she they we you i him her them "
+    "us his hers their theirs our ours your who whom whose which what when where why how there here also very "
+    "just s".split())
+
+
+# irregular past forms folded to their verb, so "built" and "build" are one word to every check (round 3 review 1:
+# "Slaves built it" passed against "Slaves did not build it")
+_IRREGULAR = {
+    "built": "build", "made": "make", "took": "take", "taken": "take", "saw": "see", "seen": "see", "found": "find",
+    "laid": "lay", "began": "begin", "begun": "begin", "wrote": "write", "written": "write", "said": "say",
+    "stood": "stand", "held": "hold", "brought": "bring", "thought": "think", "rose": "rise", "risen": "rise",
+    "fell": "fall", "fallen": "fall", "gave": "give", "given": "give", "knew": "know", "known": "know",
+    "led": "lead", "ran": "run", "dug": "dig", "grew": "grow", "grown": "grow", "drew": "draw", "drawn": "draw",
+    "came": "come", "went": "go", "gone": "go", "kept": "keep", "left": "leave",
+    "lost": "lose", "met": "meet", "paid": "pay", "sent": "send", "spent": "spend", "stole": "steal",
+    "stolen": "steal", "struck": "strike", "swept": "sweep", "threw": "throw", "thrown": "throw", "told": "tell",
+    "wore": "wear", "worn": "wear", "won": "win", "hid": "hide", "hidden": "hide", "sank": "sink", "sunk": "sink",
+    "bore": "bear", "borne": "bear", "carried": "carry", "buried": "bury", "died": "die", "lived": "live"}
+
+
+def content_stem(w: str) -> str:
+    """Fold common verb forms, shared by the fact sheet and the text on cards."""
+    w = w.removesuffix("'s")
+    if w in _IRREGULAR:
+        return _IRREGULAR[w]
+    for suf in ("ing", "ed", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            return w[:-len(suf)]
+    return w
+
+
+def content_words(text: str) -> set[str]:
+    """The names and other content words of a claim. No fonts or rendering assets needed to check a fact."""
+    return {content_stem(w) for w in re.findall(r"[^\W\d_]+(?:'[\w]+)?", _plain(text).casefold())
+            if w not in FUNCTION_WORDS}
+
+
 # How sure a sentence is of itself. "may" and "might" only in small letters: May is a month.
 _BELIEF = re.compile(
     r"\b(?:(?i:(?:un)?likely|probabl[ey]|possibl[ey]|perhaps|maybe|apparent(?:ly)?|presum\w+|seem(?:s|ed|ingly)?|reported(?:ly)?|"

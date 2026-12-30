@@ -48,8 +48,8 @@ class ReviewEvidence:
     blockers: list[dict]
     again: str = ""   # another run of its topic that waits, is booked or went out since (db.made_again): its name
     making: bool = False   # that one is still being made: if it ends without a video, this one is next
-    outdated: bool = False   # rc103: its topic was given other facts since (topic_updates.other_record)
     later: str = ""   # why the later one waits and cannot be approved either (review_state's words)
+    outdated: bool = False   # rc103: its topic was given other facts since (topic_updates.other_record)
 
     @classmethod
     def _assess(cls, db, run, report, posted):

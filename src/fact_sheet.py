@@ -39,7 +39,7 @@ from urllib.parse import urlparse
 
 from .config import DATA_DIR
 from . import fact_descriptions, fact_quantities, free_llm, prompt_fence, topic_subject
-from .topic_store import STAMP
+from .topic_store import LOADED, STAMP
 from .llm import research_with_evidence, structured_call, task as llm_task
 from .models import FactSheetDraft, Source
 
@@ -452,7 +452,9 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
         facts += recovered
         dropped = [d for d in dropped if d[0] not in {f["id"] for f in recovered}]
         log.info("Fact sheet: shore-up search recovered %d of %d weakly sourced facts.", len(recovered), len(weak))
-    left = loaded_missing(topic, facts)
+    # A disputed answer is not proof, but asking again cannot erase the dispute.
+    answered = {f.get("key_fact") for f in facts}
+    left = [n for n in loaded_missing(topic, facts) if n not in answered]
     if left:   # rc103: the facts loaded for it are asked for once more, by themselves, where a quote bears on them
         facts += _asked_again(topic, facts, quotes, key_facts, left, wrote, deep)
     # The sheet-relevance gate (L2): a fact resting only on pages about something else than the subject is dropped,
@@ -483,7 +485,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
         sheet[STAMP] = topic[STAMP]
     if topic.get("traps"):   # for whoever checks a text against this sheet (topic_updates.traps_check)
         sheet["traps"] = list(topic["traps"])
-    if topic.get(STAMP) and key_facts:
+    if topic.get(LOADED) and key_facts:
         sheet["loaded"] = {"of": len(key_facts), "missing": [str(topic["key_facts"][n - 1])
                                                              for n in loaded_missing(topic, facts)]}
         log.info("Fact sheet: %s of %s. Not proven: %s", loaded_line(sheet), topic["id"],
@@ -505,8 +507,10 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
 def loaded_missing(topic: dict[str, Any], facts: list[dict[str, Any]]) -> list[int]:
     """The numbers of the key facts a file gave the topic (src/topic_updates.py) that no fact of a sheet states; none
     for a topic with the bank's own record, whose notes may be wrong."""
-    stated = {f.get("key_fact") for f in facts}
-    return [n for n in range(1, len(topic.get("key_facts") or []) + 1) if n not in stated] if topic.get(STAMP) else []
+    if not topic.get(LOADED):
+        return []
+    stated = {f.get("key_fact") for f in facts if not f.get("disputed") and not f.get("hedge")}
+    return [n for n in range(1, len(topic.get("key_facts") or []) + 1) if n not in stated]
 
 
 def loaded_line(sheet: dict[str, Any]) -> str:
@@ -522,6 +526,7 @@ def _asked_again(topic: dict[str, Any], facts: list[dict[str, Any]], quotes: lis
     asked for: the record is no evidence. Without an answer the sheet stands as it is."""
     from . import free_evidence
     from .llm import LLMError, pass_on, watch_served
+    from .topic_updates import traps_note
     places = free_evidence.key_fact_sentences([q["quote"] for q in quotes], key_facts, free_evidence.KEY_FACT_QUOTES,
                                               [q["url"] for q in quotes])
     asked = {n: places[n - 1] for n in numbers if places[n - 1]}
@@ -533,12 +538,14 @@ def _asked_again(topic: dict[str, Any], facts: list[dict[str, Any]], quotes: lis
                       for n, found in asked.items())
     listing = "\n".join(f"Q{i}: [{_host(quotes[q]['url'])}, tier {quote_tier(quotes[q])}] {quotes[q]['quote'][:600]}"
                         for i, q in enumerate(at, 1))
+    focus = f"Topic Title: {topic.get('title', '')}" + traps_note(topic)
     try:
         with watch_served() as served:
             draft = free_llm.call(system_prompt(True) if deep else system_prompt(), prompt_fence.fence_note(mark)
-                                  + f"\n\nTopic Title: {topic.get('title', '')}\nOnly these key facts, one fact each, "
+                                  + "\n\nOnly these key facts, one fact each, "
                                   "with key_fact set to its number, as far as the quotes say them. Leave out one "
                                   "that they do not say. No other facts and no cards.\n\n" + "\n\n".join((
+                                      prompt_fence.fence("topic_focus", focus, mark),
                                       prompt_fence.fence("key_facts", lines, mark),
                                       prompt_fence.fence("evidence_quotes", listing, mark))),
                                   FactSheetDraft, effort="medium", max_tokens=6000)
@@ -548,11 +555,14 @@ def _asked_again(topic: dict[str, Any], facts: list[dict[str, Any]], quotes: lis
         return []
     pass_on(served)
     wrote.extend(m for m in served if m not in wrote)
-    for f in draft.facts:
-        f.id, f.conflicts_with = f"K{f.key_fact}", []
-    found, _ = _apply_rules(draft.facts, [quotes[q] for q in at], auto_hedge=True, key_facts=key_facts)
+    conflicts = {other for f in draft.facts for other in f.conflicts_with}
+    candidates = [f for f in draft.facts if not f.conflicts_with and f.id not in conflicts and f.key_fact in asked]
+    for f in candidates:
+        f.id = f"K{f.key_fact}"
+    found, _ = _apply_rules(candidates, [quotes[q] for q in at], auto_hedge=True, key_facts=key_facts)
     have = {f["id"] for f in facts}
-    kept = {f["id"]: f for f in found if f.get("key_fact") in asked and f["id"] not in have}
+    kept = {f["id"]: f for f in found if f.get("key_fact") in asked and f["id"] not in have
+            and not f["disputed"] and not f["hedge"]}
     log.info("Fact sheet: %d of %d loaded facts found when asked again.", len(kept), len(asked))
     return list(kept.values())
 

@@ -211,11 +211,17 @@ def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ the change
 def _entry(base: dict[str, Any], held: Entry | None, now: dict[str, Any]) -> Entry | None:
     """What is kept of a topic's change: the bank's own values (`old`, from `base`) and those read over them (`new`)."""
-    new = {f: v for f, v in {**((held or {}).get("new") or {}), **now}.items() if base.get(f) != v}
+    previous = (held or {}).get("new") or {}
+    active = {f: v for f, v in previous.items() if base.get(f) == held["old"].get(f)} if held else {}
+    new = {f: v for f, v in {**active, **now}.items() if base.get(f) != v}
     if not new:
         return None
-    said = json.dumps(new, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return {"old": {f: base[f] for f in new if f in base}, "new": new, "stamp": hashlib.sha256(said).hexdigest()[:16]}
+    # A region or care edit alone never invalidates a sheet, including one stamped by an older release.
+    research = {f: new[f] for f in topic_store.RESEARCHED if f in new}
+    said = json.dumps(research, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    stamp = (held["stamp"] if held and all(new.get(f) == previous.get(f) for f in topic_store.RESEARCHED)
+             else hashlib.sha256(said).hexdigest()[:16])
+    return {"old": {f: base[f] for f in new if f in base}, "new": new, "stamp": stamp}
 
 
 class Overtaken(OSError):
@@ -334,9 +340,11 @@ def other_record(db: Any, run_id: str) -> bool:
     if not topic:
         return False
     was, now = db.get_setting(RUN_RECORD + run_id) or "", _version(topic)
-    stamp = now.partition(":")[0]
-    return bool(stamp) if not was else (was.partition(":")[2] != now.partition(":")[2]
-                                        and bool(stamp or was.partition(":")[0]))
+    stamp, _, fields = now.partition(":")
+    prior, separator, old_fields = was.partition(":")
+    if not separator:   # rc103 kept the stamp alone, earlier runs used the bank
+        return prior != stamp
+    return old_fields != fields and bool(stamp or prior)
 
 
 def script_outdated(db: Any, run_id: str) -> bool:

@@ -1604,16 +1604,17 @@ class PipelineCoordinator:
             run_id = f"run_{tid}_{ts}_long"
         run_dir = OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        from src import topic_updates
         from src.publication_lock import publication_lock
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             if not self.db.get_run(run_id):
                 self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format=config.LONG_RUN)
                 self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
+            topic = topic_updates.as_claimed(self.db, topic)
+            topic_updates.kept_record(self.db, run_id, topic)
         _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
         log.info("Starting Deep-Dive Documentary run %s for topic '%s'", run_id, topic["title"])
-        from src import topic_updates
-        topic_updates.kept_record(self.db, run_id, topic)
         # The documentary has its own progress card, like the Reel: without one it ran (and failed) unseen.
         card_title = f"{topic['title']} · 16:9 documentary"
         card = None
@@ -2200,7 +2201,8 @@ class PipelineCoordinator:
                     "error": blocked, "master_video": str(master_mp4), "format": "deep_dive_16x9"}
         if auto_approve:
             self.db.record_approval(run_id, tid)
-            self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag")
+            if not self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag"):
+                raise ValueError("The review changed before approval. Check the current version.")
             self.db.update_run(run_id, "simulated" if dry_run else "approved")
 
         return {
@@ -2870,12 +2872,14 @@ class PipelineCoordinator:
         previous_status = "published" if topic["times_published"] else "queued"
         outage = notifications.outage_of(self.db, run_id)   # as they were, should a Wikimedia hold stop it (rc89)
         chain = self.db.get_setting(REGENERATIONS_PREFIX + run_id) or ""
-        self.db.update_run(run_id, "producing")
-        claim_run(self.db, run_id)
-        self.db.reset_approval(run_id)  # the new version waits for its own decision
-        self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
-        topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
+        with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
+            self.db.update_run(run_id, "producing")
+            claim_run(self.db, run_id)
+            self.db.reset_approval(run_id)  # the new version waits for its own decision
+            self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+            topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
         _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         notifications.resolve(self.db, *version_wait_items(self.db, topic["id"]))
@@ -7102,7 +7106,8 @@ class PipelineCoordinator:
                     "master_video": str(master_mp4), "carousel_review": carousel_review}
         if auto_approve:
             self.db.record_approval(run_id, tid)
-            self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag")
+            if not self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag"):
+                raise ValueError("The review changed before approval. Check the current version.")
             decision = "approved"
         result: Dict[str, Any] = {
             "run_id": run_id, "topic_id": tid, "decision": decision if auto_approve else None,
@@ -14180,7 +14185,11 @@ def main(argv=None) -> int:
                       + "\n  - ".join(blocked))
                 return 1
             db.record_approval(args.run_id, run["topic_id"])
-            db.update_approval_decision(args.run_id, "approved", decided_by="cli-publish")
+            if not db.update_approval_decision(args.run_id, "approved", decided_by="cli-publish"):
+                from src import topic_updates
+                if topic_updates.other_record(db, args.run_id):
+                    print("Refusing: its facts changed before approval. Make a new version.")
+                    return 1
             try:
                 res = PipelineCoordinator(db).publish_run(args.run_id, dry_run=args.dry_run)
             except ValueError as e:

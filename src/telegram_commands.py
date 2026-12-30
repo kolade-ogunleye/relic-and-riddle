@@ -22,7 +22,8 @@ GROUPS = {
                    "those of its page. Subject names the topic's English Wikipedia page, which its pictures are "
                    "checked "
                    "against.]"),
-        ("render", "Make one video now; it costs money and comes to you first · 4 · fresh script · reuse 12 · "
+        ("render", "Make one video now; it costs money and comes to you first · 4 · 4 note Say where it stood · "
+                   "fresh script · reuse 12 · "
                    "[4: that topic; it moves to the front. fresh STEP: that step and the later ones again (facts, "
                    "script, "
                    "voice, music, clips). reuse N: what run N made and passed, for its own topic. It works while "
@@ -104,7 +105,7 @@ FILM_VERBS = {"find": "filmfind", "use": "filmuse", "real": "filmreal", "drop": 
 POSTS_VERBS = ("now", "move", "cancel", "retry", "slides")
 POSTS_PAGES = ("slots", "reels", "facebook")
 IDEA_VERBS = {"research": "propose", "waiting": "proposals"}
-RENDER_VERBS = ("fresh", "reuse")
+RENDER_VERBS = ("fresh", "reuse", "note")
 REVIEW_VERBS = {"history": "history"}
 MUSIC_VERBS = ("find", "library")
 CLAUDE_VERBS = ("cap", "brake", "day", "off")

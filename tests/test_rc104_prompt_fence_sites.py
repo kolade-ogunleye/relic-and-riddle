@@ -579,11 +579,9 @@ SITES = {
     "script_engine._structured": (2, passes("script_engine.ScriptEngine._generate_with_claude")),
     "script_engine._other_writer": (3, passes("script_engine.ScriptEngine._generate_with_claude")),
     "script_engine.shorten_graphic_text": (1, own("the script's own graphic labels and their limits")),
-    "script_engine.ScriptEngine._revise_surgically": (1, cleaned("shown_draft", SHEET_ONLY + "the writer's own "
-                                                                 "draft, whose sources' page titles are kept in "
-                                                                 "the package and shown in three prompts")),
-    "script_engine.ScriptEngine._edit_copy": (2, own(SHEET_ONLY + "the draft's own narration and copy fields "
-                                                     "(never its sources)")),
+    "script_engine.ScriptEngine._revise_surgically": (1, fence("_operator_order")),
+    "script_engine.ScriptEngine._edit_copy": (2, fence("_operator_order")),
+    "note_check.check": (1, fence("check")),
     "script_engine.ScriptEngine._with_graphics": (1, fence("ScriptEngine._with_graphics")),
     "script_engine.ScriptEngine._generate_with_claude": (2, fence("ScriptEngine._generate_with_claude")),
     "script_engine.ScriptEngine._outline": (1, own(SHEET_ONLY + "the topic's record and the outline's own faults")),

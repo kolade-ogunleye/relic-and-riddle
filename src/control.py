@@ -1945,8 +1945,10 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
 
 def split_render_words(words: str) -> tuple[str, str]:
     """The words of a typed /render as (the topic they name, its options): "fresh STEP" and "reuse N" are options
-    wherever they stand, and everything else names the topic."""
+    wherever they stand before a final note. The note can contain further option words and newlines."""
+    from . import render_note
     from .script_library import STEPS
+    words, note = render_note.split(words)
     topic, options, left = [], [], words.split()
     while left:
         word = left.pop(0)
@@ -1956,7 +1958,9 @@ def split_render_words(words: str) -> tuple[str, str]:
             left = left[1:]
         else:
             topic.append(word)
-    return " ".join(topic), " ".join(options)
+    if note is not None:
+        options.extend(["note", note])
+    return " ".join(topic), " ".join(options).strip()
 
 
 _COMMON_WORDS = {"now", "new", "next", "one", "it", "this", "please", "make", "video", "reel", "topic", "again",
@@ -4097,6 +4101,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             def refused(why: str):
                 text, buttons = render_queue_text_and_buttons()
                 return f"⚠️ {why}\n\n" + text, buttons
+            from . import render_note
+            options, note = render_note.split(options)
+            if note is not None:
+                # Preserve an actual title containing the word Note. No inference from the words of the note.
+                whole = args.strip().lstrip("#")
+                if typed and not ref.isdigit() and any(t["title"].casefold() == whole.casefold() for t in topics):
+                    ref, options, note = whole, "", None
+                elif not typed or not ref or not note:
+                    return refused(render_note.USAGE)
             if busy_topic():   # a second tap (or a typed Render) while one is starting or being made (QF-173 F4)
                 return refused(already_making())
             if current is None and not typed:
@@ -4150,18 +4163,26 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     return refused(already_making())
                 # Recorded before the launch, so the run's end (which may come at once) is always after it (F5)
                 record = mark_run_starting(db, current["id"])
+                ticket = ""
                 try:
+                    if note:
+                        ticket = render_note.stage(db, current["id"], note)
+                        extra.extend(["--render-note", ticket])
                     res = trigger_run("dual", extra=extra) if command == "qdoc" else trigger_run(extra=extra)
                 except BaseException:
                     end_run_starting(db, record=record)
+                    if ticket:
+                        render_note.discard(db, ticket)
                     raise
                 # Not started: another run is busy (the panel shows it), or this process cannot start runs
                 started = getattr(res, "done", "already" not in res.lower())
                 if not started:
                     end_run_starting(db, record=record)
+                    if ticket:
+                        render_note.discard(db, ticket)
                 elif move_to_front:
                     db.bump_topic(current["id"])   # typed /render N: that topic is at the front once it has started
-            log.info("Render of %s (asked for as %r): %s.", current["id"], args,
+            log.info("Render of %s (asked for as %r): %s.", current["id"], ref if note else args,
                      "started" if started else "not started")
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
             head = f"⚡ <b>Run: {html.escape(current['title'])}</b>\n" if started else ""   # only of a run that starts
@@ -5711,6 +5732,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("run", "runopt"):
             # rc100: the answer names the topic that starts. A bare /render makes the topic a Render button offers; with
             # none ready, the run looks for pictures topic by topic, and which one it makes is known only then.
+            from . import render_note
+            if command == "runopt" and render_note.split(args)[1] is not None:
+                return handle("qrender", "#" + args.lstrip("#"))
             words, options = split_render_words(args) if command == "runopt" else ("", "")
             extra, problem = render_options(db, options) if options else ([], "")
             if problem:

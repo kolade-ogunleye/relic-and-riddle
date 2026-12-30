@@ -81,6 +81,7 @@ STAGE_MAP: dict[str, str] = {
     "fact_check": "checks",
     "second_check": "checks",
     "trace_check": "checks",
+    "note_check": "checks",
     "trace_check_act": "checks",
     "evidence_check": "checks",
     "own_quotes": "sources",

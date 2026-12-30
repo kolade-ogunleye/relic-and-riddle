@@ -615,6 +615,9 @@ class PipelineCoordinator:
         from src.figures import names_from
         names_from("")
         # VIDEO_FORMATS decides what runs: a request is narrowed to the listed formats before anything is spent.
+        first_topic = (getattr(self, "_operator_feedback", None) or {}).get("first_topic")
+        if first_topic and (topic_id != first_topic or content_format != "reel" or offered):
+            raise ValueError("A render note can only start the named Reel.")
         allowed = config.effective_format(content_format)
         if allowed is None:
             log.info("Run declined: %s is not in VIDEO_FORMATS (%s).", content_format, ",".join(config.VIDEO_FORMATS))
@@ -763,6 +766,9 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + tid):
+            if first_topic:
+                from src import render_note
+                render_note.remember(self.db, run_id, tid, self._operator_feedback)
             self.db.create_run(run_id, tid, content_format="reel")
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
@@ -1325,10 +1331,10 @@ class PipelineCoordinator:
         when the reason concerns the script, there is no previous run, or its saved script did not pass."""
         from src.script_library import reuses
         reason = fb.get("reason")
-        if not reuses("script"):
+        if not reuses("script") or revises_script(fb):
             return None
         if fb.get("from_run"):
-            if not reason or reason in SCRIPT_REASONS or revises_script(fb):
+            if not reason or reason in SCRIPT_REASONS:
                 return None
         elif not getattr(self, "reuse_from", None):  # --reuse-from: the script that run passed, as it was
             return None
@@ -2845,6 +2851,25 @@ class PipelineCoordinator:
             self.topic_engine.record_status(topic_id, topic_status, run_id=run_id)
         log.info("Not publishing %s: decision was '%s'.", run_id, decision)
 
+    @contextlib.contextmanager
+    def _resume_feedback(self, run_id: str):
+        """A resumed new version still belongs to the review that asked for it."""
+        previous = getattr(self, "_operator_feedback", None)
+        source = self.db.get_setting(VERSION_OF_PREFIX + run_id)
+        if source:
+            self._operator_feedback = {"from_run": source,
+                                       "previous": (self.db.get_run(source) or {}).get("script_payload")}
+        else:
+            from src import render_note
+            if first := render_note.for_run(self.db, run_id):
+                self._operator_feedback = first
+            elif (previous or {}).get("first_topic"):
+                self._operator_feedback = None
+        try:
+            yield
+        finally:
+            self._operator_feedback = previous
+
     def resume_mode(self, run_id: str, dry_run: bool) -> bool:
         return resume_mode(self.db, run_id, dry_run)
 
@@ -2887,7 +2912,7 @@ class PipelineCoordinator:
         from src.ops import RunLog
         sink = RunLog(run_dir).start()
         try:
-            with run_context(run_id):
+            with run_context(run_id), self._resume_feedback(run_id):
                 result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
                 notifications.settle_outage_streak(self.db, topic["id"])   # M4: a success ends the count
                 # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
@@ -4504,12 +4529,13 @@ class PipelineCoordinator:
         return self._run_stages(topic, run_id, run_dir, auto_approve, dry_run, previous_status, again=True)
 
     @staticmethod
-    def _script_inputs(topic, sheet: Path | None = None) -> dict[str, Any]:
+    def _script_inputs(topic, sheet: Path | None = None, *, request: str = "") -> dict[str, Any]:
         """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made from the
         state before it named no sheet, and every resume of a topic's first run wrote and voiced its script again
         (rc98; dev, 26 December 2026)."""
         from src.checkpoints import file_inputs, topic_inputs
         return {"topic": topic_inputs(topic), "engine": config.SCRIPT_ENGINE,
+                **({"wording": request} if request else {}),
                 "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
 
     def _reword_line(self, topic, run_id, run_dir, dry_run, line: dict[str, Any]) -> tuple[bool, str]:
@@ -4621,7 +4647,9 @@ class PipelineCoordinator:
             f"(it was “{sentence}”). It cost ${cost:.2f} for the writer and the checks, and {take}.") if n)
         saved_script.write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
         self.db.update_run(run_id, "producing", script_payload=script)
-        Checkpoints(run_dir).complete("script", self._script_inputs(topic), [saved_script])
+        from src import note_check
+        inputs = self._script_inputs(topic, request=note_check.identity(feedback))
+        Checkpoints(run_dir).complete("script", inputs, [saved_script])
         return True, ""
 
     def _run_stages(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status,
@@ -4632,7 +4660,7 @@ class PipelineCoordinator:
             self._check_cancel(run_id)
             card, self.progress_msg_id = (getattr(self, "progress_msg_id", None) if again else None), None
             feedback = self._feedback()
-            if feedback.get("reason"):  # the progress card says this is a regeneration, and why
+            if feedback.get("reason") and not feedback.get("first_topic"):
                 self.db.set_setting("regenerating:" + run_id, regeneration_note(feedback))
             try:
                 self.progress_msg_id = card or self.telegram_bot.send_progress_card(run_id, topic["title"])
@@ -4660,7 +4688,10 @@ class PipelineCoordinator:
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
 
-            script_inputs = functools.partial(self._script_inputs, topic)
+            from src import note_check
+            fb = self._feedback()
+            request = note_check.identity(fb)
+            script_inputs = functools.partial(self._script_inputs, topic, request=request)
             saved_script = run_dir / "verified_script.json"
             saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
             keeps = bool(saved.get("guardrail_passed")) and self._keeps_script(checkpoints, script_inputs, saved,
@@ -4670,7 +4701,7 @@ class PipelineCoordinator:
                 self._spoken_length_now(saved)
             kept_words = False  # a script carried over word for word: its voiceover carries over too
             from src import operator_copy
-            operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
+            operator_copy.carry(self.db, fb.get("from_run") or getattr(self, "reuse_from", None), run_id)
             if too_long_now:
                 # A re-render of a run whose take ran over: the saved script is shortened for the voice's measured
                 # pace (ElevenLabs is never stretched), then fact-checked again as any revision is.
@@ -4686,18 +4717,18 @@ class PipelineCoordinator:
                     saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                     checkpoints.complete("script", script_inputs(), [saved_script])
             else:
-                fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
                     # Regenerate after your review: the previous script is revised for what you said,
                     # instead of being rewritten blind.
-                    note = (f"The human reviewer sent the previous version back. Reason: {REASONS.get(fb['reason'], fb['reason'])}."
-                            + (f" Their words: {fb['text']}" if fb.get("text") else "")
-                            + " Revise the script to fix this, using only the verified facts.")
+                    reason = REASONS.get(fb.get("reason"), "the wording")
+                    note = (f"The reviewer sent the previous version back for {reason}. "
+                            "Revise the script using only the verified facts.")
                     payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                            initial_payload=fb["previous"], initial_notes=note)
                 else:
                     kept = self._script_from_previous(fb)
-                    library = None if kept is not None or fb.get("from_run") else self._script_from_library(topic)
+                    skip_library = kept is not None or fb.get("from_run") or fb.get("first_topic") or request
+                    library = None if skip_library else self._script_from_library(topic)
                     if kept is not None:
                         # The review was about pictures, sound or the cover: the script it passed stays word for
                         # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
@@ -4718,8 +4749,9 @@ class PipelineCoordinator:
             topic_updates.kept_record(self.db, run_id, topic)   # after its script: one of before is never named as new
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
+                note_check.unchanged(self._feedback(), request)
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
-                                              saved_script, script_inputs)
+                                              saved_script, script_inputs, expected_note=request)
             payload = for_voice(payload, kept_words)
 
             timer.record("script_and_fact_check", time.perf_counter() - t0)
@@ -4733,6 +4765,7 @@ class PipelineCoordinator:
 
             # 4-5. Audio (reused when resuming)
             self._check_cancel(run_id)
+            note_check.unchanged(self._feedback(), request)
             from src.audio_engine import VOICEOVER_FILE, voiceover_file
             words_path = run_dir / "words.json"
             voice_path = run_dir / "voice.json"  # which provider made it, and whether it's licensed
@@ -4763,6 +4796,7 @@ class PipelineCoordinator:
                 vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
 
                 def voice_at(speed):
+                    note_check.unchanged(self._feedback(), request)
                     made = self.audio_engine.generate_narration(payload["narration_script"], vo_path, licensed_only=licensed_req,
                                                                 allow_paid=allow_paid, speed=speed)
                     calibrate_pace(self.audio_engine.last_provider,
@@ -4895,7 +4929,7 @@ class PipelineCoordinator:
         return speed
 
     def _script_for_voice(self, topic, run_id, run_dir, dry_run, payload, scene_media, checkpoints, kept_words,
-                          saved_script, script_inputs) -> dict[str, Any]:
+                          saved_script, script_inputs, *, expected_note: str | None = None) -> dict[str, Any]:
         """The checks a passed script goes through before it is voiced, saved as they change it: its final copy's fact
         verification, each line against the photos, and the review card's opening/payoff/hedge flags. The run's
         script, and a short take's extension (_extend_short_take), take the same path."""
@@ -4934,6 +4968,15 @@ class PipelineCoordinator:
             payload = checked
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
             checkpoints.complete("script", script_inputs(), [saved_script])
+        from src import note_check
+        feedback = self._feedback()
+        request = note_check.identity(feedback) if expected_note is None else expected_note
+        note_check.unchanged(feedback, request)
+        if request:
+            self._script_progress(topic, run_id, "Checking your note against the final words")
+            sheet = fact_sheet.used_sheet(topic["id"], topic)
+            note_check.before_voice(feedback, payload, sheet, checkpoints, saved_script)
+            note_check.unchanged(self._feedback(), request)
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -5172,6 +5215,8 @@ class PipelineCoordinator:
         """The writer and both fact checks, until a draft passes or the run's drafts are used up. `keep_opening`: a
         passed draft is not revised for the form of its first sentence (only another line was asked for)."""
         tid = topic["id"]
+        from src import note_check
+        feedback = self._feedback()
         revision_notes, payload = initial_notes, initial_payload
         # The hook's form, learned from how earlier Reels' first three seconds did (src/hook_learning.py). The
         # writer is steered; the form it actually wrote is what is measured.
@@ -5210,7 +5255,8 @@ class PipelineCoordinator:
             self._check_cancel(run_id)
             if revision_notes and payload:
                 show(stage())
-            payload = self.script_engine.generate_script(topic, revision_notes=revision_notes, previous=payload)
+            with note_check.writing(feedback):
+                payload = self.script_engine.generate_script(topic, revision_notes=revision_notes, previous=payload)
             drafts += getattr(self.script_engine, "last_drafts", 0) or 1
             structural += list(getattr(self.script_engine, "last_draft_problems", None) or [])
             show(f"Fact check of draft {revision + 1}")
@@ -5246,7 +5292,8 @@ class PipelineCoordinator:
                 self._check_cancel(run_id)
                 blocked = blocked_claims(notes)
                 # this draft's findings to edit; the earlier drafts' only as claims never to restate (should-fix 4)
-                repaired = self.script_engine.repair_blocked(topic, payload, notes, earlier[:-1])
+                with note_check.writing(feedback):
+                    repaired = self.script_engine.repair_blocked(topic, payload, notes, earlier[:-1])
                 if repaired is not None:
                     drafts += 1
                     show(f"Fact check of draft {revision + 1} after its repair")
@@ -5284,9 +5331,10 @@ class PipelineCoordinator:
             revised = False
             show("Revising the opening line to the asked hook form")
             try:
-                retry = self.script_engine.generate_script(
-                    topic, revision_notes=hook_learning.revision_note(hook_form, payload.get("hook_sentence", "")),
-                    previous=payload)
+                with note_check.writing(feedback):
+                    retry = self.script_engine.generate_script(
+                        topic, revision_notes=hook_learning.revision_note(hook_form, payload.get("hook_sentence", "")),
+                        previous=payload)
                 r_passed, retry, r_notes = self.script_engine.verify_claims(retry, topic=topic,
                                                                            allow_unreviewed_curated=dry_run)
                 if r_passed and hook_learning.classify(retry.get("hook_sentence", "")) == hook_form:
@@ -6456,8 +6504,10 @@ class PipelineCoordinator:
         caption_base, feedback, qa = payload["caption"], "", None
         fb = self._feedback()
         if fb.get("reason") == "pictures":
-            feedback = "The human reviewer sent the previous version back for its pictures." + (
-                f" Their words: {fb['text']}" if fb.get("text") else "")
+            if not fb.get("first_topic"):
+                feedback = "The human reviewer sent the previous version back for its pictures."
+            if fb.get("text") and _takes(plan_scenes, "operator_note"):
+                reel_title["operator_note"] = fb["text"]
         motion_memo: Dict[str, Any] = {}
         # The narration's own beats: every plan starts from them; a hold (_hold_short_pool) joins some for the video
         # it makes, and the video check numbers the beats that video has (`where` maps one to the other).
@@ -10500,6 +10550,7 @@ def beat_where(beat: int, beats: List[Dict[str, Any]]) -> str:
 
 def _reuse_options(p) -> None:
     from src.script_library import STEPS
+    p.add_argument("--render-note", help=argparse.SUPPRESS)
     p.add_argument("--reuse-from", metavar="RUN",
                    help="Reuse what this earlier run of the same topic made and passed (script, voice, music, clips)")
     p.add_argument("--fresh-from", choices=STEPS,
@@ -10512,15 +10563,25 @@ def apply_reuse_options(coordinator, args) -> Optional[str]:
     set_fresh_from(getattr(args, "fresh_from", None))
     reuse = getattr(args, "reuse_from", None)
     coordinator.reuse_from = None
-    if not reuse:
-        return None
-    reuse = coordinator.db.resolve_run(reuse) or reuse
-    topic = regeneration_topic(coordinator.db, reuse)
-    if not topic or not (OUTPUT_DIR / reuse).is_dir():
-        return f"Run '{reuse}' is not recorded or its files are no longer kept."
-    if args.topic_id and args.topic_id != topic:
-        return f"Run '{reuse}' was made for {topic}, not {args.topic_id}: only the same topic's work is reused."
-    args.topic_id, coordinator.reuse_from = topic, reuse
+    ticket = getattr(args, "render_note", None)
+    topic_id = getattr(args, "topic_id", None)
+    if ticket is not None and (not topic_id or any(getattr(args, flag, False) for flag in (
+            "regenerate_from", "offered", "scheduled")) or getattr(args, "format", "reel") != "reel"):
+        return "A render note needs a named Reel. Nothing was started."
+    if reuse:
+        reuse = coordinator.db.resolve_run(reuse) or reuse
+        topic = regeneration_topic(coordinator.db, reuse)
+        if not topic or not (OUTPUT_DIR / reuse).is_dir():
+            return f"Run '{reuse}' is not recorded or its files are no longer kept."
+        if topic_id and topic_id != topic:
+            return f"Run '{reuse}' was made for {topic}, not {topic_id}: only the same topic's work is reused."
+        args.topic_id, coordinator.reuse_from = topic, reuse
+    if ticket is not None:
+        from src import render_note
+        first = render_note.consume(coordinator.db, args.topic_id, ticket)
+        if first is None:
+            return "The render note expired or belongs to a different request. Send the command again."
+        coordinator._operator_feedback = first
     return None
 
 
@@ -10529,18 +10590,10 @@ def regeneration_topic(db, previous: str) -> Optional[str]:
     return (db.get_run(previous) or {}).get("topic_id")
 
 
-_WORDS_ABOUT_SCRIPT = ("narration", "voiceover", "voice over", "script", "phrase", "wording", "word", "sentence",
-                       "repeat", "repeated", "caption", "text", "story", "stories", "carousel", "spelling", "typo")
-
-
 def revises_script(fb: Dict[str, Any]) -> bool:
-    """A review of reason "other" whose own words are about what is said or written is treated as a review
-    of the words (operator, 2026-10-25: "Incomplete text on an image and repeated phrases in the
-    voiceover" under Other kept the script word for word)."""
-    if fb.get("reason") != "other" or not fb.get("text"):
-        return False
-    words = set(re.findall(r"[a-z]+", str(fb["text"]).lower()))
-    return any(w in words for w in _WORDS_ABOUT_SCRIPT) or "voice over" in str(fb["text"]).lower()
+    """A wording request can arrive under any reason, including Pictures and Sound."""
+    from src.note_check import concerns_words
+    return concerns_words(fb)
 
 
 def _panel_shows(db) -> str | None:
@@ -10643,8 +10696,13 @@ def render_options_words(extra: list[str] | None) -> str:
     """A run's options as the operator gave them, without the topic the Render named (its card names it)."""
     words, skip = [], False
     for word in extra or []:
-        if skip or word == "--topic-id":
-            skip = not skip
+        if skip:
+            skip = False
+            continue
+        if word in ("--topic-id", "--render-note"):
+            if word == "--render-note":
+                words.append("with your note")
+            skip = True
             continue
         if word != "--offered":
             words.append(word)

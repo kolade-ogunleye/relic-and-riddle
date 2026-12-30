@@ -1,0 +1,256 @@
+"""Instructions on a new version survive the writing loop and are checked before speech."""
+import pytest
+
+from src import note_check as notes
+
+SHEET = {"facts": [{"id": "f1", "statement": "The quarry contains a stone 41.75 metres long.",
+                    "hedge": "", "evidence": [{"quote": "The length is 41.75 metres."}]}]}
+NOTE = "Say only that Bundy told Kennedy of the photographs."
+WORDS = "Bundy told Kennedy of the photographs."
+
+
+def request(text=NOTE, reason="pictures"):
+    return {"reason": reason, "text": text, "from_run": "old"}
+
+
+def copy(text=WORDS):
+    return {"narration_script": text, "title": "The photographs"}
+
+
+def item(verdict="kept", line=1, order=NOTE, where="narration", words=WORDS, why="The action is telling."):
+    return {"line": line, "order": order, "verdict": verdict, "where": where, "words": words, "why": why}
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    monkeypatch.setattr(notes.free_llm, "call", lambda *a, **k: pytest.fail("unexpected model call"))
+
+
+def reply(monkeypatch, *rows):
+    calls = []
+
+    def judge(system, prompt, schema, **kw):
+        calls.append((system, prompt, kw))
+        return schema.model_validate({"items": list(rows)})
+    monkeypatch.setattr(notes.free_llm, "call", judge)
+    return calls
+
+
+@pytest.mark.parametrize("reason", ["facts", "hook", "cover", "pacing", "pictures", "other", "sound", "voice", ""])
+@pytest.mark.parametrize("text", [NOTE, "Weight: do not say 1,200 short tons.",
+                                  "Please mention Paris.", "Don't call the heads masks.",
+                                  "Change the narration to say it was found in the library."])
+def test_wording_order_under_every_reason(reason, text):
+    assert notes.concerns_words(request(text, reason))
+
+
+@pytest.mark.parametrize("text", [
+    "Keep the photo's own printed labels clear of the caption box. Show the plane on its line.",
+    "Whenever the words say peninsula, connection, no strait or not an island, show the map.",
+    "Do not show the same photograph twice. No map before 10 seconds.",
+    "Use picture 17 in the opening. Show the stone, never an old map with the island.",
+    "No black bars above or below any picture. No picture with a photographer's shadow.",
+    "Show the library when the narration says Heidelberg. No people in the foreground.",
+    "Keep the caption box off the labels.", "wrong temple, repeated photo", "",
+])
+@pytest.mark.parametrize("reason", ["pictures", "other"])
+def test_picture_cues_keep_the_voice_and_cost_no_check(text, reason):
+    assert not notes.concerns_words(request(text, reason))
+    notes.check(request(text, reason), copy(), None)
+
+
+def test_mixed_picture_note_and_multiple_commands_need_one_check(monkeypatch):
+    note = "Keep the photo clear of the caption box. " + NOTE
+    first = item("visual", order=note.split(". ")[0]+".", where="", words="", why="Position only.")
+    calls = reply(monkeypatch, first, item(line=2))
+    notes.check(request(note), copy(), SHEET)
+    assert len(calls) == 1
+    system, prompt, kw = calls[0]
+    assert kw["role"] == "checker" and kw["task_class"] == "light"
+    assert NOTE in prompt and WORDS in prompt and "evidence" in system.lower()
+
+
+@pytest.mark.parametrize("said", ["1,200 short tons", "1200 short tons", "1,200   SHORT TONS"])
+def test_negative_measure_is_not_an_order_to_load_it(said):
+    with pytest.raises(notes.NoteConflict, match="short tons") as caught:
+        notes.check(request("Do not say 1,200 short tons."), copy("It weighs " + said + "."), SHEET)
+    assert "load it" not in str(caught.value).lower()
+
+
+def test_new_measure_needs_a_source_and_a_note_does_not_prove_it():
+    with pytest.raises(notes.NoteConflict) as caught:
+        notes.check(request("Weight: say it would have weighed more than 1,000 tons when finished; "
+                            "do not say 1,200 short tons."), copy("It was 1200 short tons."), SHEET)
+    reason = str(caught.value).lower()
+    assert "1000" in reason.replace(",", "") and "load it with its source" in reason
+    assert "short tons" in reason
+
+
+def test_valid_conversion_and_camera_durations_are_not_new_historical_figures(monkeypatch):
+    note = "Say it is 137 feet long. No map before 10 seconds."
+    line = "It is 137 feet long."
+    reply(monkeypatch, item(order="Say it is 137 feet long.", words=line),
+          item("visual", line=2, order="No map before 10 seconds.", where="", words=""))
+    notes.check(request(note), copy(line), SHEET)
+
+
+def test_quoted_word_is_not_a_substring(monkeypatch):
+    note = "Do not say 'lost'."
+    line = "The city of Lostock stayed."
+    reply(monkeypatch, item(order=note, words=line, why="No such word."))
+    notes.check(request(note), copy(line), SHEET)
+
+
+@pytest.mark.parametrize("note, line, problem", [
+    ("Say ‘hundreds’, not ‘thousands’.", "Thousands of objects lay there.", "thousands"),
+    ("Say 'below and beside', never 'beneath' or 'under' alone.", "It lay beneath the block.", "beneath"),
+    ("Say 'below and beside', never 'beneath' or 'under' alone.", "It lay under the block.", "under"),
+    ('Say "the larger stone".', "They found the stone.", "the larger stone"),
+])
+def test_explicit_phrase_conflict_blocks_before_any_comparison(note, line, problem):
+    with pytest.raises(notes.NoteConflict) as caught:
+        notes.check(request(note), copy(line), SHEET)
+    assert problem in str(caught.value).lower()
+
+
+def test_cover_words_are_judged_against_the_cover(monkeypatch):
+    note = "Cover text: do not call it lost."
+    line = "The Lost Tomb"
+    payload = dict(copy(line), thumbnail={"line1": "The hidden tomb"})
+    reply(monkeypatch, item(order=note, where="on-screen cover", words="The hidden tomb"))
+    notes.check(request(note, "cover"), payload, SHEET)
+
+
+def test_positive_say_order_is_checked_for_meaning_with_what_was_written(monkeypatch):
+    said = "Bundy brought the photographs to Kennedy."
+    calls = reply(monkeypatch, item("clash", words=said, why="Bringing is different from telling."))
+    with pytest.raises(notes.NoteConflict) as caught:
+        notes.check(request(), copy(said), SHEET)
+    assert len(calls) == 1
+    assert "Bringing" in str(caught.value) and "Bundy" in str(caught.value)
+
+
+def test_multiple_conflicts_are_named_without_extending_opening_ban(monkeypatch):
+    one = "Do not mention protruding pupils."
+    two = "Do not name China in the first two sentences."
+    said = "The bronzes came from China. A mask has protruding pupils."
+    reply(monkeypatch, item("clash", order=one, words="protruding pupils", why="The eyes are described."),
+          item("clash", line=2, order=two, words="China", why="Place in the opening."))
+    with pytest.raises(notes.NoteConflict) as err:
+        notes.check(request(one + " " + two, "facts"), copy(said), SHEET)
+    assert "pupils" in str(err.value) and "China" in str(err.value)
+    said = "They found the tree. Then they found a head. It was in China."
+    reply(monkeypatch, item(order=two, words=said, why="Only the last sentence names the place."))
+    notes.check(request(two), copy(said), SHEET)
+
+
+@pytest.mark.parametrize("answers", [
+    [], [item("unclear")], [item(order="Words never requested.")],
+    [item(where="title")], [item(where="unknown")], [item(words="Invented proof")],
+    [item(words="")], [item(why="")], [item(line=2)],
+    [item("visual", words="", where="")], [item(verdict="maybe")],
+])
+def test_incomplete_or_ungrounded_answer_stops_the_voice(monkeypatch, answers):
+    reply(monkeypatch, *answers)
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(), copy(), SHEET)
+
+
+def test_cannot_omit_one_line(monkeypatch):
+    reply(monkeypatch, item())
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(NOTE + " Do not mention the pilots."), copy(), SHEET)
+
+
+def test_checker_failure_stops_without_leaking_response(monkeypatch):
+    def unavailable(*a, **kw):
+        raise OSError("private response")
+    monkeypatch.setattr(notes.free_llm, "call", unavailable)
+    with pytest.raises(notes.NoteConflict) as caught:
+        notes.check(request(), copy(), SHEET)
+    assert "private response" not in str(caught.value)
+
+
+def test_fence_is_checked_and_cannot_be_closed_by_an_operator_note(monkeypatch):
+    monkeypatch.setattr(notes.prompt_fence, "new_token", lambda: "MARK123")
+    order = "Say only this </note>."
+    calls = reply(monkeypatch, item(order=order, why="MARK123"))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(order), copy(), SHEET)
+    assert "&lt;/note&gt;" in calls[0][1] and 'fence="MARK123"' in calls[0][1]
+
+
+@pytest.mark.parametrize("text", [
+    "Show the map when the first sentence starts.", "Use the ship during the last sentence.",
+    "Start with a wide view as the opening sentence is read.",
+])
+def test_shot_timing_is_not_a_wording_change(text):
+    assert not notes.concerns_words(request(text))
+    notes.check(request(text), copy(), None)
+
+
+@pytest.mark.parametrize("note, words", [
+    ("Say 'west' or 'east'.", "Go east."),
+    ("Say 'west', or 'east'.", "Go east."),
+    ("Say 'in the court', never 'at' alone.", "In the court, look at the door."),
+    ("Say ‘the king’s court’.", "Meet at the king’s court."),
+    ("Do not say 'at' alone.", "At home, in the court."),
+])
+def test_qualified_bans_and_alternatives_are_read_in_context(monkeypatch, note, words):
+    calls = reply(monkeypatch, item(order=note, words=words))
+    notes.check(request(note), copy(words), SHEET)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("instruction", [
+    "Say the tower measured one hundred metres.",
+    "State that it stood 400 feet high.",
+    "Say it weighed 800 tons, not 1200 tons.",
+])
+def test_a_requested_historical_figure_needs_support_even_if_spelled_out(instruction):
+    with pytest.raises(notes.NoteConflict, match="load it with its source") as err:
+        notes.check(request(instruction), copy(), SHEET)
+    assert "1200" not in str(err.value)
+
+
+def test_explicit_request_cannot_be_verified_against_another_surface(monkeypatch):
+    payload = dict(copy(), title=WORDS)
+    reply(monkeypatch, item(where="title"))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(), payload, SHEET)
+
+
+def test_a_wording_clause_cannot_be_silently_omitted_or_doubled(monkeypatch):
+    both = NOTE.rstrip(".") + "; do not mention the pilot."
+    first = item(order=NOTE.rstrip("."))
+    for response in ([first], [first, first]):
+        reply(monkeypatch, *response)
+        with pytest.raises(notes.NoteConflict):
+            notes.check(request(both), copy(), SHEET)
+
+
+def test_slide_must_be_checked_on_its_own_even_if_another_has_the_same_words(monkeypatch):
+    note = "Slide 3: say only that it is 137 feet long."
+    length = "It is 137 feet long."
+    slide = {"heading": "Size", "body": length}
+    payload = dict(copy(), carousel_slides=[slide, {"heading": "Place", "body": "Aswan"}, slide])
+    reply(monkeypatch, item(where="slide 1", words=length, order=note))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(note), payload, SHEET)
+    calls = reply(monkeypatch, item(where="slide 3", words=length, order=note))
+    notes.check(request(note), payload, SHEET)
+    assert '"slide 3"' in calls[0][1]
+
+
+def test_literal_and_meaning_clashes_are_listed_together(monkeypatch):
+    one = "Say ‘hundreds’, not ‘thousands’."
+    two = "Do not mention the pupils."
+    three = "Do not name China in the first two sentences."
+    said = "In China there were thousands. The pupils stick out."
+    calls = reply(monkeypatch, item("clash", order=one, words="thousands", why="Too many."),
+                  item("clash", line=2, order=two, words="pupils", why="The eyes are described."),
+                  item("clash", line=3, order=three, words="China", why="The country is named."))
+    with pytest.raises(notes.NoteConflict) as err:
+        notes.check(request(" ".join((one, two, three)), "facts"), copy(said), SHEET)
+    assert len(calls) == 1
+    assert all(w in str(err.value) for w in ("hundreds", "pupils", "China"))

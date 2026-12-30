@@ -301,6 +301,12 @@ class Spent(Exception):
 class Purse:
     """What one comparison has spent, asked before every request."""
 
+    # The per-request path also meters Claude when it is a fallback behind another provider.
+    single = True
+
+    def __call__(self, most: float) -> None:
+        self.before(most)
+
     def __init__(self, db: Any, stamp: str, limit: float):
         self.db, self.like, self.limit = db, f"compare_{stamp}_%", limit
         self.why: Exception | None = None   # kept: a writer that swallows it is stopped again at once
@@ -332,7 +338,7 @@ class Purse:
     @contextmanager
     def watched(self):
         from . import free_llm, llm
-        token = llm.before_request.set(self.before)
+        token = llm.before_request.set(self)
         # The optional last tier has a monthly cap but cannot reserve against this job.
         fallback = free_llm.comparison_budget.set(True)
         try:

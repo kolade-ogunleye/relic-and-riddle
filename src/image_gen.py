@@ -566,7 +566,7 @@ _PHYSICAL_WELL = re.compile(
 
 
 _CONTRAST = re.compile(
-    r"\b(?:rather than|instead of|in place of|resembl\w*|looks? like|looked like|similar to|as if|"
+    r"\b(?:rather than|instead of|in place of|resembl\w*|like|similar to|as if|"
     r"compared (?:with|to)|in contrast to|unlike|mistaken for|in imitation of)\b", re.I)
 _ABSENT = re.compile(
     r"\b(?:absent|missing|lacks?|lacked|lacking|lost|disappeared|destroyed|demolished|removed|"

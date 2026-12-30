@@ -90,6 +90,17 @@ def test_clip_description_is_limited_to_usable_records_and_names_context(local, 
     assert not options(TOPIC, None)
 
 
+def test_segment_seconds_and_writer_both_require_the_verified_window(local):
+    from src.writer_visuals import options
+    cut = {"segment": {"seconds": 6, "start_s": 0}, "match": "strong"}
+    _clip(local, "one.mp4", title="No window", **cut)
+    _clip(local, "two.mp4", title="Different crop", window={"w": 800, "h": 480}, **cut)
+    _clip(local, "three.mp4", title="Same crop", window={"w": 640, "h": 480}, **cut)
+    assert footage.approved_seconds("quarry") == [6.0]
+    found = options(TOPIC, None)
+    assert "Same crop" in found and "No window" not in found and "Different crop" not in found
+
+
 def test_graphics_and_illustrations_use_only_eligible_facts(local, monkeypatch):
     from src.writer_visuals import options
     no_drawing = options(TOPIC, SHEET)
@@ -238,6 +249,9 @@ def test_precise_cached_site_requires_valid_coordinates_and_matching_label(local
 
 @pytest.mark.parametrize("line,absent", [
     ("The mine's rock salt resembles unpolished granite.", {"rock", "granite"}),
+    ("The stone is flecked with mica, like granite.", {"granite"}),
+    ("The limestone wall looked like a tower.", {"tower"}),
+    ("The bronze tower stood in place of an obelisk.", {"obelisk"}),
     ("The surface contains iron oxide and clay.", {"iron"}),
     ("Obsidian tools were used to carve limestone chambers.", {"obsidian"}),
     ("The goatskin binding was missing.", {"goatskin binding"}),

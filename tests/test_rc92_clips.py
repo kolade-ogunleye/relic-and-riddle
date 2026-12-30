@@ -480,6 +480,7 @@ def test_an_earlier_release_leaves_a_reconstruction_out(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
     folder = tmp_path / "t" / "footage"
     pending = _clip(folder / "pending", {"clip_id": "x1", "segment": {"start_s": 0, "seconds": 6}, "match": "strong",
+                                          "window": {"x": 0, "y": 0, "w": 800, "h": 1080},
                                           **BY}, "01_x1.mp4")
     assert not json.loads(pending.with_suffix(".json").read_text(encoding="utf-8")).get("id")
     (_path, record), = archive_film.pending_list(tmp_path, "t")

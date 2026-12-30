@@ -1371,10 +1371,23 @@ def within(seconds: float | None) -> Iterator[None]:
         return
     until = time.monotonic() + seconds
 
-    def in_time(most: float) -> None:
-        if time.monotonic() + ONE_REQUEST > until:
-            raise ProviderUnavailable(f"No provider gave the second fact check within {seconds:.0f} s.")
-    token, asked = _until.set(until), before_request.set(in_time)
+    outer = before_request.get()
+
+    class Deadline:
+        """Respect a caller's spending limit even inside a shorter time limit."""
+        single = bool(getattr(outer, "single", False))
+
+        def __call__(self, most: float) -> None:
+            if time.monotonic() + ONE_REQUEST > until:
+                raise ProviderUnavailable(f"No provider gave the second fact check within {seconds:.0f} s.")
+            if outer is not None:
+                outer(most)
+
+        def refused(self) -> None:
+            if callable(refused := getattr(outer, "refused", None)):
+                refused()
+
+    token, asked = _until.set(until), before_request.set(Deadline())
     try:
         yield
     finally:

@@ -548,6 +548,31 @@ def test_confirmed_budget_blocks_an_unguarded_fallback_only_during_comparison(mo
     assert free_llm.openai_fallback_ready()
 
 
+@pytest.mark.parametrize("preferred", [False, True])
+@pytest.mark.parametrize("timed", [False, True])
+def test_no_claude_request_can_escape_the_trial_limit(monkeypatch, preferred, timed):
+    from src import free_llm, trace_check
+    monkeypatch.setattr(config, "CLAUDE_FALLBACK", True)
+    monkeypatch.setattr(config, "CLAUDE_MONTHLY_BUDGET_USD", 5.0)
+    monkeypatch.setattr(llm, "claude_available", lambda: True)
+    monkeypatch.setattr(free_llm, "paid_fallback_allowed", lambda: True)
+    # Reach the real request wrappers with an eligible fallback and an exhausted comparison purse.
+    sent = []
+    purse = compare.Purse(None, "exhausted", 1)
+    monkeypatch.setattr(purse, "used", lambda: .999999)
+    monkeypatch.setattr(claude_first, "hold", lambda *args, **kwargs: pytest.fail("attempted a reservation"))
+    prior = llm.before_request.get()
+    with claude_first.forced(preferred), purse.watched():
+        if not preferred:
+            assert free_llm.claude_fallback_ready()
+        with trace_check.within(180 if timed else None):
+            sender = llm._metered(llm._told(sent.append, "test", "words", 1500), "test", "words", 1500)
+            with pytest.raises(compare.Spent):
+                sender("claude-opus-5-5")
+        assert isinstance(purse.why, compare.Spent)
+    assert not sent and llm.before_request.get() is prior
+
+
 def _ok(mark):
     return [c["ok"] for c in mark["checks"]]
 

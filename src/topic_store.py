@@ -98,12 +98,14 @@ def _say_once(path: Path, what: str) -> None:
         log.error("%s: %s; the bank's own record is used.", path.name, what)
 
 
-def stored_updates(bank) -> dict:
+def stored_updates(bank, *, required: bool = False) -> dict:
     """What the file of changed records holds, readable to this version or not: what a change writes back.
     UpdatesUnreadable when the file as a whole cannot be read, so nothing is written over it."""
     try:
         held = json.loads(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)).read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if required:
+            raise
         return {}
     except (OSError, ValueError, RecursionError) as e:
         raise UpdatesUnreadable("the changed records on this computer cannot be read") from e
@@ -115,12 +117,17 @@ def stored_updates(bank) -> dict:
 def updates(bank) -> dict:
     """The topics' records changed on this host: {topic id: {"old", "new", "stamp"}}. The bot starts whatever the file
     holds: an entry this version cannot read is left out and logged, the others hold."""
-    path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
     try:
         held = stored_updates(bank)
     except UpdatesUnreadable as e:
-        _say_once(path, str(e))
+        _say_once(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)), str(e))
         return {}
+    return readable_updates(bank, held)
+
+
+def readable_updates(bank, held: dict) -> dict:
+    """Use the same snapshot for checking and applying edits. Keep unknown entries intact on disk."""
+    path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
     for topic_id in (skipped := [i for i, entry in held.items() if not _readable(entry)]):
         _say_once(path, f"the changed record of {topic_id[:80]!r} cannot be read")
     return {i: entry for i, entry in held.items() if i not in skipped}
@@ -141,7 +148,7 @@ def record_stamp(topic: dict) -> str:
     return "v2-" + research_digest(topic)
 
 
-def _updated(topic: dict, entry: dict | None) -> dict:
+def updated_topic(topic: dict, entry: dict | None) -> dict:
     """`topic` with its changed record. A field that no longer has the value the change was made to was changed by a
     release since: the release's stands."""
     if not entry:
@@ -158,7 +165,7 @@ def _updated(topic: dict, entry: dict | None) -> dict:
 
 
 def _as_in_bank(topic: dict, entry: dict | None) -> dict:
-    """_updated taken back: what was read over the bank is never written into this host's own topics."""
+    """What was read over the bank is never written into this host's own topics."""
     if not entry:
         return topic
     changed = {f for f, v in entry["new"].items() if topic.get(f) == v}
@@ -174,7 +181,21 @@ def _with(value: dict, entries: dict, change) -> dict:
 def read_bank(bank, updated: bool = True) -> dict:
     """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship), each with
     the record a file changed on this host (`updated`)."""
-    return _with(_merged(bank), updates(bank) if updated else {}, _updated)
+    return _with(_merged(bank), updates(bank) if updated else {}, updated_topic)
+
+
+def read_back(bank, original: dict, entries: dict) -> dict:
+    """During a change, refuse the fallback to a partial bank that lets ordinary startup continue."""
+    base = read_bank(bank, updated=False)
+    if base != original:
+        raise OSError("The topic bank changed or could not be read in full.")
+    try:
+        saved = stored_updates(bank, required=True)
+    except UpdatesUnreadable as exc:
+        raise OSError(str(exc)) from exc
+    if saved != entries:
+        raise OSError("The saved records differ from the confirmed changes.")
+    return _with(base, readable_updates(bank, saved), updated_topic)
 
 
 def _merged(bank) -> dict:

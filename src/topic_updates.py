@@ -177,8 +177,8 @@ def problems(topic: dict[str, Any], record: dict[str, Any], titles: list[str]) -
 
 
 # ------------------------------------------------------------------ what would change
-def _by_id(db: Any, updated: bool = True) -> dict[str, dict[str, Any]]:
-    return {t["id"]: t for t in topic_store.read_bank(db.topic_bank_file, updated=updated)["topics"]}
+def _by_id(db: Any) -> dict[str, dict[str, Any]]:
+    return {t["id"]: t for t in topic_store.read_bank(db.topic_bank_file)["topics"]}
 
 
 def plan(db: Any, records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -253,20 +253,22 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
         except ValueError as e:   # held as well, or unreadable
             why = str(e) if isinstance(e, topic_store.UpdatesUnreadable) else BUSY
             return dict.fromkeys(makes, why), {}
-        readable, stands, base = topic_store.updates(bank), _by_id(db), _by_id(db, updated=False)
+        readable = topic_store.readable_updates(bank, stored)
+        original = topic_store.read_bank(bank, updated=False)
+        base = {t["id"]: t for t in original["topics"]}
         entries = dict(stored)
         for topic_id, make in makes.items():
             if topic_id in left:
                 continue
             if busy := db.topic_untouched(topic_id):
                 left[topic_id] = busy
-            elif topic_id not in stands:
+            elif topic_id not in base:
                 left[topic_id] = "no topic has this ID"
             elif topic_id in stored and topic_id not in readable:
                 left[topic_id] = "an earlier change of it cannot be read"
             else:
                 held = readable.get(topic_id)
-                same, entry = make(held, stands[topic_id], base[topic_id])
+                same, entry = make(held, topic_store.updated_topic(base[topic_id], held), base[topic_id])
                 if not same:
                     left[topic_id] = "it was changed since"
                     continue
@@ -279,12 +281,12 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             agreed(changes)
 
             @contextmanager
-            def before_sync(conn: sqlite3.Connection) -> Iterator[None]:
+            def before_sync(conn: sqlite3.Connection) -> Iterator[dict[str, Any]]:
                 if any(db.topic_untouched(topic_id, conn=conn) for topic_id in changes):
                     raise Overtaken
                 topic_store.write_updates(bank, entries)
                 try:
-                    yield
+                    yield topic_store.read_back(bank, original, entries)
                 except BaseException:
                     topic_store.write_updates(bank, stored)
                     raise

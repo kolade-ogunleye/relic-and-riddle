@@ -863,6 +863,76 @@ def test_a_second_writer_cannot_seed_the_record_being_rolled_back(desk, monkeypa
     assert ("Changed: 1 topic" if action == "apply" else "Put back: 1 topic") in desk.handle(button, token)[0]
 
 
+@pytest.mark.parametrize(("action", "failure"), [
+    ("first", "error"), ("replace", "error"), ("undo", "error"), ("undo_last", "missing"), ("replace", "different"),
+])
+def test_a_refused_read_of_the_new_file_does_not_expose_the_base_bank(desk, tmp_path, monkeypatch, action, failure):
+    from pathlib import Path
+    from src import host_state
+    if action in ("replace", "undo"):
+        desk.handle("v2.factsok", send(desk, {"tower": {"traps": ["An earlier warning."]}}))
+    token = send(desk, {"tower": RECORD})
+    undo = action.startswith("undo")
+    if undo:
+        desk.handle("v2.factsok", token)
+    _review(desk, tmp_path)
+    before = desk.get_topic_by_id("tower")
+    tu.kept_record(desk, "r1", before)
+    button = "v2.factsundo" if undo else "v2.factsok"
+    path = host_state.host_copy(desk.topic_bank_file.with_name(topic_store.UPDATES_FILE))
+    read, write = Path.read_text, topic_store.write_updates
+    written = []
+
+    def replace(bank, entries):
+        write(bank, entries)
+        written.append(entries)
+
+    def interrupted(file, *args, **kwargs):
+        if file == path and len(written) == 1:
+            if failure == "missing":
+                raise FileNotFoundError(path)
+            if failure == "different":
+                return "{}"
+            raise OSError("could not read the newly written file")
+        return read(file, *args, **kwargs)
+
+    with monkeypatch.context() as stop, pytest.raises(Refusal, match="Nothing was changed"):
+        stop.setattr(topic_store, "write_updates", replace)
+        stop.setattr(Path, "read_text", interrupted)
+        desk.handle(button, token)
+    assert desk.get_topic_by_id("tower") == topic(desk) == before and not tu.other_record(desk, "r1")
+    assert ("Put back: 1 topic" if undo else "Changed: 1 topic") in desk.handle(button, token)[0]
+    assert tu.other_record(desk, "r1")
+
+
+@pytest.mark.parametrize("lost", ["shipped", "own"])
+def test_an_incomplete_bank_during_sync_cannot_confirm_the_file(desk, tmp_path, monkeypatch, lost):
+    from pathlib import Path
+    from src import host_state
+    bank, own = desk.topic_bank_file, tmp_path / "own.json"
+    own.write_text(json.dumps({"topics": [{"id": "gate", "title": "The Gate", **OLD}]}), encoding="utf-8")
+    copy = host_state.host_copy
+    monkeypatch.setattr(host_state, "host_copy", lambda path: own if path == bank else copy(path))
+    desk._seed_topics_from_json()
+    token = send(desk, {"tower": RECORD, "gate": RECORD})
+    target = bank if lost == "shipped" else own
+    read = Path.read_text
+
+    def incomplete(file, *args, **kwargs):
+        if file == target and topic_store.stored_updates(bank):
+            raise OSError("one half of the bank was unavailable")
+        return read(file, *args, **kwargs)
+
+    with monkeypatch.context() as stop, pytest.raises(Refusal, match="Nothing was changed"):
+        stop.setattr(Path, "read_text", incomplete)
+        desk.handle("v2.factsok", token)
+    assert not topic_store.updates(desk.topic_bank_file)
+    for name in ("tower", "gate"):
+        assert desk.get_topic_by_id(name)["key_facts"] == OLD["key_facts"]
+    assert "Changed: 2 topics" in desk.handle("v2.factsok", token)[0]
+    assert all(desk.get_topic_by_id(name)["key_facts"] == FACTS for name in ("tower", "gate"))
+
+
 def test_a_missing_bank_at_sync_cannot_report_success(desk, monkeypatch):
     from src import host_state
     token = send(desk, {"tower": RECORD})

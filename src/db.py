@@ -403,7 +403,7 @@ class PipelineDatabase:
         add_column(conn, table, column, decl)
 
     def _seed_topics_from_json(
-        self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[None]] | None = None,
+        self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[dict[str, Any]]] | None = None,
     ):
         """
         Syncs the topic bank into the database: new topics are added, and edits to existing
@@ -421,9 +421,8 @@ class PipelineDatabase:
             # Reserve the writer before checking a file change and reading its bank. No decision can see a
             # transient record and no concurrent startup can reseed an older copy after this change commits.
             conn.execute("BEGIN IMMEDIATE")
-            if before_sync:
-                pending.enter_context(before_sync(conn))
-            topics = read_bank(self.topic_bank_file).get("topics", [])   # with this host's own topics (QF-111)
+            bank = pending.enter_context(before_sync(conn)) if before_sync else read_bank(self.topic_bank_file)
+            topics = bank.get("topics", [])   # with this host's own topics (QF-111)
             now = _now()
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
             changed = 0

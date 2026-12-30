@@ -16977,7 +16977,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
 
 
 # ----------------------------------------------- every graphic for a run (make_all)
-PHOTO_BUILDERS = frozenset({"numbers", "timeline"})  # builders that draw the hero photo as a backdrop
+PHOTO_BUILDERS = frozenset({"numbers", "timeline"})  # builders that draw a photo as their ground (make_all)
 
 
 GRAPHIC_STEMS = {"numbers": "numbers", "cross-section": "section", "route": "route", "map": "map",
@@ -17102,14 +17102,18 @@ def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[st
 
 
 def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, words: Sequence[Mapping[str, Any]],
-                   payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, **make_all_kwargs: Any
+                   payload: dict[str, Any], topic: dict[str, Any], work_dir: Path,
+                   number_ground: Callable[[int, str], Path | None] | None = None, **make_all_kwargs: Any
                    ) -> tuple[list[Path], list[dict[str, Any]]]:
     """Each graphic of the plan drawn again for the beat it is on (rc92): at that beat's exact length, every figure and
     date on the word that says it, only what the beat says (beat_cues.plan), and put in the plan in its place; a route,
     whose names lead, at the speed its reading needs. Returns (scenes, rows: {beat, clip, drawn, seconds, cues, or
     why}). A beat that cannot carry its graphic shows the drawing as designed, as fast as its reading needs, said in its
     row and on the review card (payload["scene_plan_note"]): the planner gives a graphic no such beat, so this is a
-    picture the operator placed there (an approved storyboard)."""
+    picture the operator placed there (an approved storyboard).
+    `number_ground` (rc104): (the beat's index in `scenes`, its words) -> the photo a number card on that beat stands
+    on (scene_planner.card_ground), asked only for a beat that says the card's figure; its row names it ("ground":
+    the file, None for the plain ground)."""
     from . import graphic_timing
     by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
     scenes, rows = list(scenes), []
@@ -17135,15 +17139,22 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         speed = (float(graphic_timing.fit(rec, seconds).get("speed") or 1.0)
                  if rec and (name == "route" or held is None) else 1.0)
         refused: dict[str, str] = {}
+        kwargs = dict(make_all_kwargs)
+        if name == "numbers":      # the photo of the sentence that says its figure, else its plain ground (rc104)
+            ground = (number_ground(index, " ".join(w for w, _at in beat.words))
+                      if number_ground is not None and held is not None else None)
+            kwargs["ground"], row["ground"] = ground, ground.name if ground else None
         got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, held, speed), beat_refused=refused,
-                       **make_all_kwargs)
+                       **kwargs)
         if not got and held is not None:          # drawn whole as designed in its place
             held = None
+            if name == "numbers":
+                kwargs["ground"] = row["ground"] = None
             row["why"] = refused.get(name) or "the draw for its beat drew nothing"
             log.warning("Graphic %s: its draw for beat %d failed (%s); drawn as designed.", clip.name, index + 1,
                         row["why"])
             got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, None, 1.0), beat_refused=refused,
-                           **make_all_kwargs)
+                           **kwargs)
         if not got:
             row["why"] = refused.get(name) or "the draw for its beat drew nothing"
             log.warning("Graphic %s: its draw for beat %d failed (%s); its resting picture is shown.", clip.name,
@@ -17227,9 +17238,12 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              beat: tuple[str, int, beat_cues.Plan | None, float] | None = None,
              beat_refused: dict[str, str] | None = None,
-             only: Collection[str] | None = None) -> list[Path]:
+             only: Collection[str] | None = None, ground: Path | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
-    `photo`: the topic's hero photo, used (blurred) behind the number cards.
+    `photo`: the topic's hero photo, the timeline's and the design cards' ground (blurred and toned).
+    `ground` (rc104): the photo the number card stands on, a picture of what it measures that no beat shows
+    (scene_planner.card_ground, given by draw_for_beats); without one the card stands on its plain ground, never on
+    the hero photo ("13 FEET, height of one bronze tree" stood on a bronze head).
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
     worker thread, where the caller's context variable would not be seen.
     `grade_bias`: the bias the master grades this run's photos with (QF-86; default the palette's grade_bias); a
@@ -17268,7 +17282,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             return work_dir / "retimed" / f"graphic_{stem}.beat{beat[1]}.mp4"   # out of the posters' glob
         return work_dir / f"graphic_{stem}.mp4"
     if drawn.get("stat_cards"):
-        jobs.append(("numbers", lambda: render_stat_cards(drawn["stat_cards"], out_of("numbers"), photo,
+        jobs.append(("numbers", lambda: render_stat_cards(drawn["stat_cards"], out_of("numbers"), ground,
                                                                 width=width, height=height,
                                                                 narration=payload.get("narration_script") or "",
                                                                 lead=deck_lead(payload))))
@@ -17291,6 +17305,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         jobs.append(("scale", lambda: render_scale(drawn["scale_fact"], out_of("scale"), width=width,
                                                    height=height, evidence=signed_ev,
                                                    narration=payload.get("narration_script") or "")))
+    grounds = {"numbers": ground, "timeline": photo}      # what each of PHOTO_BUILDERS draws as its ground
+
     def _run_job(name, job):
         from .checkpoints import Checkpoints, file_inputs
         from .lineage import sidecar
@@ -17303,8 +17319,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                         Path(__file__).with_name("raster.py"),
                         Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]
-        if photo and name in PHOTO_BUILDERS:  # timeline also draws the photo (2026-11-02)
-            source_files.append(Path(photo))
+        if grounds.get(name):  # timeline also draws the photo (2026-11-02)
+            source_files.append(Path(grounds[name]))
             # the photo's grade (QF-86): its code and the master's curve
             source_files += [Path(__file__).with_name("photo_grade.py"), Path(__file__).with_name("video_composer.py")]
         if name == "scale":
@@ -17348,7 +17364,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             original_builders = {"cross-section", "timeline", "scale", "numbers"}
             if result and name in original_builders:
                 from .lineage import record_graphic
-                media = [photo] if name in PHOTO_BUILDERS and photo else []
+                media = [grounds[name]] if grounds.get(name) else []
                 landmark, credits = landmark_credit(drawn["scale_fact"]) if name == "scale" else ([], [])
                 record_graphic(result, Path(__file__), {"payload": {**payload, **drawn}, "builder": name,
                                "width": width, "height": height}, media + landmark, credits,

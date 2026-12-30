@@ -6658,6 +6658,7 @@ class PipelineCoordinator:
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
             coverage = picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))
+            on_beats = list(scenes)   # the plan's pictures, before motion and parallax make clips of them
             payload["beat_coverage"] = {"file": picture_coverage.COVERAGE_FILE, "summary": coverage["summary"]}
             used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
             payload["graphics_note"] = ("🗺 Original graphics in this video: " + ", ".join(used_graphics)) if used_graphics else ""
@@ -6776,9 +6777,14 @@ class PipelineCoordinator:
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
             # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
             # beat) and shown in its place; the plan's own records keep its name
+            from src.scene_planner import card_ground
+            # rc104: a number card stands on the photo of its own sentence that no other beat (nor the opening card,
+            # drawn on the hero) shows, else on its plain ground
             render_scenes, payload["graphics_on_beats"] = graphics.draw_for_beats(
                 scenes, render_durations, render_schedule["total"], render_words, payload, topic,
-                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"))
+                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"),
+                number_ground=lambda k, said, pool=[*candidates, *reserve], shown=on_beats: card_ground(
+                    run_dir, said, pool, [*shown[:k], *shown[k + 1:], *([hero_img] if hook else [])]))
             render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),

@@ -14,7 +14,7 @@ import itertools
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import logging
 import threading
 import time
@@ -1525,6 +1525,26 @@ def _cited_photos(work_dir: Path | None, verdicts: list[dict[str, Any] | None]) 
         names = []
     numbers = [(v or {}).get("photo") for v in verdicts]
     return [names[n - 1] if isinstance(n, int) and 0 < n <= len(names) else "" for n in numbers]
+
+
+def card_ground(work_dir: Path | None, said: str, pool: Sequence[Path], shown: Sequence[Path]) -> Path | None:
+    """The photo a number card may stand on (rc104; production: "13 FEET, height of one bronze tree" stood on a bronze
+    head, and a card on the photo another beat showed, because every card stood on the run's hero photo): the photo of
+    `pool` that the check before the voice said shows the one sentence the card's beat says (`said`, the beat's words),
+    unless a beat already shows it (`shown`: the pictures of the other beats). None is the card's plain ground: the
+    words lie in no sentence or in two, the check named no photo for it, the photo is not among the run's screened
+    pictures, or the video shows it elsewhere."""
+    from .picture_coverage import _norm, _record_verdicts
+    words = _norm(said)
+    verdicts = (_record_verdicts(Path(work_dir)) or []) if work_dir and words else []
+    own = [v for v in verdicts if words in _norm(v.get("sentence"))]
+    if len(own) != 1 or own[0].get("kind") != "shown":
+        return None
+    name = _cited_photos(work_dir, own)[0]
+    photo = next((Path(p) for p in pool if name and not is_video(Path(p)) and name in photo_names(p)), None)
+    if photo is None or picture_id(photo) in {picture_id(p) for p in shown}:
+        return None
+    return None if any(name in photo_names(p) for p in shown if not is_video(Path(p))) else photo
 
 
 def _says_of_photo(line: str, photo: Path, subject: str) -> int:

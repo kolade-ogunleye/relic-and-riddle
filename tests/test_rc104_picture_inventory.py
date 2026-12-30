@@ -972,9 +972,15 @@ def test_it_asks_first_with_its_own_price_and_starts_the_picture_job(pictures, m
     assert compare.parse("a b c d e", compare.PICTURES) == (list("abcde"), compare.LIMIT_USD)
     code, _, token = rows[0][0]["callback_data"].partition(":")
     other = pictures.handle("claude", "compare a")[1][0][0]["callback_data"].partition(":")[2]
-    assert compare.confirmed(pictures.db, other) == (FIVE[:1], compare.LIMIT_USD, "")
+    topics, limit, mode = compare.confirmed(pictures.db, other)
+    assert all(topic.get("_comparison_facts") for topic in topics)
+    assert ([{k: v for k, v in t.items() if k != "_comparison_facts"} for t in topics], limit, mode) == (
+        FIVE[:1], compare.LIMIT_USD, "")
     again = pictures.handle("claude", "compare pictures a b c d e max 12")[1][0][0]["callback_data"].partition(":")[2]
-    assert compare.confirmed(pictures.db, again) == (FIVE, 12, compare.PICTURES)
+    topics, limit, mode = compare.confirmed(pictures.db, again)
+    assert all(topic.get("_comparison_facts") for topic in topics)
+    assert ([{k: v for k, v in t.items() if k != "_comparison_facts"} for t in topics], limit, mode) == (
+        FIVE, 12, compare.PICTURES)
     # the button starts the job that was asked for, under its own name in Jobs
     jobs, ran = [], []
     bot = SimpleNamespace(start_operator_job=lambda name, work, **kwargs: jobs.append((name, kwargs["subject"]))
@@ -984,9 +990,9 @@ def test_it_asks_first_with_its_own_price_and_starts_the_picture_job(pictures, m
         "v2.claudecmp": main._script_comparison(pictures.coordinator, bot)})
     assert handle(code, token) is None
     assert jobs == [("Trying the picture list", "5 topics, at most $12")]
-    assert ran == [(pictures.coordinator, FIVE, 12, compare.PICTURES)]
+    assert ran == [(pictures.coordinator, topics, 12, compare.PICTURES)]
     assert handle(*pictures.handle("claude", "compare a")[1][0][0]["callback_data"].split(":")) is None
-    assert jobs[1][0] == "Comparing scripts" and ran[1] == (pictures.coordinator, FIVE[:1], compare.LIMIT_USD, "")
+    assert jobs[1][0] == "Comparing scripts" and ran[1] == (pictures.coordinator, topics[:1], compare.LIMIT_USD, "")
 
 
 @pytest.mark.parametrize("typed, why", [

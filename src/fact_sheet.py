@@ -770,13 +770,15 @@ def save(sheet: Dict[str, Any]) -> None:
     host_state.write_json(_path(sheet["topic_id"], sheet.get("depth") == DEEP), sheet, indent=1)
 
 
-def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS, deep: bool = False) -> Optional[Dict[str, Any]]:
+def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS, deep: bool = False, *,
+         seed_missing: bool = True) -> Optional[Dict[str, Any]]:
     """The topic's sheet as today's rules read it, or None (missing, older rules, expired). `deep`: the documentary's
-    deep sheet, which the script library never seeds (it ships the Reel's research only)."""
+    deep sheet, which the script library never seeds (it ships the Reel's research only). Set seed_missing=False
+    when comparing existing local research without copying any new records to this host."""
     from . import host_state
     p = chosen(_path(topic_id, deep), max_age_days)
     if not p.exists():
-        if deep:
+        if deep or not seed_missing:
             return None
         from .script_library import seed_fact_sheet
         # research done elsewhere (development) and shipped with a release: copied to this host's copy

@@ -163,11 +163,45 @@ def _allowed() -> None:
         raise Refusal(why)
 
 
+_FACTS = "_comparison_facts"
+
+
+def _comparison_sheet(topic: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """A comparison can use its approved saved sheet only. Never send its writer a missing cache entry."""
+    from . import fact_sheet
+    from .checkpoints import fingerprint
+    from .script_library import reuses
+
+    problem = f"The saved fact sheet for {topic['id']} is missing or changed. Start the comparison again."
+    try:
+        if not reuses("facts"):
+            raise Refusal(problem)
+        sheet = fact_sheet.load(topic["id"], seed_missing=False)
+        facts = (sheet or {}).get("facts")
+        if (not sheet or sheet.get("topic_id", topic["id"]) != topic["id"]
+                or not isinstance(facts, list) or len(facts) < fact_sheet.MIN_VERIFIED_FACTS
+                or not all(isinstance(f, dict) and isinstance(f.get("statement"), str)
+                           and f["statement"].strip() for f in facts)):
+            raise Refusal(problem)
+        approved = fact_sheet.on_subject(sheet or {}, topic)
+        if not approved or fact_sheet.outdated(approved, topic):
+            raise Refusal(problem)
+        stamp = fingerprint([topic["id"], topic.get("title"), topic.get("key_facts"), approved])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
+        raise Refusal(problem) from err
+    if _FACTS in topic and topic[_FACTS] != stamp:
+        raise Refusal(problem)
+    return approved, stamp
+
+
+def _bound(topics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{**topic, _FACTS: _comparison_sheet(topic)[1]} for topic in topics]
+
+
 def _ready(db: Any, ids: list[str], limit: float) -> list[dict[str, Any]]:
     """The topics, or a Refusal with what is missing: nothing may be researched for it."""
-    from .fact_sheet import needs_research
     topics = [db.get_topic_by_id(i) for i in ids]
-    wrong = [i for i, t in zip(ids, topics, strict=True) if not t or needs_research(t)]
+    wrong = [i for i, t in zip(ids, topics, strict=True) if not t]
     if wrong:
         raise Refusal("No usable fact sheet here for: " + ", ".join(wrong))
     if cause := claude_first.resting():
@@ -176,7 +210,7 @@ def _ready(db: Any, ids: list[str], limit: float) -> list[dict[str, Any]]:
     if room < limit:
         raise Refusal(f"Claude's cap leaves ${max(0.0, room):.2f}, less than the ${limit:.0f} this may take. "
                       f"Raise the cap (/claude cap 40) or lower the limit (max 5). {claude_first.counts_here()}")
-    return topics
+    return _bound(topics)
 
 
 def arms_of(mode: str = "") -> dict[str, Arm]:
@@ -242,7 +276,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     topics = _ready(db, ids, limit)
     token, costs = secrets.token_urlsafe(6), estimate(len(ids), mode)
     initialize(db)
-    put(db, ASKED, token, {"topics": ids, "limit": limit, "mode": mode, "until": time.time() + CONSENT_SECONDS})
+    put(db, ASKED, token, {"topics": ids, "limit": limit, "mode": mode, "until": time.time() + CONSENT_SECONDS,
+                           "facts": [t[_FACTS] for t in topics]})
     hours, minutes = divmod(round(costs["minutes"] / 10) * 10, 60)
     lines = "\n".join(f"• {html.escape(str(t['title']))}" for t in topics)
     if mode == PICTURES:
@@ -276,7 +311,10 @@ def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int, str]:
     if not isinstance(asked, dict) or time.time() >= float(asked.get("until") or 0):
         raise Refusal("This confirmation was used or ran out; send /claude compare again")
     mode = PICTURES if asked.get("mode") == PICTURES else ""
-    return _ready(db, asked["topics"], asked["limit"]), int(asked["limit"]), mode
+    topics = _ready(db, asked["topics"], asked["limit"])
+    if asked.get("facts") != [t[_FACTS] for t in topics]:
+        raise Refusal("The saved facts changed. Please ask for a new comparison.")
+    return topics, int(asked["limit"]), mode
 
 
 def answer(db: Any, command: str, args: str, start: Callable[..., Any] | None
@@ -392,9 +430,10 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
               pictures: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """One script by one arm, and what it took. A script that failed its checks is a result too. `pictures`: the
     topic's picture list (pictures_of), given to the writer of an arm that has it and to no other."""
-    from .fact_sheet import load, on_subject
     from .run_cost import run_context
     from .script_engine import ScriptEngine
+    sheet, _ = _comparison_sheet(topic)
+    topic = {key: value for key, value in topic.items() if key != _FACTS}
     arm = NAMED[name]
     # The picture list is the arm's alone, whatever WRITER_PICTURE_INVENTORY says here (_write_and_check_script)
     given = list(pictures or []) if arm.pictures else []
@@ -404,7 +443,7 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     worker.db, worker.script_engine, worker.progress_msg_id = _Unrecorded(coordinator.db), ScriptEngine(), None
     worker._check_cancel = lambda run_id: purse.between()
     worker._writer_pictures = (f"compare_{topic['id']}", given)
-    worker.script_engine._sheets[topic["id"]] = on_subject(load(topic["id"]) or {}, topic)   # the same for every arm
+    worker.script_engine._sheets[topic["id"]] = sheet
     run_id = f"compare_{where.name}_{name}_{topic['id']}"
     began, waited, failed, out = time.perf_counter(), purse.waited, "", False
     with claude_first.forced(arm.claude, arm.writer), run_context(run_id), purse.watched():
@@ -442,10 +481,9 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
 # ------------------------------------------------------------------ the picture list's pass mark
 def _key_facts(topic: dict[str, Any]) -> list[str]:
     """The topic's key facts: its own, else the facts its sheet marks as the story's best."""
-    from .fact_sheet import load
     said = [str(f).strip() for f in topic.get("key_facts") or [] if str(f).strip()]
     if not said:
-        facts = (load(topic["id"]) or {}).get("facts") or []
+        facts = _comparison_sheet(topic)[0]["facts"]
         said = [str(f.get("statement") or "").strip() for f in facts if isinstance(f, dict) and f.get("key_fact")]
     return [s for s in said if s]
 
@@ -521,6 +559,7 @@ def measure(rows: list[dict[str, Any]], topics: list[dict[str, Any]], where: Pat
     def asked(what: str, row: dict[str, Any], ask: Callable[[], Any]) -> tuple[Any, list[str]]:
         run_id = f"compare_{where.name}_{what}_{row['topic']}_{row['arm']}"
         purse.between()
+        _comparison_sheet(by[row["topic"]])
         with claude_first.forced(False), run_context(run_id), purse.watched():   # the same checker for both arms
             got = ask()
         if purse.why is not None:
@@ -753,21 +792,23 @@ def judges_for(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
 
 
 def judge(texts: dict[str, dict[str, str]], judges: dict[str, list[str]], where: Path, purse: Purse,
-          said: list[dict[str, Any]]) -> None:
+          said: list[dict[str, Any]], topics: list[dict[str, Any]]) -> None:
     """Each topic's texts, by each judge in the order of their letters and in the reverse one, into `said` as they
     come. It is given letters and words, never whose they are; a reading with no whole verdict is named and left out."""
-    from .fact_sheet import as_prompt, load
+    from .fact_sheet import as_prompt
     from .llm import LLMError
     from .run_cost import run_context
+    by_id = {topic["id"]: topic for topic in topics}
     for tid, by_letter in texts.items():
         if len(by_letter) < 2:
             continue
-        facts = as_prompt(load(tid) or {"facts": []})
+        facts = as_prompt(_comparison_sheet(by_id[tid])[0])
         for who in judges[tid]:
             for order in (sorted(by_letter), sorted(by_letter, reverse=True)):
                 prompt = f"<facts>\n{facts}\n</facts>\n\n" + "\n\n".join(
                     f"<script_{n}>\n{by_letter[n]}\n</script_{n}>" for n in order)
                 purse.between()
+                _comparison_sheet(by_id[tid])
                 try:   # a run of its own for each reading: one slow answer never silences the next judge
                     with run_context(f"compare_{where.name}_judges_{tid}_{who}_{order[0]}"), purse.watched():
                         got = _judge(who, prompt)
@@ -906,6 +947,7 @@ def job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
 def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
          mode: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     _allowed()   # asked again where the money is spent: never outside the development bot, whoever calls it
+    topics = _bound(topics)
     arms = arms_of(mode)
     db, stamp = coordinator.db, datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     where, stopped = folder() / stamp, ""
@@ -919,6 +961,7 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
         for topic in topics:
             if mode == PICTURES:
                 purse.between()
+                _comparison_sheet(topic)
                 pictures[topic["id"]] = pictures_of(coordinator, topic, where, purse)
                 if not pictures[topic["id"]]:   # nothing is written for it: it could not be measured
                     left_out[topic["id"]] = "it has no photos a video could use"
@@ -943,7 +986,7 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
         raise
     texts = blind(where, rows)
     try:
-        judge(texts, judges_for(rows), where, Purse(db, stamp, limit), verdicts)
+        judge(texts, judges_for(rows), where, Purse(db, stamp, limit), verdicts, topics)
     except Spent as e:
         stopped = stopped or str(e)
     except JobCancelled:

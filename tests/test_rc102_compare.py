@@ -15,7 +15,8 @@ from src.bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID
 from src.db import PipelineDatabase
 from src.operator_jobs import JobCancelled, NotNow, Refusal
 
-SHEET = {"facts": [{"id": "F1", "statement": "It is 85 m deep.", "disputed": False, "hedge": "", "evidence": []}]}
+SHEET = {"facts": [{"id": f"F{i}", "statement": f"Gate {i} is 85 m deep.", "disputed": False,
+                    "hedge": "", "evidence": []} for i in range(1, 7)]}
 TOPICS = [{"id": "a", "title": "The A"}, {"id": "b", "title": "The B"}]
 
 
@@ -32,7 +33,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(claude_first, "missing", lambda: "")
     monkeypatch.setattr(PipelineDatabase, "get_topic_by_id",
                         lambda self, i: next((dict(t) for t in TOPICS if t["id"] == i), None))
-    monkeypatch.setattr("src.fact_sheet.needs_research", lambda topic, deep=False: False)
+    monkeypatch.setattr("src.script_library.reuses", lambda step: True)
     monkeypatch.setattr("src.fact_sheet.load", lambda *a, **k: json.loads(json.dumps(SHEET)))
     monkeypatch.setattr("src.fact_sheet.on_subject", lambda sheet, topic: sheet)
     monkeypatch.setattr(main, "load_credits", lambda *a, **k: {})

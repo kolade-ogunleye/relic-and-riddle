@@ -842,16 +842,6 @@ def _free_middle(out: tuple[int, int]) -> float:
     return (area[1] + area[3]) / 2 / out[1]
 
 
-def on_ground(clip: Path) -> bool:
-    """Whether a camera clip shows its photograph as a band on the plain ground (plan's "ground"), by its record."""
-    from .lineage import sidecar
-    try:
-        settings = json.loads(sidecar(Path(clip)).read_text(encoding="utf-8")).get("settings") or {}
-        return bool((settings.get("view") or {}).get("ground"))
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
 # ---- a crop cut from a photograph (picture_coverage.detail_crop)
 CROP_FILL = 0.8         # of the free area a held part may fill in a crop made for it: air for the camera's move
 

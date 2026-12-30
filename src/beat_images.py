@@ -980,13 +980,18 @@ def _picture_findings(report) -> list:
     out = []
     for i in report.issues:
         text = i.issue.lower()
-        if i.beat <= 0 or not any(w in text for w in PICTURE_WORDS):
-            continue
-        if any(w in text for w in CAPTION_ONLY) and not any(w in text for w in ("video", "footage", "frame", "image", "photo", "picture", "show")):
+        if i.beat <= 0 or not _about_picture(text):
             continue
         if i.severity in ("major", "critical") or any(w in text for w in MISMATCH_WORDS):
             out.append(i)
     return out
+
+
+def _about_picture(text: str) -> bool:
+    """Whether a finding's words (lower case) are about what is shown, not only about the captions."""
+    return any(w in text for w in PICTURE_WORDS) and not (
+        any(w in text for w in CAPTION_ONLY)
+        and not any(w in text for w in ("video", "footage", "frame", "image", "photo", "picture", "show")))
 
 
 def picture_findings(report) -> list:
@@ -1014,6 +1019,12 @@ _REPEAT = re.compile(r"\b(?:re-?us(?:e|ed|es|ing)|repeat\w*|identical|duplicat\w
 def repeat_finding(text: str) -> bool:
     """True when a video-check finding says a picture is shown again (a repeat), whatever else it says."""
     return bool(_REPEAT.search(text or ""))
+
+
+def shown_again(text: str) -> bool:
+    """True when a video-check finding says a picture (not a caption, a word or a date) is shown again: the viewer
+    sees one photograph twice, whatever severity the judge gave it (src/release.holding)."""
+    return repeat_finding(text) and _about_picture(str(text or "").lower())
 
 
 def wrong_subject_beats(report) -> List[int]:

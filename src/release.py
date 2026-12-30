@@ -245,12 +245,11 @@ def write_release_report(run, dry_run=False):
     # 'DEDICATED'" was carried into the block reason).
     look, false_positives = split_checker_false_positives(look)
     found = [i for i in issues + look if i.get("severity") != "info"]  # info: shown on the card, never a block
-    from . import config as _config
     # The verdict is the findings' severities, not the audit's "certified" flag: certified needs a score of
     # exactly 100, and every minor finding costs 5 points, so one minor timing finding (score 95) blocked the
     # release with MINOR_FINDINGS_BLOCK_RELEASE=false (audit of production and development, 2026-10-28).
     # Critical and major always block; minor blocks when the operator's setting says so; info never does.
-    blocking = [i for i in found if i.get("severity") != "minor" or _config.MINOR_FINDINGS_BLOCK_RELEASE]
+    blocking = holding(found)
     if audited_master and found and not blocking:
         # Shown, not blocking (MINOR_FINDINGS_BLOCK_RELEASE=false): the reviewer sees them on the card.
         checks.append({"name": "visual_checks", "status": "pass", "detail": found, "minor": True})
@@ -297,6 +296,16 @@ def write_release_report(run, dry_run=False):
 
 
 _APPROVED = ("approved", "scheduled", "publishing", "published", "publish_unknown")
+
+
+def holding(found: list) -> list:
+    """The findings (none of them info) that hold a release: critical and major always, a minor one when the
+    operator's setting says so, and the video check's finding that a photograph is shown again whatever the judge
+    rated it (rc104: "the photo repeats the frame used in beat 1", minor, passed)."""
+    from . import config
+    from .beat_images import shown_again
+    return [i for i in found if i.get("severity") != "minor" or config.MINOR_FINDINGS_BLOCK_RELEASE
+            or (i.get("type") == "video_check" and shown_again(str(i.get("issue") or "")))]
 
 
 def approved_before_posting(run: dict) -> bool:

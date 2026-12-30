@@ -50,14 +50,14 @@ def rank(qa: Any, audit: dict[str, Any] | None, coverage: dict[str, Any] | None,
     """A pass by its findings, lower is better: (what the release gate would hold, critical, major, minus the audit's
     score, `pictures`: the findings a picture repair answers). A look or an audit that did not run counts as one thing
     held: a pass nobody saw is never better than one that was seen."""
-    from . import config, story_retired
-    from .release import split_checker_false_positives
+    from . import story_retired
+    from .release import holding, split_checker_false_positives
     from .video_qa import coverage_severity
     look = [{"beat": i.beat, "severity": str(i.severity).lower(), "issue": i.issue} for i in (qa.issues if qa else [])]
     look, _ = split_checker_false_positives(look)
     said = [i for i in (audit or {}).get("issues") or [] if isinstance(i, dict) and not story_retired.about_story(i)]
-    held = [i for i in [*said, *coverage_severity(look, coverage)] if i.get("severity") != "info"
-            and (i.get("severity") != "minor" or config.MINOR_FINDINGS_BLOCK_RELEASE)]
+    seen = [{"type": "video_check", **i} for i in coverage_severity(look, coverage)]      # as the gate reads them
+    held = holding([i for i in [*said, *seen] if i.get("severity") != "info"])
     severity = [i.get("severity") for i in [*said, *look]]
     return (len(held) + (qa is None) + (not audit), severity.count("critical"), severity.count("major"),
             -float((audit or {}).get("score") or 0), pictures)

@@ -29,6 +29,8 @@ import re
 from math import comb
 from typing import Any
 
+from . import sentence_ends
+
 log = logging.getLogger(__name__)
 
 WINDOW = 20
@@ -77,8 +79,11 @@ def _first(groups: dict[str, str], text: str) -> str | None:
     return min(found)[1] if found else None
 
 
+_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
 def from_words(text: str) -> str | None:
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for sentence in sentence_ends.split(text, _BREAK):
         if not _KEPT.match(sentence) and (cause := _first(WORDS, sentence)):
             return cause
     return None

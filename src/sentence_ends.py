@@ -139,3 +139,16 @@ def split(text: str, pattern: re.Pattern[str] = BREAK) -> list[str]:
         out += [text[at:m.start()], *m.groups()]
         at = m.end()
     return [*out, text[at:]]
+
+
+def split_after(text: str, pattern: re.Pattern[str]) -> list[str]:
+    """Keep any closing marks matched before the space with the sentence they close."""
+    out = []
+    start = 0
+    for match in breaks(text, pattern):
+        if sentence := text[start:match.end()].strip():
+            out.append(sentence)
+        start = match.end()
+    if last := text[start:].strip():
+        out.append(last)
+    return out

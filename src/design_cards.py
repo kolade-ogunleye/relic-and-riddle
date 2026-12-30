@@ -37,7 +37,7 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from . import brand, raster
+from . import brand, raster, sentence_ends
 from . import photo_fitness as _photo_fitness
 from .brand import PLACE_TARGET, RGB, TEXT_CONTRAST
 from . import brand_system
@@ -2214,7 +2214,7 @@ def _figures_with_units(s: str) -> set[tuple[str, str]]:
 def _evidence_sentences(fact: dict) -> list[str]:
     out = []
     for e in fact.get("evidence") or []:
-        for sent in re.split(r"(?<=[.!?])\s+", str((e or {}).get("quote") or "")):
+        for sent in sentence_ends.split(str((e or {}).get("quote") or "")):
             # an assertion only: no question, no reported belief or myth marker
             if (sent.strip() and not sent.rstrip().endswith("?") and not MYTH_MARKERS.search(sent)
                     and not _REPORTING.search(sent)):

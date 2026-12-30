@@ -1,0 +1,106 @@
+"""rc104: a name with a full stop is no sentence's end. Production, 28 December 2026: a narration with "T. rex" was cut
+after "T." in the subtitles ("ONE WAS THE FAMILY OF T" / "REX, WHOSE ...") and in the source check, which then judged
+"rex's tiny arms ..." as a sentence of its own. One rule for every reader (src/sentence_ends.py)."""
+import re
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parent.parent / "src"
+SAID = "One was the family of T. rex, whose tiny arms still puzzle us all. The other family hunted along rivers."
+WHOLE = ["One was the family of T. rex, whose tiny arms still puzzle us all.", "The other family hunted along rivers."]
+
+
+def test_every_reader_reads_the_same_sentences():
+    from src import (
+        fb_text_post,
+        fewer_shots,
+        footage,
+        free_evidence,
+        illustration_elements,
+        prevoice_lines,
+        script_edits,
+        script_engine,
+        short_caption,
+        storyboard,
+        trace_check,
+    )
+    for read in (script_engine._split_sentences, script_edits.sentences, prevoice_lines.sentences,
+                 trace_check.sentences, short_caption.sentences, storyboard._split_narration_sentences,
+                 footage._sentences, free_evidence.sentences, illustration_elements.sentences, fb_text_post._sentences):
+        assert read(SAID) == WHOLE, read.__module__
+    assert script_engine._first_sentence(SAID) == WHOLE[0]
+    at = fewer_shots._sentences([{"word": w} for w in SAID.split()])
+    assert at[-1] == 1 and at.count(0) == len(WHOLE[0].split())
+
+
+def test_no_reader_cuts_at_every_full_stop_again():
+    """A new splitter goes through sentence_ends."""
+    plain = re.compile(r"""re\.split\(r?["']\(*\(\?<=\[[.;:!?…]+\]\)""")
+    assert [p.name for p in SRC.glob("*.py") if plain.search(p.read_text(encoding="utf-8"))] == []
+
+
+def test_the_source_check_asks_about_whole_sentences():
+    from src import source_warn
+    payload = {"narration_script": SAID, "title": "Two families", "thumbnail": {}, "caption": SAID,
+               "carousel_slides": [
+                   {"heading": "Tiny Arms", "body": "The arms of T. rex were a metre long. Nobody knows why."}]}
+    texts = [u.text for u in source_warn.units(payload)]
+    assert WHOLE[0] in texts and "The arms of T. rex were a metre long." in texts
+    assert not [t for t in texts if t.startswith("rex") or t.endswith(" T.")]
+
+
+def test_the_narrator_takes_no_breath_inside_the_name():
+    from src.voice_prosody import VoiceProsody
+    said = VoiceProsody.apply_prosody_elevenlabs("It was old. Why did T. rex keep such tiny arms?")
+    assert "T. rex" in said and "... Why did" in said
+
+
+@pytest.mark.parametrize("hook", [
+    '“This was T. rex.”',
+    '"What happened?" 🗿',
+    "‘Is that St. Paul’s?’ 🔎 ✨",
+    "The king was found here. 🌍",
+    "They found it (a temple.)",
+    "T. rex lived here!",
+])
+def test_hook_reordering_preserves_punctuation_names_and_marks(hook):
+    from src.platform_copy import _hook_split
+    rest = "The second sentence starts here."
+    result = _hook_split([hook + "  " + rest])
+    assert result == (hook, [[rest]])
+
+
+def test_single_line_hook_is_one_whole_sentence_or_not_reordered():
+    from src.platform_copy import _hook_split
+    assert _hook_split([WHOLE[0]]) is None
+    assert _hook_split([SAID]) == (WHOLE[0], [[WHOLE[1]]])
+    assert _hook_split(["The tomb at Ur C. 1200 was sealed. It stayed closed."]) == (
+        "The tomb at Ur C. 1200 was sealed.", [["It stayed closed."]])
+
+
+def test_cry_and_reply_keep_their_markers_after_initials_and_dotted_eras():
+    from src.short_caption import sentences
+    text = "“Did T. rex have feathers?” 🦖 A new study asks. Look again!"
+    assert sentences(text) == ["“Did T. rex have feathers?” 🦖", "A new study asks.", "Look again!"]
+    assert sentences("The settlement was founded around A.D. 560 in Asia. Its name survives.") == [
+        "The settlement was founded around A.D. 560 in Asia.", "Its name survives."]
+
+
+@pytest.mark.parametrize("line", [
+    'The letters mentioned “my son.”',
+    'She asked, “What became of T. rex?”',
+    'The note read (in translation, “Look here!”)',
+])
+def test_quote_and_bracket_belong_to_the_words_the_fact_checker_and_writer_read(line):
+    from src import script_engine, trace_check
+    following = "A name surfaced too."
+    text = line + "  " + following
+    assert trace_check.sentences(text) == [line, following]
+    assert script_engine._first_sentence(text) == line
+
+
+def test_trace_preserves_square_bracket_after_ellipsis_across_lines():
+    from src.trace_check import sentences
+    assert sentences("[The note went on…] More followed.\nA new page") == [
+        "[The note went on…]", "More followed.", "A new page"]

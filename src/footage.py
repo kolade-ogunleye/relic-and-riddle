@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
-from . import commons, config, url_guard
+from . import commons, config, sentence_ends, url_guard
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
 
 log = logging.getLogger(__name__)
@@ -630,8 +630,11 @@ def names_clip(sentence: str, clip_id: str, title: str, image: int | None) -> bo
     return image is not None and re.search(rf"\bimage\s+{int(image)}\b", low) is not None
 
 
+_BREAK = re.compile(r"(?<=[.;!?])\s+")
+
+
 def _sentences(text: str) -> List[str]:
-    return [x.strip() for x in re.split(r"(?<=[.;!?])\s+", " ".join(str(text or "").split())) if x.strip()]
+    return [x.strip() for x in sentence_ends.split(" ".join(str(text or "").split()), _BREAK) if x.strip()]
 
 
 def unused_records(credits: List[Dict[str, Any]], scenes: List[Path], beats: List[Dict[str, Any]],

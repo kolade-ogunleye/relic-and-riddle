@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import sentence_ends
 from .platform_copy import _EMOJI, _HASHTAG_ONLY, without_lone_emoji
 
 FACEBOOK_MAX, FACEBOOK_MIN = 400, 10     # Facebook's quality checklist, counted as `count` does
@@ -228,9 +229,9 @@ def subject_of(topic: dict[str, Any] | None) -> Subject:
 
 
 # ---------------------------------------------------------------- the body
-_ABBREVIATION = re.compile(r"(?:^|[\s(])(?:[A-Za-z]|St|Mt|Ft|Pt|Dr|Mr|Mrs|Ms|Rev|Prof|Sr|Jr|No|Nos|vs|ca|cf|approx|est|"
-                           r"Inc|Ltd|Co|Fig|Gen|Col|Capt|Lt|Sgt|ft|in|mi|sq|lb|lbs|oz|dept|ed|vol|pp|(?:[A-Za-z]\.)+"
-                           r"[A-Za-z])\.$")
+# "300 B.C. The rest": sentence_ends reads an end there, a caption as before it never does (two sentences kept or
+# dropped as one are still whole; a cut inside one is not)
+_DOTTED = re.compile(r"(?:^|[\s(])(?:[A-Za-z]\.)+[A-Za-z]\.$")
 _STOP = re.compile(r"[.!?…]+[\"'”’)\]]*(?:\s*" + _EMOJI.pattern + r")*(?=\s+[\"“'‘(\[]?[^\W_a-z])")
 
 
@@ -239,7 +240,8 @@ def sentences(text: str) -> list[str]:
     nor before a small letter: two sentences read as one stay whole, one sentence is never read as two."""
     text, out, start = " ".join((text or "").split()), [], 0
     for stop in _STOP.finditer(text):
-        if stop.group(0).startswith(".") and _ABBREVIATION.search(text[start:stop.start() + 1]):
+        if sentence_ends.is_inside(text, stop.end()) or (
+                stop.group(0).startswith(".") and _DOTTED.search(text[start:stop.start() + 1])):
             continue
         out.append(text[start:stop.end()].strip())
         start = stop.end()

@@ -173,6 +173,12 @@ def _complete_facts(sheet: dict[str, Any]) -> bool:
     def has(row: Any, *keys: str) -> bool:
         return isinstance(row, dict) and all(isinstance(row.get(k), str) and row[k].strip() for k in keys)
 
+    if "loaded" in sheet:
+        given = sheet["loaded"]
+        if not (isinstance(given, dict) and type(given.get("of")) is int
+                and isinstance(given.get("missing"), list) and len(given["missing"]) <= given["of"]
+                and all(isinstance(item, str) and item.strip() for item in given["missing"])):
+            return False
     sources, facts = sheet.get("sources"), sheet.get("facts")
     if not (isinstance(sources, list) and sources and all(
             has(s, "title", "url") and type(s.get("tier")) is int for s in sources)):
@@ -184,6 +190,8 @@ def _complete_facts(sheet: dict[str, Any]) -> bool:
                 and (not f["disputed"] or f["hedge"].strip())
                 and isinstance(f.get("evidence"), list) and f["evidence"]
                 and all(has(e, "quote", "url") for e in f["evidence"])):
+            return False
+        if "key_fact" in f and (type(f["key_fact"]) is not int or f["key_fact"] < 0):
             return False
         if f.get("conflicts_with") and not (isinstance(f["conflicts_with"], list)
                                             and all(isinstance(c, str) for c in f["conflicts_with"])):

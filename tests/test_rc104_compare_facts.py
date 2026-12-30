@@ -241,3 +241,27 @@ def test_a_comparison_never_reads_another_topic_or_writes_back(monkeypatch):
         assert calls[-1] == ("b", 3650, False, True)
     fact_sheet.load("a", deep=True)
     assert calls[-1] == ("a", fact_sheet.FACT_SHEET_MAX_AGE_DAYS, True, True)
+
+
+@pytest.mark.parametrize("value", ["2", -1, True, {"of": 1}, {"of": 2, "missing": "ab"},
+                                   {"of": True, "missing": []}, {"of": 0, "missing": ["one"]}])
+def test_malformed_optional_metadata_stops_before_the_writers_prompt(world, sheets, value):
+    saved = sheets["current"]
+    if isinstance(value, dict):
+        saved["loaded"] = value
+    else:
+        saved["facts"][0]["key_fact"] = 1
+        saved["facts"][1]["key_fact"] = value
+    with pytest.raises(Refusal, match="fact sheet"):
+        ask(world, "pictures")
+    assert not world.seen
+
+
+def test_valid_loaded_counts_and_key_fact_numbers_reach_confirmation(world, sheets):
+    saved = sheets["current"]
+    saved["loaded"] = {"of": 3, "missing": ["one"]}
+    saved["facts"][0]["key_fact"] = 1
+    saved["facts"][1]["key_fact"] = 2
+    assert fact_sheet.loaded_line(saved).startswith("2 of")
+    assert fact_sheet.best_facts_note(saved)
+    assert ask(world, "pictures")

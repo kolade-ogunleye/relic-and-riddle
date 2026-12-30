@@ -14,8 +14,9 @@ MAX_FACTS = 8
 
 def _plain(text: Any) -> str:
     """Clean a clip description for the writer. Paths, links and markup have no part in the description."""
-    raw = re.sub(r"(?:https?://|www\.|\S*[\\/])\S+|\S+\.(?:mp4|mov|mkv|webm)\b", "", str(text or ""), flags=re.I)
-    clean = prompt_fence.safe_caption(raw, 110)
+    if not isinstance(text, str) or re.search(r"[\\/]|www\.|\.(?:mp4|mov|mkv|webm)\b", text, re.I):
+        return ""
+    clean = prompt_fence.safe_caption(text, 110)
     return "" if clean == '""' else clean
 
 
@@ -41,10 +42,28 @@ def _films(topic: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _named_site(topic: dict[str, Any]) -> bool:
+    """Accept an exact point, including a verified legacy cache entry predating the match tag."""
+    place = geo.locate(topic, local_only=True)
+    if not place or place.get("approximate") is not False or place.get("matched") not in (None, "name"):
+        return False
+    if geo.place_kind(place) != "point" or any(isinstance(place[k], bool) for k in ("lat", "lon")):
+        return False
+    lat, lon = float(place["lat"]), float(place["lon"])
+    if abs(lon) > 180 or (lat == 0 and lon == 0):
+        return False
+    loc = topic["location"]
+    for key, field in (("name", "label"), ("country", "country")):
+        expected = loc[key].strip().casefold()
+        if not expected or expected != (place.get(field) or "").strip().casefold():
+            return False
+    country = geo.find_country(loc["country"].strip(), source=True)
+    return country is not None and geo.in_country(lon, lat, country)
+
+
 def _graphics(topic: dict[str, Any], facts: list[dict[str, Any]]) -> list[str]:
     lines = []
-    place = geo.locate(topic, local_only=True)
-    if place and place.get("matched") == "name" and not place.get("approximate"):
+    if _named_site(topic):
         lines.append("A locator map of the named site, only after ten seconds.")
     numbers, dates = [], {}
     for fact in facts:

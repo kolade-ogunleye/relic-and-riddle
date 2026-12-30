@@ -12,7 +12,7 @@ import pytest
 import main
 from src import claude_compare as compare
 from src import claude_first, config, fact_sheet, improve, llm, operator_jobs, prevoice_lines, prompt_fence
-from src import script_edits, unit_trace
+from src import hook_learning, line_rewording, script_edits, unit_trace
 from src import script_engine as se
 from src.bot_identity import PRODUCTION_BOT_ID
 from src.db import PipelineDatabase
@@ -412,11 +412,15 @@ def test_notes_for_the_length_or_the_opening_hide_the_list(notes, hidden):
 
 
 @pytest.mark.parametrize("notes, shown", [
+    (hook_learning.revision_note("figure", "It is deep."), False),
+    (line_rewording.brief("It is deep.", PHOTOS[1:]), False),
     (LONG, False), ("1 untraceable claim(s): 'Nobody knows who dug it' ([narration]; unsupported)", True)])
 def test_a_revision_for_the_length_never_sees_the_list_in_its_edit_or_its_rewrite(engine, monkeypatch, notes, shown):
     """The saved script that runs long for its voice: its surgical edit, and the draft written when that edit is
     refused, are as without the list. A fact check's revision has it in both."""
     engine.picture_inventory = PHOTOS
+    engine.picture_topic = TOPIC
+    engine.visual_options = "A labelled cutaway"
     monkeypatch.setattr(se, "_ready", lambda: True)
     monkeypatch.setattr("src.fact_evidence.require_signing_key", lambda: None)
     monkeypatch.setattr(engine, "_load_curated", lambda topic_id: None)
@@ -433,7 +437,12 @@ def test_a_revision_for_the_length_never_sees_the_list_in_its_edit_or_its_rewrit
     edit, draft = prompts
     assert edit.startswith("<verified_facts>") and "Write the complete script package" in draft
     assert [p.count("<available_pictures") for p in prompts] == [int(shown)] * 2
-    assert engine._picture_list() == (PHOTOS if shown else [])
+    assert [p.count("A labelled cutaway") for p in prompts] == [int(shown)] * 2
+    if notes.startswith("One narration sentence"):
+        assert all(p.count("carved lintel") == 1 and "north gate" not in p for p in prompts)
+        assert not se.available_pictures(PHOTOS, MARK, brief=notes)
+    else:
+        assert engine._picture_list() == (PHOTOS if shown else [])
 
 
 # ------------------------------------------------------------------ the pass mark, from numbers alone
@@ -446,6 +455,7 @@ def _rows(without=(20, 8, 4, 4), with_=(20, 11, 2, 4), topics="abcde", facts=4, 
             rows.append({
                 "topic": tid, "arm": arm, "failed": "a claim is wrong" if (arm, tid) in failed else "", "mixed": "",
                 "narration": "n", "writers": ["claude-opus-5-6"], "checkers": ["gemini-3.6-flash"],
+                "first_check": ["claude-sonnet-5-5"],
                 "lines": {"sentences": sentences, "shown": shown, "rewrite": rewrite, "model": ["gemini-3.6-flash"]},
                 "key": {"facts": facts, "told": told, "told_at": list(range(1, told + 1)),
                         "not_told": ["f"] * (facts - told), "not_measured": [], "not_measured_at": [],
@@ -492,6 +502,9 @@ def test_story_cannot_get_worse_even_if_the_script_shows_more_and_loses_no_fact(
     lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["topic"] != "b"]),
     lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["order"] != "BA"]),
     lambda rows: rows[0].update(judge="claude-opus-5-6"),
+    lambda rows: rows[0].update(judge=["unrecognised"]),
+    lambda rows: rows[0].update(arm={}),
+    lambda rows: rows[0].update(order=[]),
 ])
 def test_partial_duplicate_or_unblinded_readings_do_not_decide_the_picture_trial(break_it):
     ratings = _scored()
@@ -499,6 +512,40 @@ def test_partial_duplicate_or_unblinded_readings_do_not_decide_the_picture_trial
     mark = compare.pass_mark(_rows(), ratings)
     assert mark["verdict"] == "NOT DECIDED"
     assert all(arm["story_score"] is None for arm in mark["arms"].values())
+
+
+@pytest.mark.parametrize("lost", ["writer", "alias"])
+def test_two_distinct_independent_judges_are_required(monkeypatch, lost):
+    if lost == "writer":
+        monkeypatch.setattr(compare, "CLAUDE_JUDGE", "claude-opus-5-6-20261001")
+    else:
+        monkeypatch.setattr(config, "FREE_CHECKER_MODEL", compare.CLAUDE_JUDGE + "-20261001")
+    ratings = _scored()
+    assert compare.pass_mark(_rows(), ratings)["verdict"] == "NOT DECIDED"
+
+
+@pytest.mark.parametrize("role", ["first_check", "checkers", "writers"])
+def test_empty_or_different_checker_histories_cannot_decide_a_picture_trial(role):
+    rows = _rows()
+    _row(rows, "with")[role] = ["another-model"]
+    assert compare.pass_mark(rows, _scored())["verdict"] == "NOT DECIDED"
+    for arm in compare.PICTURE_ARMS:
+        _row(rows, arm)[role] = []
+    assert compare.pass_mark(rows, _scored())["verdict"] == "NOT DECIDED"
+
+
+def test_confirmed_budget_blocks_an_unguarded_fallback_only_during_comparison(monkeypatch):
+    from src import free_llm, openai_llm
+    monkeypatch.setattr(config, "OPENAI_FALLBACK", True)
+    monkeypatch.setattr(free_llm, "paid_fallback_allowed", lambda: True)
+    monkeypatch.setattr(openai_llm, "ready", lambda: True)
+    assert free_llm.openai_fallback_ready()
+    purse = compare.Purse(None, "history", 1)
+    with purse.watched():
+        assert not free_llm.openai_fallback_ready()
+        with free_llm.openai_behind(True):
+            assert not free_llm.openai_fallback_ready()
+    assert free_llm.openai_fallback_ready()
 
 
 def _ok(mark):
@@ -725,6 +772,7 @@ def pictures(world, monkeypatch):
 
     def generate(self, topic, revision_notes="", previous=None):
         payload = write(self, topic, revision_notes=revision_notes, previous=previous)
+        payload["llm_models"].update(first_check=["claude-sonnet-5-5"], second_check=[CHECKER])
         world.given.append((topic["id"], [p["file"] for p in self.picture_inventory]))
         said = f"{topic['id']}: it is 85 m deep at the Gate. " + (
             "The gate is carved." if self.picture_inventory else "Kings fought.")
@@ -774,6 +822,7 @@ def test_the_picture_arms_differ_only_in_the_list(pictures, monkeypatch):
     assert all(found == files and not on for _, found, on in pictures.asked_lines)
     assert all(facts == FIVE[0]["key_facts"] and not on for _, facts, on in pictures.asked_keys)
     assert all(r["lines"]["model"] == [CHECKER] and r["key"]["model"] == [CHECKER] for r in rows)
+    assert all(r["first_check"] == ["claude-sonnet-5-5"] and r["checkers"] == [CHECKER] for r in rows)
     assert mark["arms"]["without"]["shown_share"] == 0.5 and mark["arms"]["with"]["shown_share"] == 1.0
     assert mark["arms"]["without"]["rewrite"] == 5 and mark["arms"]["with"]["rewrite"] == 0
     assert mark["arms"]["with"]["key_told"] == mark["arms"]["with"]["key_facts"] == 10

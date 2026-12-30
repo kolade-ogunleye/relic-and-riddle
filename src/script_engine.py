@@ -326,7 +326,7 @@ PICTURES_EDIT_RULE = (_PICTURES_HEAD + "Only among the other facts, where a sent
                       "fact, prefer one these pictures can show." + _PICTURES_TAIL)
 
 
-_OTHER_EDITS = ("LENGTH:", "CAPTION:", "OPENING:", "PAYOFF:", "HEDGE:")
+_OTHER_EDITS = ("LENGTH:", "CAPTION:", "OPENING:", "Hook form:", "PAYOFF:", "HEDGE:")
 
 
 def notes_hide_pictures(notes: str) -> bool:
@@ -347,9 +347,9 @@ def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_n
     (prompt_fence.safe_caption: no markup, no sentence that addresses the model), the photo review's reason first,
     and the list stands inside the
     call's fence, like quoted evidence. `brief`: what the prompt already says to the writer; one that lists the
-    photos itself (prevoice_lines.revision_note) gets no second list."""
+    photos itself (prevoice_lines.revision_note or line_rewording.brief) gets no second list."""
     from .prevoice_lines import PHOTOS_LEAD
-    if PHOTOS_LEAD in (brief or ""):
+    if PHOTOS_LEAD in (brief or "") or "Photos: " in (brief or ""):
         return ""
     lines = []
     for p in list(photos or [])[:PICTURES_SHOWN]:

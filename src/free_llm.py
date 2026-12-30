@@ -824,6 +824,9 @@ _UNSERVED = (ProviderUnavailable, BudgetExceeded, CreditExhausted, FreeQuotaUnav
 # rc-openai: set with claude_behind() by a caller that hands a failed Gemini call to OpenAI too (call() unless
 # openai_ok is False; the evidence re-check when OpenAI did not write the draft). A direct caller sets neither.
 _openai_behind: contextvars.ContextVar = contextvars.ContextVar("free_llm_openai_behind", default=False)
+# A comparison has its own confirmed ceiling. Keep the legacy unmetered fallback out of the whole
+# request, including rechecks that temporarily install their own before_request deadline.
+comparison_budget = contextvars.ContextVar("comparison_budget", default=False)
 
 
 class openai_behind:
@@ -851,7 +854,7 @@ def _tier_behind_ready() -> bool:
 def openai_fallback_ready() -> bool:
     """OpenAI may take a call the tiers before it failed: OPENAI_FALLBACK on, a key, a model, a monthly cap above
     zero and not spent (openai_llm.ready), paid fallbacks allowed (not inside free_only() or an eval)."""
-    if not (config.OPENAI_FALLBACK and paid_fallback_allowed()):
+    if comparison_budget.get() or not (config.OPENAI_FALLBACK and paid_fallback_allowed()):
         return False
     from . import openai_llm
     return openai_llm.ready()

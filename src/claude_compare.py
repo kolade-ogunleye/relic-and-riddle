@@ -331,11 +331,14 @@ class Purse:
 
     @contextmanager
     def watched(self):
-        from . import llm
+        from . import free_llm, llm
         token = llm.before_request.set(self.before)
+        # The optional last tier has a monthly cap but cannot reserve against this job.
+        fallback = free_llm.comparison_budget.set(True)
         try:
             yield
         finally:
+            free_llm.comparison_budget.reset(fallback)
             llm.before_request.reset(token)
 
 
@@ -426,7 +429,8 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
             "writers": writers, "checkers": (payload.get("llm_models") or {}).get("second_check"),
             "drafts": payload.get("script_rounds"), "minutes": round(seconds / 60, 1),
             "usd": round(billed, 4), "list_usd": round(listed, 4), "narration": payload.get("narration_script", ""),
-            **({"pictures_given": int(payload.get("writer_pictures") or 0)} if name in PICTURE_ARMS else {})}
+            **({"pictures_given": int(payload.get("writer_pictures") or 0),
+                "first_check": (payload.get("llm_models") or {}).get("first_check")} if name in PICTURE_ARMS else {})}
 
 
 # ------------------------------------------------------------------ the picture list's pass mark
@@ -553,10 +557,12 @@ def counted(rows: list[dict[str, Any]], left_out: dict[str, str] | None = None
             dropped[tid] = "no finished script " + " and ".join(unfinished or ["of both"])
         elif not (b.get("lines") and n.get("lines") and b.get("key") and n.get("key")):
             dropped[tid] = "its sentences could not be held against the photos for both scripts"
-        elif not _same(b.get("writers"), n.get("writers")):
+        elif not b.get("writers") or not _same(b.get("writers"), n.get("writers")):
             dropped[tid] = (f"written by different models ({', '.join(b.get('writers') or ['none'])} and "
                             f"{', '.join(n.get('writers') or ['none'])})")
-        elif not _same(b.get("checkers"), n.get("checkers")):
+        elif not b.get("first_check") or not _same(b.get("first_check"), n.get("first_check")):
+            dropped[tid] = "the first fact check was missing or used different models"
+        elif not b.get("checkers") or not _same(b.get("checkers"), n.get("checkers")):
             dropped[tid] = "fact-checked by different models"
         elif not b["lines"].get("model") or not _same(b["lines"].get("model"), n["lines"].get("model")):
             dropped[tid] = "the line check was not answered by one and the same model for both"
@@ -574,22 +580,29 @@ def _blind_scores(rows: list[dict[str, Any]], scored: list[dict[str, Any]], topi
     The judges already score the opening, pull and ending separately. Average those three as the story score.
     A partial or duplicate reading cannot decide the trial, even if all the available numbers look good.
     """
+    from .llm import base_model
     if not topics:
         return {}
     judges = judges_for(rows)
     totals = {a: {"facts": 0.0, "story": 0.0} for a in PICTURE_ARMS}
     for tid in topics:
-        expected = {(a, who, order) for a in PICTURE_ARMS for who in judges[tid] for order in ("AB", "BA")}
+        eligible = judges[tid]
+        if len(eligible) != 2 or not all(eligible) or len({base_model(m) for m in eligible}) != 2:
+            return {}
+        expected = {(a, who, order) for a in PICTURE_ARMS for who in eligible for order in ("AB", "BA")}
         ratings = [v for v in scored if v.get("topic") == tid]
         if not expected or len(ratings) != len(expected):
             return {}
         weight = len(PICTURE_ARMS) / (len(expected) * len(topics))
         for v in ratings:
-            reading = (v.get("arm"), v.get("judge"), v.get("order"))
+            arm, who, order = v.get("arm"), v.get("judge"), v.get("order")
+            if not isinstance(arm, str) or not isinstance(who, str) or not isinstance(order, str):
+                return {}
+            reading = (arm, who, order)
             if reading not in expected or any(type(v.get(k)) is not int or not 1 <= v[k] <= 10 for k in SCORES):
                 return {}
             expected.remove(reading)
-            total = totals[v["arm"]]
+            total = totals[arm]
             total["facts"] += v["facts"] * weight
             total["story"] += (v["first_line"] + v["pull"] + v["end"]) * weight / 3
     return {a: {k: round(value, 10) for k, value in measures.items()} for a, measures in totals.items()}

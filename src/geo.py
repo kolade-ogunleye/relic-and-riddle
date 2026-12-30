@@ -388,7 +388,7 @@ def _in_ring(lon: float, lat: float, ring: Ring) -> bool:
     return map_geometry.contains(lon, lat, [ring])
 
 
-def in_country(lon: float, lat: float, country: dict[str, Any], tolerance_deg: float = 1.0) -> bool:
+def in_country(lon: float, lat: float, country: Mapping[str, Any], tolerance_deg: float = 1.0) -> bool:
     """GEOS ground containment, including holes and a true distance tolerance."""
     from shapely import Point
     point = Point(lon, lat)

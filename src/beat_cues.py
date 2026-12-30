@@ -614,8 +614,8 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
     place and names it, whatever part of it the cut left in the beat. Where the beat has no time to read all of it even
     after the shortest flight: its name over its country, its name alone, the part of its own name the voice says
     ("Ellora Caves"), its city where that is said; else the photograph. Never a region's name or a country's on a
-    site's pin, and no map where the line speaks of another place there (_speaks_of_another) or the beat's own line
-    names another place (names_another: the narration before it named ours, this line is about Karnak)."""
+    site's pin, and no map where the line speaks of another place there (_speaks_of_another), nor on a beat that only
+    follows the naming where its own line names another place (names_another: this line is about Karnak)."""
     from .geo import place_kind
     text, before, after = " ".join(w for w, _t in beat.words), " ".join(beat.before), " ".join(beat.after)
     levels = ("site", "city", "region", "country")
@@ -627,7 +627,7 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
     sentence = " ".join(filter(None, (line_[1], line_[0], line_[2])))
     if _speaks_of_another(place, sentence, first, count, _level_heard(place, sentence, first, count, said["level"])):
         return Plan(beat, why="its beat speaks of another place there")
-    if names_another(place, text, before):
+    if line_ is not lines[0] and names_another(place, text, before):
         return Plan(beat, why=MAP_ELSEWHERE)
     kind = place_kind(place)
     if kind == "unknown" or not str(place.get("label") or "").strip():

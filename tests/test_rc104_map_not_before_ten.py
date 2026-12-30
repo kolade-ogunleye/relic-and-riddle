@@ -336,10 +336,11 @@ def test_a_line_about_another_place_never_gets_the_map(tmp_path):
         return sp._cascade_fill(k, beats[k]["text"], out, [place], durations, {}, None, "", only=(pc.MAP,),
                                 beat=beats[k])
     assert cascade(3) is None and cascade(4) == (pc.MAP, place)
-    # the place's own name beside another's: "in doubt the beat keeps its photograph"
-    both = [*LINES[:3], (11.0, "Stone City granite was shipped down the river to Karnak."), ELSEWHERE[4]]
+    # a line that names our own place is judged where it names it, as before (tests/test_rc100_map.py: "Machu Picchu
+    # in the Andes", "The British Museum in Bloomsbury" keep their map; "deliver water to Rome" does not)
+    both = [*LINES[:3], (11.0, "Today the Stone City in the Iron Hills stands empty."), ELSEWHERE[4]]
     beats, _, _ = _made(tmp_path, both)
-    assert sp.map_beat(beats, place) == 4
+    assert beat_cues.names_another(PLACE_SAID, beats[3]["text"]) and sp.map_beat(beats, place) == 3
     beats, _, _ = _made(tmp_path, ELSEWHERE[:4])          # no other line from 10 s on: no map, and the card says so
     assert sp.map_beat(beats, place) is None
     assert sp.map_note(beats, [photo] * 4, [photo, place]) == (
@@ -352,6 +353,7 @@ def test_no_production_run_shows_the_map_on_a_line_that_names_another_place(tmp_
     beats, place, taken = _run(tmp_path, name)
     spec = graphic_match.place_of(place)
     for k, beat in enumerate(beats):
-        if beat_cues.names_another(spec, beat["text"], " ".join(beat["before"])):
+        said = beat_cues.place_said(spec, beat["text"], " ".join(beat["before"]), " ".join(beat["after"]))
+        if not said and beat_cues.names_another(spec, beat["text"], " ".join(beat["before"])):
             assert not graphic_match.carries(place, beat)
             assert sp.map_beat(beats, place, taken) != k

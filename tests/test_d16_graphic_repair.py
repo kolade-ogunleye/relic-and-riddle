@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from src import beat_images, config, scene_planner
+from src import beat_cues, beat_images, config, scene_planner
 from tests.stand_ins import fixed_beats
 
 HOOK = "Across the arid desert of southern Peru, ancient cultures drew vast lines."
@@ -49,6 +49,9 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     import main
     from main import PipelineCoordinator
     from src.models import QAReport
+    # These Reels are a few made-up lines of 3 s, and the stand-in planner puts the map on beat 2: on the clock a real
+    # Reel has, the draw for its beat refuses it there (rc104, tests/test_rc104_map_not_before_ten.py)
+    monkeypatch.setattr(beat_cues, "MAP_EARLIEST_S", 0.0)
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {

@@ -51,6 +51,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TypeGuard
 
 from . import commons, config
 from .image_rights import basis
@@ -208,19 +209,24 @@ def _keep_hold(seconds: int) -> None:
         log.warning("The National Archives hold could not be kept for other processes: %s", e)
 
 
+def _check_hold() -> None:
+    held = _held_until()
+    if held is not None:
+        raise commons.RateLimited(f"{HOST} asked us to slow down (HTTP 429); nothing more is asked of it until "
+                                  f"{held:%Y-%m-%d %H:%M} UTC")
+
+
 def _answer(params: dict) -> dict | None:
     """The catalogue's answer to one search, or None when it could not be read (told once, and noted for the asking
     fetch). A request that fails raises requests.RequestException; a 429 raises commons.RateLimited, kept in
     HOLD_FILE, and is never asked again here."""
     global _last_search
-    held = _held_until()
-    if held is not None:
-        raise commons.RateLimited(f"{HOST} asked us to slow down (HTTP 429); nothing more is asked of it until "
-                                  f"{held:%Y-%m-%d %H:%M} UTC")
+    _check_hold()
     with _pace:   # one search at a time, PAUSE apart
         wait = PAUSE - (time.monotonic() - _last_search)
         if wait > 0:
             time.sleep(wait)
+        _check_hold()  # a different process may have met a 429 while this search was waiting
         try:
             # max_wait=0: no refusal is waited out (a 429 or a 503 ends the search); stream: the body is read capped
             resp = commons._get(SEARCH, params=params, timeout=TIMEOUT, max_wait=0, stream=True)
@@ -254,7 +260,8 @@ def _records(answer: dict | None) -> list[dict]:
         return []
     out = []
     for hit in hits if isinstance(hits, list) else []:
-        record = ((hit.get("_source") or {}).get("record") if isinstance(hit, dict) else None)
+        source = hit.get("_source") if isinstance(hit, dict) else None
+        record = source.get("record") if isinstance(source, dict) else None
         if isinstance(record, dict):
             out.append(record)
     return out
@@ -264,27 +271,46 @@ def _dicts(value) -> list[dict]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _catalogue_id(value: object) -> int | None:
+    """Reject non-ASCII digit lookalikes and numbers too large to parse."""
+    text = str(value or "")
+    if not text.isascii() or not text.isdecimal():
+        return None
+    try:
+        return int(text) or None
+    except ValueError:
+        return None
+
+
+def _entries(value: object) -> TypeGuard[list[dict]]:
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+
+
 def _status(restriction) -> str:
     return str(restriction.get("status") or "").strip().lower() if isinstance(restriction, dict) else ""
 
 
 def _record_group(record: dict) -> dict | None:
     """The federal record group the record belongs to, or None (a collection, or no ancestor that says)."""
-    ancestors = _dicts(record.get("ancestors"))
-    if any(a.get("levelOfDescription") == "collection" for a in ancestors):
+    if not _entries(record.get("ancestors")):
         return None
-    return next((a for a in ancestors if a.get("levelOfDescription") in FEDERAL_LEVELS), None)
+    ancestors = record["ancestors"]
+    if any(not a.get("levelOfDescription") or a["levelOfDescription"] == "collection" for a in ancestors):
+        return None
+    groups = [a for a in ancestors if a["levelOfDescription"] in FEDERAL_LEVELS]
+    return groups[0] if len(groups) == 1 else None
 
 
 def _series(record: dict) -> dict | None:
     """The series the record belongs to, or None."""
-    return next((a for a in _dicts(record.get("ancestors")) if a.get("levelOfDescription") == "series"), None)
+    series = [a for a in _dicts(record.get("ancestors")) if a.get("levelOfDescription") == "series"]
+    return series[0] if len(series) == 1 else None
 
 
 def _agency_series(record: dict) -> bool:
     """Whether the record's series is one of AGENCY_SERIES, by its National Archives identifier."""
-    naid = str((_series(record) or {}).get("naId") or "")
-    return naid.isdigit() and int(naid) in AGENCY_SERIES
+    naid = _catalogue_id((_series(record) or {}).get("naId"))
+    return naid is not None and naid in AGENCY_SERIES
 
 
 def _other_origin(record: dict) -> bool:
@@ -321,7 +347,7 @@ def _contributors(record: dict) -> str:
     if not isinstance(named, list) or len(_dicts(named)) != len(named):
         return "its contributors cannot be read"
     for who in named:
-        if who.get("contributorType") not in CONTRIBUTOR_TYPES:
+        if not isinstance(who.get("contributorType"), str) or who["contributorType"] not in CONTRIBUTOR_TYPES:
             return "it names a contributor who is not its photographer"
         if who.get("authorityType") != "person" and not _federal_body(who):
             return "its photographer is an organisation that is not a federal department"
@@ -330,8 +356,10 @@ def _contributors(record: dict) -> str:
 
 def _media(record: dict) -> list[str]:
     """The stock each of the record's media is on (specificMediaType), as the catalogue words it."""
-    return [str(media.get("specificMediaType") or "") for held in _dicts(record.get("physicalOccurrences"))
-            for media in _dicts(held.get("mediaOccurrences"))]
+    held = record.get("physicalOccurrences")
+    if not _entries(held) or any(not h.get("mediaOccurrences") or not _entries(h["mediaOccurrences"]) for h in held):
+        return []
+    return [str(media.get("specificMediaType") or "") for h in held for media in h["mediaOccurrences"]]
 
 
 def _own_text(record: dict) -> str:
@@ -351,7 +379,9 @@ def _picture(record: dict) -> dict | None:
     so it is never what lets a file through. commons.download_jpeg stops reading at the cap whatever was declared."""
     from .footage import url_allowed
     cap = config.COMMONS_DOWNLOAD_MAX_MB * 1024 * 1024
-    objects = _dicts(record.get("digitalObjects"))
+    if not _entries(record.get("digitalObjects")):
+        return None
+    objects = record["digitalObjects"]
     for kind in OBJECT_TYPES:
         for obj in objects:
             url, size = str(obj.get("objectUrl") or ""), obj.get("objectFileSize")
@@ -373,13 +403,14 @@ def refusal(record: dict) -> str:
         return f"its use is marked {str(use.get('status'))[:40]!r}"
     if set(use) - {"status"}:   # every unrestricted record in the saved answers states the status and nothing else
         return "its use is marked unrestricted with a condition beside it"
-    if _status(record.get("accessRestriction")) != UNRESTRICTED:
+    access = record.get("accessRestriction")
+    if _status(access) != UNRESTRICTED or not isinstance(access, dict) or set(access) != {"status"}:
         return "access to it is restricted or not stated"
     if record.get("levelOfDescription") != "item":
         return "not a single item"
     if record.get("generalRecordsTypes") != [PHOTOGRAPHS]:   # with "Textual Records" beside it: a report, a booklet
         return "not a photograph"
-    if not str(record.get("naId") or "").isdigit():
+    if not _catalogue_id(record.get("naId")):
         return "no National Archives identifier"
     if _record_group(record) is None:
         return "not from a federal record group"
@@ -387,6 +418,9 @@ def refusal(record: dict) -> str:
         return "its series is not one read as an agency's own photographs"
     if _other_origin(record):
         return "its series or file names another origin"
+    dates = record.get("productionDates")
+    if dates is not None and (not _entries(dates) or any(_year(d) is None for d in dates)):
+        return "its production dates cannot be read"
     if _older_than_series(record):
         return "older than its series: a copy of an earlier picture"
     named = _contributors(record)
@@ -395,6 +429,10 @@ def refusal(record: dict) -> str:
     media = _media(record)
     if not media or not set(media) <= PHOTO_MEDIA or DRAWN.search(str(record.get("title") or "")):
         return "a drawn or printed work, or its stock is not a photograph's"
+    notes = record.get("generalNotes")
+    if notes is not None and (not isinstance(notes, list) or any(
+            not (isinstance(n, str) or isinstance(n, dict) and isinstance(n.get("note"), str)) for n in notes)):
+        return "its notes cannot be read"
     if record.get("copyrightDates") or THIRD_PARTY.search(_own_text(record)):
         return "its own text names somebody else's claim"
     if UNKNOWN_MAKER.search(_own_text(record)):

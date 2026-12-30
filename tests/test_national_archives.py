@@ -98,6 +98,59 @@ def catalogue(monkeypatch):
     return asked
 
 
+@pytest.mark.parametrize("bad", ["²", "２", "0", -4, "2" * 5000])
+@pytest.mark.parametrize("level", ["item", "series"])
+def test_corrupt_identifiers_neither_pass_nor_stop_the_next_record(monkeypatch, level, bad):
+    good, broken = _good(), _good()
+    target = broken if level == "item" else na._series(broken)
+    target["naId"] = bad
+    assert na.refusal(broken) and na.candidate(broken) is None
+    hits = [{"_source": {"record": record}} for record in (broken, good)]
+    monkeypatch.setattr(na, "_answer", lambda _: {"body": {"hits": {"hits": hits}}})
+    assert [r["naid"] for r in na.search("photographs")] == [str(good["naId"])]
+
+
+@pytest.mark.parametrize("source", ["invalid", 8, ["bad"]])
+def test_unreadable_search_hit_cannot_shadow_the_next_record(source):
+    good = _good()
+    hits = [{"_source": source}, {"_source": {"record": good}}]
+    assert na._records({"body": {"hits": {"hits": hits}}}) == [good]
+
+
+@pytest.mark.parametrize("bad", [
+    lambda r: r.update(generalNotes="Associated Press photograph."),
+    lambda r: r.update(generalNotes=[{"wrong": "Associated Press photograph."}]),
+    lambda r: r["accessRestriction"].update(note="Subject to an additional condition"),
+    lambda r: r["ancestors"].append("unknown"),
+    lambda r: r["ancestors"].append(dict(na._series(r), naId="5000")),
+    lambda r: r["physicalOccurrences"].append("other stock"),
+    lambda r: r["physicalOccurrences"][0]["mediaOccurrences"].append(None),
+    lambda r: r["digitalObjects"].append(None),
+    lambda r: r.update(productionDates=["unknown"]),
+    lambda r: r.update(productionDates=[{"year": "1801"}]),
+    lambda r: r.update(contributors=[{"contributorType": ["Photographer"], "authorityType": "person"}]),
+])
+def test_a_malformed_condition_in_a_good_record_is_not_dropped(bad):
+    record = _good()
+    bad(record)
+    assert na.refusal(record) and na.candidate(record) is None
+
+
+def test_another_process_may_set_a_hold_while_this_search_is_waiting(net, tmp_path, monkeypatch):
+    hold = tmp_path / "hold.json"
+    monkeypatch.setattr(na, "HOLD_FILE", hold)
+    monkeypatch.setattr(na, "_last_search", na.time.monotonic())
+    net.replies = [_Reply(body=FIXTURE.read_bytes())]
+
+    def wait(_seconds):
+        hold.write_text(json.dumps({"until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}), encoding="utf-8")
+
+    monkeypatch.setattr(na.time, "sleep", wait)
+    with pytest.raises(commons.RateLimited):
+        na.search("photographs")
+    assert hold.exists() and net.seen == []
+
+
 # ------------------------------------------------------------------ which records are taken
 def test_the_fixture_holds_one_record_of_each_kind():
     assert set(_records()) == TAKEN | set(REFUSED)

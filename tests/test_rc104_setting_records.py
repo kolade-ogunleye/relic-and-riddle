@@ -235,3 +235,18 @@ def test_another_opening_in_an_unclosed_value_keeps_the_continuation_private(tmp
     assert env_sync.check_names(local, rules)["unknown"] == ["OLD_NAME"]
     names = env_sync.names_in(local)
     assert "OLD_NAME" in names and not any("WRAPPED" in name for name in names)
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize("copies", [1, 2, 3])
+@pytest.mark.parametrize("suffix", [" yes", " and another", ", continued", " )", " here # context", ""])
+def test_quotes_inside_a_wrapped_value_do_not_end_it(tmp_path, quote, copies, suffix):
+    middle = f"it {quote * copies}reads{quote * copies}{suffix}"
+    marker = "WRAPPED_MARKER"
+    content = f"ALPHA_BETA={quote}first\n{middle}\n{marker}={quote}\nOLD_NAME=2\nEND_FLAG=0\n"
+    local, rules = documents(tmp_path, content)
+    db = Stored()
+    env_sync.record_names(db, local, rules)
+    assert env_sync.check_names(local, rules)["unknown"] == ["OLD_NAME"]
+    assert marker not in repr([env_sync.names_in(local), db.contents, env_sync.names_lines(db),
+                               env_sync.plan(local, rules, running=lambda _: env_sync.UNKNOWN)])

@@ -108,7 +108,15 @@ def _wrap(line: str, quote: str) -> tuple[str, bool]:
         if line.startswith("#"):
             return "", False
         if not clean.startswith(("'", '"')):
-            clean = clean.partition("=")[2]
+            clean = clean.partition("=")[2].lstrip()
+        if clean.startswith(("'", '"')):
+            quote, clean = clean[0], clean[1:]
+    # For an enclosing quote only an unescaped terminal delimiter closes the
+    # value. Quoted words inside prose are not the outer pair.
+    if quote:
+        end = re.search(quote + r"(?:\s+#.*)?$", clean)
+        closed = end is not None and clean[:end.start()].count(quote) % 2 == 0
+        return ("" if closed else quote), bool(not closed and clean.endswith("\\"))
     # Pairs inside arrays, objects and query parameters close before the end of the
     # assignment. Otherwise a later opening quote can be mistaken for their close.
     for i, char in enumerate(clean):

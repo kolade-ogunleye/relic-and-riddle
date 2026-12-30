@@ -485,7 +485,7 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
     stuck = _discard(tmp)   # one a crash or another account left: emptied and deleted, never written into
     if stuck:
         message = f"{tmp.name} is beside {path.name} and cannot be deleted; delete it and try again"
-        e = (OSError(stuck.errno, message, None, stuck.winerror) if sharing_violation(stuck)
+        e = (OSError(stuck.errno, message, None, getattr(stuck, "winerror", None)) if sharing_violation(stuck)
              else FileExistsError(17, message))
         vars(e)["left"] = [tmp.name]
         raise e
@@ -553,6 +553,8 @@ def _discard(path: Path) -> OSError | None:
 
 
 def _win32():
+    if sys.platform != "win32":
+        raise OSError("Windows file permissions require Windows.")
     import ctypes
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -584,6 +586,8 @@ REPLACE_WAITS = (0.1, 0.25, 0.5, 1.0)       # a scanner or indexer holding the n
 
 
 def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
+    if sys.platform != "win32":
+        raise OSError("Windows file replacement requires Windows.")
     import msvcrt
     import time
     ctypes, wintypes, kernel32, advapi32 = _win32()

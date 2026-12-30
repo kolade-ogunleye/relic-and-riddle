@@ -520,6 +520,10 @@ def names_another(place: Mapping[str, Any], text: str, before: str = "", *,
             k += 1
             if said[k - 1][2]:
                 break
+        # A lowercase connector can end the capitalized run inside a name we already matched in full
+        # ("Great Wall | of China", "Valley | of the Kings"). Only exempt words inside that very match.
+        if named and named[0] <= k - len(run) < k <= named[1]:
+            continue
         if not run or k <= lead or ours & set(run) or any(run == [f for _, f in _name_words(n)] for n in names):
             continue
         if (named and word in _LINKS and k < named[0] and not said[k - 1][2]

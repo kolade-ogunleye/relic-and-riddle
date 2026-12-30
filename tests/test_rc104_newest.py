@@ -182,6 +182,21 @@ def test_nothing_is_said_where_the_newest_can_be_approved(world, tmp_path, monke
         f"🎬 Open 1 · {world.run_name_within('run_newer', 17)}"]
 
 
+@pytest.mark.parametrize("newer", [YET, NEVER])
+def test_the_review_note_escapes_the_title_once_but_buttons_are_plain(world, tmp_path, monkeypatch, newer):
+    _stand(monkeypatch, run_newer=newer)
+    name = world.run_name_within
+    monkeypatch.setattr(world, "run_name_within", lambda r, n: "Silt & <Stone>" if r == "run_newer" else name(r, n))
+    text, _ = home_page.home(world, tmp_path)
+    [line] = [s for s in text.splitlines() if "cannot be approved" in s]
+    assert "Silt &amp; &lt;Stone&gt;" in line
+    items = notice_conditions._reviews(world)
+    [button] = [b for i in items for b in i["actions"] if b["callback_data"] == f"rvshow:{world.run_key('run_newer')}"]
+    assert button["text"] == "🎬 Open 1 · Silt & <Stone>"
+    [item] = [i for i in items if i["key"] == notice_conditions.PREFIX + "reviews"]
+    assert "Silt &amp; &lt;Stone&gt;" in item["body"]
+
+
 def test_a_card_that_is_renewed_by_itself_asks_no_step_of_you(world, tmp_path, monkeypatch):
     """As the Reviews list and the pinned card say it: a card an earlier release wrote is no step of yours."""
     assert "cannot be approved yet" in home_page.home(world, tmp_path)[0]

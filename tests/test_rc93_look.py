@@ -142,12 +142,19 @@ def test_no_button_or_line_carries_a_second_count(db):
     notice_conditions.sync(db)
     _, rows = control.dashboard_text_and_buttons(db)
     _, pinned = notes.render(db, tag="🧪 TEST")
+    # The review number and title identify one specific episode on both surfaces. Verify the pinned action
+    # through its reference too, so a second count or a link to another episode still fails here.
+    expected = {"text": f"🎬 Open 1 · {db.run_name('run_1')}", "callback_data": f"rvshow:{db.run_key('run_1')}"}
+    [direct] = [b for b in flat(rows) if b["callback_data"] == expected["callback_data"]]
+    assert direct["text"] == expected["text"]
+    [wrapped] = [b for b in flat(pinned) if b["text"] == expected["text"]]
+    kind, item, ref = wrapped["callback_data"].split(":")
+    assert kind == "n" and notes.find_action(notes.get(db, int(item)), ref) == expected
     assert [
         b["text"]
         for b in flat(rows + pinned)
         if re.search(r"\d", b["text"]) and "Make" not in b["text"] and "Try" not in b["text"]
-        # rc104: the button that opens one review names it, by its number on the list and its name: no count
-        and not str(b.get("callback_data", "")).startswith("rvshow:")
+        and b is not direct and b is not wrapped
     ] == []
 
 

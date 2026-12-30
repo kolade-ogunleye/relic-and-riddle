@@ -244,7 +244,8 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     reviews, review_said = _review_button(db)
     blocks = [
         "\n".join(
-            x for x in (head, stopped, needs(db, looks, pages) if clean else "", review_said, said if wrong else "")
+            x for x in (head, stopped, needs(db, looks, pages) if clean else "",
+                        html.escape(review_said, quote=False), said if wrong else "")
             if x)
     ]
     if not clean:

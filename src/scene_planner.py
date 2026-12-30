@@ -726,6 +726,14 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     options = stills + graphics  # what the planner chooses from (graphics shown by their poster frame)
     n = len(beats)
 
+    def allowed(k: int, path: Path) -> bool:
+        # A new cut or line can invalidate a map even after approval. Documentary cuts have no word times.
+        return (not _is_map(path) or not beats[k].get("words")
+                or (not beat_cues.map_early(beats[k]["start"]) and graphic_match.carries(path, beats[k])))
+
+    if pinned:
+        pinned = {k: p for k, p in pinned.items() if 0 <= k < n and allowed(k, p)}
+
     order = list(range(n))  # default: filename order of the photos, cycling if there are more beats than photos
     notes = "filename order"
     failure = "no picture planner is available"
@@ -841,7 +849,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     for g in graphics if notes == STORYBOARD_NOTES else []:
         at = [(graphic_match.on_beat(g, beats[k]), graphic_match.score(g, beats[k]["text"]), -k)
               for k, i in enumerate(order) if k and options[i] == g        # its sentence may be more than one beat
-              and not (_is_map(g) and beats[k].get("words") and beat_cues.map_early(beats[k]["start"]))]
+              and allowed(k, g)]
         if g.stem.startswith("graphic_") and at and max(at)[1] >= graphic_match.THRESHOLD:
             approved[-max(at)[2]] = g
     locked = lock_narrative_graphics(beats, [g for g in graphics if g not in approved.values()])
@@ -862,7 +870,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
             if k not in locked and (not pinned or k not in pinned) and k < len(beats):
                 chosen[k] = keep_if_it_matches(Path(chosen[k]), beats[k], stills[k % len(stills)])
 
-    # Verified pinned beats from a previous pass are preserved unconditionally
+    # Keep the verified pins that still apply to this cut.
     if pinned:
         for k, p in pinned.items():
             if 0 <= k < len(chosen) and p in options:

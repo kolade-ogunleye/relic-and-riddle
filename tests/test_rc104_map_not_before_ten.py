@@ -217,9 +217,9 @@ def test_a_cut_is_never_moved_to_start_the_map_before_ten_seconds(tmp_path, monk
 
 def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
     """graphics.draw_for_beats cuts its beats from the words: a map on a beat from 10 s on is worded by the place
-    said before it; one on a beat before 10 s (the planner gives it none; a cut moved after the plan) is refused: a
-    photograph of the video stands there, and its row and the review card say so."""
+    said before it. If the cut moves too early after photo coverage was checked, stop before composing a repeat."""
     from src import graphics
+    from src.visual_engine import MissingAssetsError
     run = RUNS["ob"]
     words, clip = _words(run), _map(tmp_path, run["location"])
     starts = run["beat_starts"]
@@ -234,29 +234,29 @@ def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
 
     shown: list[Path] = []
 
-    def draw(at: int) -> tuple[dict, dict]:
+    def draw(at: int, payload: dict) -> dict:
         asked.clear()
-        payload: dict = {}
         scenes = [clip if k == at else tmp_path / f"p{k}.jpg" for k in range(len(starts))]
         shown[:], rows = graphics.draw_for_beats(scenes, durations, run["seconds"], words, payload, {}, tmp_path)
-        return rows[0], payload
-    row, payload = draw(4)                                   # 19.6 s, "weighing around 1,200 short tons, ..."
+        return rows[0]
+    row = draw(4, {})                                        # 19.6 s, "weighing around 1,200 short tons, ..."
     plan = asked[0][2]
     assert plan is not None and plan.place["name"] == "Aswan Granite Quarries" and row["start"] == 19.6
     assert shown[4] == clip                                  # (the stub draws nothing: its resting picture)
-    row, payload = draw(1)                                   # 4.4 s, "In the stone quarries of Aswan, Egypt, ..."
-    assert asked == [] and row["start"] == 4.4 and row["why"] == "its beat starts before 10 s"
-    assert clip not in shown and shown[1] == tmp_path / "p9.jpg" and row["shown"] == "p9.jpg"   # the furthest photo
-    assert payload["scene_plan_note"] == (
-        "🗺️ Map: not shown. Beat 2 starts before 10 s, and the map never comes earlier: a photo of the video stands "
-        "there.")
+    payload = {"scene_plan_note": "Existing reason."}
+    with pytest.raises(MissingAssetsError, match="before 10 s"):
+        draw(1, payload)                                     # 4.4 s, "In the stone quarries of Aswan, Egypt, ..."
+    assert asked == []
+    assert payload["scene_plan_note"].startswith("Existing reason.\n🗺️")
+    assert "beat 2" in payload["scene_plan_note"] and "before 10 s" in payload["scene_plan_note"]
     # with nothing said before it, a beat from 10 s on that does not name the place cannot carry it
     elsewhere = {**graphic_match.place_of(clip), "label": "Stone City", "city": "Harlow", "region": "Vale",
                  "country": "Ruritania"}
     monkeypatch.setattr(graphics, "map_place", lambda topic: elsewhere)
-    row, payload = draw(4)
-    assert [b[2] for b in asked] == [None]
-    assert "map graphic stays on beat 5, but its beat does not name the place" in payload["scene_plan_note"]
+    payload = {}
+    with pytest.raises(MissingAssetsError, match="does not name the place"):
+        draw(4, payload)
+    assert asked == [] and "beat 5" in payload["scene_plan_note"]
 
 
 # ---------------------------------------------------------------- review round 1 (29 Dec): the holes
@@ -357,3 +357,69 @@ def test_no_production_run_shows_the_map_on_a_line_that_names_another_place(tmp_
         if not said and beat_cues.names_another(spec, beat["text"], " ".join(beat["before"])):
             assert not graphic_match.carries(place, beat)
             assert sp.map_beat(beats, place, taken) != k
+
+
+@pytest.mark.parametrize("line", [
+    "At Stone City, workers sent the blocks to Karnak.",
+    "Workers left Stone City for the city of Rome.",
+    "Workers left Stone City for Rome.",
+    "Karnak was the destination.",
+    "In Rome they raised another monument.",
+])
+def test_a_second_destination_does_not_take_the_sites_map(tmp_path, line):
+    beats, _, place = _made(tmp_path, [*LINES[:3], (11.0, line), ELSEWHERE[4]])
+    assert not graphic_match.carries(place, beats[3])
+    assert sp.map_beat(beats, place) == 4
+
+
+def test_a_map_rejected_for_its_line_stays_out_of_the_final_draw(tmp_path, monkeypatch):
+    from src import graphics
+    from src.visual_engine import MissingAssetsError
+
+    beats, words, place = _made(tmp_path, ELSEWHERE)
+    monkeypatch.setattr(graphics, "map_place", lambda topic: dict(graphic_match.place_of(place)))
+    monkeypatch.setattr(graphics, "make_all", lambda *a, **kw: pytest.fail("map would be drawn on the wrong line"))
+    scenes = [tmp_path / f"p{k}.jpg" for k in range(len(beats))]
+    scenes[3] = place
+    payload = {}
+    with pytest.raises(MissingAssetsError, match=beat_cues.MAP_ELSEWHERE):
+        graphics.draw_for_beats(scenes, [4, 4, 3, 5, 4], 20, words, payload, {}, tmp_path)
+    assert "another place" in payload["scene_plan_note"]
+
+
+def test_an_early_map_cannot_be_its_own_fallback_or_borrow_another_graphic(tmp_path):
+    from src import graphics
+    from src.visual_engine import MissingAssetsError
+
+    _, words, place = _made(tmp_path, LINES)
+    for scenes in ([place], [place, tmp_path / "graphic_numbers.mp4"]):
+        with pytest.raises(MissingAssetsError, match="before 10 s"):
+            graphics.draw_for_beats(scenes, [4] * len(scenes), 4 * len(scenes), words, {}, {}, tmp_path)
+
+
+@pytest.mark.parametrize("line, at", [(LINES[1][1], 1), ("The stone was sent from Stone City to Karnak.", 3)])
+def test_a_pinned_map_is_checked_on_the_new_clock_and_line(tmp_path, monkeypatch, line, at):
+    lines = [*LINES[:4], ELSEWHERE[4]]
+    lines[at] = (lines[at][0], line)
+    beats, _, place = _made(tmp_path, lines)
+    photos = [tmp_path / f"p{k}.jpg" for k in range(len(beats))]
+    for k, photo in enumerate(photos):
+        Image.new("RGB", (64, 64), (k * 40, 0, 0)).save(photo)
+    monkeypatch.setattr(sp, "claude_available", lambda: True)
+    monkeypatch.setattr(sp.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(sp, "structured_call", lambda *a, **kw: sp.ScenePlan(images=[1, 2, 3, 4, 5], notes="planner"))
+    scenes, _, _ = sp.plan_scenes(beats, [*photos, place], pinned={at: place}, use_storyboard=False)
+    assert scenes[at] != place
+    assert scenes.count(place) == 1
+
+
+def test_a_storyboard_cannot_restore_a_map_on_a_different_destination(tmp_path, monkeypatch):
+    lines = [*LINES[:3], (11.0, "At Stone City, workers sent the blocks to Karnak."), ELSEWHERE[4]]
+    beats, _, place = _made(tmp_path, lines)
+    photos = [tmp_path / f"p{k}.jpg" for k in range(len(beats))]
+    board = [{"text": b["text"], "file": (place if k == 3 else photos[k]).name} for k, b in enumerate(beats)]
+    monkeypatch.setattr(sp.host_state, "exists", lambda path: path.name == "storyboard.json")
+    monkeypatch.setattr(sp.host_state, "read_json", lambda path: board)
+    scenes, _, notes = sp.plan_scenes(beats, [*photos, place])
+    assert notes == sp.STORYBOARD_NOTES
+    assert scenes[3] in photos and scenes[4] == place and scenes.count(place) == 1

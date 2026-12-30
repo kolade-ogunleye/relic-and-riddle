@@ -17109,14 +17109,12 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
     whose names lead, at the speed its reading needs. Returns (scenes, rows: {beat, clip, drawn, seconds, cues, or
     why}). A beat that cannot carry its graphic shows the drawing as designed, as fast as its reading needs, said in its
     row and on the review card (payload["scene_plan_note"]): the planner gives a graphic no such beat, so this is a
-    picture the operator placed there (an approved storyboard). Never the map on a beat that starts before
-    beat_cues.MAP_EARLIEST_S (a cut moved after the plan): the photograph of the video shown furthest from it stands
-    there (row "shown"), and the card says so."""
+    picture the operator placed there (an approved storyboard). A map must still fit its final cut and line.
+    Stop if it no longer fits. Borrowing a photo now would bypass the coverage and credit checks."""
     from . import graphic_timing
     by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
     scenes, rows = list(scenes), []
     unread: list[tuple[int, str, str]] = []
-    early: list[int] = []
     at = 0.0
     for index, seconds in enumerate(graphic_timing.clip_seconds(list(durations), vo_dur, VIDEO_FPS)):
         clip, start, at = Path(scenes[index]), at, at + seconds
@@ -17127,19 +17125,14 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "start": round(start, 3),
                                "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)
-        if name == "map" and beat_cues.map_early(start):    # the planner gives the map no such beat: refused here too
-            stills = [(abs(k - index), -k, Path(p)) for k, p in enumerate(scenes)
-                      if Path(p).suffix.lower() in (".jpg", ".jpeg", ".png")]
-            stand = max(stills)[2] if stills else next((Path(p) for p in scenes if Path(p) != clip), None)
-            row["why"] = beat_cues.MAP_EARLY
-            if stand is not None:
-                scenes[index], row["shown"] = stand, stand.name
-                early.append(index + 1)
-            log.warning("Graphic %s on beat %d: %s; not shown (%s stands there).", clip.name, index + 1,
-                        beat_cues.MAP_EARLY, stand.name if stand else "nothing else to show: it")
-            continue
         beat = beat_cues.Beat.cut(words, start, seconds, carried=name == "map")
-        plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
+        plan = (beat_cues.Plan(beat, why=beat_cues.MAP_EARLY) if name == "map" and beat_cues.map_early(start)
+                else beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec))
+        if name == "map" and not plan.holds:
+            from .visual_engine import MissingAssetsError
+            reason = f"🗺️ Map refused on beat {index + 1} because {plan.why}. Choose a photo or move the map."
+            payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), reason]))
+            raise MissingAssetsError(reason)
         held = plan if plan.holds else None
         if held is None:
             row["why"] = plan.why
@@ -17190,10 +17183,6 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
                                                    skip=payload["scale_fact"] if kind else None)
     if lead:
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), lead]))
-    if early:
-        payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), *(
-            f"🗺️ Map: not shown. Beat {k} starts before {beat_cues.MAP_EARLIEST_S:g} s, and the map never comes "
-            "earlier: a photo of the video stands there." for k in early)]))
     if unread:       # an approved storyboard's own choice: kept, and said on the review card
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), *(
             f"⚠️ Graphic: the approved storyboard's {what} graphic stays on beat {k}, but {why}."

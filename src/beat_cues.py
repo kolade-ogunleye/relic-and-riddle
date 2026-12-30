@@ -475,21 +475,32 @@ def _proper(said: Sequence[tuple[str, str, str, bool]], k: int) -> bool:
 _WHERE = (_LINKS | _GOALS) - {"of", "for", "on", "under", "beneath"}     # (those lead to a person or a thing as often)
 
 
-def names_another(place: Mapping[str, Any], text: str, before: str = "") -> bool:
+def names_another(place: Mapping[str, Any], text: str, before: str = "", *, journey_only: bool = False) -> bool:
     """Whether the text names a place that is not the topic's: a name after a word of place or of a way there that
     ends its phrase, with no word of ours in it ("shipped down the river to Karnak and Luxor", "discerned at the
     Moon,"). Never a name something else is called after ("from Napoleon Bonaparte's troops", "in Roman times").
     `before`: its sentence before the cut, for a name the cut falls in or after its small word ("to | Karnak"); a
     name said wholly there is the beat before's. The map is the topic's own: such a line keeps its photograph,
-    whatever the narration before it named."""
+    whatever the narration before it named. When the site itself is named, allow its surroundings ("Machu Picchu
+    in the Andes") but still rule out a journey to a second place."""
     lead = len(_marked(before))
     said, (_names, ours) = _marked(" ".join(filter(None, (before, text)))), _own_names(place)
+    # An explicit destination can also be the subject ("Karnak was their destination").
+    destination = re.match(r"([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)*)\s+(?:is|was) (?:the|their|its) destination\b", text)
+    if destination and not ours.intersection(f for _, f in _name_words(destination[1])):
+        return True
     for at, (_w, word, mark, _first) in enumerate(said):
-        if word not in _WHERE or mark:
+        if mark or word not in _WHERE | {"for"} or (journey_only and word not in _GOALS):
             continue
         k = at + 1
         while k < len(said) and said[k][1] in _DIRECTIONS and not said[k][2]:
             k += 1
+        if (k + 2 < len(said) and said[k][1] in {"city", "town", "port", "island", "village", "country"}
+                and said[k + 1][1] == "of"):
+            k += 2
+        elif word == "for" and not any(w in {"left", "bound", "sailed", "headed", "departed", "set", "destined"}
+                                       for _, w, _, _ in said[max(0, at - 5):at]):
+            continue                                       # "meant for the Temple of Jupiter"
         run = []
         while _proper(said, k):
             run.append(said[k][1])
@@ -498,7 +509,7 @@ def names_another(place: Mapping[str, Any], text: str, before: str = "") -> bool
                 break
         if not run or k <= lead or ours & set(run):
             continue
-        if k >= len(said) or said[k - 1][2] or said[k][1] in _AFTER:
+        if k >= len(said) or said[k - 1][2] or said[k][1] in _AFTER | {"they", "he", "she", "we", "it"}:
             return True
     return False
 
@@ -625,9 +636,9 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
         return Plan(beat, why="its beat does not name the place")
     (said, first, count), line_ = heard
     sentence = " ".join(filter(None, (line_[1], line_[0], line_[2])))
-    if _speaks_of_another(place, sentence, first, count, _level_heard(place, sentence, first, count, said["level"])):
-        return Plan(beat, why="its beat speaks of another place there")
-    if line_ is not lines[0] and names_another(place, text, before):
+    level = _level_heard(place, sentence, first, count, said["level"])
+    if (_speaks_of_another(place, sentence, first, count, level)
+            or names_another(place, text, before, journey_only=line_ is lines[0])):
         return Plan(beat, why=MAP_ELSEWHERE)
     kind = place_kind(place)
     if kind == "unknown" or not str(place.get("label") or "").strip():

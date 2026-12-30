@@ -128,6 +128,8 @@ def test_the_baalbek_runs_metric_tons_pass_on_every_surface():
     ("caption", "It weighs one ton.", "one ton"),
     ("comment", "Around 1,300 long tons of granite.", "1,300 long tons"),
     ("comment", "Around 1,200 US tons of granite.", "1,200 US tons"),
+    ("comment", "Around 1,200 U.S. tons of granite.", "1,200 U.S. tons"),
+    ("title", "The 1,650‑ton stone", "1,650‑ton"),
 ])
 def test_a_bare_ton_is_flagged_wherever_it_is_said_or_drawn(where, text, said):
     assert _said([(where, text)], BAALBEK) == [(said, where)]
@@ -152,3 +154,25 @@ def test_the_review_card_names_the_ton_and_never_refuses_the_copy():
     fixed = json.loads(json.dumps(payload).replace("1,200 short tons (1090 metric tons)", "1090 metric tons")
                        .replace("1,200 short tons", "1090 metric tons"))
     assert "ton" not in trace_check.copy_check_note(fixed, OBELISK)
+
+
+def test_a_conversion_in_the_evidence_is_not_the_mass_the_fact_tells_the_writer_to_say():
+    sheet = json.loads((ROOT / "data/fact_sheets/unfinished_obelisk_aswan.json").read_text(encoding="utf-8"))
+    assert any("1,200 short tons" in q for q in ut.fact_texts(sheet))
+    payload = {"narration_script": OBELISK_NARRATION, "first_comment": OBELISK_COMMENT,
+               "carousel_slides": [{"heading": "HOW BIG IS IT?", "body": OBELISK_SLIDE.split(": ", 1)[1]}]}
+    assert "“1,200 short tons” (narration, comment, slide)" in trace_check.copy_check_note(payload, sheet)
+
+
+@pytest.mark.parametrize("fact", ["1,090 tonnes (1,200 short tons)", "1,200 short tons (1,090 metric tons)"])
+def test_a_paired_source_gives_the_writer_and_the_copy_check_the_same_metric_rule(fact):
+    sheet = _sheet(fact)
+    assert _said([("graphic", "1,200 short tons")], sheet) == [("1,200 short tons", "graphic")]
+    assert ut.us_note(sheet).split("<us_figures>\n")[1].splitlines()[0].endswith(" = 1,090 metric tons")
+    assert not ut.metric_only([("narration", "It weighs 1,090 metric tons.")], sheet)
+
+
+def test_a_fact_in_short_tons_is_not_relabelled_because_a_different_fact_uses_tonnes():
+    sheet = _sheet("The first stone weighs 340 short tons.", "Another weighs 308 tonnes.")
+    assert not ut.loose_tons([("slide", "The first stone weighs 340 short tons.")], sheet)
+    assert ut.us_figures(_sheet("It weighs 3 tonnes (3.3 short tons)."))[0].us == "6,600 pounds"

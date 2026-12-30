@@ -598,10 +598,18 @@ def _same_ends(a: Measure, b: Measure) -> bool:
     return [_value(e) for e in a.ends] == [_value(e) for e in b.ends]
 
 
+def _counterpart(copy: Measure, fact: Measure) -> bool:
+    """The same quantity in another unit, allowing for the rounding the number check accepts."""
+    return _converts(copy, fact) and all(_within(a, b, fact, copy.unit)
+                                          for a, b in zip(copy.ends, fact.ends, strict=True))
+
+
 def _stated_us(text: str, m: Measure, found: list[Measure]) -> str:
     """The US figure the fact itself gives for `m` ("44 meters (144 feet)"), its unit spelled as us_figure's, or ""."""
-    own = [u for u in found if u.unit not in _METRIC and _converts(u, m)
-           and all(_within(a, b, m, u.unit) for a, b in zip(u.ends, m.ends, strict=True))]
+    if _metric_tons(m):  # Even when a source prints both units, the writer and metric_only keep the metric mass.
+        return ""
+    own = [u for u in found if u.unit not in _METRIC and _counterpart(u, m)
+           and not (m.unit == "t" and u.unit in ("short ton", "long ton"))]
     near = min(own, key=lambda u: abs(u.start - m.start), default=None)
     if near is None:
         return ""
@@ -716,16 +724,19 @@ def us_note(sheet: dict[str, Any] | None) -> str:
 
 
 # A figure in tons that does not say "metric": "1,200 short tons", "1,650 tons", "a 1,650-ton block", "1,200 US tons"
-_LOOSE_TON = re.compile(r"(?<![\w.,/])(?:" + _NUM + r")[\s-]*(?:(?P<which>metric|short|long|US|imperial)[\s-]+)?"
+_LOOSE_TON = re.compile(r"(?<![\w.,/])(?:" + _NUM + r")[\s‑–-]*"
+                        r"(?:(?P<which>metric|short|long|U\.?S\.?|imperial)[\s‑–-]+)?"
                         r"tons?(?![\w²³])", re.IGNORECASE)
 LOOSE_TON = 'a ton that is not said as a metric ton; say the mass as its fact gives it, a tonne as "metric tons"'
 
 
 def loose_tons(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None) -> list[tuple[str, str, str]]:
     """(the figure as said, where, why) for each figure of `pairs` (where, text) in tons that are not metric tons: a
-    bare "tons" (which ton is not said), or short or long tons the facts and their quotes do not give for that figure (a
-    conversion: US_RULE has a mass said as its fact gives it). Once per figure, its surfaces joined."""
-    given = [m for t in fact_texts(sheet) for m in measures(t) if m.unit in ("short ton", "long ton")]
+    bare "tons" or a conversion. Only a fact that states the mass in short or long tons alone keeps that unit.
+    A conversion in a supporting quote cannot override the fact. Once per figure, its surfaces joined."""
+    stated = _fact_measures(sheet)
+    given = [m for fid, _, m in stated if m.unit in ("short ton", "long ton")
+             and not any(other == fid and t.unit == "t" and _counterpart(m, t) for other, _, t in stated)]
     out: dict[str, tuple[str, list[str]]] = {}
     for where, text in pairs:
         found = measures(text)

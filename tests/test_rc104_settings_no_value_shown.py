@@ -354,9 +354,11 @@ def test_what_status_reads_back_is_shown_only_when_it_is_a_name_or_a_number():
     assert "<code>D_CAP</code>" in said
     for value in V:
         assert [piece for piece in _pieces(value) if piece in said] == []
-    for kept in ("not json", "[1, 2]", '"text"', ""):
+    for kept in ("not json", "[1, 2]", '"text"'):
         db.kept[env_sync.NAMES_KEY] = kept
-        assert env_sync.names_line(db) == "" and env_sync.names_lines(db) == []
+        assert "incomplete" in env_sync.names_line(db) and "incomplete" in " ".join(env_sync.names_lines(db))
+    db.kept[env_sync.NAMES_KEY] = ""
+    assert env_sync.names_line(db) == "" and env_sync.names_lines(db) == []
 
 
 def test_recording_never_raises():

@@ -72,6 +72,10 @@ COMMENTED = re.compile(r"^\s*#\s*([A-Z][A-Z0-9_]*)\s*=")
 RULE = re.compile(r"^\s*#\s*[=\-]{3}")
 
 
+class InvalidTemplate(ValueError):
+    """The list of required assignments could not be established."""
+
+
 class NotText(ValueError):
     """A settings file that is not UTF-8 text. Its message names the file and nothing of what is in it: no byte,
     no position (a decoding error's own message carries both)."""
@@ -93,40 +97,67 @@ class Lines(NamedTuple):
     bom: bool
 
 
-def _parsed(path: Path, known: Collection[str] | None) -> tuple[list[tuple[int, str, str]], int, bool]:
-    """setting_lines() with the text after each "=": for the two functions here that need it, neither of which
-    returns it for an .env."""
+CASE_INSENSITIVE = os.name == "nt"
+_VALUE_START = re.compile(r"""(?:^|[\s=:,(\[{])(['"])""")
+
+
+def _wrap(line: str, quote: str) -> tuple[str, bool]:
+    """Whether text on the next physical line can still belong to this value."""
+    # Mask escapes in pairs. An odd final slash continues the value. A closing quote can
+    # be on a line beginning with '#'. Interior quotes are insufficient to end the value.
+    clean = re.sub(r"\\.", "_", line)
+    slash = clean.endswith("\\")
+    if not quote:
+        if line.startswith("#"):
+            return "", False
+        value = clean if clean.startswith(("'", '"')) else clean.partition("=")[2]
+        start = _VALUE_START.search(re.split(r"\s+#", value, maxsplit=1)[0])
+        if not start:
+            return "", slash
+        quote = start.group(1)
+        clean = value[start.end():]
+    if re.search(quote + r"(?:\s+#.*)?$", clean):
+        quote = ""
+    return quote, slash
+
+
+def _windows_alias(line: str, known: Collection[str]) -> str:
+    """Mirror the loader's optional export prefix and Windows environment key casing."""
+    name, sep, _ = line.partition("=")
+    key = name.strip().removeprefix("export ").strip().upper()
+    return key if sep and key in known else ""
+
+
+def _parsed(path: Path, known: Collection[str] | None, *, aliases: bool = False
+            ) -> tuple[list[tuple[int, str, str]], int, bool]:
+    """Keep raw values only when reading a template. Count every unread physical assignment."""
     text = _text(path)
     bom = text.startswith(BOM)
     settings, unread = [], 0
-    quote = ""
+    quote, slash = "", False
     for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         line = raw.strip()
         behind_bom = bom and number == 1
         if behind_bom:
             line = line[len(BOM):].strip()
+        continuation = bool(quote or slash)
+        if known is not None:
+            quote, slash = _wrap(line, quote)
         if not line or line.startswith("#"):
             continue
         m = SETTING.fullmatch(line)
-        # A wrapped value can itself look exactly like OLD_NAME=. The loader handles physical lines,
-        # so keep counting real template settings, but disclose no unknown names inside open quotes.
-        continuation = bool(quote)
-        if known is not None:
-            if quote:
-                if quote in re.sub(r"\\.", "", line):
-                    quote = ""
-            else:
-                value = line.partition("=")[2].lstrip()
-                if value.startswith(("'", '"')) and value[0] not in re.sub(r"\\.", "", value[1:]):
-                    quote = value[0]
-        if not m or behind_bom:
+        # The loader reads every physical assignment. Never disclose an unknown name in
+        # a continuation, even when the text is also valid assignment syntax.
+        if behind_bom:
             unread += 1
-        elif known is not None and m.group(1) not in known and (
+        elif aliases and known and (alias := _windows_alias(line, known)):
+            settings.append((number, alias, ""))
+        elif not m or known is not None and m.group(1) not in known and (
                 continuation or len(m.group(1)) > NAME_LENGTH or not LIKE_A_NAME.fullmatch(m.group(1))
                 or m.group(2).startswith("=")):
             unread += 1
         else:
-            settings.append((number, m.group(1), m.group(2)))
+            settings.append((number, m.group(1), m.group(2) if known is None else ""))
     return settings, unread, bom
 
 
@@ -211,7 +242,10 @@ def check_names(env_path: Path | None = None, example_path: Path | None = None) 
     decide what may be written in."""
     env_path = env_path or ROOT / ".env"
     example_path = example_path or ROOT / ".env.example"
-    wanted = names_in(example_path, None)
+    reference = setting_lines(example_path, None)
+    wanted = [name for _, name in reference.settings]
+    if reference.bom or reference.unread or not wanted or len(wanted) != len(set(wanted)):
+        raise InvalidTemplate("The settings template is incomplete or ambiguous. Check its assignments.")
     optional = {m.group(1) for line in _text(example_path).splitlines() for m in [COMMENTED.match(line)] if m}
     read = setting_lines(env_path, set(wanted) | optional) if env_path.is_file() else Lines([], 0, False)
     have = [name for _, name in read.settings]
@@ -311,7 +345,11 @@ def plan(env_path: Path, example_path: Path, running=running_value):
     No value of .env is kept: its names come from setting_lines(), so a line that is not NAME=value is never among
     the last list (main() and the bot print it)."""
     template = names_and_values(example_path)
-    have = set(names_in(env_path, set(template))) if env_path.exists() else set()   # names only: no value is held
+    # Windows may use a local mixed-case assignment even when it fails the strict names check.
+    # Never print that effective value or append another assignment for the same setting.
+    have = set()
+    if env_path.exists():
+        have = {k for _, k, _ in _parsed(env_path, set(template), aliases=CASE_INSENSITIVE)[0]}
     safe, differ = [], []
     for k, v in template.items():
         if k in have or is_secret(k):
@@ -597,12 +635,14 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.names:
+            if not args.env.is_file():
+                raise FileNotFoundError
             found = check_names(args.env, args.example)
             print(names_report(found))
             return names_exit_code(found)
         missing, differ, secrets, extra = plan(args.env, args.example)
         read = setting_lines(args.env, set(names_in(args.example, None))) if args.env.is_file() else Lines([], 0, False)
-    except (NotText, OSError) as e:
+    except (NotText, InvalidTemplate, OSError) as e:
         print(f"Settings check did not run: {why(e)}")
         return 2
     print(f"Missing settings that match what runs now ({len(missing)}); --apply writes them in, changing nothing:")
@@ -743,7 +783,7 @@ def why(e: BaseException) -> str:
     """Why a check did not run, with nothing of a file's content in it: NotText's own sentence, an operating
     system error by its kind and the system's words (no path), anything else by its kind alone. An exception's
     own text is never passed on: a decoding error's names a byte and where it stands."""
-    if isinstance(e, NotText):
+    if isinstance(e, (NotText, InvalidTemplate)):
         return str(e)
     if isinstance(e, OSError) and e.strerror:
         return f"{type(e).__name__} ({e.strerror})"
@@ -762,6 +802,8 @@ def record_names(db, env_path: Path | None = None, example_path: Path | None = N
     check_names() finds, kept for Status. Names and counts only. Never raises."""
     try:
         try:
+            if not (env_path or ROOT / ".env").is_file():
+                raise FileNotFoundError
             found = check_names(env_path, example_path)
         except NotText:
             found = {"fault": "not_text"}
@@ -770,6 +812,16 @@ def record_names(db, env_path: Path | None = None, example_path: Path | None = N
         db.set_setting(NAMES_KEY, json.dumps(found))
     except Exception as e:  # noqa: BLE001
         log.warning("The setting names were not recorded: %s", type(e).__name__)
+        # The same database handle serves this start's Status requests. A write failure
+        # leaves the previous record on disk, so mark it unusable here until a fresh write.
+        getattr(db, "__dict__", {})["_names_write_failed"] = True
+    else:
+        getattr(db, "__dict__", {}).pop("_names_write_failed", None)
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = dict(pairs)
+    return fields if len(fields) == len(pairs) else {}
 
 
 def _recorded(db) -> dict | None:
@@ -777,11 +829,18 @@ def _recorded(db) -> dict | None:
     as the template's names are (LIKE_A_NAME) within NAME_LENGTH, a count only as a whole number, the fault only
     as a word."""
     try:
-        kept = json.loads(db.get_setting(NAMES_KEY) or "")
-    except Exception:  # noqa: BLE001 - nothing recorded, or not as this writes it
-        return None
+        if getattr(db, "_names_write_failed", False) is True:
+            kept = {"fault": "WriteFailed"}
+        elif (stored := db.get_setting(NAMES_KEY)) in (None, ""):
+            return None
+        else:
+            kept = json.loads(stored, object_pairs_hook=_unique_fields)
+    except (ValueError, TypeError, RecursionError):
+        kept = {}
+    except Exception:  # noqa: BLE001
+        kept = {"fault": "ReadFailed"}
     if not isinstance(kept, dict):
-        return None
+        kept = {}
     out: dict = {}
     for key, _ in NAMES_HEADINGS:
         names = kept.get(key)
@@ -805,12 +864,21 @@ def _count(n: int, one: str) -> str:
     return f"{n} {one}{'' if n == 1 else 's'}"
 
 
-def names_line(db) -> str:
-    """📊 Status, one line: how many of the template's names .env lacks and how many names it has that the template
-    does not, as counted at start. Counts only (the names are on All figures). "" before a start has recorded it."""
+def names_status(db) -> tuple[str, bool]:
+    """Use the same snapshot for the headline and its counts. Unknown names alone are informational."""
     found = _recorded(db)
     if found is None:
-        return ""
+        return "", False
+    attention = bool(found["fault"] or found["incomplete"] or names_exit_code(found) or found["bom"])
+    return _counts_line(found), attention
+
+
+def names_line(db) -> str:
+    """One line for Status, blank before the first comparison."""
+    return names_status(db)[0]
+
+
+def _counts_line(found: dict) -> str:
     if found["fault"]:
         return "⚠️ Settings: .env could not be compared with the template" + (
             " (it is not UTF-8 text)" if found["fault"] == "not_text" else "")

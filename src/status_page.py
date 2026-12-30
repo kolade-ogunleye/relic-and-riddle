@@ -160,12 +160,15 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     if meta.startswith("⚠️"):      # a fault never stands under "All in order"; among the ones that are shown (steps)
         wrong.insert(min(len(wrong), SHOWN - 1), meta)
         meta = ""
+    settings, attention = env_sync.names_status(db)
     lines = ["📊 <b>Status</b>"]
     if wrong:
         more = len(wrong) - SHOWN
         lines += ["", "<b>Needs a look</b>", "<blockquote>" + "\n".join(wrong[:SHOWN]) + "</blockquote>"] + (
             [f"<i>and {more} more on the pinned card</i>"] if more > 0 else []
         )
+    elif attention:
+        lines += ["", "<b>Needs a look</b>"]
     else:
         lines += ["▫️ No fault known so far" if voice is None else "✅ All in order"]
     fine = [
@@ -180,7 +183,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
         _disk(db),
     ]
     # rc104: how many template names .env lacks and how many it has that the template does not (counts; no value)
-    quiet = [*provider_status.quiet_lines(), backup_health.quiet_line(), env_sync.names_line(db)]
+    quiet = [*provider_status.quiet_lines(), backup_health.quiet_line(), settings]
     lines += ([] if wrong else [""]) + [x for x in fine + quiet if x]  # a quote stands apart by itself
     try:
         active = db.get_active_progress()

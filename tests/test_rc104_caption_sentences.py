@@ -14,6 +14,9 @@ SAID = "One was the family of T. rex, whose tiny arms still puzzle us all. The o
     "Under Elizabeth I.|Parliament met|I. M. Pei drew it|He took vitamin C.|Sailors knew",
     "The 3. dynasty ruled|In 1200.|40 ships sailed|Martin Luther King Jr. spoke",
     "Was it real?|T. rex was|E. coli and C. elegans were",
+    "Built C. 1200 by masons|It stood in Ur C. 1200",
+    "They took vitamin C.|1200 sailors left|They opened chamber C.|1200 coins fell out",
+    "MAUSOLEUM AT UR C. 1200|THE SECOND TOMB",
     "William T. Sherman came in Dec. 1864|On Fleet St.|The crowd grew",
 ])
 def test_only_a_real_end_ends_a_sentence(text):
@@ -59,6 +62,44 @@ def test_a_real_end_after_an_initial_still_starts_a_caption():
 def test_no_line_of_a_card_or_slide_parts_the_name():
     from src.line_policy import keep_together
     assert {3, 6, 7} <= keep_together("ARMS OF T. REX AND H. L. HUNLEY".split())
+
+
+@pytest.mark.parametrize("line", [
+    "Built C. 1200 by masons.",
+    "The mausoleum at Ur C. 1200 was rediscovered.",
+    "THE MAUSOLEUM AT UR C. 1200 WAS REDISCOVERED.",
+])
+def test_circa_before_a_year_after_a_capitalised_word(line):
+    from src.line_policy import keep_together
+    from src.video_composer import caption_phrases, partition_sidecar_cues
+    tokens = line.split()
+    timed = [{"word": w, "start": i * .43, "dur": .36} for i, w in enumerate(tokens)]
+    for wide in (False, True):
+        groups = [" ".join(w["word"] for w in g) for g in caption_phrases(timed, widescreen=wide)]
+        assert any("C. 1200" in group for group in groups), groups
+    lines = [part for _, _, cue in partition_sidecar_cues(timed) for part in cue.splitlines()]
+    assert any("C. 1200" in part for part in lines), lines
+    assert tokens.index("1200") in keep_together(tokens)
+
+
+@pytest.mark.parametrize("line,year", [
+    ("Desert settlements flourished around A.D. 1200 in North America.", "1200"),
+    ("Their settlement was founded around A.D. 560 and survived for centuries.", "560"),
+])
+def test_dotted_era_prefix_stays_with_year_without_binding_a_trailing_era(line, year):
+    from src.sentence_ends import joined
+    from src.video_composer import caption_phrases, partition_sidecar_cues
+    tokens = line.split()
+    timed = [{"word": w, "start": i * .43, "dur": .36} for i, w in enumerate(tokens)]
+    pair = "A.D. " + year
+    assert tokens.index("A.D.") in joined(tokens)
+    for wide in (False, True):
+        groups = [" ".join(w["word"] for w in g) for g in caption_phrases(timed, widescreen=wide)]
+        assert any(pair in group for group in groups), groups
+    lines = [part for _, _, cue in partition_sidecar_cues(timed) for part in cue.splitlines()]
+    assert any(pair in part for part in lines), lines
+    assert not joined("4000 B.C. to 2500 B.C. Next came Rome.".split())
+
 
 def test_a_fast_name_followed_by_a_sentence_is_not_a_single_word_cue():
     from src.video_composer import partition_sidecar_cues

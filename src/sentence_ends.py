@@ -57,7 +57,9 @@ def inner(word: str, after: str, before: str = "", opens: bool = False) -> bool:
         if core.islower():
             return small or not counted and (core in _SMALL if digit else core in "cv" and not starter)
         if digit:
-            return core == "C" and not named
+            # "Built C. 1200" and headings in capitals have the same circa prefix. A lettered
+            # object ("chamber C.") or "vitamin C." can end just before the next sentence's number.
+            return core == "C" and not counted and prev.lower() not in _LETTERED
         if small:
             return True
         if starter or counted or prev.lower() in _LETTERED or core in _REGNAL and named and nxt[1:2] != ".":
@@ -104,7 +106,9 @@ def joined(words: Sequence[str]) -> set[int]:
         if words[k].rstrip().endswith(".") and inner_at(words, k):
             core = words[k].strip().lstrip(_OPENING)[:-1].lower()
             nxt = words[k + 1].strip().lstrip(_OPENING)
-            if core in _TITLES | _PLACES | _LEADS | _NUMBERED or len(core) == 1 or (
+            if core in {"a.d", "c.e", "b.c", "b.c.e"} and nxt[:1].isdigit():
+                out.add(k)
+            elif core in _TITLES | _PLACES | _LEADS | _NUMBERED or len(core) == 1 or (
                     "." in core and core not in _ERAS and nxt[:1].isupper()):
                 out.add(k)
     return out

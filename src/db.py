@@ -396,7 +396,14 @@ class PipelineDatabase:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telegram_cards_expires ON telegram_cards(expires_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_run ON llm_usage(run_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_media_usage_run ON media_usage(run_id)")
-        self._seed_topics_from_json()
+        from . import topic_store
+        # A file can change the topic bank, the picture search and a checked
+        # record together. Finish all three before seeding after a power cut.
+        if topic_store.interrupted(self.topic_bank_file):
+            with topic_store.transaction(self.topic_bank_file, starting=True) as pending:
+                self._seed_topics_from_json(**(pending or {}))
+        else:
+            self._seed_topics_from_json()
 
     @staticmethod
     def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str):
@@ -404,6 +411,7 @@ class PipelineDatabase:
 
     def _seed_topics_from_json(
         self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[dict[str, Any]]] | None = None,
+        removed: dict[str, dict[str, Any]] | None = None, button: dict[str, Any] | None = None,
     ):
         """
         Syncs the topic bank into the database: new topics are added, and edits to existing
@@ -413,7 +421,7 @@ class PipelineDatabase:
         from . import host_state
         from .topic_store import read_bank
         if not host_state.exists(self.topic_bank_file):
-            if before_sync:
+            if before_sync or removed or button:
                 raise FileNotFoundError(self.topic_bank_file)
             return
         from .topic_policy import editorial
@@ -421,10 +429,16 @@ class PipelineDatabase:
             # Reserve the writer before checking a file change and reading its bank. No decision can see a
             # transient record and no concurrent startup can reseed an older copy after this change commits.
             conn.execute("BEGIN IMMEDIATE")
-            bank = pending.enter_context(before_sync(conn)) if before_sync else read_bank(self.topic_bank_file)
+            if button:
+                from .topic_updates import confirm_button
+                confirm_button(self, conn, button, recovering=before_sync is None)
+            bank = (pending.enter_context(before_sync(conn)) if before_sync
+                    else read_bank(self.topic_bank_file, strict=bool(removed or button)))
             topics = bank.get("topics", [])   # with this host's own topics (QF-111)
             now = _now()
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
+            if removed:
+                self._withdraw_unstarted(conn, removed, {t["id"] for t in topics})
             changed = 0
             for t in topics:
                 cur = conn.execute("""
@@ -460,6 +474,26 @@ class PipelineDatabase:
             log.info("Topic bank sync: %d new, %d updated (%s).", added, changed - added, self.topic_bank_file.name)
 
     # ------------------------------------------------------------------ topics
+    def _withdraw_unstarted(self, conn: sqlite3.Connection, removed: dict[str, dict[str, Any]],
+                            in_bank: set[str]) -> None:
+        """Undo only an untouched file addition, with the same writer lock as the bank sync."""
+        for topic_id, expected in removed.items():
+            if topic_id in in_bank:
+                raise OSError("The topic to be removed is still in the bank.")
+            row = conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
+            if row is None:  # SQLite committed just before a restart
+                continue
+            actual = self._topic_from_row(row)
+            if (self.topic_untouched(topic_id, conn=conn) or not expected.get("added")
+                    or any(actual.get(k) != value for k, value in expected.items())):
+                raise OSError("The added topic has changed since the file was confirmed.")
+            taken = conn.execute(
+                "DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL "
+                "AND COALESCE(priority, 0) = 0 AND NOT EXISTS (SELECT 1 FROM runs WHERE topic_id = topics.id)",
+                (topic_id,))
+            if taken.rowcount != 1:
+                raise OSError("The topic was started or moved up during Undo.")
+
     @staticmethod
     def _topic_from_row(row: sqlite3.Row) -> Dict[str, Any]:
         return {

@@ -31,7 +31,7 @@ _LOCAL = threading.local()
 
 
 @contextmanager
-def transaction(bank):
+def transaction(bank, *, starting=False):
     with _LOCK:
         if getattr(_LOCAL, "active", False):
             yield
@@ -39,27 +39,50 @@ def transaction(bank):
         with publication_lock(bank, "topic-store"):
             _LOCAL.active = True
             try:
-                recover(bank)
-                yield
+                pending = recover(bank, syncing=starting)
+                yield pending
+                if pending:
+                    finish_change(bank)
             finally:
                 _LOCAL.active = False
 
 
-def _shipped(path) -> object:
+def _distinct(pairs):
+    result = dict(pairs)
+    if len(pairs) != len(result):
+        raise ValueError("duplicate key")
+    return result
+
+
+def _shipped(path, check=None) -> object:
+    """A reader may continue with a partial store. A writer must know what it will replace."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = Path(path).read_text(encoding="utf-8")
+        if not check:
+            return json.loads(text)
+        data = json.loads(text, object_pairs_hook=_distinct)
+        if not isinstance(data, dict):
+            raise ValueError("expected a mapping")
+        if check == "bank":
+            records = data.get("topics")
+            if not isinstance(records, list):
+                raise ValueError("expected a list of topics")
+            ids = {t["id"] for t in records if isinstance(t, dict) and isinstance(t.get("id"), str)
+                   and t["id"].strip() and isinstance(t.get("title"), str)}
+            if len(ids) != len(records):
+                raise ValueError("incomplete or duplicate topic")
+        return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as exc:
+        if check:
+            raise OSError(f"Could not read all of {Path(path).name}.") from exc
         return None
 
 
-def _own(path) -> object:
+def _own(path, check=None) -> object:
     copy = host_state.host_copy(path)
-    if copy == Path(path):
-        return None
-    try:
-        return json.loads(copy.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    return None if copy == Path(path) else _shipped(copy, check)
 
 
 def _assessed(topic: dict, by: dict | None) -> dict:
@@ -106,7 +129,8 @@ def stored_updates(bank, *, required: bool = False) -> dict:
     """What the file of changed records holds, readable to this version or not: what a change writes back.
     UpdatesUnreadable when the file as a whole cannot be read, so nothing is written over it."""
     try:
-        held = json.loads(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)).read_text(encoding="utf-8"))
+        path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
+        held = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_distinct)
     except FileNotFoundError:
         if required:
             raise
@@ -182,15 +206,15 @@ def _with(value: dict, entries: dict, change) -> dict:
                                for t in value.get("topics") or []]) if entries else value
 
 
-def read_bank(bank, updated: bool = True) -> dict:
+def read_bank(bank, updated: bool = True, *, strict=False) -> dict:
     """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship), each with
     the record a file changed on this host (`updated`)."""
-    return _with(_merged(bank), updates(bank) if updated else {}, updated_topic)
+    return _with(_merged(bank, "bank" if strict else None), updates(bank) if updated else {}, updated_topic)
 
 
 def read_back(bank, original: dict, entries: dict) -> dict:
     """During a change, refuse the fallback to a partial bank that lets ordinary startup continue."""
-    base = read_bank(bank, updated=False)
+    base = read_bank(bank, updated=False, strict=True)
     if base != original:
         raise OSError("The topic bank changed or could not be read in full.")
     try:
@@ -202,14 +226,13 @@ def read_back(bank, original: dict, entries: dict) -> dict:
     return _with(base, readable_updates(bank, saved), updated_topic)
 
 
-def _merged(bank) -> dict:
-    shipped = _shipped(bank)
+def _merged(bank, check=None) -> dict:
+    shipped = _shipped(bank, check)
+    own = _own(bank, check)
     if not isinstance(shipped, dict):
-        shipped = _own(bank) if isinstance(_own(bank), dict) else None
-        if shipped is None:
+        if not isinstance(own, dict):
             raise FileNotFoundError(f"No topic bank at {bank}")
-        return shipped
-    own = _own(bank)
+        return own
     assessed = (shipped.get("assessments") or {}).get("topics") or {}
     topics = list(shipped.get("topics") or [])
     ids = {t.get("id") for t in topics if isinstance(t, dict)}
@@ -217,16 +240,17 @@ def _merged(bank) -> dict:
         if isinstance(topic, dict) and topic.get("id") not in ids:
             topics.append(_assessed(topic, assessed.get(topic.get("id"))))
             ids.add(topic.get("id"))
-    merged = dict(shipped, topics=topics)
+    merged: dict = dict(shipped, topics=topics)
     if "total" in merged:
         merged["total"] = len(topics)
     return merged
 
 
-def read_queries(queries) -> dict:
+def read_queries(queries, *, strict=False) -> dict:
     """The photo searches this host uses: the shipped ones, then this host's own (topics the release does not list)."""
-    shipped = _shipped(queries)
-    own = _own(queries)
+    check = "queries" if strict else None
+    shipped = _shipped(queries, check)
+    own = _own(queries, check)
     merged = dict(own) if isinstance(own, dict) else {}
     merged.update(shipped if isinstance(shipped, dict) else {})
     return merged
@@ -243,7 +267,7 @@ def shipped_ids(queries) -> set:
 
 def _own_part(path, value, kind):
     """What this host keeps of `value`: the topics (or search entries) the shipped file does not hold."""
-    shipped = _shipped(path)
+    shipped = _shipped(path, kind)
     if kind == "bank":
         ids = {t.get("id") for t in ((shipped or {}).get("topics") or []) if isinstance(t, dict)} \
             if isinstance(shipped, dict) else set()
@@ -257,28 +281,81 @@ def _journal(bank) -> Path:
     return host_state.host_copy(Path(bank).with_suffix(".transaction.json"))
 
 
-def recover(bank):
+def interrupted(bank) -> bool:
+    return _journal(bank).is_file() or Path(bank).with_suffix(".transaction.json").is_file()
+
+
+def finish_change(bank) -> None:
+    """The database has committed both the topic changes and the button state."""
+    try:
+        _journal(bank).unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("Could not retire the completed topic change. Startup will check it again: %s", exc)
+
+
+def _destinations(bank, changes):
+    """Check all destinations before replaying even the first write, including old two-file journals."""
+    folder = Path(bank).resolve().parent
+    if not isinstance(changes, list) or len(changes) not in (1, 2, 3):
+        raise ValueError("Invalid topic transaction destinations")
+    allowed = ({folder / "image_queries.json", folder / "queries.json"},
+               {Path(bank).resolve()}, {folder / UPDATES_FILE})
+    slots = allowed[-1:] if len(changes) == 1 else allowed[:len(changes)]
+    for entry, targets in zip(changes, slots, strict=True):
+        if (not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+                or Path(entry["path"]).resolve() not in targets or not isinstance(entry.get("value"), dict)):
+            raise ValueError("Invalid topic transaction destination")
+
+
+def recover(bank, *, syncing=False) -> dict:
     # A journal left beside the tracked bank by code before QF-111 is finished the same way (into this host's copies).
     for journal in dict.fromkeys((_journal(bank), Path(bank).with_suffix(".transaction.json"))):
         if journal.is_file():
-            for entry in json.loads(journal.read_text(encoding="utf-8")):
+            changes = json.loads(journal.read_text(encoding="utf-8"), object_pairs_hook=_distinct)
+            _destinations(bank, changes)
+            pending = {k: changes[-1][k] for k in ("removed", "button") if changes[-1].get(k)}
+            if pending and (not syncing or journal != _journal(bank)):
+                raise ValueError("A topic change needs the database to finish first.")
+            for entry in changes:
                 target = Path(entry["path"])
-                if target.resolve().parent != Path(bank).resolve().parent:
-                    raise ValueError("Invalid topic transaction destination")
+                if target.name == UPDATES_FILE:
+                    write_updates(bank, entry["value"])
+                    continue
                 kind = "bank" if target.resolve() == Path(bank).resolve() else "queries"
                 value = entry["value"]
                 in_place = host_state.host_copy(target) == target   # outside the checkout: the file is the whole store
                 host_state.write_json(target, value if in_place else _own_part(target, value, kind))
+            if pending:
+                # A normal seed cannot infer a deletion or which button completed.
+                # Retain that intent until SQLite has committed both.
+                return pending
             journal.unlink()
+    return {}
 
 
-def commit(bank, queries, bank_value, query_value):
-    """Writes the bank and searches as read_bank/read_queries returned them plus the caller's change: this host's
-    part of each (QF-111), through a journal in this host's copies so an interrupted commit finishes on recovery."""
-    host_state.write_json(_journal(bank), [{"path": str(Path(queries).resolve()), "value": query_value},
-                                           {"path": str(Path(bank).resolve()),
-                                            "value": _with(bank_value, updates(bank), _as_in_bank)}])
-    recover(bank)
+def commit(bank, queries, bank_value, query_value, *, entries=None, removed=None, button=None):
+    """Write the searches, bank and any simultaneous edits through one restart journal.
+
+    A file import supplies the unedited bank plus its edits. Other callers hand back the
+    visible bank, so strip only the edits, preserving facts supplied at creation.
+    """
+    if entries is None:
+        held = updates(bank)
+        if held:
+            originals = {t["id"] for t in read_bank(bank, updated=False)["topics"] if t.get(LOADED)}
+            bank_value = _with(bank_value, held, _as_in_bank)
+            for topic in bank_value["topics"]:
+                if topic["id"] in originals:
+                    topic[LOADED] = True
+    changes = [] if bank_value is None else [
+        {"path": str(Path(queries).resolve()), "value": query_value},
+        {"path": str(Path(bank).resolve()), "value": bank_value}]
+    if entries is not None:
+        changes.append({"path": str(Path(bank).with_name(UPDATES_FILE).resolve()), "value": entries,
+                        "removed": removed or {}, "button": button})
+    _destinations(bank, changes)
+    host_state.write_json(_journal(bank), changes)
+    recover(bank, syncing=True)
 
 
 @contextmanager

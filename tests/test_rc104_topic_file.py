@@ -268,7 +268,7 @@ def test_a_database_error_adds_nothing_and_the_button_works_again(files, monkeyp
     token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
     before = json.loads(files.topic_bank_file.read_text(encoding="utf-8"))["topics"]
 
-    def seed():
+    def seed(**kwargs):
         raise sqlite3.OperationalError("database is locked")
     with monkeypatch.context() as locked, pytest.raises(Refusal, match="Nothing was changed"):
         locked.setattr(files, "_seed_topics_from_json", seed)
@@ -443,7 +443,7 @@ def test_cancel_stops_before_the_next_subject_and_nothing_was_written(files, mon
 
 def test_a_cancel_that_comes_during_the_write_takes_the_topics_out_again(files, monkeypatch):
     token, stop, seed = send(files, {"spirit_of_st_louis": NEW}), threading.Event(), files._seed_topics_from_json
-    monkeypatch.setattr(files, "_seed_topics_from_json", lambda: stop.set() or seed())      # tapped while it writes
+    monkeypatch.setattr(files, "_seed_topics_from_json", lambda **kw: stop.set() or seed(**kw))  # tapped while writing
     with pytest.raises(JobCancelled), operator_jobs.cancellable(stop):
         tu.job(files, token)
     assert topic(files, "spirit_of_st_louis") is None and "spirit_of_st_louis" not in searches(files)
@@ -736,3 +736,112 @@ def test_undo_does_not_remove_a_topic_promoted_during_the_confirmation(files, mo
         files.handle("v2.factsundo", token)
     assert topic(files, key)["priority"] == 5 and key in searches(files)
     assert topic(files)["key_facts"] == FACTS
+
+
+@pytest.mark.parametrize(("name", "data"), [
+    (tu.QUERIES_NAME, b'{"incomplete":'),
+    (tu.QUERIES_NAME, b'[]'),
+    (tu.QUERIES_NAME, b'{"mine": {"a": 1}, "mine": {"a": 2}}'),
+    ("topic_bank.json", b'{"topics": [5]}'),
+    ("topic_bank.json", b'{"topics": [{"id": "a"}, {"id": "a"}]}'),
+])
+def test_import_never_replaces_an_unreadable_original_with_a_partial_copy(files, name, data):
+    token = send(files, {"spirit_of_st_louis": NEW})
+    target = files.topic_bank_file.with_name(name)
+    target.write_bytes(data)
+    before = state(files)
+    with pytest.raises(Refusal, match="Nothing was changed"):
+        files.handle("v2.factsok", token)
+    assert state(files) == before
+
+
+def test_a_file_changed_while_waiting_for_the_writer_is_retained(files, monkeypatch):
+    token = send(files, {"spirit_of_st_louis": NEW, "tower": RECORD})
+    seed = files._seed_topics_from_json
+    bank = files.topic_bank_file
+    latest = json.loads(bank.read_bytes())
+    latest["topics"][-1]["title"] = "The lake, corrected outside this import"
+
+    def edit_before_seeding(**kwargs):
+        bank.write_text(json.dumps(latest), encoding="utf-8")
+        seed(**kwargs)
+    with monkeypatch.context() as changed, pytest.raises(Refusal, match="Nothing was changed"):
+        changed.setattr(files, "_seed_topics_from_json", edit_before_seeding)
+        files.handle("v2.factsok", token)
+    assert json.loads(bank.read_bytes()) == latest
+    assert topic(files, "spirit_of_st_louis") is None and topic(files)["key_facts"] == rc103.OLD["key_facts"]
+
+
+def test_undo_survives_a_restart_after_the_sqlite_commit(files, monkeypatch):
+    class PowerCut(BaseException):
+        pass
+
+    key = "spirit_of_st_louis"
+    token = send(files, {key: FULL, "tower": RECORD})
+    files.handle("v2.factsok", token)
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "finish_change", raises(PowerCut()))
+        files.handle("v2.factsundo", token)
+    assert files.get_topic_by_id(key) is None and topic_store.interrupted(files.topic_bank_file)
+    assert topic(files, key) is None and topic(files)["key_facts"] == rc103.OLD["key_facts"]
+    assert not topic_store.interrupted(files.topic_bank_file) and key not in searches(files)
+
+
+def test_recovery_checks_every_destination_before_writing_any(files):
+    bank = files.topic_bank_file
+    other = bank.with_name("unrelated.json")
+    other.write_bytes(b"{}")
+    journal = bank.with_suffix(".transaction.json")
+    journal.write_text(json.dumps([
+        {"path": str(bank.with_name(tu.QUERIES_NAME)), "value": {"new": {}}},
+        {"path": str(other), "value": {"overwritten": {}}},
+    ]), encoding="utf-8")
+    before = state(files)
+    with pytest.raises(ValueError, match="destination"):
+        topic_store.recover(bank)
+    assert state(files) == before and other.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("undo", [False, True])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_a_stop_before_writing_the_journal_never_consumes_the_button(files, monkeypatch, mixed, undo):
+    class PowerCut(BaseException):
+        pass
+
+    items = {"tower": RECORD}
+    if mixed:
+        items["spirit_of_st_louis"] = FULL
+    token = send(files, items)
+    if undo:
+        files.handle("v2.factsok", token)
+    action = "v2.factsundo" if undo else "v2.factsok"
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(files, "_seed_topics_from_json", raises(PowerCut()))
+        files.handle(action, token)
+    assert topic(files)["key_facts"] == (FACTS if undo else rc103.OLD["key_facts"])
+    if not undo:
+        with pytest.raises(Refusal, match="undone already"):
+            files.handle("v2.factsundo", token)
+    text, _ = files.handle(action, token)
+    assert ("Put back: 1 topic" if undo else "Changed: 1 topic") in text
+    assert topic(files)["key_facts"] == (rc103.OLD["key_facts"] if undo else FACTS)
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_recovery_of_mixed_writes_finishes_the_same_button_once(files, monkeypatch, undo):
+    class PowerCut(BaseException):
+        pass
+
+    token = send(files, {"tower": RECORD, "spirit_of_st_louis": FULL})
+    if undo:
+        files.handle("v2.factsok", token)
+    with monkeypatch.context() as crash, pytest.raises(PowerCut):
+        crash.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsundo" if undo else "v2.factsok", token)
+    assert topic(files)["key_facts"] == (rc103.OLD["key_facts"] if undo else FACTS)
+    if undo:
+        with pytest.raises(Refusal, match="undone already"):
+            files.handle("v2.factsundo", token)
+    else:
+        assert "already: 2 topics" in files.handle("v2.factsok", token)[0]
+        assert "Put back: 1 topic" in files.handle("v2.factsundo", token)[0]

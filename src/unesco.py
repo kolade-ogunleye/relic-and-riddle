@@ -134,6 +134,8 @@ def _named(name: str, site: "UNESCOSite", whole: bool = False) -> set:
     hits = words - GENERIC_WORDS
     if not hits:
         return set()
+    if len(said) == 1 and known - said:
+        return set()   # A city in a longer site name is not that site ("London", "Tower of London").
     if not said <= own:
         part = not whole and known and own <= said and f" {_phrase(name)} " in f" {_phrase(site.short_description)} "
         return known if part else set()
@@ -170,6 +172,26 @@ class UNESCOSite(BaseModel):
     url: str = ""
 
 
+def _point(row: ET.Element) -> tuple[float | None, float | None]:
+    """A direct position or the only distinct position in the List's collection of components."""
+    def pair(element: ET.Element) -> tuple[float, float] | None:
+        try:
+            lat = float(element.findtext("latitude") or "")
+            lon = float(element.findtext("longitude") or "")
+        except ValueError:
+            return None
+        if -90 <= lat <= 90 and -180 <= lon <= 180 and (lat or lon):
+            return lat, lon
+        return None
+
+    if direct := pair(row):
+        return direct
+    # A serial property may span countries. Neither the first point nor an
+    # average identifies the component that a given story is about.
+    points = {point for poi in row.findall("geolocations/poi") if (point := pair(poi))}
+    return points.pop() if len(points) == 1 else (None, None)
+
+
 def _read(path: Path) -> dict[int, "UNESCOSite"]:
     """The sites a list file names, by their number; none when it does not parse."""
     sites: dict[int, UNESCOSite] = {}
@@ -190,13 +212,6 @@ def _read(path: Path) -> dict[int, "UNESCOSite"]:
                     return txt
                 return ""
 
-            def _float(elem_name: str) -> Optional[float]:
-                t = _text(elem_name)
-                try:
-                    return float(t) if t else None
-                except ValueError:
-                    return None
-
             def _int(elem_name: str) -> Optional[int]:
                 t = _text(elem_name)
                 try:
@@ -204,12 +219,13 @@ def _read(path: Path) -> dict[int, "UNESCOSite"]:
                 except ValueError:
                     return None
 
+            latitude, longitude = _point(row)
             site = UNESCOSite(
                 id_number=site_id,
                 site=_text("site"),
                 states=_text("states"),
-                latitude=_float("latitude"),
-                longitude=_float("longitude"),
+                latitude=latitude,
+                longitude=longitude,
                 criteria_txt=_text("criteria_txt"),
                 category=_text("category"),
                 date_inscribed=_int("date_inscribed"),
@@ -323,7 +339,10 @@ class UNESCOEngine:
         lat, lon = loc.get("latitude", loc.get("lat")), loc.get("longitude", loc.get("lon"))
         located = lat is not None and lon is not None and (abs(float(lat)) > 1e-6 or abs(float(lon)) > 1e-6)
         title = topic.get("title", "")
-        names = [(title, False), (_HEAD.split(title, maxsplit=1)[0], False)]
+        head = _HEAD.split(title, maxsplit=1)[0]
+        # A single-word title prefix can simply set the scene for an event
+        # ("Warsaw: The Uprising"). Only a complete site name suffices then.
+        names = [(title, False), (head, head != title and len(_tokens(head)) == 1)]
         if located:
             names += [(part, True) for part in (loc.get("name") or "", *(loc.get("name") or "").split(","))]
         given = [(name, whole) for name, whole in names if _words(name) - GENERIC_WORDS]

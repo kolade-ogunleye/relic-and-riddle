@@ -378,3 +378,22 @@ def test_a_date_and_a_modern_subject_survive_offline_shot_queries():
         assert not any(w in query for w in ("chamber", "excavation", "relic"))
     assert not any(w in str(shots.ShotDecomposition.model_json_schema()).lower()
                    for w in ("excavation", "vault", "archaeological"))
+
+
+def test_the_planners_instructions_fit_the_u2_subject(monkeypatch):
+    from src import llm, shot_archetypes as shots
+    from tests.test_rc104_prompt_fence_sites import _planner, _shots
+
+    seen = _planner(monkeypatch, lambda prompt: _shots())
+    stub = llm.structured_call
+
+    def capture(system, *args, **kwargs):
+        seen["system"] = system
+        return stub(system, *args, **kwargs)
+
+    monkeypatch.setattr(llm, "structured_call", capture)
+    shots.decompose_topic_visuals(
+        "The U-2 Photographs of Cuba, 1962", ["A camera on an aircraft took the photographs."])
+    prompts = (seen["system"] + seen["prompt"]).lower()
+    assert "u-2" in prompts and "1962" in prompts and "camera on an aircraft" in prompts
+    assert not any(term in prompts for term in ("ancient", "ruins", "chamber", "excavation", "relic"))

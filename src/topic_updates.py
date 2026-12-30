@@ -78,7 +78,8 @@ Entry = dict[str, Any]
 
 # ------------------------------------------------------------------ the file
 def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out = dict(pairs)
+    # Check the same spelling that the confirmation displays, at every level.
+    out = {_shown_text(name): value for name, value in pairs}
     if len(out) != len(pairs):
         raise Refusal("A name stands twice in the file")
     return out
@@ -99,8 +100,7 @@ def parse(data: bytes) -> dict[str, dict[str, Any]]:
     if any(len(topic_id) > MOST_ID for topic_id in records):
         raise Refusal(f"A topic's ID has at most {MOST_ID} characters")
     try:
-        return {_shown_text(topic_id): {_shown_text(field): _tidy(value) for field, value in record.items()}
-                for topic_id, record in records.items()}
+        return {topic_id: _tidy(record) for topic_id, record in records.items()}
     except RecursionError as e:
         raise Refusal("The file is not readable JSON") from e
 
@@ -305,6 +305,7 @@ def _start(topic_id: str, record: dict[str, Any], sites: dict[int, Any] | None =
                      "longitude": (listed and listed.longitude) or 0.0,
                      **(record.get("location") or {}), "unesco_id": site},
         "key_facts": record.get("key_facts", []),
+        **({topic_store.LOADED: True} if record.get("key_facts") else {}),
         "meta_categories": ["History & Philosophy", "Travel & Culture"],
         "hashtags": record.get("hashtags") or added_hashtags(topic_id, bool(site)),
         "sources": record["sources"], "region_group": record.get("region_group", UNCLASSIFIED),
@@ -455,20 +456,46 @@ def _never_run(db: Any, topic_id: str) -> str:
         return str(busy)
     with db._conn() as conn:
         free = conn.execute(
-            "SELECT 1 FROM topics WHERE id = ? AND last_run_id IS NULL AND COALESCE(priority, 0) = 0 "
+            "SELECT 1 FROM topics WHERE id = ? AND status = 'queued' "
+            "AND last_run_id IS NULL AND COALESCE(priority, 0) = 0 "
             "AND NOT EXISTS (SELECT 1 FROM runs WHERE topic_id = topics.id)", (topic_id,)).fetchone()
     return "" if free else "a video of it was started or it was moved up"
 
 
-def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]], None],
+Button = Callable[[dict[str, Any]], dict[str, Any] | None]
+
+
+def confirm_button(db: Any, conn: sqlite3.Connection, button: dict[str, Any], *, recovering: bool) -> None:
+    """Consume exactly this preview or Undo in the same SQLite commit as its topics.
+
+    On restart the journal can outlive that commit. In that case the expected result
+    is already present. A different preview or Undo must never be overwritten.
+    """
+    from .telegram_state import get, put
+    token = button["token"]
+    preview = get(db, FILE, token, conn=conn)
+    undo = get(db, UNDO, token, conn=conn)
+    if recovering and preview is None and undo == button["after"]:
+        return
+    if preview != button["preview"] or undo != button["undo"]:
+        raise Overtaken
+    namespace = FILE if preview is not None else UNDO
+    if conn.execute("DELETE FROM telegram_transport WHERE namespace = ? AND key = ?",
+                    (namespace, token)).rowcount != 1:
+        raise Overtaken
+    if button["after"]:
+        put(db, UNDO, token, button["after"], conn=conn)
+
+
+def _replace(db: Any, makes: dict[str, Make], agreed: Button,
              adds: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None,
              takes: dict[str, dict[str, Any]] | None = None) -> tuple[dict[str, str], dict[str, Any]]:
     """The topics' entries, replaced by what `makes` say from (the entry, the topic now, the bank's own): whether the
     topic still stands as it was shown, and its new entry. While no run can take one of them. ({topic: why it is left},
     {topic: {"before", "now"}}). All of the second are changed or none, across the bank, the searches, the changed
     records and the database: whichever write fails, the files stand again byte for byte as before
-    (topic_store.all_or_none) and the database is synced to them again. `agreed` is called with them before anything
-    is written: their Undo is kept by then, so a computer that stops in between loses nothing.
+    (topic_store.all_or_none) and the database is rolled back. The journal records which preview to consume and
+    which Undo should be available after the change. The button and the topic rows commit together.
 
     `adds` ({ID: (the topic, its picture search)}) join this host's own topics and `takes` ({ID: the topic as it was
     added}) leave them, in the same go; theirs of the second are {"added": topic} and {"removed": topic}. A title is
@@ -494,7 +521,7 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
             why = str(e) if isinstance(e, topic_store.UpdatesUnreadable) else BUSY
             return dict.fromkeys((*makes, *adds, *takes), why), {}
         readable = topic_store.readable_updates(bank, stored)
-        original = topic_store.read_bank(bank, updated=False)
+        original = topic_store.read_bank(bank, updated=False, strict=True)
         base = {t["id"]: t for t in original["topics"]}
         stands = {i: topic_store.updated_topic(t, readable.get(i)) for i, t in base.items()}
         entries = dict(stored)
@@ -520,7 +547,7 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
         for topic_id, (topic, _) in adds.items():
             if topic_id in left:
                 continue
-            if topic_id in stands or db.get_topic_by_id(topic_id):
+            if topic_id in stands or topic_id in stored or db.get_topic_by_id(topic_id):
                 left[topic_id] = "a topic has this ID now"
             elif other := near_duplicate(topic["title"], titles):
                 left[topic_id] = f"the title is too close to another topic's: {other}"
@@ -539,46 +566,58 @@ def _replace(db: Any, makes: dict[str, Make], agreed: Callable[[dict[str, Any]],
         if changes:
             for topic_id in changes:   # first: forgotten for nothing, it costs one more research at most
                 fact_sheet.forget_rebuild_refused(topic_id)
-            agreed(changes)
+            button = agreed(changes)
             come = {i: c["added"] for i, c in changes.items() if "added" in c}
-            gone = [i for i, c in changes.items() if "removed" in c]
+            gone = {i: c["removed"] for i, c in changes.items() if "removed" in c}
             kept = bank.with_name(QUERIES_NAME)
-            try:
+
+            @contextmanager
+            def before_sync(conn: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+                try:
+                    if (topic_store.read_bank(bank, updated=False, strict=True) != original
+                            or topic_store.stored_updates(bank) != stored):
+                        raise Overtaken
+                except topic_store.UpdatesUnreadable as exc:
+                    raise Overtaken from exc
+                # The review may have been approved between preview and this writer lock.
+                # New IDs cannot pass topic_untouched: they must still be absent instead.
+                for topic_id in changes:
+                    if topic_id in come:
+                        if conn.execute("SELECT 1 FROM topics WHERE id = ?", (topic_id,)).fetchone():
+                            raise Overtaken
+                    elif db.topic_untouched(topic_id, conn=conn):
+                        raise Overtaken
+                if not come and not gone:
+                    try:
+                        topic_store.commit(bank, kept, None, None, entries=entries, button=button)
+                        yield topic_store.read_back(bank, original, entries)
+                    except Exception:
+                        topic_store.finish_change(bank)
+                        topic_store.write_updates(bank, stored)
+                        raise
+                    return
+                # Build the saved bank from the originals, never from the visible
+                # overlay. Rolling back here keeps other writers out until restored.
                 with topic_store.all_or_none(bank, kept):
-                    if come or gone:   # before the entries: commit reads the bank through those that stand now
-                        had = topic_store.read_bank(bank), topic_store.read_queries(kept)
-                        topics = [t for t in had[0]["topics"] if t.get("id") not in gone] + list(come.values())
-                        topic_store.commit(
-                            bank, kept, {**had[0], "topics": topics, "total": len(topics)},
-                            {k: v for k, v in had[1].items() if k not in gone} | {i: adds[i][1] for i in come})
-                    topic_store.write_updates(bank, entries)
-                    db._seed_topics_from_json()
-                    _leave(db, gone)
-            except Exception:   # not a process that is stopped: its next start finishes this, with its Undo
-                _resynced(db, list(come))
-                raise
+                    topics = [t for t in original["topics"] if t["id"] not in gone] + list(come.values())
+                    expected = {**original, "topics": topics}
+                    if "total" in expected:
+                        expected["total"] = len(topics)
+                    existing = topic_store.read_queries(kept, strict=True)
+                    searches = {k: v for k, v in existing.items() if k not in gone}
+                    searches.update({i: adds[i][1] for i in come})
+                    topic_store.commit(bank, kept, expected, searches, entries=entries, removed=gone, button=button)
+                    if topic_store.read_queries(kept, strict=True) != searches:
+                        raise OSError("The saved picture searches do not match the confirmed topics.")
+                    yield topic_store.read_back(bank, expected, entries)
+
+            db._seed_topics_from_json(before_sync=before_sync, removed=gone, button=button)
+            if gone or button:
+                topic_store.finish_change(bank)
     return left, changes
 
 
-def _leave(db: Any, topic_ids: list[str]) -> None:
-    """Takes topics that are no longer in the bank out of the database, while they wait and were never made."""
-    with db._conn() as conn:
-        conn.executemany("DELETE FROM topics WHERE id = ? AND status = 'queued' AND last_run_id IS NULL",
-                         [(i,) for i in topic_ids])
-
-
-def _resynced(db: Any, come: list[str]) -> None:
-    """The database as the files stand again after a change that was not taken: the records it may have synced are
-    read back from them, and a topic it may have added leaves. Tried once; the sync at the next start does the same
-    for the records."""
-    try:
-        db._seed_topics_from_json()
-        _leave(db, come)
-    except Exception as e:  # noqa: BLE001 - the failure that brought us here is the one that is said
-        log.warning("The database could not be synced to the topic files again: %s", e)
-
-
-def apply(db: Any, rows: list[dict[str, Any]], agreed: Callable[[dict[str, Any]], None] = lambda changes: None
+def apply(db: Any, rows: list[dict[str, Any]], agreed: Button = lambda changes: None
           ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     """Changes what `rows` (plan's, as they were shown) say, and adds their new topics: the rows with what came of
     each, what undoes it, and the topics added with their names not checked (searches). Every name is asked for
@@ -597,7 +636,7 @@ def apply(db: Any, rows: list[dict[str, Any]], agreed: Callable[[dict[str, Any]]
             [i for i in unchecked if i in changes])
 
 
-def undo(db: Any, changes: dict[str, Any], agreed: Callable[[dict[str, Any]], None] = lambda changes: None
+def undo(db: Any, changes: dict[str, Any], agreed: Button = lambda changes: None
          ) -> tuple[list[str], dict[str, str]]:
     """Puts each topic's record back as it stood before a file, while it is still as that file left it, and takes a
     topic the file added out of the queue again while nobody touched it: (the topics put back or taken out, {the
@@ -614,7 +653,8 @@ def as_claimed(topics: Any, topic: dict[str, Any]) -> dict[str, Any]:
     from .topic_policy import EDITORIAL_KEYS
     fresh = topics.get_topic_by_id(topic["id"]) or topic
     kept = {k: v for k, v in topic.items() if k not in EDITORIAL_KEYS or k in fresh}
-    return {**kept, **{f: fresh[f] for f in ("title", "hook", "key_facts", *EDITORIAL_KEYS) if f in fresh}}
+    fields = ("title", "hook", "key_facts", "location", "sub_theme", "hashtags", *EDITORIAL_KEYS)
+    return {**kept, **{f: fresh[f] for f in fields if f in fresh}}
 
 
 def _version(topic: dict[str, Any]) -> str:
@@ -874,7 +914,7 @@ NOT_WRITTEN = "Nothing was changed: the computer did not take it. Try again in a
 
 
 def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
-    from .telegram_state import get, initialize, put, take
+    from .telegram_state import get, initialize
     initialize(db)
     back = [[{"text": "↩️ Undo", "callback_data": f"v2.factsundo:{token}"}], QUEUE]
     held = get(db, FILE, token)
@@ -883,15 +923,12 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
                 f"{_topics(len(was))}</b>"), back
     rows = _file(db, token)
 
-    def agreed(changes: dict[str, Any]) -> None:
-        if take(db, FILE, token) is None:   # another tap was first
-            raise Refusal(GONE)
-        put(db, UNDO, token, changes)
+    def agreed(changes: dict[str, Any]) -> dict[str, Any]:
+        return {"token": token, "preview": held, "undo": None, "after": changes}
     try:
         done, changes, unchecked = apply(db, rows, agreed)
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not used: %s", e)
-        _back_to(db, (UNDO, None), (FILE, held), token=token)
         raise Refusal(NOT_WRITTEN) from e
     refused = [r for r in done if r["why"]]
     if not changes:
@@ -913,24 +950,20 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
 
 
 def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
-    from .telegram_state import get, initialize, put, take
+    from .telegram_state import get, initialize
     initialize(db)
     held = get(db, UNDO, token) if token else None
     if not isinstance(held, dict):
         raise Refusal("This was undone already")
 
-    def agreed(changes: dict[str, Any]) -> None:
-        """The button is used up for what is undone now; what is left keeps it (rc104: one topic "worked on just
-        now; try again in a minute" could never be tried again once another of its file was undone)."""
-        if take(db, UNDO, token) is None:
-            raise Refusal("This was undone already")
-        if rest := {i: c for i, c in held.items() if i not in changes}:
-            put(db, UNDO, token, rest)
+    def agreed(changes: dict[str, Any]) -> dict[str, Any]:
+        # Keep the button for topics that were busy during a partial Undo.
+        rest = {i: c for i, c in held.items() if i not in changes}
+        return {"token": token, "preview": None, "undo": held, "after": rest or None}
     try:
         back, left = undo(db, held, agreed)
     except (sqlite3.Error, OSError) as e:
         log.warning("A topic file was not undone: %s", e)
-        _back_to(db, (UNDO, held), token=token)
         raise Refusal(NOT_WRITTEN) from e
     _logged(db, "Topic file undone", back)
     names = _by_id(db)
@@ -941,19 +974,6 @@ def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
                       else []),
                     *(f"⛔ <b>{_line(names.get(i, {}).get('title', i), MOST_CHARS)}</b>: {html.escape(why)}"
                       for i, why in left.items())]), [*again, QUEUE]
-
-
-def _back_to(db: Any, *records: tuple[str, Any], token: str) -> None:
-    """The buttons' records as they were before a change the database did not take."""
-    from .telegram_state import drop, put
-    try:
-        for namespace, value in records:
-            if value is None:
-                drop(db, namespace, token)
-            else:
-                put(db, namespace, token, value)
-    except sqlite3.Error as e:   # the button then says to send the file again
-        log.warning("The topic file's buttons could not be put back: %s", e)
 
 
 def _joined(lines: list[str]) -> str:

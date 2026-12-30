@@ -474,11 +474,13 @@ _METRIC_FIGURE = re.compile(r"(?<![\w.,])(?:" + _NUM + r")[\s-]*(?:(?P<small>" +
 @dataclass(frozen=True)
 class UsFigure:
     """A metric measure of a fact as the fact says it (`said`) and its US figure as copy says it (`us`: "about 280
-    feet"), or `us` "" and the reason there is none (`why`)."""
+    feet"), or `us` "" and the reason there is none (`why`). `kept`: a mass in tonnes that has none, as copy says it
+    ("1,090 metric tons": the fact's own number)."""
     fact_id: str
     said: str
     us: str
     why: str = ""
+    kept: str = ""
 
 
 def _us_units(m: Measure) -> tuple[str, ...]:
@@ -489,11 +491,21 @@ def _us_units(m: Measure) -> tuple[str, ...]:
             return ("mi", "ft") if largest >= 1590 else ("ft",)
         return ("in",) if largest < 1 else ("ft",)
     if m.kind == "mass":
-        if m.unit == "t":
-            return ("lb",) if largest < 5000 else ("short ton",)
+        if m.unit == "t":   # a heavier one keeps the fact's own number, in "metric tons" (_metric_tons; rc104)
+            return ("lb",) if largest < 5000 else ()
         return ("oz",) if largest < 0.45 else ("lb",)
     return {"m2": ("ft2",), "ha": ("acre",), "km2": ("mi2", "acre") if largest >= 2.56e6 else ("acre",),
             "m3": ("ft3",), "l": ("gal",), "m/s": ("mph",), "km/h": ("mph",), "c": ("f",)}.get(m.unit, ())
+
+
+def _metric_tons(m: Measure) -> str:
+    """A mass in tonnes with no US unit in use, as American copy says it: the fact's own number and words, the unit
+    spelled "metric tons" (rc104: the Unfinished Obelisk's "1090 metric tons" was handed to the writer as "about 1,200
+    short tons" and published so). "" for any other measure."""
+    if m.unit != "t" or _us_units(m):
+        return ""
+    return " ".join(x for x in (m.bound_words, " to ".join(m.ends),
+                                "metric ton" if m.ends == ("1",) else "metric tons") if x)
 
 
 def _rounded_to(value: float, places: int, bound: str) -> list[str]:
@@ -669,7 +681,8 @@ def us_figures(sheet: dict[str, Any] | None) -> list[UsFigure]:
                 said = " ".join(x for x in (m.bound_words, text[m.start:m.end]) if x)
                 us = _stated_us(text, m, found) or us_figure(m)
                 out.setdefault((fid, said.lower()), UsFigure(fid, said, us, "" if us else (
-                    "every US figure rounded as it is would misstate it" if _us_units(m) else NO_US_UNIT)))
+                    "every US figure rounded as it is would misstate it" if _us_units(m) else NO_US_UNIT),
+                    "" if us else _metric_tons(m)))
             for x in _METRIC_FIGURE.finditer(text):
                 if not any(m.start <= x.start() < m.end for m in found):
                     why = (NO_US_UNIT if x.group("small") else
@@ -690,14 +703,41 @@ its "about" included. Never convert or round anything yourself: a measure with n
 - Titles and covers: the US figure alone, with its hedge. A number card: "About 280 ft (85 m)" within its limit, else
   the US figure alone, and only a figure the narration says. A scale comparison: the US figure's number, in ft.
 - A limit keeps the fact's own words on the metric figure: "about 20 feet, or just over 6 meters".
+- A mass whose line here is in metric tons is said once, exactly as that line gives it, on every surface, a number card
+  too ("1,090 metric tons"): never converted to short tons, and never a bare "tons".
 - A disputed fact's hedge covers both figures: "by one estimate, about 280 feet, or 85 meters"."""
 
 
 def us_note(sheet: dict[str, Any] | None) -> str:
-    """The writer's and every editor's units block: the one rule and each metric measure's ready US figure; "" when the
-    sheet has none (nothing to convert)."""
-    lines = [f'{u.fact_id}: "{u.said}" = {u.us}' for u in us_figures(sheet) if u.us]
+    """The writer's and every editor's units block: the one rule and each metric measure's ready US figure, a mass in
+    tonnes as it is said (its own number in "metric tons"); "" when the sheet has none (nothing to convert)."""
+    lines = [f'{u.fact_id}: "{u.said}" = {u.us or u.kept}' for u in us_figures(sheet) if u.us or u.kept]
     return "\n\n" + US_RULE + "\n<us_figures>\n" + "\n".join(lines) + "\n</us_figures>" if lines else ""
+
+
+# A figure in tons that does not say "metric": "1,200 short tons", "1,650 tons", "a 1,650-ton block", "1,200 US tons"
+_LOOSE_TON = re.compile(r"(?<![\w.,/])(?:" + _NUM + r")[\s-]*(?:(?P<which>metric|short|long|US|imperial)[\s-]+)?"
+                        r"tons?(?![\w²³])", re.IGNORECASE)
+LOOSE_TON = 'a ton that is not said as a metric ton; say the mass as its fact gives it, a tonne as "metric tons"'
+
+
+def loose_tons(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    """(the figure as said, where, why) for each figure of `pairs` (where, text) in tons that are not metric tons: a
+    bare "tons" (which ton is not said), or short or long tons the facts and their quotes do not give for that figure (a
+    conversion: US_RULE has a mass said as its fact gives it). Once per figure, its surfaces joined."""
+    given = [m for t in fact_texts(sheet) for m in measures(t) if m.unit in ("short ton", "long ton")]
+    out: dict[str, tuple[str, list[str]]] = {}
+    for where, text in pairs:
+        found = measures(text)
+        for x in _LOOSE_TON.finditer(text):
+            own = next((m for m in found if m.start <= x.start() < m.end), None)
+            if (x.group("which") or "").lower() == "metric" or (
+                    own and any(g.unit == own.unit and _same_ends(g, own) for g in given)):
+                continue
+            places = out.setdefault(x.group(0).lower(), (x.group(0), []))[1]
+            if where not in places:
+                places.append(where)
+    return [(said, ", ".join(places), LOOSE_TON) for said, places in out.values()]
 
 
 def metric_only(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None) -> list[tuple[str, str, str]]:

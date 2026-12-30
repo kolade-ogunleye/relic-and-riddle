@@ -197,3 +197,41 @@ def test_settings_warnings_change_the_summary_on_the_real_status_screen(db, monk
     assert ("All in order" in screen) is ok
     assert ("Needs a look" in screen) is not ok
     assert screen.count("Settings:") == 1
+
+
+@pytest.mark.parametrize("prior", [
+    '{"enabled":true}', '["a","b"]', '("north","south")', 'ref="one"&a=yes',
+    '["an \\"escape\\""] # trailing comment', """'["a","b"]'""", "today's",
+    '["a # literal hash","b"]', 'tag="one" path="two" # "open', "['red','blue']",
+])
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_balanced_values_cannot_hide_a_name_or_expose_the_next_quoted_value(tmp_path, capsys, prior, quote):
+    mark = "WRAPPED_MARKER"
+    head = "ALPHA_BETA=" + prior + "\n"
+    local, rules = documents(tmp_path, head + "OLD_NAME=2\nEND_FLAG=0\n")
+    assert env_sync.check_names(local, rules)["unknown"] == ["OLD_NAME"]
+    rows = head + "END_FLAG=" + quote + "\n" + mark + "=" + quote + "\n"
+    local, rules = documents(tmp_path, rows * 2 + "OLD_NAME=2\n")
+    before = local.read_bytes()
+    db = Stored()
+    env_sync.record_names(db, local, rules)
+    assert env_sync.main(["--names", "--env", str(local), "--example", str(rules)]) == 1
+    report = env_sync.check_names(local, rules)
+    assert report["unread"] == 2 and report["unknown"] == ["OLD_NAME"]
+    reported = [db.contents, env_sync.names_lines(db), env_sync.setting_lines(local), capsys.readouterr().out,
+                env_sync.names_in(local), env_sync.repeated(local), env_sync.names_report(report),
+                env_sync.sync_on_start(local, rules),
+                env_sync.plan(local, rules, running=lambda _: env_sync.UNKNOWN)]
+    assert mark not in repr(reported)
+    assert local.read_bytes() == before
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize("middle", ["", "WRAPPED_PART=\n", "# continued\n"])
+def test_another_opening_in_an_unclosed_value_keeps_the_continuation_private(tmp_path, quote, middle):
+    marker = "WRAPPED_MARKER"
+    content = f"ALPHA_BETA={quote}first\nEND_FLAG={quote}\n{middle}{marker}={quote}\nOLD_NAME=2\n"
+    local, rules = documents(tmp_path, content)
+    assert env_sync.check_names(local, rules)["unknown"] == ["OLD_NAME"]
+    names = env_sync.names_in(local)
+    assert "OLD_NAME" in names and not any("WRAPPED" in name for name in names)

@@ -98,27 +98,28 @@ class Lines(NamedTuple):
 
 
 CASE_INSENSITIVE = os.name == "nt"
-_VALUE_START = re.compile(r"""(?:^|[\s=:,(\[{])(['"])""")
 
 
 def _wrap(line: str, quote: str) -> tuple[str, bool]:
     """Whether text on the next physical line can still belong to this value."""
-    # Mask escapes in pairs. An odd final slash continues the value. A closing quote can
-    # be on a line beginning with '#'. Interior quotes are insufficient to end the value.
+    # Mask escapes in pairs. Only an odd final slash continues the value.
     clean = re.sub(r"\\.", "_", line)
-    slash = clean.endswith("\\")
     if not quote:
         if line.startswith("#"):
             return "", False
-        value = clean if clean.startswith(("'", '"')) else clean.partition("=")[2]
-        start = _VALUE_START.search(re.split(r"\s+#", value, maxsplit=1)[0])
-        if not start:
-            return "", slash
-        quote = start.group(1)
-        clean = value[start.end():]
-    if re.search(quote + r"(?:\s+#.*)?$", clean):
-        quote = ""
-    return quote, slash
+        if not clean.startswith(("'", '"')):
+            clean = clean.partition("=")[2]
+    # Pairs inside arrays, objects and query parameters close before the end of the
+    # assignment. Otherwise a later opening quote can be mistaken for their close.
+    for i, char in enumerate(clean):
+        if quote:
+            if char == quote and (i + 1 == len(clean) or clean[i + 1] in ",:)]}&" or clean[i + 1].isspace()):
+                quote = ""
+        elif char == "#" and (i == 0 or clean[i - 1].isspace()):
+            return "", False
+        elif char in "'\"" and (i == 0 or clean[i - 1] in "=:,([{" or clean[i - 1].isspace()):
+            quote = char
+    return quote, clean.endswith("\\")
 
 
 def _windows_alias(line: str, known: Collection[str]) -> str:
@@ -134,7 +135,7 @@ def _parsed(path: Path, known: Collection[str] | None, *, aliases: bool = False
     text = _text(path)
     bom = text.startswith(BOM)
     settings, unread = [], 0
-    quote, slash = "", False
+    quote, slash, ambiguous = "", False, ""
     for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         line = raw.strip()
         behind_bom = bom and number == 1
@@ -142,7 +143,17 @@ def _parsed(path: Path, known: Collection[str] | None, *, aliases: bool = False
             line = line[len(BOM):].strip()
         continuation = bool(quote or slash)
         if known is not None:
+            # A lone quote can close the preceding line or start another wrapped value.
+            # Keep adjacent fragments private until a separate assignment starts.
+            rest = line.partition("=")[2].strip()
+            if ambiguous and line and not line.startswith("#"):
+                if not rest or rest.endswith(ambiguous):
+                    continuation, quote = True, ambiguous
+                ambiguous = ""
+            before = quote
             quote, slash = _wrap(line, quote)
+            if before and not quote and rest == before:
+                ambiguous = before
         if not line or line.startswith("#"):
             continue
         m = SETTING.fullmatch(line)

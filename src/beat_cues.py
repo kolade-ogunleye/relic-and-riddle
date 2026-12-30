@@ -472,25 +472,38 @@ def _proper(said: Sequence[tuple[str, str, str, bool]], k: int) -> bool:
             and not said[k][3])
 
 
-_WHERE = (_LINKS | _GOALS) - {"of", "for", "on", "under", "beneath"}     # (those lead to a person or a thing as often)
+_WHERE = (_LINKS | _GOALS | {"through", "beyond"}) - {"of", "on", "under", "beneath"}
 
 
-def names_another(place: Mapping[str, Any], text: str, before: str = "", *, journey_only: bool = False) -> bool:
+def names_another(place: Mapping[str, Any], text: str, before: str = "", *,
+                  named: tuple[int, int] | None = None) -> bool:
     """Whether the text names a place that is not the topic's: a name after a word of place or of a way there that
     ends its phrase, with no word of ours in it ("shipped down the river to Karnak and Luxor", "discerned at the
     Moon,"). Never a name something else is called after ("from Napoleon Bonaparte's troops", "in Roman times").
     `before`: its sentence before the cut, for a name the cut falls in or after its small word ("to | Karnak"); a
     name said wholly there is the beat before's. The map is the topic's own: such a line keeps its photograph,
-    whatever the narration before it named. When the site itself is named, allow its surroundings ("Machu Picchu
-    in the Andes") but still rule out a journey to a second place."""
+    whatever the narration before it named. 'named' gives the span of our place in the sentence, if said on this
+    beat. Allow its immediate surroundings ("Machu Picchu in the Andes"), never a second statement about another
+    place ("Machu Picchu had a twin in Paris")."""
+    from .unesco import GENERIC_WORDS
+
     lead = len(_marked(before))
-    said, (_names, ours) = _marked(" ".join(filter(None, (before, text)))), _own_names(place)
+    sentence = " ".join(filter(None, (before, text)))
+    said, (names, ours) = _marked(sentence), _own_names(place)
+    ours -= GENERIC_WORDS
     # An explicit destination can also be the subject ("Karnak was their destination").
     destination = re.match(r"([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)*)\s+(?:is|was) (?:the|their|its) destination\b", text)
     if destination and not ours.intersection(f for _, f in _name_words(destination[1])):
         return True
-    for at, (_w, word, mark, _first) in enumerate(said):
-        if mark or word not in _WHERE | {"for"} or (journey_only and word not in _GOALS):
+    for at, (raw, word, mark, first) in enumerate(said):
+        # A town and country can stand alone at the start of a sentence ("Rome, Italy, ...").
+        if (first and at >= lead and raw[:1].isupper() and word not in ours | _NO_PLACE | _DIRECTIONS
+                and mark.startswith(",") and _proper(said, at + 1) and said[at + 1][1] not in ours
+                and said[at + 1][2].startswith(",")):
+            return True
+        if mark or word not in _WHERE:
+            continue
+        if named and at == named[1] and word in _LINKS and not said[at - 1][2]:
             continue
         k = at + 1
         while k < len(said) and said[k][1] in _DIRECTIONS and not said[k][2]:
@@ -507,10 +520,17 @@ def names_another(place: Mapping[str, Any], text: str, before: str = "", *, jour
             k += 1
             if said[k - 1][2]:
                 break
-        if not run or k <= lead or ours & set(run):
+        if not run or k <= lead or ours & set(run) or any(run == [f for _, f in _name_words(n)] for n in names):
             continue
-        if k >= len(said) or said[k - 1][2] or said[k][1] in _AFTER | {"they", "he", "she", "we", "it"}:
-            return True
+        if (named and word in _LINKS and k < named[0] and not said[k - 1][2]
+                and all(f in _DIRECTIONS and not m for _, f, m, _ in said[k:named[0]])):
+            continue                                       # "Near Krakow in southern Poland"
+        if k < len(said) and not said[k - 1][2] and said[k][1] not in _AFTER:
+            if said[k][1] in {"times", "days", "era", "period", "antiquity"}:
+                continue
+            if re.search(rf"\b{re.escape(said[k - 1][0])}['’]s\s+{re.escape(said[k][0])}\b", sentence):
+                continue                                   # "from Napoleon Bonaparte's troops"
+        return True
     return False
 
 
@@ -637,8 +657,8 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
     (said, first, count), line_ = heard
     sentence = " ".join(filter(None, (line_[1], line_[0], line_[2])))
     level = _level_heard(place, sentence, first, count, said["level"])
-    if (_speaks_of_another(place, sentence, first, count, level)
-            or names_another(place, text, before, journey_only=line_ is lines[0])):
+    named = (first, first + count) if line_ is lines[0] else None
+    if _speaks_of_another(place, sentence, first, count, level) or names_another(place, text, before, named=named):
         return Plan(beat, why=MAP_ELSEWHERE)
     kind = place_kind(place)
     if kind == "unknown" or not str(place.get("label") or "").strip():

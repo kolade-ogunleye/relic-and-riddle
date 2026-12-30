@@ -52,6 +52,18 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     # These Reels are a few made-up lines of 3 s, and the stand-in planner puts the map on beat 2: on the clock a real
     # Reel has, the draw for its beat refuses it there (rc104, tests/test_rc104_map_not_before_ten.py)
     monkeypatch.setattr(beat_cues, "MAP_EARLIEST_S", 0.0)
+    # The stand-in planner has no recorded voice or location. Give its fake map a local place and cue only,
+    # keeping the cut durations and the words used by the repair and coverage checks.
+    nazca = {"label": "Nazca", "country": "Peru", "lat": -14.7, "lon": -75.1, "matched": "name"}
+    monkeypatch.setattr(main.graphics, "map_place", lambda topic: nazca)
+    map_plan = beat_cues.map_plan
+
+    def map_on_its_line(place, beat):
+        if place is nazca:
+            beat = beat_cues.Beat(beat.seconds, (("Nazca", 0.0),))
+        return map_plan(place, beat)
+
+    monkeypatch.setattr(beat_cues, "map_plan", map_on_its_line)
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {

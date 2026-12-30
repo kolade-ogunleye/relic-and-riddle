@@ -365,6 +365,17 @@ def test_no_production_run_shows_the_map_on_a_line_that_names_another_place(tmp_
     "Workers left Stone City for Rome.",
     "Karnak was the destination.",
     "In Rome they raised another monument.",
+    "In Rome workers built its twin.",
+    "Workers in Rome lifted the block.",
+    "Stone City had a twin in Paris.",
+    "At Stone City, the stones were cut. In Rome, they were raised.",
+    "In Paris they kept a copy of Stone City.",
+    "Traders took the stone from Stone City to Rome each spring.",
+    "They sent it to Rome every year.",
+    "Rome, Italy, housed a copy.",
+    "A copy stood in New York City.",
+    "Traders from Rome brought it here.",
+    "The workers marched through Rome.",
 ])
 def test_a_second_destination_does_not_take_the_sites_map(tmp_path, line):
     beats, _, place = _made(tmp_path, [*LINES[:3], (11.0, line), ELSEWHERE[4]])
@@ -423,3 +434,23 @@ def test_a_storyboard_cannot_restore_a_map_on_a_different_destination(tmp_path, 
     scenes, _, notes = sp.plan_scenes(beats, [*photos, place])
     assert notes == sp.STORYBOARD_NOTES
     assert scenes[3] in photos and scenes[4] == place and scenes.count(place) == 1
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_quote_at_a_place_keeps_the_reel_clock_for_the_map(tmp_path, monkeypatch, count):
+    from src import card_composition as cards
+
+    lines = [LINES[0], (4.0, "Workers cut the blocks at Stone City."), *LINES[2:]]
+    lines += [(23.0 + 4 * k, f"Further evidence {k}.") for k in range(10)]
+    beats, words, place = _made(tmp_path, lines)
+    quote = " ".join(b["text"] for b in beats[1:1 + count])
+    monkeypatch.setattr(cards, "load_contract", lambda p: {"kind": "quote", "seconds": 3, "narration_text": [quote]})
+    cut = cards.card_cuts(beats, [tmp_path / "quote.mp4"], words)
+    assert len(cut) == len(beats) + 1 - count
+    assert cut[1]["word_span"] == [beats[1]["word_span"][0], beats[count]["word_span"][1]]
+    assert cut[1]["words"] == [pair for b in beats[1:1 + count] for pair in b["words"]]
+    assert cut[1]["before"] == beats[1]["before"] and cut[1]["after"] == beats[count]["after"]
+    assert not graphic_match.carries(place, cut[1])
+    at = sp.map_beat(cut, place)
+    assert at is not None and _on_screen(cut, at) >= 10.0
+    assert sp.map_note(cut, [tmp_path / "photo.jpg"] * len(cut), [place])

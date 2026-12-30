@@ -17,7 +17,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
@@ -402,7 +402,9 @@ class PipelineDatabase:
     def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str):
         add_column(conn, table, column, decl)
 
-    def _seed_topics_from_json(self):
+    def _seed_topics_from_json(
+        self, *, before_sync: Callable[[sqlite3.Connection], AbstractContextManager[dict[str, Any]]] | None = None,
+    ):
         """
         Syncs the topic bank into the database: new topics are added, and edits to existing
         topics' content (title, hook, facts, hashtags...) are applied. Production state
@@ -411,11 +413,17 @@ class PipelineDatabase:
         from . import host_state
         from .topic_store import read_bank
         if not host_state.exists(self.topic_bank_file):
+            if before_sync:
+                raise FileNotFoundError(self.topic_bank_file)
             return
-        topics = read_bank(self.topic_bank_file).get("topics", [])   # with this host's own topics (QF-111)
-        now = _now()
         from .topic_policy import editorial
-        with self._conn() as conn:
+        with self._conn() as conn, ExitStack() as pending:
+            # Reserve the writer before checking a file change and reading its bank. No decision can see a
+            # transient record and no concurrent startup can reseed an older copy after this change commits.
+            conn.execute("BEGIN IMMEDIATE")
+            bank = pending.enter_context(before_sync(conn)) if before_sync else read_bank(self.topic_bank_file)
+            topics = bank.get("topics", [])   # with this host's own topics (QF-111)
+            now = _now()
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
             changed = 0
             for t in topics:
@@ -445,6 +453,8 @@ class PipelineDatabase:
                     now,
                 ))
                 changed += cur.rowcount
+            # A failed read, statement or commit must restore the file before _conn releases the writer.
+            conn.commit()
         added = len({t["id"] for t in topics} - existing)
         if changed:
             log.info("Topic bank sync: %d new, %d updated (%s).", added, changed - added, self.topic_bank_file.name)
@@ -671,34 +681,49 @@ class PipelineDatabase:
                 f"SELECT 1 FROM runs WHERE topic_id = ? AND status IN ({run_marks}) LIMIT 1",
                 (topic_id, *self.IN_PLAY_TOPIC, topic_id, *self.IN_PLAY_RUN)).fetchone() is not None
 
-    def topic_untouched(self, topic_id: str) -> str:
-        """Why a file may not change this topic's record now (src/topic_updates.py), in plain words; "" when it may: it
-        waits in the queue, nothing of it was posted, is booked, is being made or is in review, and no stopped run of
-        it can still go on."""
+    def topic_untouched(self, topic_id: str, *, conn: sqlite3.Connection | None = None) -> str:
+        """Why a file may not change this topic's record now (src/topic_updates.py), in plain words; "" when it may:
+        nothing of it was posted, is approved or booked, or is being made now. An open review and a failed run do not
+        stop it: the review can then not be approved (topic_updates.other_record), and the run, tried again, writes its
+        script anew (its script record holds the topic)."""
         going = {"producing": "a video of it is being made", "approved": "a video of it is approved",
-                 "scheduled": "a video of it is booked", "pending_approval": "a video of it is in review",
-                 "timeout": "a video of it is in review"}
-        with self._conn() as conn:
-            row = conn.execute("SELECT status, times_published FROM topics WHERE id = ?", (topic_id,)).fetchone()
-            runs = {r["status"] for r in conn.execute("SELECT status FROM runs WHERE topic_id = ?", (topic_id,))}
+                 "scheduled": "a video of it is booked"}
+        with (self._conn() if conn is None else nullcontext(conn)) as conn:
+            row = conn.execute("SELECT status, times_published, last_run_id FROM topics WHERE id = ?",
+                               (topic_id,)).fetchone()
+            runs = dict(conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ?", (topic_id,)))
+            # The decision is effective before the waiting worker updates the run.
+            approved = conn.execute("SELECT 1 FROM approvals WHERE topic_id = ? AND decision = 'approved' LIMIT 1",
+                                    (topic_id,)).fetchone()
             posted = conn.execute("SELECT 1 FROM publications WHERE topic_id = ? "
                                   "AND status IN ('published', 'unknown') LIMIT 1", (topic_id,)).fetchone()
+            protected = (*self._OPEN_KEPT, self.POSTING_BOOKING, "published", "unknown")
+            marks = ",".join("?" * len(protected))
             booked = conn.execute("SELECT 1 FROM scheduled_posts s JOIN runs r ON r.run_id = s.run_id "
-                                  "WHERE r.topic_id = ? AND s.status IN ('pending', 'waiting', ?) LIMIT 1",
-                                  (topic_id, self.GALLERY_BOOKED)).fetchone()
+                                  f"WHERE r.topic_id = ? AND s.status IN ({marks}) LIMIT 1",
+                                  (topic_id, *protected)).fetchone()
+            unanswered = self.unanswered_upload(topic_id, conn=conn)
         if row is None:
             return "it is not in the queue"
-        if posted or row["times_published"] or "published" in {row["status"], *runs}:
+        statuses = {row["status"], *runs.values()}
+        if posted or row["times_published"] or "published" in statuses:
             return "it was posted already"
-        if self.unanswered_upload(topic_id):
+        if row["status"] in self.UPLOAD_HELD_STATUSES or unanswered:
             return "it is not known whether a post of it went out"
         if booked:
             return "a post of it is booked"
-        if held := next((said for status, said in going.items() if status in runs), ""):
-            return held
-        if self.outage_hold(topic_id):
-            return "a stopped video of it can still go on"
-        return "" if row["status"] == "queued" else "it does not wait in the queue"
+        if approved:
+            return going["approved"]
+        if row["status"] == "in_production" and row["last_run_id"] not in runs:
+            return going["producing"]
+        return next((said for status, said in going.items() if status in statuses), "")
+
+    def reviews_of(self, topic_id: str) -> list[str]:
+        """The runs of a topic whose review can still be decided or opened again."""
+        with self._conn() as conn:
+            return [r["run_id"] for r in conn.execute(
+                "SELECT run_id FROM runs WHERE topic_id = ? AND status IN ('pending_approval', 'timeout')",
+                (topic_id,))]
 
     def get_next_topic(self) -> Dict[str, Any]:
         return self.ranked_topics()[0]
@@ -875,12 +900,12 @@ class PipelineDatabase:
 
     UPLOAD_HELD_STATUSES = ("publishing", "publish_unknown")   # a topic whose upload is under way or unanswered
 
-    def unanswered_upload(self, topic_id: str) -> str | None:
+    def unanswered_upload(self, topic_id: str, *, conn: sqlite3.Connection | None = None) -> str | None:
         """The run of this topic whose upload is under way, of unknown outcome, or waiting for Retry Reel / Back to
         queue after "It didn't post" (it holds the topic), or None."""
         held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
         marks = ",".join("?" * len(self.CHOICE_HOLDS))
-        with self._conn() as conn:
+        with (self._conn() if conn is None else nullcontext(conn)) as conn:
             row = conn.execute(f"SELECT run_id FROM runs WHERE topic_id = ? AND (status IN ({held}) OR run_id IN "
                                f"(SELECT substr(key, {len(self.NOT_POSTED_PREFIX) + 1}) FROM settings WHERE key LIKE "
                                f"'not_posted:%' AND value IN ({marks}))) ORDER BY rowid DESC LIMIT 1",
@@ -1471,6 +1496,12 @@ class PipelineDatabase:
     def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""
         with self._conn() as conn:
+            if decision == "approved":
+                # As on the review panel, recheck under the write lock. A file can be applied after the CLI gate.
+                from .topic_updates import other_record
+                conn.execute("BEGIN IMMEDIATE")
+                if other_record(self, run_id):
+                    return False
             cur = conn.execute("""
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'

@@ -38,6 +38,9 @@ MADE_BEFORE_HOLD = "Made before this release · open it again to post it"
 MADE_BEFORE_NOTE = "made before this release: open it again to post it"   # Status, Reviews, the panel item
 
 
+OUTDATED = "Its facts are outdated: its topic was given new ones since"
+
+
 @dataclass
 class ReviewEvidence:
     report: dict | None
@@ -46,6 +49,7 @@ class ReviewEvidence:
     again: str = ""   # another run of its topic that waits, is booked or went out since (db.made_again): its name
     making: bool = False   # that one is still being made: if it ends without a video, this one is next
     later: str = ""   # why the later one waits and cannot be approved either (review_state's words)
+    outdated: bool = False   # rc103: its topic was given other facts since (topic_updates.other_record)
 
     @classmethod
     def _assess(cls, db, run, report, posted):
@@ -87,6 +91,8 @@ class ReviewEvidence:
         newer = db.made_again(run_id) if hasattr(db, "made_again") else None
         done = db.made_again(run_id, video=True) if newer else None
         found.again, found.making = db.run_label(done or newer) if newer else "", bool(newer and not done)
+        from . import topic_updates
+        found.outdated = hasattr(db, "get_setting") and topic_updates.other_record(db, run_id)
         if done and (db.get_run(done) or {}).get("status") == "pending_approval":
             from .review_state import state
             found.later = state(db, done).words
@@ -98,6 +104,8 @@ class ReviewEvidence:
             return "Its topic is being made again now"
         if self.again:
             return f"Its topic was made again since: {self.again}"
+        if self.outdated:
+            return OUTDATED
         if self.posted.get(publishable.MADE_BEFORE_RELEASE):
             # r5: a card an earlier release wrote, not an edit (publishable.made_before_release): Resend for review
             # makes it again with the text this release posts. It still never posts as it is.

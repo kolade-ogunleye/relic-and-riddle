@@ -374,8 +374,7 @@ def flash_panel(db, tmp_path, monkeypatch, report):
     (tmp_path / "master.mp4").write_bytes(b"x")
     db.create_run("run_0", topic_of(db))
     db.update_run("run_0", "pending_approval", master_video_path=str(tmp_path / "master.mp4"))
-    evidence = SimpleNamespace(report=report, blockers=blocking_checks(report, dry_run=False), posted={}, making=False,
-                               again="", later="", hold="x", blocker_names="Flash check")
+    evidence = review_panel.ReviewEvidence(report=report, blockers=blocking_checks(report, dry_run=False), posted={})
     monkeypatch.setattr(review_panel.ReviewEvidence, "load", classmethod(lambda cls, *a, **k: evidence))
     panel = review_panel.ReviewPanel(SimpleNamespace(db=db))
     monkeypatch.setattr(panel, "say", lambda words: None)
@@ -400,6 +399,16 @@ def test_a_flash_that_fails_is_never_cleared(db, tmp_path, monkeypatch):
     assert "v2.noflash" not in blocked.fix["callback_data"]
     panel._no_flash("run_0", "telegram:7", lambda *a: pytest.fail("nothing may run"))
     assert not (tmp_path / FLASH_REVIEW).exists()
+
+
+def test_a_flash_button_from_before_a_fact_change_cannot_clear_the_review(db, tmp_path, monkeypatch):
+    from src import review_panel
+    from src.release import FLASH_REVIEW
+    panel, blocked = flash_panel(db, tmp_path, monkeypatch, flash_report())
+    assert blocked.fix["callback_data"].startswith("v2.noflash:")
+    review_panel.ReviewEvidence.load(db, "run_0").outdated = True
+    said = panel._no_flash("run_0", "telegram:7", lambda *a: pytest.fail("nothing may run"))
+    assert said == review_panel.CHANGED_REVIEW and not (tmp_path / FLASH_REVIEW).exists()
 
 
 # ------------------------------------------------------------------ 5. a carousel nobody knows of

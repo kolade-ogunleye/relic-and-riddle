@@ -98,13 +98,14 @@ def _key(db: Any, run_id: str, run: dict[str, Any]) -> tuple:
     """What the answer depends on; reading it opens no file of the run."""
     from . import publishable
     from .telegram_state import get
+    from .topic_updates import other_record
     record = get(db, publishable.REVIEW_COPY, run_id)
     topic = db.get_topic_by_id(run.get("topic_id") or "") or {}
     folder = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
     return (str(getattr(db, "db_path", id(db))), run_id, json.dumps(record, sort_keys=True, default=str),
             run.get("updated_at"), publishable.copy_sources_digest(run.get("script_payload")), topic.get("updated_at"),
             publishable.current_release(), _stamp(folder / "release_report.json") if folder else None,
-            db.made_again(run_id), later := db.made_again(run_id, video=True),
+            other_record(db, run_id), db.made_again(run_id), later := db.made_again(run_id, video=True),
             state(db, later).way if later and (db.get_run(later) or {}).get("status") == "pending_approval" else "")
 
 

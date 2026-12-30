@@ -39,7 +39,7 @@ from urllib.parse import urlparse
 
 from .config import DATA_DIR
 from . import fact_descriptions, fact_quantities, free_llm, prompt_fence, topic_subject
-from .topic_store import STAMP
+from .topic_store import LOADED, STAMP
 from .llm import research_with_evidence, structured_call, task as llm_task
 from .models import FactSheetDraft, Source
 
@@ -452,6 +452,11 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
         facts += recovered
         dropped = [d for d in dropped if d[0] not in {f["id"] for f in recovered}]
         log.info("Fact sheet: shore-up search recovered %d of %d weakly sourced facts.", len(recovered), len(weak))
+    # A disputed answer is not proof, but asking again cannot erase the dispute.
+    answered = {f.get("key_fact") for f in facts}
+    left = [n for n in loaded_missing(topic, facts) if n not in answered]
+    if left:   # rc103: the facts loaded for it are asked for once more, by themselves, where a quote bears on them
+        facts += _asked_again(topic, facts, quotes, key_facts, left, wrote, deep)
     # The sheet-relevance gate (L2): a fact resting only on pages about something else than the subject is dropped,
     # and a sheet left without enough facts on its subject, or naming it too rarely, is never written from.
     sources = [{"title": s.title, "url": s.url, "tier": tier(s.url)} for s in sources]
@@ -480,6 +485,11 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
         sheet[STAMP] = topic[STAMP]
     if topic.get("traps"):   # for whoever checks a text against this sheet (topic_updates.traps_check)
         sheet["traps"] = list(topic["traps"])
+    if topic.get(LOADED) and key_facts:
+        sheet["loaded"] = {"of": len(key_facts), "missing": [str(topic["key_facts"][n - 1])
+                                                             for n in loaded_missing(topic, facts)]}
+        log.info("Fact sheet: %s of %s. Not proven: %s", loaded_line(sheet), topic["id"],
+                 "; ".join(sheet["loaded"]["missing"]) or "none")
     from . import claude_first
     if claude_first.on() and wrote:   # who wrote its card fields, so that nobody checks its own
         sheet["written_by"] = list(dict.fromkeys(wrote))
@@ -492,6 +502,69 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
     log.info("%s for %s: %d facts (%d disputed), %d dropped.", "Deep fact sheet" if deep else "Fact sheet",
              topic["id"], len(facts), sum(f["disputed"] for f in facts), len(dropped))
     return sheet
+
+
+def loaded_missing(topic: dict[str, Any], facts: list[dict[str, Any]]) -> list[int]:
+    """The numbers of the key facts a file gave the topic (src/topic_updates.py) that no fact of a sheet states; none
+    for a topic with the bank's own record, whose notes may be wrong."""
+    if not topic.get(LOADED):
+        return []
+    stated = {f.get("key_fact") for f in facts if not f.get("disputed") and not f.get("hedge")}
+    return [n for n in range(1, len(topic.get("key_facts") or []) + 1) if n not in stated]
+
+
+def loaded_line(sheet: dict[str, Any]) -> str:
+    """For the review card: how many of the facts a file gave the topic are in its sheet; "" without any."""
+    held = sheet.get("loaded")
+    return f"{held['of'] - len(held['missing'])} of your {held['of']} loaded facts are proven in it" if held else ""
+
+
+def _asked_again(topic: dict[str, Any], facts: list[dict[str, Any]], quotes: list[dict[str, Any]],
+                 key_facts: list[Any], numbers: list[int], wrote: list[str], deep: bool) -> list[dict[str, Any]]:
+    """The loaded key facts `numbers` the first draft passed over, each stated from the quotes that bear on it: one
+    call, under the same rules as every fact, and kept only when its quotes say it. One that no quote bears on is never
+    asked for: the record is no evidence. Without an answer the sheet stands as it is."""
+    from . import free_evidence
+    from .llm import LLMError, pass_on, watch_served
+    from .topic_updates import traps_note
+    places = free_evidence.key_fact_sentences([q["quote"] for q in quotes], key_facts, free_evidence.KEY_FACT_QUOTES,
+                                              [q["url"] for q in quotes])
+    asked = {n: places[n - 1] for n in numbers if places[n - 1]}
+    if not asked:
+        return []
+    at = list(dict.fromkeys(i for found in asked.values() for i in found))
+    mark = prompt_fence.new_token()
+    lines = "\n".join(f"{n}. {topic['key_facts'][n - 1]} [look at {', '.join(f'Q{at.index(i) + 1}' for i in found)}]"
+                      for n, found in asked.items())
+    listing = "\n".join(f"Q{i}: [{_host(quotes[q]['url'])}, tier {quote_tier(quotes[q])}] {quotes[q]['quote'][:600]}"
+                        for i, q in enumerate(at, 1))
+    focus = f"Topic Title: {topic.get('title', '')}" + traps_note(topic)
+    try:
+        with watch_served() as served:
+            draft = free_llm.call(system_prompt(True) if deep else system_prompt(), prompt_fence.fence_note(mark)
+                                  + "\n\nOnly these key facts, one fact each, "
+                                  "with key_fact set to its number, as far as the quotes say them. Leave out one "
+                                  "that they do not say. No other facts and no cards.\n\n" + "\n\n".join((
+                                      prompt_fence.fence("topic_focus", focus, mark),
+                                      prompt_fence.fence("key_facts", lines, mark),
+                                      prompt_fence.fence("evidence_quotes", listing, mark))),
+                                  FactSheetDraft, effort="medium", max_tokens=6000)
+        prompt_fence.check_reply(draft, mark)
+    except LLMError as e:
+        log.warning("Fact sheet: the loaded facts passed over were not asked for again (%s).", e)
+        return []
+    pass_on(served)
+    wrote.extend(m for m in served if m not in wrote)
+    conflicts = {other for f in draft.facts for other in f.conflicts_with}
+    candidates = [f for f in draft.facts if not f.conflicts_with and f.id not in conflicts and f.key_fact in asked]
+    for f in candidates:
+        f.id = f"K{f.key_fact}"
+    found, _ = _apply_rules(candidates, [quotes[q] for q in at], auto_hedge=True, key_facts=key_facts)
+    have = {f["id"] for f in facts}
+    kept = {f["id"]: f for f in found if f.get("key_fact") in asked and f["id"] not in have
+            and not f["disputed"] and not f["hedge"]}
+    log.info("Fact sheet: %d of %d loaded facts found when asked again.", len(kept), len(asked))
+    return list(kept.values())
 
 
 def _key_fact_lines(topic: dict[str, Any], quotes: list[dict[str, Any]], key_facts: list[Any]) -> str:
@@ -829,12 +902,14 @@ def used_sheet(topic_id: str, topic: dict[str, Any] | None = None, sheet: dict[s
     figure check and the illustrations all read this, so a left-out fact can support nothing anywhere; its card
     fields resting on a left-out fact are left out too (design cards are offered from offered_cards). `topic` is the
     topic's record (the bank's when not given).
-    None when there is no sheet. The file is never changed: its signed records keep binding its digest."""
+    None when there is no current sheet. The file is never changed: its signed records keep binding its digest."""
     if sheet is None:
         sheet = load(topic_id, max_age_days=max_age_days)
     if not sheet:
         return sheet
     topic = topic or topic_record(topic_id)
+    if topic and outdated(sheet, topic):
+        return None
     used = topic_subject.left_in(sheet, topic) if topic else sheet
     return _without_cards_on(used, _left_out_ids(sheet, used))
 
@@ -844,7 +919,7 @@ def offered_cards(topic_id: str, sheet: dict[str, Any], topic: dict[str, Any] | 
     signed check binds their hash (card_fields.verify_field), less the card fields resting on a fact used_sheet
     leaves out (a sheet built before the gate can hold them): such a card is never offered."""
     used = used_sheet(topic_id, topic, sheet)
-    return _without_cards_on(sheet, _left_out_ids(sheet, used)) if used is not None else sheet
+    return _without_cards_on(sheet, _left_out_ids(sheet, used)) if used is not None else {}
 
 
 def _left_out_ids(sheet: dict[str, Any], used: dict[str, Any]) -> set[str]:

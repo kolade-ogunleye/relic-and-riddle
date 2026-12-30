@@ -17,6 +17,69 @@ from collections.abc import Iterable
 
 from .narrative_hedges import values
 
+
+FUNCTION_WORDS = frozenset(
+    "a an the of in on at to by for from with and or but nor is are was were be been being am it its it's this "
+    "that these those as into onto than then so such has have had do does did he she they we you i him her them "
+    "us his hers their theirs our ours your who whom whose which what when where why how there here also very "
+    "just s".split())
+
+
+# irregular past forms folded to their verb, so "built" and "build" are one word to every check (round 3 review 1:
+# "Slaves built it" passed against "Slaves did not build it")
+_IRREGULAR = {
+    "built": "build", "made": "make", "took": "take", "taken": "take", "saw": "see", "seen": "see", "found": "find",
+    "laid": "lay", "began": "begin", "begun": "begin", "wrote": "write", "written": "write", "said": "say",
+    "stood": "stand", "held": "hold", "brought": "bring", "thought": "think", "rose": "rise", "risen": "rise",
+    "fell": "fall", "fallen": "fall", "gave": "give", "given": "give", "knew": "know", "known": "know",
+    "led": "lead", "ran": "run", "dug": "dig", "grew": "grow", "grown": "grow", "drew": "draw", "drawn": "draw",
+    "came": "come", "went": "go", "gone": "go", "kept": "keep", "left": "leave",
+    "lost": "lose", "met": "meet", "paid": "pay", "sent": "send", "spent": "spend", "stole": "steal",
+    "stolen": "steal", "struck": "strike", "swept": "sweep", "threw": "throw", "thrown": "throw", "told": "tell",
+    "wore": "wear", "worn": "wear", "won": "win", "hid": "hide", "hidden": "hide", "sank": "sink", "sunk": "sink",
+    "bore": "bear", "borne": "bear", "carried": "carry", "buried": "bury", "died": "die", "lived": "live"}
+
+
+def content_stem(w: str) -> str:
+    """Fold common verb forms, shared by the fact sheet and the text on cards."""
+    w = w.removesuffix("'s")
+    if w in _IRREGULAR:
+        return _IRREGULAR[w]
+    for suf in ("ing", "ed", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            return w[:-len(suf)]
+    return w
+
+
+_PASSIVE = re.compile(r"(?P<object>[\w' -]+?) (?:was|were) (?P<verb>[a-z]+)"
+                      r"(?P<date> in \d{1,4}(?: (?:bce?|ce|ad))?)? by (?P<agent>[\w' -]+)")
+
+
+def same_assertion(left: str, right: str) -> bool:
+    """Conservative proof for a supplied fact. Keep the order of names, prepositions, quantities and units.
+    Allow a simple past passive with an explicit agent to match its active form, preserving both roles and the year.
+    A less literal paraphrase can still be a fact on the sheet, without attesting to this particular claim."""
+    def normalized(s: str) -> str:
+        s = " ".join(unicodedata.normalize("NFC", _plain(s)).casefold().split()).removesuffix(".")
+        return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)
+
+    a, b = normalized(left), normalized(right)
+    if not any(w not in FUNCTION_WORDS for w in re.findall(r"[^\W\d_]+", a)):
+        return False
+    if a == b:
+        return True
+    for passive, active in ((a, b), (b, a)):
+        m = _PASSIVE.fullmatch(passive)
+        if not m or not (m["verb"].endswith("ed") or m["verb"] in _IRREGULAR):
+            continue
+        start, end = m["agent"] + " ", " " + m["object"] + (m["date"] or "")
+        verb = active.removeprefix(start).removesuffix(end)
+        if (active == start + verb + end and verb.isalpha()
+                and (verb == m["verb"] or verb in _IRREGULAR and _IRREGULAR[verb] == _IRREGULAR.get(m["verb"]))):
+            return True
+    return False
+
+
 # How sure a sentence is of itself. "may" and "might" only in small letters: May is a month.
 _BELIEF = re.compile(
     r"\b(?:(?i:(?:un)?likely|probabl[ey]|possibl[ey]|perhaps|maybe|apparent(?:ly)?|presum\w+|seem(?:s|ed|ingly)?|reported(?:ly)?|"

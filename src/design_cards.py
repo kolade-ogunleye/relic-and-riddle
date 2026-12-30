@@ -43,6 +43,7 @@ from .brand import PLACE_TARGET, RGB, TEXT_CONTRAST
 from . import brand_system
 from .brand_system import LINE_END_CONJUNCTIONS, LINE_END_NEVER
 from .brand_system import tok as _mtok
+from .claim_words import FUNCTION_WORDS as _STOP, content_stem as _stem
 from .config import CAPTION_READ_BASE, CAPTION_READ_PER_CHAR, VIDEO_FPS
 from .cover_design import (
     EYEBROW_PX,
@@ -215,7 +216,6 @@ SUPERLATIVES = ("no one", "only", "first", "last", "oldest", "largest", "biggest
 MYTH_MARKERS = re.compile(r"\b(myths?|misconceptions?|popular belief|popularly|legends?|often said|often claimed|"
                           r"commonly said|commonly believed|wrongly|debunked|disproved|disproven|mistaken|"
                           r"once thought|contrary to)\b", re.IGNORECASE)
-_STOP = frozenset(["a", "an", "the", "of", "in", "on", "at", "to", "by", "for", "from", "with", "and", "or", "but", "nor", "is", "are", "was", "were", "be", "been", "being", "am", "it", "its", "it's", "this", "that", "these", "those", "as", "into", "onto", "than", "then", "so", "such", "has", "have", "had", "do", "does", "did", "he", "she", "they", "we", "you", "i", "him", "her", "them", "us", "his", "hers", "their", "theirs", "our", "ours", "your", "who", "whom", "whose", "which", "what", "when", "where", "why", "how", "there", "here", "also", "very", "just", "s"])
 _FACT_KEYS = ("id", "statement", "kind", "disputed", "hedge", "evidence")
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORDS = re.compile(r"\d[\d,]*(?:\.\d+)?|[a-z]+(?:'[a-z]+)?")
@@ -732,31 +732,6 @@ def _fold(s: str) -> str:
 
 def _words(s: str) -> list[str]:
     return _WORDS.findall(_fold(s))
-
-
-# irregular past forms folded to their verb, so "built" and "build" are one word to every check (round 3 review 1:
-# "Slaves built it" passed against "Slaves did not build it")
-_IRREGULAR = {
-    "built": "build", "made": "make", "took": "take", "taken": "take", "saw": "see", "seen": "see", "found": "find",
-    "laid": "lay", "began": "begin", "begun": "begin", "wrote": "write", "written": "write", "said": "say",
-    "stood": "stand", "held": "hold", "brought": "bring", "thought": "think", "rose": "rise", "risen": "rise",
-    "fell": "fall", "fallen": "fall", "gave": "give", "given": "give", "knew": "know", "known": "know",
-    "led": "lead", "ran": "run", "dug": "dig", "grew": "grow", "grown": "grow", "drew": "draw", "drawn": "draw",
-    "came": "come", "went": "go", "gone": "go", "kept": "keep", "left": "leave",
-    "lost": "lose", "met": "meet", "paid": "pay", "sent": "send", "spent": "spend", "stole": "steal",
-    "stolen": "steal", "struck": "strike", "swept": "sweep", "threw": "throw", "thrown": "throw", "told": "tell",
-    "wore": "wear", "worn": "wear", "won": "win", "hid": "hide", "hidden": "hide", "sank": "sink", "sunk": "sink",
-    "bore": "bear", "borne": "bear", "carried": "carry", "buried": "bury", "died": "die", "lived": "live"}
-
-
-def _stem(w: str) -> str:
-    w = w.removesuffix("'s")
-    if w in _IRREGULAR:
-        return _IRREGULAR[w]
-    for suf in ("ing", "ed", "es", "s"):
-        if w.endswith(suf) and len(w) - len(suf) >= 3:
-            return w[:-len(suf)]
-    return w
 
 
 def _is_num(w: str) -> bool:

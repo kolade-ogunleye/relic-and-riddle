@@ -215,6 +215,7 @@ class KeyFact(NamedTuple):
     words: frozenset[str]     # its words, names and years, without the words of the topic's title
     names: frozenset[str]     # those of them that are a name or a year
     subject: frozenset[str]   # the words of the topic's title
+    loaded: str = ""          # a file's actual claim, for a stricter check than finding related sentences
 
 
 # What a key fact says that names nothing: the end of "20,000", and "century", which any page on the past says.
@@ -224,6 +225,7 @@ _NO_KEY_WORDS = frozenset({"000", "centur"})
 def key_facts(topic: dict) -> list[KeyFact]:
     """The topic's key facts, the reason it is told, as words to look for (rc98). The record's own text is never
     evidence: it only says where to look, and a key fact no source states stays out of the sheet."""
+    from .topic_store import LOADED
     from .topic_subject import title_terms
     subject = frozenset(w for t in title_terms(topic) for w in _asked_words(t))
     out = []
@@ -231,7 +233,8 @@ def key_facts(topic: dict) -> list[KeyFact]:
         said = _asked_words(str(fact)) - subject - _NO_KEY_WORDS
         named = " ".join([w for w in str(fact).split()[1:] if any(c.isupper() for c in w)]
                          + re.findall(r"\b\d{3,4}\b", str(fact)))
-        out.append(KeyFact(frozenset(said), frozenset(_asked_words(named) & said), subject))
+        out.append(KeyFact(frozenset(said), frozenset(_asked_words(named) & said), subject,
+                           str(fact) if topic.get(LOADED) else ""))
     return out
 
 
@@ -254,11 +257,27 @@ def _denials(sentence: str) -> int:
     return min(2, len(_DENIES.findall(sentence)))
 
 
+def _states_loaded(claim: str, statement: str, quotes: Sequence[str]) -> bool:
+    """A match for a file must carry the claim itself, including its figures and qualifications. Require a single
+    supporting passage in the evidence kept on the sheet. Two related sentences cannot supply each other's proof."""
+    from . import claim_words, figures
+    from .fact_sheet import numbers_in
+
+    def backed(text: str, by: str) -> bool:
+        return (_denials(text) == _denials(by) < 2 and claim_words.same_assertion(text, by)
+                and not claim_words.adds(text, [by]) and not figures.truth_faults(text, [by]))
+
+    return (numbers_in(claim) == numbers_in(statement) and backed(claim, statement)
+            and any(backed(statement, q[:600]) for q in quotes))
+
+
 def states(statement: str, quotes: Sequence[str], fact: KeyFact) -> bool:
     """Whether a statement may be named as this key fact: it bears on it, a quote it cites does too, and every word it
     shares with it is in those quotes. The record's own sentence, copied beside a quote about something else, is not it
     (review: such a copy became one of the story's best facts). Words alone take "the king never decreed it" for "the
     king decreed it": one of those quotes must deny when the statement does and only then; a double denial is not it."""
+    if fact.loaded:
+        return _states_loaded(fact.loaded, statement, quotes)
     shared = _asked_words(statement) & fact.words
     denials = _denials(statement)
     return (bool(bears_on(statement, fact)) and denials < 2

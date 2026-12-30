@@ -3710,6 +3710,7 @@ class ScriptEngine:
         # signed, so nothing would publish (operator decision A; review 2026-11-03, round 4)
         from .fact_evidence import require_signing_key
         require_signing_key()
+        self._research_for(topic)
         key = (topic.get("id"), getattr(self, "length_run", None))
         if previous is None or _length_history["key"] != key:
             begin_length_history(key)
@@ -4135,8 +4136,21 @@ class ScriptEngine:
                 return cut
         return None
 
+    def _research_for(self, topic: dict[str, Any]) -> None:
+        """A regeneration can use this same writer after a file change or Undo. Forget its old answers and failures
+        together. A comparison run may already have supplied a matching sheet without asking this writer for it."""
+        tid, stamp = topic.get("id"), topic.get(fact_sheet.STAMP)
+        stamps = self.__dict__.setdefault("_research_stamps", {})
+        supplied = self._sheets.get(tid)
+        if stamps.get(tid, (supplied or {}).get(fact_sheet.STAMP)) != stamp:
+            self._sheets.pop(tid, None)
+            self._starved.pop(tid, None)
+            self._research_cache.pop(tid, None)
+        stamps[tid] = stamp
+
     def _sheet(self, topic: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The topic's verified fact sheet (cached on disk; built if missing), or None if it can't be built."""
+        self._research_for(topic)
         if topic["id"] not in self._sheets:
             try:
                 self._sheets[topic["id"]] = fact_sheet.ensure(topic, report=self._report) if _ready() else None
@@ -5011,6 +5025,8 @@ class ScriptEngine:
         # L2 round 3: the on-subject sheet the writer was given, both checks and the card's count alike
         sheet = (fact_sheet.used_sheet(script_payload.get("topic_id", ""), topic, max_age_days=3650)
                  if script_payload.get("fact_sheet") else None)
+        if script_payload.get("fact_sheet") and sheet is None:
+            return False, script_payload, "REJECTED: the script's fact sheet is missing or outdated. Research it again."
         problems = (validate_structure(pkg) or spoken_length_problems(pkg)
                     or blocking_problems(hook_problems(pkg.narration_script)
                                          + payoff_problems(pkg.narration_script, pkg.payoff_sentence)
@@ -5024,7 +5040,8 @@ class ScriptEngine:
             disputed = sum(f["disputed"] for f in sheet["facts"])
             script_payload["fact_sheet_note"] = (f"🧾 Written from a verified fact sheet: {len(sheet['facts'])} facts with quoted "
                                                  f"evidence ({disputed} disputed, used only with their hedges)"
-                                                 + (f"; {line}" if (line := fact_sheet.sources_line(sheet)) else ""))
+                                                 + (f"; {line}" if (line := fact_sheet.sources_line(sheet)) else "")
+                                                 + (f"; {line}" if (line := fact_sheet.loaded_line(sheet)) else ""))
         elif free_llm.enabled():
             # No fact sheet and no paid checks: only a human-reviewed curated script (or a dry run) may pass.
             if script_payload.get("origin") == "curated" and (script_payload.get("human_reviewed") or allow_unreviewed_curated):

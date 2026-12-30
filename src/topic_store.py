@@ -8,6 +8,7 @@ the same id as one this host added is the release's.
 """
 from contextlib import contextmanager
 from functools import wraps
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -20,6 +21,7 @@ log = logging.getLogger(__name__)
 
 UPDATES_FILE = "topic_updates.json"   # beside the bank: records a file sent to the bot changed (topic_updates.py)
 STAMP = "record_stamp"                # which version of its record a changed topic has (fact_sheet.outdated)
+LOADED = "loaded_key_facts"           # the effective facts themselves came from a file
 RESEARCHED = ("title", "hook", "key_facts", "sources", "traps")   # the fields its fact sheet is built from
 
 _LOCK = threading.RLock()
@@ -96,12 +98,14 @@ def _say_once(path: Path, what: str) -> None:
         log.error("%s: %s; the bank's own record is used.", path.name, what)
 
 
-def stored_updates(bank) -> dict:
+def stored_updates(bank, *, required: bool = False) -> dict:
     """What the file of changed records holds, readable to this version or not: what a change writes back.
     UpdatesUnreadable when the file as a whole cannot be read, so nothing is written over it."""
     try:
         held = json.loads(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)).read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if required:
+            raise
         return {}
     except (OSError, ValueError, RecursionError) as e:
         raise UpdatesUnreadable("the changed records on this computer cannot be read") from e
@@ -113,12 +117,17 @@ def stored_updates(bank) -> dict:
 def updates(bank) -> dict:
     """The topics' records changed on this host: {topic id: {"old", "new", "stamp"}}. The bot starts whatever the file
     holds: an entry this version cannot read is left out and logged, the others hold."""
-    path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
     try:
         held = stored_updates(bank)
     except UpdatesUnreadable as e:
-        _say_once(path, str(e))
+        _say_once(host_state.host_copy(Path(bank).with_name(UPDATES_FILE)), str(e))
         return {}
+    return readable_updates(bank, held)
+
+
+def readable_updates(bank, held: dict) -> dict:
+    """Use the same snapshot for checking and applying edits. Keep unknown entries intact on disk."""
+    path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
     for topic_id in (skipped := [i for i, entry in held.items() if not _readable(entry)]):
         _say_once(path, f"the changed record of {topic_id[:80]!r} cannot be read")
     return {i: entry for i, entry in held.items() if i not in skipped}
@@ -128,21 +137,39 @@ def write_updates(bank, entries: dict) -> None:
     host_state.write_json(Path(bank).with_name(UPDATES_FILE), entries)
 
 
-def _updated(topic: dict, entry: dict | None) -> dict:
+def research_digest(topic: dict) -> str:
+    """The effective research fields, including any for which a later release now wins."""
+    said = json.dumps([topic.get(f) or None for f in RESEARCHED], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(said.encode("utf-8")).hexdigest()[:16]
+
+
+def record_stamp(topic: dict) -> str:
+    """The prefix distinguishes full-record stamps from rc103's stamps of the changed fields alone."""
+    return "v2-" + research_digest(topic)
+
+
+def updated_topic(topic: dict, entry: dict | None) -> dict:
     """`topic` with its changed record. A field that no longer has the value the change was made to was changed by a
     release since: the release's stands."""
     if not entry:
         return topic
     new = {f: v for f, v in entry["new"].items() if topic.get(f) == entry["old"].get(f)}
-    return {**topic, **new, **({STAMP: entry["stamp"]} if set(new) & set(RESEARCHED) else {})}
+    merged = {**topic, **new}
+    if set(new) & set(RESEARCHED):
+        stamp = entry["stamp"]
+        replaced = any(f in entry["new"] and f not in new for f in RESEARCHED)
+        merged[STAMP] = record_stamp(merged) if replaced or stamp.startswith("v2-") else stamp
+    if "key_facts" in new:
+        merged[LOADED] = True
+    return merged
 
 
 def _as_in_bank(topic: dict, entry: dict | None) -> dict:
-    """_updated taken back: what was read over the bank is never written into this host's own topics."""
+    """What was read over the bank is never written into this host's own topics."""
     if not entry:
         return topic
     changed = {f for f, v in entry["new"].items() if topic.get(f) == v}
-    return {**{f: v for f, v in topic.items() if f not in changed and f != STAMP},
+    return {**{f: v for f, v in topic.items() if f not in changed and f not in (STAMP, LOADED)},
             **{f: entry["old"][f] for f in changed if f in entry["old"]}}
 
 
@@ -154,7 +181,21 @@ def _with(value: dict, entries: dict, change) -> dict:
 def read_bank(bank, updated: bool = True) -> dict:
     """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship), each with
     the record a file changed on this host (`updated`)."""
-    return _with(_merged(bank), updates(bank) if updated else {}, _updated)
+    return _with(_merged(bank), updates(bank) if updated else {}, updated_topic)
+
+
+def read_back(bank, original: dict, entries: dict) -> dict:
+    """During a change, refuse the fallback to a partial bank that lets ordinary startup continue."""
+    base = read_bank(bank, updated=False)
+    if base != original:
+        raise OSError("The topic bank changed or could not be read in full.")
+    try:
+        saved = stored_updates(bank, required=True)
+    except UpdatesUnreadable as exc:
+        raise OSError(str(exc)) from exc
+    if saved != entries:
+        raise OSError("The saved records differ from the confirmed changes.")
+    return _with(base, readable_updates(bank, saved), updated_topic)
 
 
 def _merged(bank) -> dict:

@@ -761,14 +761,13 @@ class PipelineCoordinator:
         run_dir = OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         from src.publication_lock import publication_lock
-        from src.topic_updates import as_claimed, kept_record
+        from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             self.db.create_run(run_id, tid, content_format="reel")
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
-            kept_record(self.db, run_id, topic)
         self._outage_records_at_start(run_id, tid)
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
@@ -1345,7 +1344,7 @@ class PipelineCoordinator:
         if not PipelineCoordinator._passes_today(saved, previous.name):
             return None
         from src import topic_updates
-        if topic_updates.other_record(self.db, previous.name):   # rc103: its facts are the ones of before
+        if topic_updates.script_outdated(self.db, previous.name):   # rc103: its facts are the ones of before
             log.info("Script of %s not kept: the topic's record was changed since.", previous.name)
             return None
         # review F3: a landmark the previous run's video check found misread stays excluded for this script's fact
@@ -1605,12 +1604,15 @@ class PipelineCoordinator:
             run_id = f"run_{tid}_{ts}_long"
         run_dir = OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        from src import topic_updates
         from src.publication_lock import publication_lock
         with publication_lock(self.db.db_path, "topic-images:" + tid):
             if not self.db.get_run(run_id):
                 self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format=config.LONG_RUN)
                 self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
+            topic = topic_updates.as_claimed(self.db, topic)
+            topic_updates.kept_record(self.db, run_id, topic)
         _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
         log.info("Starting Deep-Dive Documentary run %s for topic '%s'", run_id, topic["title"])
         # The documentary has its own progress card, like the Reel: without one it ran (and failed) unseen.
@@ -2199,7 +2201,8 @@ class PipelineCoordinator:
                     "error": blocked, "master_video": str(master_mp4), "format": "deep_dive_16x9"}
         if auto_approve:
             self.db.record_approval(run_id, tid)
-            self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag")
+            if not self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag"):
+                raise ValueError("The review changed before approval. Check the current version.")
             self.db.update_run(run_id, "simulated" if dry_run else "approved")
 
         return {
@@ -2869,10 +2872,14 @@ class PipelineCoordinator:
         previous_status = "published" if topic["times_published"] else "queued"
         outage = notifications.outage_of(self.db, run_id)   # as they were, should a Wikimedia hold stop it (rc89)
         chain = self.db.get_setting(REGENERATIONS_PREFIX + run_id) or ""
-        self.db.update_run(run_id, "producing")
-        claim_run(self.db, run_id)
-        self.db.reset_approval(run_id)  # the new version waits for its own decision
-        self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        from src.publication_lock import publication_lock
+        from src.topic_updates import as_claimed
+        with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
+            self.db.update_run(run_id, "producing")
+            claim_run(self.db, run_id)
+            self.db.reset_approval(run_id)  # the new version waits for its own decision
+            self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+            topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
         _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         notifications.resolve(self.db, *version_wait_items(self.db, topic["id"]))
@@ -4679,6 +4686,8 @@ class PipelineCoordinator:
                         payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete("script", script_inputs(), [saved_script])
+            from src import topic_updates
+            topic_updates.kept_record(self.db, run_id, topic)   # after its script: one of before is never named as new
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
@@ -5367,17 +5376,21 @@ class PipelineCoordinator:
         from src.fact_evidence import current_fact_review
         from src import fact_sheet, trace_check
         alone = only is not None
-        if not alone and current_fact_review(payload):
-            return
-        # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
-        from src.fact_evidence import require_signing_key
-        require_signing_key()
+        checked = not alone and current_fact_review(payload)
+        if not checked:
+            # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
+            from src.fact_evidence import require_signing_key
+            require_signing_key()
         sheet_path = fact_sheet_path(topic["id"])   # this host's sheet (QF-111), the one the script was written on
         if not sheet_path.is_file():
             raise ValueError("Final package verification requires a fact sheet")
         # checked against the on-subject facts the writer was given (L2 round 3: a left-out fact supports nothing);
         # the signed review still binds the file's digest, a superset of the facts checked
         sheet = fact_sheet.used_sheet(topic["id"], topic, json.loads(sheet_path.read_text(encoding="utf-8")))
+        if sheet is None:
+            raise ValueError("Final package verification refused an outdated fact sheet. Research it again.")
+        if checked:
+            return
         prior, only = (None, only) if alone else _edit_review(approved, payload, sheet_path)
         scope = {} if only is None else {"only": only}
         # the models that ANSWERED go on the gate record, not the configured ones
@@ -7134,7 +7147,8 @@ class PipelineCoordinator:
                     "master_video": str(master_mp4), "carousel_review": carousel_review}
         if auto_approve:
             self.db.record_approval(run_id, tid)
-            self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag")
+            if not self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag"):
+                raise ValueError("The review changed before approval. Check the current version.")
             decision = "approved"
         result: Dict[str, Any] = {
             "run_id": run_id, "topic_id": tid, "decision": decision if auto_approve else None,
@@ -10531,6 +10545,9 @@ def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
     run = db.get_run(run_id) or {}
     if newer := db.made_again(run_id):
         return [f"Its topic was made again since: {db.run_label(newer)}"]
+    from src import topic_updates
+    if topic_updates.other_record(db, run_id):
+        return ["Its facts are outdated: its topic was given new ones since. Make a new version"]
     if not run.get("master_video_path"):
         return []   # nothing rendered: publish_run refuses it with its own reason
     if dry_run is None:  # the mode it would post in: production has no dry run, whatever the run was made as (review 2026-10-28)
@@ -14209,7 +14226,11 @@ def main(argv=None) -> int:
                       + "\n  - ".join(blocked))
                 return 1
             db.record_approval(args.run_id, run["topic_id"])
-            db.update_approval_decision(args.run_id, "approved", decided_by="cli-publish")
+            if not db.update_approval_decision(args.run_id, "approved", decided_by="cli-publish"):
+                from src import topic_updates
+                if topic_updates.other_record(db, args.run_id):
+                    print("Refusing: its facts changed before approval. Make a new version.")
+                    return 1
             try:
                 res = PipelineCoordinator(db).publish_run(args.run_id, dry_run=args.dry_run)
             except ValueError as e:

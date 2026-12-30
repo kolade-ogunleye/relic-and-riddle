@@ -5892,6 +5892,25 @@ class PipelineCoordinator:
         return on, footage.with_credits(text, used_footage)
 
     @staticmethod
+    def _number_ground(run_dir, said, pool, shown, credit):
+        """The photo a number card stands on (rc104): the photo of its own sentence (`said`: its beat's words) that none
+        of `shown` shows (the other beats' pictures, and the hero under an opening card; scene_planner.card_ground),
+        when the caption holds its credit with the others' (`credit`: _credit_caption of the pictures shown); else
+        None, its plain ground: a photo that cannot be credited is not used."""
+        from src.scene_planner import card_ground
+        ground = card_ground(run_dir, said, pool, shown)
+        if ground is None:
+            return None
+        try:
+            fits = len(credit([*shown, ground])[1]) <= 2200
+        except (ValueError, KeyError, OSError) as e:   # its lineage cannot be read
+            fits = False
+            log.warning("The credit of %s could not be read (%s).", ground.name, e)
+        if not fits:
+            log.warning("The number card keeps its plain ground: %s cannot be credited in the caption.", ground.name)
+        return ground if fits else None
+
+    @staticmethod
     def _redraw_scale(payload, topic, run_dir, hero_img, art, words) -> list:
         """The scale graphic drawn again in place from the payload as it is now (graphics.make_all(only=...)); on a
         failure the clip, its poster and records, and the run's layout holds are put back as they were ([])."""
@@ -6695,20 +6714,22 @@ class PipelineCoordinator:
             on_screen = {str(Path(p)) for p in scenes}
             used = list(used) + [c for c in fit_report.get("reference_credits") or []
                                  if isinstance(c, dict) and str(Path(str(c.get("file") or ""))) in on_screen]
-            payload["beat_image_credits"] = used
-            # What each one is and which line it is for: the card said only "check they show the right thing",
-            # and a Wells Cathedral clock came into an Antikythera video unnoticed (2026-10-25).
-            payload["beat_image_note"] = (
-                f"🔍 {len(used)} photo(s) from outside the topic's set, fetched for one line each: "
-                + "; ".join(f"line {c.get('beat', '?')}: {clip_words(str(c.get('looked') or c.get('title', '')).removeprefix('File:'), 110)}"
-                            for c in used) if used else "")
-            payload["beat_image_lines"] = [f"line {c.get('beat', '?')}: {str(c.get('looked') or c.get('title', '')).removeprefix('File:')}"
-                                           for c in used]   # whole, for the card's folded list
-            left_out = beat_images.unchecked(run_dir / "beat_images")
-            if left_out:  # the gate held: said, so a Re-render can try them once the check runs again
-                payload["beat_image_note"] = ((payload["beat_image_note"] + "\n") if payload["beat_image_note"] else "") + (
-                    f"⚠️ {len(left_out)} photo(s) found for single lines were left out: their picture check could not run "
-                    "(the lines use the topic's screened photos). Re-render to try them again.")
+            def note_beat_images(used):   # again once a number card's ground is known (its photo is shown too)
+                payload["beat_image_credits"] = used
+                # What each one is and which line it is for: the card said only "check they show the right thing",
+                # and a Wells Cathedral clock came into an Antikythera video unnoticed (2026-10-25).
+                payload["beat_image_note"] = (
+                    f"🔍 {len(used)} photo(s) from outside the topic's set, fetched for one line each: "
+                    + "; ".join(f"line {c.get('beat', '?')}: {clip_words(str(c.get('looked') or c.get('title', '')).removeprefix('File:'), 110)}"
+                                for c in used) if used else "")
+                payload["beat_image_lines"] = [f"line {c.get('beat', '?')}: {str(c.get('looked') or c.get('title', '')).removeprefix('File:')}"
+                                               for c in used]   # whole, for the card's folded list
+                left_out = beat_images.unchecked(run_dir / "beat_images")
+                if left_out:  # the gate held: said, so a Re-render can try them once the check runs again
+                    payload["beat_image_note"] = ((payload["beat_image_note"] + "\n") if payload["beat_image_note"] else "") + (
+                        f"⚠️ {len(left_out)} photo(s) found for single lines were left out: their picture check could not run "
+                        "(the lines use the topic's screened photos). Re-render to try them again.")
+            note_beat_images(used)
             # AI motion for the opening photo (only with a media budget; real footage and our graphics come first).
             self._check_cancel(run_id)
             paid_motion = (not dry_run) or self.paid_motion_in_dry_run or config.MOTION_IN_DRY_RUNS
@@ -6777,14 +6798,23 @@ class PipelineCoordinator:
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
             # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
             # beat) and shown in its place; the plan's own records keep its name
-            from src.scene_planner import card_ground
             # rc104: a number card stands on the photo of its own sentence that no other beat (nor the opening card,
             # drawn on the hero) shows, else on its plain ground
+            credit = functools.partial(self._credit_caption, tid, caption_base, beat_credits, then_clip, then_credits,
+                                       used_footage, cover=hero_img)
             render_scenes, payload["graphics_on_beats"] = graphics.draw_for_beats(
                 scenes, render_durations, render_schedule["total"], render_words, payload, topic,
                 run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"),
-                number_ground=lambda k, said, pool=[*candidates, *reserve], shown=on_beats: card_ground(
-                    run_dir, said, pool, [*shown[:k], *shown[k + 1:], *([hero_img] if hook else [])]))
+                number_ground=lambda k, said, pool=[*candidates, *reserve], shown=on_beats: self._number_ground(
+                    run_dir, said, pool, [*shown[:k], *shown[k + 1:], *([hero_img] if hook else [])], credit))
+            if any("ground" in r for r in payload["graphics_on_beats"]):
+                # the photo a card stands on is shown: credited like a beat's photo, through the plan's clip, which
+                # names it (graphics._stand_on); one it stood on in an earlier pass and left is credited no more
+                try:
+                    on, payload["caption"] = credit(on_beats)
+                    note_beat_images([*used, *(c for c in on if c not in used)])
+                except (ValueError, KeyError, OSError) as e:   # a card left half drawn: the ledger names and holds it
+                    log.warning("The caption's credits were not written again for the number card (%s).", e)
             render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),

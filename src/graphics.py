@@ -17112,7 +17112,8 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
     row and on the review card (payload["scene_plan_note"]): the planner gives a graphic no such beat, so this is a
     picture the operator placed there (an approved storyboard).
     `number_ground` (rc104): (the beat's index in `scenes`, its words) -> the photo a number card on that beat stands
-    on (scene_planner.card_ground), asked only for a beat that says the card's figure; its row names it ("ground":
+    on (scene_planner.card_ground), asked only for a beat that says the card's figure. The plan's own clip is drawn
+    again on it first (_stand_on), so the plan's clip and the beat's declare one ground; its row names it ("ground":
     the file, None for the plain ground)."""
     from . import graphic_timing
     by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
@@ -17136,20 +17137,20 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
             unread.append((index + 1, clip.stem.removeprefix("graphic_"), plan.why))
             log.warning("Graphic %s on beat %d: %s; drawn as designed, as fast as its reading needs.", clip.name,
                         index + 1, plan.why)
+        kwargs = dict(make_all_kwargs)
+        if name == "numbers":      # the photo of the sentence that says its figure, else its plain ground (rc104)
+            ground = _stand_on(clip, number_ground(index, " ".join(w for w, _at in beat.words))
+                               if number_ground is not None and held is not None else None,
+                               payload, topic, Path(work_dir), make_all_kwargs)
+            kwargs["ground"], row["ground"] = ground, ground.name if ground else None
+            rec = graphic_timing.read(clip)
         speed = (float(graphic_timing.fit(rec, seconds).get("speed") or 1.0)
                  if rec and (name == "route" or held is None) else 1.0)
         refused: dict[str, str] = {}
-        kwargs = dict(make_all_kwargs)
-        if name == "numbers":      # the photo of the sentence that says its figure, else its plain ground (rc104)
-            ground = (number_ground(index, " ".join(w for w, _at in beat.words))
-                      if number_ground is not None and held is not None else None)
-            kwargs["ground"], row["ground"] = ground, ground.name if ground else None
         got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, held, speed), beat_refused=refused,
                        **kwargs)
         if not got and held is not None:          # drawn whole as designed in its place
             held = None
-            if name == "numbers":
-                kwargs["ground"] = row["ground"] = None
             row["why"] = refused.get(name) or "the draw for its beat drew nothing"
             log.warning("Graphic %s: its draw for beat %d failed (%s); drawn as designed.", clip.name, index + 1,
                         row["why"])
@@ -17192,6 +17193,39 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
             f"⚠️ Graphic: the approved storyboard's {what} graphic stays on beat {k}, but {why}."
             for k, what, why in unread)]))
     return scenes, rows
+
+
+def planned_ground(clip: Path) -> Path | None:
+    """The photo a number card's clip declares as its ground (its lineage record, make_all); None for the plain
+    ground, and for a clip without a record."""
+    import json
+    from .lineage import sidecar
+    try:
+        media = (json.loads(sidecar(clip).read_text(encoding="utf-8")).get("settings") or {}).get("media_sources")
+        return Path(media[0]) if media else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def _stand_on(clip: Path, ground: Path | None, payload: dict[str, Any], topic: dict[str, Any], work_dir: Path,
+              make_all_kwargs: Mapping[str, Any]) -> Path | None:
+    """The plan's number card drawn again in place on `ground` when it stands on another (make_all(only=...); a Reel's
+    planned clip is one frame). The card drawn for a beat stands in for the plan's clip: the provenance ledger lends
+    it that clip's rights only when both declare the same media (credits._declaration_mismatch), and the caption
+    credits the photos the plan's pictures were made from (beat_images.used_credits), so a ground only the beat's
+    draw had was refused by the one and left out of the other. Returns the ground the plan's clip stands on now,
+    which the beat's draw takes: `ground`, or the earlier one when this draw failed (said in the log)."""
+    def same(a: Path | None, b: Path | None) -> bool:
+        return (a is None) == (b is None) and (a is None or Path(a).resolve() == Path(b).resolve())
+    if same(planned_ground(clip), ground):
+        return ground
+    make_all(payload, topic, work_dir, only={"numbers"}, ground=ground, **make_all_kwargs)
+    now = planned_ground(clip)
+    if same(now, ground):
+        return ground
+    log.warning("Number card %s could not be drawn again on %s; it stays on %s.", clip.name,
+                ground.name if ground else "its plain ground", now.name if now else "its plain ground")
+    return now
 
 
 def _lead_figure_left_out(rows: Sequence[Mapping[str, Any]], words: Sequence[Mapping[str, Any]],
@@ -17319,7 +17353,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                         Path(__file__).with_name("raster.py"),
                         Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]
-        if grounds.get(name):  # timeline also draws the photo (2026-11-02)
+        if grounds.get(name):
             source_files.append(Path(grounds[name]))
             # the photo's grade (QF-86): its code and the master's curve
             source_files += [Path(__file__).with_name("photo_grade.py"), Path(__file__).with_name("video_composer.py")]

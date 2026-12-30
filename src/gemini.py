@@ -222,6 +222,16 @@ def _content_used(body: dict[str, Any]) -> Used:
     return Used(prompt, out, _n(said.get("cachedContentTokenCount")), len(queries))
 
 
+def _record_reply_usage(data: dict[str, Any], *, vision: bool = False) -> None:
+    """A reply has arrived. Parsing a secondary field must not make its primary charge disappear."""
+    try:
+        _add_usage(_content_used(data) if vision else _interaction_used(data))
+    except Exception:  # preserve the parsing error, mark the whole charge uncertain first
+        from .ops import record_llm_charge
+        record_llm_charge(None)
+        raise
+
+
 def _rough_tokens(part: Any) -> int:
     """About how many tokens a request's body is: four characters each, and a fixed number for a picture."""
     if isinstance(part, dict):
@@ -285,7 +295,7 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
     if not resp.ok or data.get("errors"):
         raise GeminiError(f"Gemini error HTTP {resp.status_code}: {data.get('errors') or data.get('error') or data}")
     if data.get("status") not in ("completed",):
-        _add_usage(_interaction_used(data))   # cut off at its limit, say: what it used is billed all the same
+        _record_reply_usage(data)   # cut off at its limit, say: what it used is billed all the same
         raise GeminiError(f"Gemini interaction ended with status '{data.get('status')}'.")
     return data
 
@@ -304,7 +314,7 @@ def research(system: str, prompt: str, model: str = "") -> Tuple[str, List[Sourc
     for attempt in (1, 2):  # a grounded answer occasionally comes back without citations: ask once more
         data = _post({"model": model, "system_instruction": system, "input": prompt,
                       "tools": [{"type": "google_search"}]})
-        _add_usage(_interaction_used(data))
+        _record_reply_usage(data)
         blocks = _text_blocks(data)
         text = "".join(b.get("text", "") for b in blocks).strip()
         seen, sources = set(), []
@@ -344,7 +354,7 @@ def research(system: str, prompt: str, model: str = "") -> Tuple[str, List[Sourc
                 raise
             if gc_resp.ok:
                 gc_data = gc_resp.json()
-                _add_usage(_content_used(gc_data))
+                _record_reply_usage(gc_data, vision=True)
                 cands = gc_data.get("candidates", [])
                 if cands:
                     cand = cands[0]
@@ -486,7 +496,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
             raise GeminiError(f"Gemini vision call failed (HTTP {resp.status_code}): {resp.text[:200]}")
         try:
             body_json = resp.json()
-            _add_usage(_content_used(body_json))
+            _record_reply_usage(body_json, vision=True)
         except (AttributeError, ValueError) as e:
             _reported()
             raise GeminiError(f"Gemini vision reply was not JSON: {e}") from e
@@ -527,7 +537,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
         del body["generation_config"]
         check_dispatch()
         data = _post(body, key=key, timeout=timeout or 300)
-    _add_usage(_interaction_used(data))
+    _record_reply_usage(data)
     text = "".join(b.get("text", "") for b in _text_blocks(data)).strip()
     if not text:   # completed, but no text step: said as such, not as a schema mismatch
         steps = ", ".join(sorted({str(s.get("type")) for s in data.get("steps", []) if isinstance(s, dict)})) or "none"

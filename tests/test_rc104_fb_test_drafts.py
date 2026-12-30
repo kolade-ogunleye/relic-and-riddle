@@ -1526,3 +1526,49 @@ def test_announce_never_displays_the_prior_jobs_spend(dry, monkeypatch):
         assert trial.spent_by(dry) == pytest.approx(3 * each)
     assert completed == ["completed", "completed"]
     assert announced == [0, 0]
+
+
+@pytest.mark.parametrize("path", ["query_list", "query_count", "query_arguments", "vision", "blocked"])
+def test_a_failure_reading_answered_usage_never_clears_a_trial_charge(dry, monkeypatch, path):
+    from types import SimpleNamespace as Box
+    from src import gemini
+    from src.feed_budget import CostUncertain
+
+    monkeypatch.setattr(gemini, "is_configured", lambda *_: True)
+    usage = {"total_input_tokens": 20_000, "total_output_tokens": 1000}
+    data = {"status": "completed", "usage": usage, "steps": []}
+    if path == "query_list":
+        usage["grounding_tool_count"] = 1
+    if path == "query_count":
+        usage["grounding_tool_count"] = [{"type": "google_search", "count": "bad"}]
+    if path == "query_arguments":
+        data["steps"] = [{"type": "google_search_call", "arguments": "?"}]
+    if path == "vision":
+        data = {"usageMetadata": {"promptTokenCount": 20000, "candidatesTokenCount": 1000},
+                "candidates": [{"finishReason": "STOP", "groundingMetadata": {"webSearchQueries": 5}}]}
+    if path == "blocked":
+        data = {"promptFeedback": {"blockReason": "SAFETY"}}
+    calls = []
+
+    def send(*args, **kwargs):
+        calls.append(path)
+        return Box(status_code=200, ok=True, json=lambda: data)
+
+    monkeypatch.setattr(gemini.requests, "post", send)
+
+    def run():
+        with feed_budget.metered(dry, SUNDAY, trial=True) as check:
+            for _ in range(2):
+                check()
+                try:
+                    prompt = [{"type": "text", "text": "one"}] if path in ("vision", "blocked") else "one"
+                    gemini.structured("system", prompt, ft.TextPostDraft, key="offline")
+                except (gemini.GeminiError, TypeError, ValueError, AttributeError):
+                    pass
+    if path == "blocked":
+        run()
+        assert calls == [path, path] and not dry.get_setting(feed_budget.PENDING_TEST)
+    else:
+        with pytest.raises(CostUncertain):
+            run()
+        assert calls == [path] and dry.get_setting(feed_budget.PENDING_TEST)

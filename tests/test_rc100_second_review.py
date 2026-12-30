@@ -88,6 +88,9 @@ def test_one_bad_source_costs_only_itself_and_is_said_once(desk, models, clock, 
 def test_a_broken_list_of_held_facts_keeps_the_episodes_back_and_the_dates_go_on(desk, models, clock, monkeypatch,
                                                                                 tmp_path):
     """Nobody can tell then which fact is a wrong one: no episode is told, and it is said once."""
+    # Exercise a fresh planner even when a previous test has already read the care rules.
+    supply._care.cache_clear()
+    (tmp_path / "care_words.json").write_bytes((config.DATA_DIR / "care_words.json").read_bytes())
     (tmp_path / "held_facts.json").write_text("{broken", encoding="utf-8")
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)

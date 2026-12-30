@@ -66,13 +66,13 @@ def consume(db: Any, topic_id: str, key: str) -> dict[str, Any] | None:
     return {"first_topic": topic_id, "reason": reason, "text": text}
 
 
-def remember(db: Any, run_id: str, topic_id: str, feedback: dict[str, Any] | None) -> None:
-    """Persist before creating the run so an interruption cannot leave a resumable run with the note missing."""
+def settings(run_id: str, topic_id: str, feedback: dict[str, Any] | None) -> dict[str, str]:
+    """Save the note in the same transaction as its run, never under another topic's id."""
     if not feedback or "first_topic" not in feedback:
-        return
-    if feedback["first_topic"] != topic_id:
+        return {}
+    if feedback["first_topic"] != topic_id or feedback.get("from_run"):
         raise ValueError("This render note is for a different topic.")
-    db.set_setting(SAVED + run_id, json.dumps({k: feedback[k] for k in ("first_topic", "reason", "text")}))
+    return {SAVED + run_id: json.dumps({k: feedback[k] for k in ("first_topic", "reason", "text")})}
 
 
 def for_run(db: Any, run_id: str) -> dict[str, Any] | None:

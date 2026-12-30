@@ -254,3 +254,65 @@ def test_literal_and_meaning_clashes_are_listed_together(monkeypatch):
         notes.check(request(" ".join((one, two, three)), "facts"), copy(said), SHEET)
     assert len(calls) == 1
     assert all(w in str(err.value) for w in ("hundreds", "pupils", "China"))
+
+
+@pytest.mark.parametrize("lead", ["Show a map.\n• Do not say ", "1) Do not say ", "- Don't mention ",
+                                  "The narration must not say ", "The voice-over should never say ",
+                                  "Rewrite the hook.\n2. Do not state "])
+def test_a_listed_or_indirect_order_cannot_hide_in_a_picture_request(lead, monkeypatch):
+    note = lead + "1,200 short tons."
+    forbidden = "The stone weighed 1,200 short tons."
+    fb = request(note)
+    assert notes.concerns_words(fb) and notes.identity(fb)
+    lines = notes.trace_check.sentences(note)
+    reply(monkeypatch, *(item(order=line, line=i, words=forbidden) for i, line in enumerate(lines, 1)))
+    with pytest.raises(notes.NoteConflict, match="short tons"):
+        notes.check(fb, copy(forbidden), SHEET)
+
+
+@pytest.mark.parametrize("label, field, surface", [
+    ("Caption", "caption", "caption"), ("Title", "title", "title"),
+    ("Carousel caption", "carousel_caption", "carousel caption"),
+    ("YouTube title", "youtube_title", "YouTube title"), ("First comment", "first_comment", "comment"),
+    ("Description", "description", "description"),
+])
+def test_prohibitions_apply_to_the_named_copy_only(label, field, surface, monkeypatch):
+    note = f"{label}: do not say 'lost'."
+    bad, good = "A lost city.", "A newly mapped city."
+    for where, evidence in [("narration", WORDS), (surface, bad)]:
+        reply(monkeypatch, item(order=note, where=where, words=evidence))
+        with pytest.raises(notes.NoteConflict, match="lost"):
+            notes.check(request(note), dict(copy(), **{field: bad}), SHEET)
+    reply(monkeypatch, item(order=note, where="narration", words=WORDS))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(note), dict(copy(), **{field: good}), SHEET)
+    reply(monkeypatch, item(order=note, where=surface, words=good))
+    notes.check(request(note), dict(copy(bad), **{field: good}), SHEET)
+
+
+@pytest.mark.parametrize("note, surface", [
+    ("Say ‘800 tons’ in the first sentence.", "narration"),
+    ("In the opening sentence, say it weighed 800 tons.", "narration"),
+    ("The narration must say ‘800 tons’.", "narration"),
+    ("Slide 3: say ‘800 tons’.", "slide 3"),
+    ("Caption: say ‘800 tons’.", "caption"),
+    ("The title should read ‘800 tons’.", "title"),
+])
+def test_a_scoped_figure_needs_evidence_even_with_a_kept_verdict(note, surface, monkeypatch):
+    words = "The stone weighed 800 tons."
+    payload = dict(copy(words), caption=words, title=words, carousel_slides=[{"heading": "Size", "body": words}] * 3)
+    reply(monkeypatch, item(order=note, where=surface, words=words))
+    with pytest.raises(notes.NoteConflict, match="load it with its source"):
+        notes.check(request(note), payload, SHEET)
+
+
+@pytest.mark.parametrize("note", ["Do not say ‘lost’ in the first two sentences.",
+                                  "Say ‘city’ in the opening sentence."])
+def test_literal_opening_rules_cannot_be_satisfied_elsewhere(note, monkeypatch):
+    good = "A city. A road. Was it lost?"
+    bad = "A road. Was it lost? A city."
+    reply(monkeypatch, item(order=note, words=bad))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(note), copy(bad), SHEET)
+    reply(monkeypatch, item(order=note, words=good))
+    notes.check(request(note), copy(good), SHEET)

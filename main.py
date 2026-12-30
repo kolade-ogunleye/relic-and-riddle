@@ -766,20 +766,23 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + tid):
-            if first_topic:
-                from src import render_note
-                render_note.remember(self.db, run_id, tid, self._operator_feedback)
-            self.db.create_run(run_id, tid, content_format="reel")
-            self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
+            from src import render_note
+            feedback = getattr(self, "_operator_feedback", None) or {}
+            settings = render_note.settings(run_id, tid, feedback)
+            settings["run_mode:" + run_id] = "dry_run" if dry_run else "live"
+            if source := feedback.get("from_run"):
+                if source == run_id or (self.db.get_run(source) or {}).get("topic_id") != tid:
+                    raise ValueError("Cannot verify the original run for this topic.")
+                settings[VERSION_OF_PREFIX + run_id] = source
+            if _regenerations:
+                settings[REGENERATIONS_PREFIX + run_id] = str(_regenerations)
+            self.db.create_run(run_id, tid, content_format="reel", settings=settings)
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
         self._outage_records_at_start(run_id, tid)
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
-        if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
-            self.db.set_setting(REGENERATIONS_PREFIX + run_id, str(_regenerations))
-        record_version(self.db, run_id, getattr(self, "_operator_feedback", None))
 
         from src.ops import RunLog
         sink = RunLog(run_dir).start()  # the run's own DEBUG log and model-call record (output/<run>/)
@@ -2851,20 +2854,21 @@ class PipelineCoordinator:
             self.topic_engine.record_status(topic_id, topic_status, run_id=run_id)
         log.info("Not publishing %s: decision was '%s'.", run_id, decision)
 
+    def _saved_feedback(self, run_id: str) -> dict[str, Any] | None:
+        from src import render_note
+        first = render_note.for_run(self.db, run_id)
+        source = self.db.get_setting(VERSION_OF_PREFIX + run_id)
+        if source is None:
+            return first
+        if first or not source or not self.db.earlier_version(run_id, source):
+            raise ValueError("Cannot verify the original run for this topic. Check its version before resuming.")
+        return {"from_run": source, "previous": (self.db.get_run(source) or {}).get("script_payload")}
+
     @contextlib.contextmanager
     def _resume_feedback(self, run_id: str):
-        """A resumed new version still belongs to the review that asked for it."""
+        """A nested resume cannot inherit an unrelated note, even with no version link."""
         previous = getattr(self, "_operator_feedback", None)
-        source = self.db.get_setting(VERSION_OF_PREFIX + run_id)
-        if source:
-            self._operator_feedback = {"from_run": source,
-                                       "previous": (self.db.get_run(source) or {}).get("script_payload")}
-        else:
-            from src import render_note
-            if first := render_note.for_run(self.db, run_id):
-                self._operator_feedback = first
-            elif (previous or {}).get("first_topic"):
-                self._operator_feedback = None
+        self._operator_feedback = self._saved_feedback(run_id)
         try:
             yield
         finally:
@@ -2884,6 +2888,10 @@ class PipelineCoordinator:
             raise ResumeRefused(f"Unknown run '{run_id}'.")
         if run["status"] not in ("failed", "timed_out", "producing"):
             raise ResumeRefused(f"Run status '{run['status']}' can't be resumed.")
+        try:
+            self._saved_feedback(run_id)  # refuse a broken link before resetting an approval or changing status
+        except ValueError as exc:
+            raise ResumeRefused(str(exc)) from exc
         newer = self.db.newer_run(run_id)
         if newer:   # RC-LLMFAIL M3: the topic was made again since; resuming this run would make it twice
             notifications.close_key(self.db, f"fail:{run_id}")

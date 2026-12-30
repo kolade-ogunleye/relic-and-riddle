@@ -941,13 +941,26 @@ class PipelineDatabase:
         topic_id: str,
         parent_run_id: Optional[str] = None,
         content_format: str = "reel",
+        *,
+        settings: dict[str, str] | None = None,
     ):
+        """The run and the context required to resume it become visible together."""
         now = _now()
         with self._conn() as conn:
             conn.execute(
                 "INSERT INTO runs (run_id, topic_id, status, parent_run_id, content_format, created_at, updated_at) VALUES (?, ?, 'producing', ?, ?, ?, ?)",
                 (run_id, topic_id, parent_run_id, content_format, now, now),
             )
+            if settings:
+                conn.executemany("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                 [(key, value, now) for key, value in settings.items()])
+
+    def earlier_version(self, run_id: str, source: str) -> bool:
+        """A saved version link must point backwards within the same topic, as for newer_run."""
+        with self._conn() as conn:
+            return conn.execute(
+                "SELECT 1 FROM runs r JOIN runs s ON r.topic_id = s.topic_id AND s.rowid < r.rowid "
+                "WHERE r.run_id = ? AND s.run_id = ?", (run_id, source)).fetchone() is not None
 
     def update_run(self, run_id: str, status: str, error: Optional[str] = None, **fields: Any):
         allowed = {

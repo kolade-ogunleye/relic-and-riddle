@@ -74,6 +74,9 @@ def test_latest_note_arriving_after_the_script_check_prevents_a_charge(world, mo
 def test_the_same_verified_words_survive_resume_but_a_new_note_is_checked_before_using_the_take(world, monkeypatch):
     coord = world.coord
     fb = request("Mention the house wall.")
+    with coord.db._conn() as conn:
+        conn.execute("INSERT INTO runs (rowid, run_id, topic_id, status, created_at, updated_at) "
+                     "SELECT -1, 'old', topic_id, 'rejected', created_at, created_at FROM runs WHERE run_id='r1'")
     coord.db.set_setting(main.VERSION_OF_PREFIX + "r1", "old")
     coord.db.set_setting("decision_reason:old", json.dumps({"reason": "pictures", "text": fb["text"]}))
     coord._operator_feedback = fb

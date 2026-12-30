@@ -198,7 +198,7 @@ def test_the_clip_is_drawn_through_the_window_and_its_record_says_so(tmp_path, m
     out = parallax.render_scenes([p], [0.2], tmp_path / "px", 0.0, lines=["Nobody knows."], title="Who broke it?")
     assert [name for name, _ in calls] == ["Look"]          # no crop choice where the head decides
     view = json.loads(sidecar(out[0]).read_text(encoding="utf-8"))["settings"]["view"]
-    assert view["kind"] == "head" and view["ground"] is None and not pf.on_ground(out[0])
+    assert view["kind"] == "head" and view["ground"] is None
     frame = cv2.VideoCapture(str(out[0])).read()[1]
     x0, y0, x1, y1 = (round(v) for v in view["start"])
     want = cv2.resize(cv2.imread(str(p))[y0:y1, x0:x1], (1080, 1920), interpolation=cv2.INTER_AREA)
@@ -206,12 +206,11 @@ def test_the_clip_is_drawn_through_the_window_and_its_record_says_so(tmp_path, m
     assert np.abs(a - b).mean() < 3
 
 
-def test_a_clip_on_the_ground_is_exempt_from_the_bar_check(tmp_path, monkeypatch):
-    from src.image_presentation import full_image_spans
+def test_a_head_no_window_holds_is_drawn_as_a_band_on_the_ground(tmp_path, monkeypatch):
     p = _photo(tmp_path / "close.jpg")
     _model(monkeypatch, heads=((50, 150, 950, 850),))
     out = parallax.render_scenes([p], [0.2], tmp_path / "px", 0.0, lines=["x"])
-    assert pf.on_ground(out[0]) and full_image_spans([out[0]], [0.0], [2.0]) == [[0.0, 2.0]]
+    assert json.loads(sidecar(out[0]).read_text(encoding="utf-8"))["settings"]["view"]["ground"]
     frame = cv2.VideoCapture(str(out[0])).read()[1]
     assert frame[5].std(axis=0).max() < 3 and frame[960].std() > 10     # plain ground above, the picture in the band
 

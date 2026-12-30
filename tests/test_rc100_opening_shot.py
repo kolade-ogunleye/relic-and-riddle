@@ -107,10 +107,8 @@ def test_the_opening_never_puts_a_wide_named_part_between_bars(tmp_path, monkeyp
     ridge = {"name": "mountain", "box": [0.0, 0.4, 1.0, 0.5]}
     monkeypatch.setattr(photo_focus, "of", lambda *a, **k: _look(LARGE, [ridge]))
     line = "How did builders sculpt a mountain?"
-    _, later = parallax.framed(photo, line, "", "push", 0, lambda: None)
     _, first = parallax.framed(photo, line, "", parallax.HOOK_PRESET, 0, lambda: None)
-    assert later and later["ground"]                  # as every other shot shows it
-    assert not (first and first["ground"])
+    assert not (first and first["ground"])            # nor does any later shot (rc104: tests/test_rc104_bands.py)
     assert op.judge(photo, line).opens
 
 

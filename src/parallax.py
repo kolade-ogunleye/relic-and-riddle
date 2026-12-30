@@ -164,15 +164,24 @@ def view_for(path: Path, line: str, title: str, preset: str, variant: int = 0, b
              focus: dict | None = None) -> dict[str, Any] | None:
     """The camera's first and last window on the picture that hold what counts in it (photo_focus.plan), for
     render_clip's `view`; None where today's window stands. `wanted`: what to hold, else photo_focus.holds of `focus`
-    for this line and title."""
+    for this line and title. Only a head is shown as a band on the ground: a wide thing the line names ("mountain",
+    behind the site) that no window holds gives way to the picture's head, else to today's window, which fills the
+    frame (rc100 for the opening, rc104 for every shot)."""
     from . import photo_focus as pf
     wanted = pf.holds(focus, line, title) if wanted is None else wanted
     today = _today(path, preset, variant, box) if wanted else None
     if today is None:
         return None
     rgb, area, rest, zoom, pan = today
-    return pf.plan((rgb.shape[1], rgb.shape[0]), (VIDEO_WIDTH, VIDEO_HEIGHT), rest, zoom, pan, wanted,
-                   [r["box"] for r in (focus or {}).get("heads") or []], area)
+
+    def plan(holds: list) -> dict[str, Any] | None:
+        return pf.plan((rgb.shape[1], rgb.shape[0]), (VIDEO_WIDTH, VIDEO_HEIGHT), rest, zoom, pan, holds,
+                       [r["box"] for r in (focus or {}).get("heads") or []], area)
+    view = plan(wanted)
+    if view and view["ground"] and view["kind"] == "named":
+        wanted = [h for h in wanted if h["kind"] != "named"]
+        view = plan(wanted) if any(h["kind"] == "head" for h in wanted) else None
+    return view
 
 
 SAME_WINDOW = 0.7         # of overlap (IoU): two shots in a row over one map must differ by more
@@ -237,11 +246,6 @@ def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, be
         wanted = pf.holds(focus, line, title, box)
         if any(h["kind"] != "telling" for h in wanted):
             view = view_for(p, line, title, preset, variant, box, wanted, focus)
-            if view and view["ground"] and view["kind"] == "named" and preset == HOOK_PRESET:
-                # rc100: a wide thing the line names ("mountain", behind the site) never opens a Reel between bars
-                wanted = [h for h in wanted if h["kind"] != "named"]
-                view = view_for(p, line, title, preset, variant, box, wanted, focus) if any(
-                    h["kind"] == "head" for h in wanted) else None
             if view:
                 if beat:
                     log.info("Window for beat %d (%s): holds %s%s%s.", beat, p.name, view["name"],

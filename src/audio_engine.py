@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -32,6 +33,7 @@ import requests
 import soundfile as sf
 
 from . import sfx_palette, voice_licence
+from .llm import ProviderUnavailable
 from .foley_engine import FoleyEngine
 from .stem_composer import StemComposer
 from .voice_prosody import VoiceProsody
@@ -573,6 +575,56 @@ class BrokenTimingsHeld(NoLicensedVoice):
     and says this cause, not a licence: rc-wordtiming review F3)."""
 
 
+class VoiceUnreachable(ProviderUnavailable):
+    """A real run whose licensed voice service did not answer (a broken or reset connection, a timeout), every try:
+    a provider outage, never a missing licence. The run stops as any outage does (rc104: production's run 103 was held
+    for a person by one ChunkedEncodingError): its topic waits for this run, which goes on by itself."""
+
+
+# What the network did, never what the service said: only these are asked again, and only these are an outage. An
+# answer with a status (401, 402, 429, a refusal) is the service's own word and is taken at once.
+NETWORK_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+VOICE_TRY_PAUSES = (5.0, 20.0)   # seconds before the second and the third try: three tries in all
+
+
+def _voice_interrupted(error: BaseException) -> bool:
+    """A broken error body does not erase a refusal that already reached us."""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return isinstance(error, NETWORK_ERRORS) and not (isinstance(status, int) and status >= 400)
+
+
+def _voice_option_rejected(response: requests.Response) -> str:
+    """Allow QF-08's alternative settings only when the service identifies an unsupported option.
+
+    HTTP 400, 403 and 422 can also be final refusals, including exhausted quota.
+    """
+    if response.status_code not in (400, 403, 422):
+        return ""
+    try:
+        data = response.json()
+    except ValueError:
+        data = response.text
+    detail = data.get("detail", data) if isinstance(data, dict) else data
+    if isinstance(detail, list) and len(detail) == 1:
+        detail = detail[0]
+    if isinstance(detail, str):
+        detail = {"message": detail}
+    if not isinstance(detail, dict):
+        return ""
+    # An unrelated status or code (e.g. quota_exceeded) wins over any option hint.
+    reasons = {str(obj[key]).strip().lower().replace(" ", "_")
+               for obj in (data, detail) if isinstance(obj, dict)
+               for key in ("status", "code") if obj.get(key)}
+    if not reasons:
+        message = str(detail.get("msg") or detail.get("message") or "").strip().rstrip(".")
+        reasons = {message.lower().replace(" ", "_")}
+    if reasons <= {"output_format_not_allowed", "invalid_output_format", "unsupported_output_format"}:
+        return "format"
+    if reasons <= {"model_not_found", "unsupported_model", "invalid_model", "invalid_voice_settings"}:
+        return "model"
+    return ""
+
+
 BROKEN_TIMINGS = "the voice's word timings came back broken twice; a new take is needed"
 TIMING_RETRIES_PER_STAGE = 1   # a broken take is made again once per voice stage, across every call (review F7)
 
@@ -616,6 +668,21 @@ class AudioEngine:
 
     eleven_tier: str | None = None   # the subscription's tier, read by generate_narration before a take
     last_output_format: str = ""       # the format the last ElevenLabs take came in
+    pause = staticmethod(time.sleep)   # between two tries of a request the network broke (tests pass their own)
+    quota_unreached = False            # the last voice_quota call got no answer from the network
+
+    def _ask_elevenlabs(self, url: str, text: str, model: str):
+        """One take asked of ElevenLabs, asked again after each of VOICE_TRY_PAUSES when the network broke it
+        (NETWORK_ERRORS); the last try's error is raised. An answer, whatever its status, is never asked twice."""
+        for wait in (*VOICE_TRY_PAUSES, None):
+            try:
+                return requests.post(url, headers={"xi-api-key": self.eleven_key},
+                                     json=self.eleven_payload(text, model, self.speed), timeout=120)
+            except NETWORK_ERRORS as e:
+                if wait is None or not _voice_interrupted(e):
+                    raise
+                log.warning("ElevenLabs did not answer (%s); asking again in %.0f s.", type(e).__name__, wait)
+                self.pause(wait)
 
     def eleven_formats(self) -> list[str]:
         """The output formats to ask ElevenLabs for, in order (QF-08). A plan known not to offer
@@ -643,15 +710,15 @@ class AudioEngine:
                             previous_format, resp.status_code, fmt)
             previous_format = fmt
             url = f"{base}?output_format={fmt}"
-            resp = requests.post(url, headers={"xi-api-key": self.eleven_key},
-                                 json=self.eleven_payload(text, ELEVENLABS_MODEL, self.speed), timeout=120)
-            if resp.status_code in (400, 422) and has_fallback_model:
+            resp = self._ask_elevenlabs(url, text, ELEVENLABS_MODEL)
+            option = _voice_option_rejected(resp)
+            if has_fallback_model and (option == "model" or (option == "format" and resp.status_code in (400, 422))):
                 # The model may not support timestamped output (or these settings).
                 log.warning("ElevenLabs %s rejected the request (HTTP %d); using %s.", ELEVENLABS_MODEL,
                             resp.status_code, ELEVENLABS_FALLBACK_MODEL)
-                resp = requests.post(url, headers={"xi-api-key": self.eleven_key},
-                                     json=self.eleven_payload(text, ELEVENLABS_FALLBACK_MODEL, self.speed), timeout=120)
-            if resp.status_code not in (400, 403, 422):
+                resp = self._ask_elevenlabs(url, text, ELEVENLABS_FALLBACK_MODEL)
+                option = _voice_option_rejected(resp)
+            if option != "format":
                 break
         self.last_output_format = fmt
         resp.raise_for_status()
@@ -830,6 +897,7 @@ class AudioEngine:
         reasons: List[str] = []
 
         broken: list[str] = []   # providers whose word timings came back broken
+        unreached: list[str] = []   # licensed providers the network did not reach, every try
 
         def timed(take) -> Words:
             """A take's words on the script (align_words_with_script). A take whose timings do not fit the script is
@@ -850,6 +918,11 @@ class AudioEngine:
             if not allow_paid:  # a test run on the free voice by design, not a fallback
                 return None
             quota = self.voice_quota()
+            for wait in VOICE_TRY_PAUSES if licensed_only else ():   # a plan the network hid is read again
+                if quota is not None or not self.quota_unreached:
+                    break
+                self.pause(wait)
+                quota = self.voice_quota()
             licensed, basis = voice_licence.elevenlabs_licence(quota)   # plan name and status against the table
             self.eleven_tier = (quota or {}).get("tier")   # picks the output format the plan offers (QF-08)
             plan_status = (quota or {}).get("status") if "status" in (quota or {}) else None
@@ -860,6 +933,8 @@ class AudioEngine:
                 # "Free plan" only when ElevenLabs said so. A plan that could not be read (the call failed, or it
                 # named none), one the table does not know and one not paid for now are each said as they are (QF-127)
                 reasons.append("ElevenLabs is on the Free plan (no commercial licence)" if plan == "free" else basis)
+                if quota is None and self.quota_unreached:
+                    unreached.append("ElevenLabs")
                 return None
             if has_quota_nums and remaining is not None and remaining < len(text):
                 reasons.append(f"ElevenLabs balance exhausted ({remaining} chars left; need {len(text)})")
@@ -880,6 +955,8 @@ class AudioEngine:
                 status = getattr(getattr(e, "response", None), "status_code", None)
                 if isinstance(e, WordTimingError):
                     broken.append("ElevenLabs")
+                if _voice_interrupted(e):
+                    unreached.append("ElevenLabs")
                 reasons.append(f"ElevenLabs failed (HTTP {status})" if status else
                                f"ElevenLabs failed ({e if isinstance(e, WordTimingError) else type(e).__name__})")
                 log.warning("ElevenLabs failed (%s); trying the next voice.", e)
@@ -922,6 +999,9 @@ class AudioEngine:
         self.fallback_reason = "; ".join(reasons)
         if licensed_only and broken:   # held for the timings, not for a licence (review F3)
             raise BrokenTimingsHeld(f"{BROKEN_TIMINGS} ({'; '.join(reasons)})")
+        if licensed_only and unreached:   # an outage, not a licence: the run goes on by itself (rc104)
+            raise VoiceUnreachable(f"{unreached[0]} did not answer in {len(VOICE_TRY_PAUSES) + 1} tries, and no other "
+                                   f"licensed voice is set up ({self.fallback_reason}).", providers=tuple(unreached))
         if licensed_only:
             raise NoLicensedVoice("No commercially licensed voice is available: "
                                   + (self.fallback_reason or "set up ElevenLabs on a paid plan") + ".")
@@ -941,6 +1021,7 @@ class AudioEngine:
 
     def voice_quota(self) -> Optional[Dict[str, Any]]:
         """ElevenLabs character quota for this billing period, or None if unavailable."""
+        self.quota_unreached = False
         if not is_configured(self.eleven_key):
             return None
         try:
@@ -957,6 +1038,7 @@ class AudioEngine:
                     "used": int(j.get("character_count") or 0),
                     "limit": int(j.get("character_limit") or 0), "resets": j.get("next_character_count_reset_unix")}
         except Exception as e:
+            self.quota_unreached = _voice_interrupted(e)
             log.warning("Could not read ElevenLabs quota: %s", e)
             return None
 

@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 from PIL import Image
 
-from . import config, media_budget
+from . import config, media_budget, provider_status
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
 from .footage import download, probe
 from .typography import cover_crop
@@ -437,36 +437,74 @@ def passes_gates(clip: Path, keep: bool = True) -> bool:
 
 
 # ----------------------------------------------------------------- Kling
-_NO_CREDIT = re.compile(r"balance|credit|insufficient|top.?up|recharge|arrears|quota exceeded|"
-                                      r"not enough (?:money|funds)", re.IGNORECASE)
+_NO_CREDIT = re.compile(
+    r"\b(?:payment required|top.?up|recharge|arrears|quota exceeded|out of credits?|"
+    r"(?:no|low|insufficient|not enough) (?:(?:account|available) )?(?:balance|credits?|money|funds)|"
+    r"(?:balance|credits?) (?:is |are )?(?:not enough|insufficient|exhausted|depleted|too low|zero))\b",
+    re.IGNORECASE)
 
 
 def out_of_credit(message: str) -> bool:
     """A provider's refusal for want of credit ("Account balance not enough"), not for the request."""
-    return bool(_NO_CREDIT.search(message or ""))
+    return bool(_NO_CREDIT.search(re.sub(r"[_\s-]+", " ", message or "")))
 
 
 def fallback_note(used: List[str], tried_paid: bool) -> str:
     """The review card's line when no AI motion was made because a paid provider is out of credit, or because this
-    run's paid clip showed no visible motion ("" otherwise): "Opening motion: parallax (Kling out of credit)"."""
+    run's paid clip showed no visible motion ("" otherwise): "Motion: Kling has no balance; stills used"."""
     if used or not tried_paid:
         return ""
-    from . import provider_status
     shut = [n for n in ("kling",) if n in provider_status.capped()]
     if not shut:
         if last_motion_rejection:  # paid for and refused: the operator sees where the money went
             return f"🎞 Opening motion: parallax (the paid clip had {last_motion_rejection}; kept in motion/rejected)"
         return ""
     names = ", ".join(provider_status.NAMES.get(n, n) for n in shut)
-    return f"🎞 Opening motion: parallax ({names} out of credit)"
+    return f"🎞 Motion: {names} has no balance; stills used"
 
 
 def kling_available() -> bool:
     return config.is_configured(config.KLING_API_KEY)
 
 
+def _kling_problem(part: dict) -> str:
+    """Read error fields only, never a prompt or the URLs of generated clips."""
+    # https://kling.ai/document-api/api/get-started/error-codes
+    # 1101 is an overdue payment, 1102 an exhausted or expired pack. Other 429s can be rate limits.
+    if str(part.get("code")) in ("1101", "1102"):
+        return "Insufficient account balance"
+    return " ".join(str(part.get(key) or "") for key in (
+        "code", "message", "task_status_msg", "error", "detail")).strip()
+
+
+def _kling_check(status: int, words: str) -> None:
+    if status == 402 or out_of_credit(words):
+        provider_status.note_capped("kling", "the account balance is not enough; top up Kling")
+        raise MotionError("Kling has no balance")
+
+
+def _kling_reply(response: requests.Response) -> dict:
+    """Payment can be refused on submission or polling, including by a plain-text HTTP 402."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    words = _kling_problem(data) if isinstance(data, dict) else response.text
+    _kling_check(response.status_code, words)
+    # Even a failed envelope can carry its only explanation inside the submitted task or the poll's task list.
+    nested = data.get("data") if isinstance(data, dict) else None
+    task = nested[0] if isinstance(nested, list) and nested else nested
+    if isinstance(task, dict):
+        _kling_check(response.status_code, _kling_problem(task))
+    if not isinstance(data, dict) or response.status_code >= 400 or data.get("code") not in (0, None):
+        raise MotionError(f"Kling rejected the request ({response.status_code}): {words[:300]}")
+    return data
+
+
 def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetype: str = "megastructure",
                   on_billed: Optional[Callable[[], None]] = None) -> Path:
+    if provider_status.asked_today("kling"):
+        raise MotionError("Kling has no balance. Already checked today.")
     base = "https://api-singapore.klingai.com"
     headers = {"Authorization": f"Bearer {config.KLING_API_KEY}", "Content-Type": "application/json"}
     active_prompt = prompt or PROMPT
@@ -476,29 +514,31 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
         "options": {"watermark_info": {"enabled": False}}
     }
     resp = requests.post(f"{base}/image-to-video/kling-3.0", headers=headers, json=body, timeout=60)
-    data = resp.json() if resp.content else {}
-    if resp.status_code >= 400 or data.get("code") not in (0, None):
-        message = str(data.get('message') or resp.text[:300])
-        if out_of_credit(message):
-            # Said on the dashboard as soon as it is seen, not only in the log (production Derinkuyu, 2026-10-29:
-            # "Account balance not enough" fell back to parallax silently).
-            from . import provider_status
-            provider_status.note_capped("kling", f"the account balance is not enough ({message[:120]}); top up Kling")
-        raise MotionError(f"Kling rejected the request ({resp.status_code}): {message}")
-    from . import provider_status
-    provider_status.clear("kling")  # a request accepted: any out-of-credit notice is over
-    task_id = (data.get("data") or {}).get("id")
+    data = _kling_reply(resp)
+    submitted = data.get("data")
+    task_id = submitted.get("id") if isinstance(submitted, dict) else None
     if not task_id:
+        if data.get("code") == 0 and submitted == {}:
+            provider_status.clear("kling")
         raise MotionError("Kling returned no task id")
     deadline = time.monotonic() + TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         time.sleep(POLL_SECONDS)
-        q = requests.get(f"{base}/tasks", headers=headers, params={"task_ids": task_id}, timeout=30).json()
-        task = (q.get("data") or [{}])[0]
+        poll = requests.get(f"{base}/tasks", headers=headers, params={"task_ids": task_id}, timeout=30)
+        q = _kling_reply(poll)
+        tasks = q.get("data")
+        if tasks is None or tasks == []:
+            continue   # an accepted job may not be visible yet, keep asking for this id until the same deadline
+        task = tasks[0] if isinstance(tasks, list) and tasks else tasks
+        if not isinstance(task, dict):
+            raise MotionError("Kling returned no task status")
         if task.get("status") == "failed":
-            raise MotionError(f"Kling failed: {task.get('message', '')}")
+            raise MotionError(f"Kling failed: {_kling_problem(task)[:300]}")
         if task.get("status") == "succeeded":
-            video = next((o for o in task.get("outputs", []) if o.get("type") == "video" and o.get("url")), None)
+            provider_status.clear("kling")
+            outputs = task.get("outputs")
+            video = next((o for o in outputs if isinstance(o, dict) and o.get("type") == "video" and o.get("url")),
+                         None) if isinstance(outputs, list) else None
             if not video:
                 raise MotionError("Kling returned no video")
             if on_billed:

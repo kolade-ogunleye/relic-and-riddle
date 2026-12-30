@@ -62,6 +62,7 @@ def current(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews", notes.NOT_APPROVABLE + "*")), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)),
+                       (_quiet_providers, ("providers-quiet",)),
                        (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "low-queue")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
@@ -180,6 +181,19 @@ def _providers(db) -> list[dict[str, Any]]:
                     "body": "\n".join(ln.removeprefix("⛔ ") for ln in lines), "count": len(lines),
                     "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]})
     return out
+
+
+def _quiet_providers(db) -> list[dict[str, Any]]:
+    """rc104: a paid service that refuses for want of credit while another stands in (Kling, from 29 October on) is
+    said, once for each day it refused: its words name that day, so the item is written again, and comes back after
+    a Dismiss, only then."""
+    from . import provider_status
+    body, matter = provider_status.quiet_notice()
+    if not body:
+        return []
+    return [{"key": PREFIX + "providers-quiet", "section": notes.INFO, "emoji": "💤", "subject": "", "body": body,
+             "title": "A paid service is out of credit", "count": len(matter), "matter": matter,
+             "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]}]
 
 
 def _photo_hold(db) -> list[dict[str, Any]]:

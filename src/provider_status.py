@@ -10,10 +10,11 @@ Claude call failing ("You will regain access on 2026-11-01") and the log the onl
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from . import config
+from .local_time import local
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +58,33 @@ def next_month() -> str:
 
 
 def note_capped(provider: str, message: str, until: Optional[str] = None) -> None:
-    """Records that a provider refused for want of credit or quota. Never raises."""
-    data = _load()
-    data[provider] = {"message": message[:300], "until": until or until_from(message),
-                      "at": datetime.now(timezone.utc).isoformat()}
+    """Records that a provider refused for want of credit or quota: "at" is this refusal, "since" the first one of
+    the row of them (rc104: Kling refused every run from 29 October on and each refusal looked like the first).
+    Never raises."""
+    data, now = capped(), datetime.now(timezone.utc).isoformat()
+    prior = data.get(provider) or {}   # before rc104 only the most recent known refusal was recorded
+    data[provider] = {"message": message[:300], "until": until or until_from(message), "at": now,
+                      "since": prior.get("since") or prior.get("at") or now}
     _save(data)
+
+
+def _day(entry: dict, key: str, *, year: bool = False) -> str:
+    """The operator's day an entry's time fell on ("29 Oct"), "" when it has none."""
+    at = entry.get(key) or (entry.get("at") if key == "since" else None)
+    try:
+        return local(at).strftime("%d %b %Y" if year else "%d %b").lstrip("0") if at else ""
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+def asked_today(provider: str) -> bool:
+    """Whether this shut provider already refused a request today: it is asked once a day, not once a run, and that
+    one request is what finds the balance back."""
+    entry = capped().get(provider) or {}
+    try:
+        return bool(entry.get("at")) and local(entry["at"]).date() == local(datetime.now(UTC)).date()
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def clear(provider: str) -> None:
@@ -119,11 +142,35 @@ def matters(provider: str, shut: dict[str, dict]) -> bool:
     return not any(used(p) and p not in shut for p in ("gemini-billed", "claude", "openai") if p != provider)
 
 
+def _quiet_line(provider: str, entry: dict) -> str:
+    day = _day(entry, "since")
+    name = NAMES[provider]
+    return (f"💤 {name[:1].upper() + name[1:]} is out of credit or at its limit"
+            f"{' since ' + day if day else ''}: {FALLBACKS[provider]}")
+
+
+def motion_line() -> str:
+    """A single Home line while enabled motion is waiting for credit."""
+    entry = capped().get("kling") if used("kling") else None
+    return _quiet_line("kling", entry) if entry and not entry.get("until") else ""
+
+
 def quiet_lines() -> list[str]:
     """One quiet line on Status for each provider that is shut, in use, and needs nothing of you (HTML)."""
     shut = capped()
-    return [f"💤 {NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit or at its limit: {FALLBACKS[p]}"
-            for p in shut if p in NAMES and used(p) and not matters(p, shut)]
+    return [_quiet_line(p, shut[p]) for p in shut if p in NAMES and used(p) and not matters(p, shut)]
+
+
+def quiet_notice() -> tuple[str, list[str]]:
+    """(the words, what they are about) of the one message for those of quiet_lines that stay shut until somebody
+    adds credit (no date ends them; a monthly cap ends by itself): said once for each day one of them refused, not
+    once a run. ("", []) when there is none."""
+    shut = capped()
+    quiet = [p for p in shut if p in NAMES and used(p) and not matters(p, shut) and not shut[p].get("until")]
+    lines = [f"{NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit"
+             f"{' since ' + day if (day := _day(shut[p], 'since')) else ''}; it last refused on "
+             f"{_day(shut[p], 'at', year=True) or 'a day not recorded'}. Meanwhile {FALLBACKS[p]}." for p in quiet]
+    return "\n".join(lines), [f"{p} {_day(shut[p], 'at', year=True)}" for p in quiet]
 
 
 def dashboard_lines() -> List[str]:

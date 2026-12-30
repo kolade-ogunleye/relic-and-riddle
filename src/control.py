@@ -1713,7 +1713,8 @@ def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
     out = [today.not_in_order(db, now), beat if beat.startswith("⚠️") else ""]   # these two are on no pinned card
     out += ["⚠️ " + html.escape(p) for p in accounts.cached(db).get("problems") or []]
     out += provider_status.dashboard_lines() + voice_gate_lines(db)
-    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "cond:disk", "meta-token")
+    said = ("cond:accounts", "accounts", "cond:providers", "cond:providers-quiet", "voice-gate-off", "cond:disk",
+            "meta-token")
     if config.TELEGRAM_CLEAN_CHAT:
         for item in notes.shown_items(db):
             kind = message_table.find(item["dedupe_key"])

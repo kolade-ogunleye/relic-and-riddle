@@ -1088,17 +1088,22 @@ def test_the_free_plan_is_still_called_the_free_plan(monkeypatch, tmp_path):
 
 
 def test_the_subscription_call_failing_holds_a_real_run_with_the_true_reason(monkeypatch, tmp_path):
-    """The real voice_quota on a network fault (stand-in for requests.get: no call leaves the test)."""
+    """The real voice_quota on a network fault (stand-in for requests.get: no call leaves the test). rc104: the
+    network's fault is an outage the run goes on from by itself, not a missing licence that waits for a person."""
     import requests
+
+    from src.audio_engine import VoiceUnreachable
     eng = AudioEngine(eleven_key="k" * 20, eleven_voice="v", azure_key="", azure_region="")
+    eng.pause = lambda seconds: None
 
     def timeout(url, **kw):
         raise requests.Timeout("timed out")
     monkeypatch.setattr("src.audio_engine.requests.get", timeout)
     monkeypatch.setattr(eng, "_generate_elevenlabs", lambda *a: pytest.fail("not voiced on an unread plan"))
     assert eng.voice_quota() is None
-    held = real_take(eng, tmp_path)
-    assert held is not None and "Free plan" not in str(held) and "could not be read" in str(held)
+    with pytest.raises(VoiceUnreachable) as held:
+        eng.generate_narration("x", tmp_path / "v.wav", licensed_only=True)
+    assert "Free plan" not in str(held.value) and "could not be read" in str(held.value)
 
 
 def test_the_live_probe_says_an_unread_plan_as_unread_not_as_an_empty_balance(monkeypatch):

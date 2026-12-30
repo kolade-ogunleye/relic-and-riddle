@@ -139,6 +139,7 @@ TABLE = (
     # ---- the bot
     Kind("cond:accounts", AS_TODAY, 10, "A sign-in or key does not work", "Accounts", 6),
     Kind("cond:providers", RINGS, 10, "A service does not answer or its limit is reached"),
+    Kind("cond:providers-quiet", WAITS, 18, "A paid service is out of credit; another stands in", "Status"),
     Kind("claude-first", WAITS, 18, "Who writes now, Claude or Gemini, and why: money, an outage, a missing key",
          "Status"),
     Kind("voice-gate-off", RINGS, 10, "The voice licence is not checked"),

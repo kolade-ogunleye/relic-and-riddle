@@ -94,3 +94,10 @@ def test_the_next_day_it_is_asked_once_more_and_said_once_more_since_the_first_d
     notice_conditions.sync(db)
     assert provider_status.capped() == {} and provider_status.quiet_lines() == [] and _quiet_items(db) == []
     assert motion.fallback_note([], tried_paid=True) == ""
+
+
+def test_a_cap_that_ends_by_itself_is_a_status_line_and_no_message(db, clips):
+    provider_status.note_capped("kling", "the monthly cap is spent", until=provider_status.next_month())
+    notice_conditions.sync(db)
+    assert len(provider_status.quiet_lines()) == 1 and provider_status.quiet_notice() == ("", [])
+    assert _quiet_items(db) == []

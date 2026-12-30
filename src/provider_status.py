@@ -143,11 +143,12 @@ def quiet_lines() -> list[str]:
 
 
 def quiet_notice() -> tuple[str, list[str]]:
-    """(the words, what they are about) of the one message for the shut providers of quiet_lines: said once for each
-    day one of them refused, not once a run. ("", []) when there is none."""
+    """(the words, what they are about) of the one message for those of quiet_lines that stay shut until somebody
+    adds credit (no date ends them; a monthly cap ends by itself): said once for each day one of them refused, not
+    once a run. ("", []) when there is none."""
     shut = capped()
-    quiet = [p for p in shut if p in NAMES and used(p) and not matters(p, shut)]
-    lines = [f"{NAMES[p][:1].upper() + NAMES[p][1:]} has no credit left or is at its limit"
+    quiet = [p for p in shut if p in NAMES and used(p) and not matters(p, shut) and not shut[p].get("until")]
+    lines = [f"{NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit"
              f"{' since ' + day if (day := _day(shut[p], 'since')) else ''}; it last refused on "
              f"{_day(shut[p], 'at') or 'a day not recorded'}. Meanwhile {FALLBACKS[p]}." for p in quiet]
     return "\n".join(lines), [f"{p} {_day(shut[p], 'at')}" for p in quiet]

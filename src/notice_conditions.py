@@ -184,14 +184,15 @@ def _providers(db) -> list[dict[str, Any]]:
 
 
 def _quiet_providers(db) -> list[dict[str, Any]]:
-    """rc104: a paid extra that refuses for want of balance (Kling, from 29 October on) is said, once for each day it
-    refused: its words name that day, so the item is written again, and comes back after a Dismiss, only then."""
+    """rc104: a paid service that refuses for want of credit while another stands in (Kling, from 29 October on) is
+    said, once for each day it refused: its words name that day, so the item is written again, and comes back after
+    a Dismiss, only then."""
     from . import provider_status
     body, matter = provider_status.quiet_notice()
     if not body:
         return []
     return [{"key": PREFIX + "providers-quiet", "section": notes.INFO, "emoji": "💤", "subject": "", "body": body,
-             "title": "A paid extra has no balance", "count": len(matter), "matter": matter,
+             "title": "A paid service is out of credit", "count": len(matter), "matter": matter,
              "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]}]
 
 

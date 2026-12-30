@@ -491,6 +491,11 @@ def _kling_reply(response: requests.Response) -> dict:
         data = None
     words = _kling_problem(data) if isinstance(data, dict) else response.text
     _kling_check(response.status_code, words)
+    # Even a failed envelope can carry its only explanation inside the submitted task or the poll's task list.
+    nested = data.get("data") if isinstance(data, dict) else None
+    task = nested[0] if isinstance(nested, list) and nested else nested
+    if isinstance(task, dict):
+        _kling_check(response.status_code, _kling_problem(task))
     if not isinstance(data, dict) or response.status_code >= 400 or data.get("code") not in (0, None):
         raise MotionError(f"Kling rejected the request ({response.status_code}): {words[:300]}")
     return data
@@ -511,8 +516,6 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
     resp = requests.post(f"{base}/image-to-video/kling-3.0", headers=headers, json=body, timeout=60)
     data = _kling_reply(resp)
     submitted = data.get("data")
-    if isinstance(submitted, dict):
-        _kling_check(resp.status_code, _kling_problem(submitted))
     task_id = submitted.get("id") if isinstance(submitted, dict) else None
     if not task_id:
         if data.get("code") == 0 and submitted == {}:
@@ -524,10 +527,11 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
         poll = requests.get(f"{base}/tasks", headers=headers, params={"task_ids": task_id}, timeout=30)
         q = _kling_reply(poll)
         tasks = q.get("data")
+        if tasks is None or tasks == []:
+            continue   # an accepted job may not be visible yet, keep asking for this id until the same deadline
         task = tasks[0] if isinstance(tasks, list) and tasks else tasks
         if not isinstance(task, dict):
             raise MotionError("Kling returned no task status")
-        _kling_check(poll.status_code, _kling_problem(task))
         if task.get("status") == "failed":
             raise MotionError(f"Kling failed: {_kling_problem(task)[:300]}")
         if task.get("status") == "succeeded":

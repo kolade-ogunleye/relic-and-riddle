@@ -225,3 +225,39 @@ def test_payment_reason_on_envelope_or_task_is_final(db, clips, monkeypatch, tmp
     assert provider_status.asked_today("kling")
     assert len(sent) == 1 and len(polled) == int(step == "poll")
     assert media_budget.spent(db) == 0
+
+
+@pytest.mark.parametrize("step", ["submit", "poll"])
+def test_payment_reason_inside_an_error_envelope_is_kept(db, clips, monkeypatch, tmp_path, step):
+    refused = _Kling(400, {"code": 400, "data": {"message": "Payment required"}})
+    task = _Kling(200, {"data": {"id": "x"}})
+    poll = _Kling(200, {"code": 400, "data": [{"status": "failed", "message": "Insufficient balance"}]})
+    sent = []
+    monkeypatch.setattr(motion, "POLL_SECONDS", 0)
+    first = refused if step == "submit" else task
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: sent.append(1) or first)
+    monkeypatch.setattr(motion.requests, "get", lambda *a, **kw: poll)
+    for number in range(2):
+        assert motion.apply(db, [clips], tmp_path / str(number) / "motion") == ([clips], [])
+    assert provider_status.asked_today("kling") and len(sent) == 1 and media_budget.spent(db) == 0
+
+
+@pytest.mark.parametrize("first", [{"code": 0, "data": []}, {"code": 0, "data": None}, {"code": 0}])
+def test_accepted_task_survives_an_empty_poll_and_bills_once(db, clips, monkeypatch, tmp_path, first):
+    sent, asked = [], []
+    answers = iter([first, {"data": [{"status": "processing"}]},
+                    {"data": [{"status": "succeeded", "outputs": [{"type": "video", "url": "fixture"}]}]}])
+
+    def poll(*args, **kwargs):
+        asked.append(kwargs["params"]["task_ids"])
+        return _Kling(200, next(answers))
+
+    monkeypatch.setattr(motion, "POLL_SECONDS", 0)
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: sent.append(1) or _Kling(200, {"data": {"id": "x"}}))
+    monkeypatch.setattr(motion.requests, "get", poll)
+    monkeypatch.setattr(motion, "download", lambda url, provider, dest: dest)
+    monkeypatch.setattr(motion, "_finish", lambda raw, out, **kw: out)
+    target = tmp_path / "clip.mp4"
+    assert motion.animate(db, clips, target) == (target, "kling-3.0")
+    assert len(sent) == 1 and asked == ["x"] * 3 and not provider_status.asked_today("kling")
+    assert media_budget.spent(db) == pytest.approx(6 * motion.KLING_EST_PRICE_PER_SEC)

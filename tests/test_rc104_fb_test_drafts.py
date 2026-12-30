@@ -16,6 +16,7 @@ import test_rc100_daily_text as day
 from src import config, control, fb_text_post as ft, fb_text_supply as supply, fb_text_trial as trial
 from src import fb_text_week as week, feed_budget, feed_reader, feed_switch, free_llm, job_names, llm, operator_jobs
 from src import ops, script_engine, telegram_ui
+from src.free_llm import structured as _structured_writer
 from src.posting_view import POSTS_ONLY_PROMOTED_KEY
 
 desk, models, clock = day.desk, day.models, day.clock
@@ -1155,3 +1156,175 @@ def test_each_retry_checks_for_cancellation_but_other_jobs_are_unchanged(monkeyp
             send("again")
     send("other job")
     assert sent == ["first", "other job"]
+
+
+class _Answered(Exception):
+    """End an allowed transport at its last local boundary."""
+
+
+@pytest.mark.parametrize("prompt", ["prompt", [{"type": "text", "text": "prompt"}]], ids=["text", "image"])
+@pytest.mark.parametrize("reason", [operator_jobs.JobCancelled, feed_budget.WeekChanged, None])
+def test_a_rejected_thinking_level_needs_permission_for_its_retry(prompt, reason, monkeypatch):
+    from types import SimpleNamespace
+    from src import gemini
+
+    calls = []
+
+    def permission():
+        if calls and reason:
+            raise reason()
+
+    def transport(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            raise _Answered()
+        if isinstance(prompt, str):
+            raise gemini.GeminiError("HTTP 400 thinking_level")
+        return SimpleNamespace(status_code=400, text="unsupported thinkingLevel")
+
+    monkeypatch.setattr(gemini, "_post", transport)
+    monkeypatch.setattr(gemini.requests, "post", transport)
+    with ft.heard_between(permission), pytest.raises(reason or _Answered):
+        gemini.structured("system", prompt, feed_reader.ReaderReport, model="fake", key="fake", thinking="medium")
+    assert len(calls) == (1 if reason else 2)
+
+
+@pytest.mark.parametrize("reason", [operator_jobs.JobCancelled, feed_budget.WeekChanged])
+@pytest.mark.parametrize("where", ["hold", "parse", "research", "research_with_evidence"])
+@pytest.mark.parametrize("reserve", [False, True])
+def test_a_late_stop_releases_unsent_work_and_prevents_sdk_retries(where, reason, reserve, monkeypatch):
+    from types import SimpleNamespace
+    from src import claude_first
+
+    calls, reservations, released, settled = [], [], [], []
+    stopped = threading.Event()
+
+    def permission():
+        if stopped.is_set():
+            raise reason()
+
+    def hold(amount):
+        reservations.append(amount)
+        if where == "hold":
+            stopped.set()
+        return "reserved"
+
+    def transport(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1 and "fallbacks" in kwargs and where != "hold":
+            stopped.set()
+            raise TypeError("unsupported keyword argument fallbacks")
+        raise _Answered()
+
+    def setup(*args):
+        if not reserve and where == "hold":
+            stopped.set()  # similarly, the SDK options can take time to prepare
+        return {"fallbacks": "default"}
+
+    endpoint = SimpleNamespace(parse=transport, create=transport)
+    monkeypatch.setattr(claude_first, "on", lambda: reserve)
+    monkeypatch.setattr(claude_first, "hold", hold)
+    monkeypatch.setattr(claude_first, "release", released.append)
+    monkeypatch.setattr(claude_first, "settle", lambda *args: settled.append(args))
+    monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=endpoint)))
+    monkeypatch.setattr(llm, "_model_kwargs", setup)
+    monkeypatch.setattr(llm, "_first_request", lambda send, models: (send("stub"), "stub"))
+    with ft.heard_between(permission), pytest.raises(reason):
+        if where in ("research", "research_with_evidence"):
+            getattr(llm, where)("system", "prompt", web_search_uses=1)
+        else:
+            llm.structured_call("system", "prompt", feed_reader.ReaderReport)
+    assert len(calls) == (0 if where == "hold" else 1)
+    assert len(reservations) == int(reserve)
+    assert released == (["reserved"] if reserve else [])
+    assert not settled
+
+
+@pytest.mark.parametrize("variant", ["empty", "cancel", "monday", "answered", "estimated", "stale"])
+def test_each_billed_attempt_counts_once_and_cannot_fund_an_extra_draft(dry, monkeypatch, variant):
+    from contextlib import nullcontext
+    from src import claude_first, gemini, provider_status
+
+    now, attempts, billed, logical, stop = [SUNDAY], [], [], [], threading.Event()
+    dry.set_setting(feed_budget.SPENT, json.dumps({"week": feed_budget.week_of(SUNDAY), "usd": 7.80}))
+    monkeypatch.setattr(trial, "MOST", 2)
+    monkeypatch.setattr(feed_budget, "equivalent", lambda model, i, o: (i + o) / 1000)
+    monkeypatch.setattr(claude_first, "ask", lambda *args, **kwargs: None)
+    monkeypatch.setattr(provider_status, "clear", lambda *args: None)
+    monkeypatch.setattr(free_llm, "paid_fallback_allowed", lambda: True)
+    monkeypatch.setattr(free_llm, "_paid_cap", lambda *_: 10)
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda *_: 0)
+    monkeypatch.setattr(free_llm, "_most", lambda *_: 0.5)
+    monkeypatch.setattr(free_llm, "_hold", lambda *_: "held")
+    monkeypatch.setattr(free_llm, "_wait", lambda *_: None)
+    monkeypatch.setattr(free_llm, "_tier_behind_ready", lambda: False)
+    monkeypatch.setattr(free_llm, "_announced", set())
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "mock-paid")
+    monkeypatch.setattr(config, "GEMINI_FREE_API_KEY", "mock-free")
+    monkeypatch.setattr(config, "is_configured", lambda *_: True)
+
+    def book(*args, **kwargs):
+        used = gemini.used()
+        billed.append((used.tokens_in + used.tokens_out + used.unanswered_in + used.unanswered_out) / 1000)
+
+    def fake(system, prompt, schema, **kwargs):
+        attempts.append(now[0])
+        if variant == "estimated" and len(attempts) == 1:
+            gemini._add_usage(gemini.Used(unanswered_in=100, unanswered_out=25))
+            raise gemini.RequestTimedOut("no response")
+        gemini._set_usage(100, 25)
+        if variant not in ("answered", "stale") and len(attempts) == 1:
+            if variant == "cancel":
+                stop.set()
+            elif variant == "monday":
+                now[0] += timedelta(days=1)
+            raise gemini.EmptyReply("billed without an answer")
+        return dry.models.write(system, prompt, schema)
+
+    def paid_only(model, system, prompt, schema, role, attempts, task_class, timeout, thinking):
+        if variant == "stale":
+            gemini._set_usage(500, 200)
+            free_llm._attempts.get().append({"key": "free", "status": "skipped", "seconds": 0.0})
+        return free_llm._paid_fallback(system, prompt, schema, model, task_class, "offline", outage=True)
+
+    monkeypatch.setattr(free_llm.cost_ledger, "book", book)
+    monkeypatch.setattr(gemini, "structured", fake)
+    monkeypatch.setattr(free_llm, "_structured_on", paid_only)
+    monkeypatch.setattr(script_engine, "_structured", lambda s, p, schema, **kw: _structured_writer(s, p, schema))
+    expected = {"cancel": operator_jobs.JobCancelled, "monday": operator_jobs.Refusal}.get(variant)
+    with pytest.raises(expected) if expected else nullcontext():
+        with operator_jobs.cancellable(stop), ops.on_llm_call(lambda *a: logical.append(a)):
+            trial.job(dry, lambda: now[0])
+    total = 1 if expected else 2
+    assert len(attempts) == total
+    assert billed == [0.125] * total
+    assert feed_budget.spent(dry, SUNDAY) == pytest.approx(7.80 + sum(billed))
+    assert trial.spent_by(dry) == pytest.approx(sum(billed))
+    assert len(logical) == (2 if variant in ("answered", "stale") else 1)
+    assert not dry.get_setting(feed_budget.PENDING_TEST) and _rows(dry) == 0
+
+
+@pytest.mark.parametrize("reason", [operator_jobs.JobCancelled, feed_budget.WeekChanged])
+def test_a_stream_checks_the_permission_on_its_own_thread(monkeypatch, reason):
+    from types import SimpleNamespace
+    from src import claude_first
+
+    caller = threading.get_ident()
+    released, charged = [], []
+
+    def permission():
+        if threading.get_ident() != caller:
+            raise reason()
+
+    def stream(**kw):
+        pytest.fail("the stream started after permission ended")
+
+    monkeypatch.setattr(claude_first, "on", lambda: True)
+    monkeypatch.setattr(claude_first, "hold", lambda amount: "held")
+    monkeypatch.setattr(claude_first, "release", released.append)
+    monkeypatch.setattr(claude_first, "settle", lambda *args: charged.append(args))
+    endpoint = SimpleNamespace(stream=stream)
+    send = llm._metered(lambda model: llm._streamed(endpoint, 3, model=model), "s", "p", 32)
+    with ft.heard_between(permission), pytest.raises(reason):
+        send("fake")
+    assert released == ["held"] and not charged

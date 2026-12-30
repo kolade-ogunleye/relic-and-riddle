@@ -171,7 +171,7 @@ def metered(db: Any, now: datetime, *, trial: bool = False) -> Iterator[Callable
         except Exception as exc:
             raise CostUncertain("Could not record the start of this test draft.") from exc
     try:
-        with run_context(RUN), on_llm_call(count):
+        with run_context(RUN), on_llm_call(count, include_retries=trial):
             yield check_cost
     finally:
         try:

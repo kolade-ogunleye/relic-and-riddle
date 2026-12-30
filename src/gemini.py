@@ -400,6 +400,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
     the vision call and generation_config.thinking_level on the text call (QF-99), since by default the model thinks
     at length (a 10-beat scene plan spent 20,000 output tokens and 2.5 minutes thinking, 2026-10-24). A model that
     rejects the field is called again without it. used() then holds what it used, also when it fails."""
+    from .llm import check_dispatch
     _set_usage(0, 0)
     if isinstance(prompt, list):
         parts = []
@@ -439,6 +440,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
 
         def post(payload):
             started, limit = time.perf_counter(), timeout or vision_timeout(n_images)
+            check_dispatch()
             try:
                 return requests.post(url, headers={"x-goog-api-key": target_key, "Content-Type": "application/json"},
                                      json=payload, timeout=limit)
@@ -491,6 +493,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
     level = THINKING_LEVELS.get((thinking or "").lower())
     if level:   # QF-99: the requested effort, as the Interactions API takes it
         body["generation_config"] = {"thinking_level": level}
+    check_dispatch()
     try:
         data = _post(body, key=key, timeout=timeout or 300)
     except GeminiError as e:
@@ -501,6 +504,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
         log.warning("%s refused thinking_level %r (HTTP 400); sent again without it, at its default level.",
                     model or GEMINI_MODEL, level)
         del body["generation_config"]
+        check_dispatch()
         data = _post(body, key=key, timeout=timeout or 300)
     _add_usage(_interaction_used(data))
     text = "".join(b.get("text", "") for b in _text_blocks(data)).strip()

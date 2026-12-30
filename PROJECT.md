@@ -141,6 +141,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): and how many text posts a week (Two a week, Every day): the stored choice wins over `FB_TEXT_POSTS`, `FB_PHOTO_CARDS` and `FB_TEXT_POST_DAYS`, the starting values; the one reader of all of them |
 | `src/fb_text_post.py` | Facebook text posts, one every day (QF-151, rc100): five formats, the facts each needs, the writer and its rules, the checks, the review card, booking and posting via upload_text; the lane machinery the photo card shares. |
 | `src/fb_text_supply.py` | Which published episode, or which date in history, gives a day's post its facts: topics in turn, nothing told twice, sensitive ones a clear day apart. |
+| `src/fb_text_trial.py` | Draft now (test) creates private Facebook drafts on the dry-run bot. It checks consent, tracks the weekly cost and keeps finished drafts after cancellation. |
 | `src/fb_text_week.py` | 📝 Facebook week: the next days' text posts and photo cards on one screen, each word for word; Approve all (one confirmation bound to the exact posts), Edit, Skip, Swap. |
 | `src/fb_post_report.py` | What the text posts and photo cards bring: their own numbers 1, 3, 7 and 28 days on, the formats compared after four weeks, and the Reels before and since. |
 | `src/fb_caption_check.py` | After each Reel, its text read back from Facebook once: a quiet line when the credit line is missing or cut there (rc103). |

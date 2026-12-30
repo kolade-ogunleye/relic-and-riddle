@@ -262,6 +262,10 @@ def _ask(key_name: str, *args, **kwargs):
     finally:
         attempts = _attempts.get()
         if attempts is not None:
+            from .ops import record_llm_attempt
+            used = gemini.used()
+            record_llm_attempt(kwargs.get("model") or config.GEMINI_MODEL,
+                               used.tokens_in + used.unanswered_in, used.tokens_out + used.unanswered_out)
             entry = {"key": key_name, "status": status, "seconds": round(time.perf_counter() - started, 2)}
             if _waited.get():
                 entry["waited"] = round(_waited.get(), 2)
@@ -580,7 +584,7 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     except Exception as e:
         tokens_in, tokens_out = gemini.last_usage() if tried else (0, 0)   # an answer nobody could use was paid for too
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
-                        tokens_in=tokens_in or 0, tokens_out=tokens_out or 0, attempts=tried)
+                        tokens_in=tokens_in or 0, tokens_out=tokens_out or 0, attempts=tried, metered_attempts=True)
         raise
     finally:
         _thinking_level.reset(token)
@@ -592,7 +596,7 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     if answered in ("free", "spare"):
         _record_free(model, tokens_in, tokens_out, task_class, key=answered)
     record_llm_call(current_task(), model, time.perf_counter() - started, tokens_in=tokens_in or 0,
-                    tokens_out=tokens_out or 0, role=role, attempts=tried)
+                    tokens_out=tokens_out or 0, role=role, attempts=tried, metered_attempts=True)
     return result
 
 

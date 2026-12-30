@@ -401,6 +401,21 @@ def check_dispatch() -> None:
     model_checkpoint.get()()
 
 
+class _StoppedBeforeSend(Exception):
+    """A local stop, distinguishable from a connection that failed after a possible charge."""
+
+    def __init__(self, reason: Exception):
+        super().__init__(str(reason))
+        self.reason = reason
+
+
+def _before_send() -> None:
+    try:
+        check_dispatch()
+    except Exception as exc:
+        raise _StoppedBeforeSend(exc) from exc
+
+
 def _metered(send: Callable[[str], object], system, messages, max_tokens: int, searches: int = 0
              ) -> Callable[[str], object]:
     """`send`, with each request's most possible cost held against the cap before it goes out. While Claude first is
@@ -413,6 +428,10 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
             started = time.monotonic()
             try:
                 return send(model)
+            except _StoppedBeforeSend as stop:
+                if _single():
+                    request_refused()
+                raise stop.reason from None
             except (anthropic.APIConnectionError, ValueError) as e:
                 # A connection that failed at once never reached Anthropic; one that timed out, broke off later or
                 # brought an answer nobody could read may have been billed
@@ -441,7 +460,12 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
             request_refused()
             raise
         try:
+            _before_send()  # the reservation may have waited
             response = send(model)
+        except _StoppedBeforeSend as stop:
+            claude_first.release(key)
+            request_refused()
+            raise stop.reason from None
         except anthropic.APIStatusError as e:   # refused before it began: not billed; in its middle: it was
             if e.status_code >= 400:
                 claude_first.release(key)
@@ -724,6 +748,7 @@ def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "h
     def send(model: str):
         kw = _model_kwargs(model, effort)
         try:
+            _before_send()
             return client.beta.messages.create(
                 model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
                 **kw,
@@ -731,6 +756,7 @@ def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "h
         except TypeError as e:
             if "fallbacks" in str(e):
                 kw.pop("fallbacks", None)
+                _before_send()
                 return client.beta.messages.create(
                     model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
                     **kw,
@@ -783,6 +809,7 @@ def research_with_evidence(system: str, prompt: str, *, web_search_uses: int, ef
     def send(model: str):
         kw = _model_kwargs(model, effort)
         try:
+            _before_send()
             return client.beta.messages.create(
                 model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
                 **kw,
@@ -790,6 +817,7 @@ def research_with_evidence(system: str, prompt: str, *, web_search_uses: int, ef
         except TypeError as e:
             if "fallbacks" in str(e):
                 kw.pop("fallbacks", None)
+                _before_send()
                 return client.beta.messages.create(
                     model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
                     **kw,
@@ -859,6 +887,7 @@ def _streamed(endpoint, within: float, **kw):
 
     def read() -> None:
         try:
+            _before_send()
             with endpoint.stream(**{**kw, "timeout": anthropic.Timeout(min(90.0, within), connect=10.0)}) as stream:
                 box["stream"] = stream
                 box["answer"] = stream.get_final_message()
@@ -866,7 +895,8 @@ def _streamed(endpoint, within: float, **kw):
             box["error"] = e
         finally:
             over.set()
-    threading.Thread(target=read, name="claude-stream", daemon=True).start()
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(read,), name="claude-stream", daemon=True).start()
     if not over.wait(within):
         if (stream := box.get("stream")) is not None:
             with suppress(Exception):   # the thread ends with it
@@ -901,6 +931,7 @@ def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, 
             return _streamed(client.beta.messages, request_timeout, model=model, max_tokens=max_tokens, system=system,
                              messages=[{"role": "user", "content": prompt}], output_format=schema, **kw)
         try:
+            _before_send()
             return parse_fn(
                 model=model, max_tokens=max_tokens, system=system,
                 messages=[{"role": "user", "content": prompt}],
@@ -909,6 +940,7 @@ def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, 
         except TypeError as e:
             if "fallbacks" in str(e):
                 kw.pop("fallbacks", None)
+                _before_send()
                 return parse_fn(
                     model=model, max_tokens=max_tokens, system=system,
                     messages=[{"role": "user", "content": prompt}],

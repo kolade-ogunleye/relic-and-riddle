@@ -248,7 +248,7 @@ def job(db: Any, now: datetime | Callable[[], datetime] | None = None, *, confir
     made_at = datetime.now(UTC).isoformat()
     _spending[str(db.db_path)] = 0.0
     drafts: list[dict[str, Any]] = []
-    with supply.dry_runs_count(), on_llm_call(_count(db)):
+    with supply.dry_runs_count(), on_llm_call(_count(db), include_retries=True):
         days = _days(db, began)
         made = supply.told(db)
         planned = _offers(db, days, made) if days else []

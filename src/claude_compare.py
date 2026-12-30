@@ -247,9 +247,10 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     lines = "\n".join(f"• {html.escape(str(t['title']))}" for t in topics)
     if mode == PICTURES:
         head = ("🖼 <b>Try the picture list for the writer?</b>\n\n" + lines + "\n\nEach script is written twice by "
-                "the same writer: once as now, once with the list of what the topic's photos show. Then each sentence "
+                "the same writer, once as now and once with the photos and other visual options. Each sentence "
                 "is held against the photos' captions, each key fact is asked after, and two other models score the "
-                "scripts without knowing which is which. The result says PASS, FAIL or NOT DECIDED; it needs "
+                "scripts without knowing which is which. Both the facts and the story must score at least as well. "
+                "The result says PASS, FAIL or NOT DECIDED and needs "
                 f"{PASS_MARK['least_topics']} topics or more.")
     else:
         head = (f"⚖️ <b>Compare Claude and Gemini?</b>\n\n{lines}\n\nEach script is written {len(ARMS)} times: by "
@@ -566,6 +567,34 @@ def counted(rows: list[dict[str, Any]], left_out: dict[str, str] | None = None
     return out, dropped
 
 
+def _blind_scores(rows: list[dict[str, Any]], scored: list[dict[str, Any]], topics: list[str]
+                  ) -> dict[str, dict[str, float]]:
+    """The same topics, judges and presentation orders for both scripts. Each topic has equal weight.
+
+    The judges already score the opening, pull and ending separately. Average those three as the story score.
+    A partial or duplicate reading cannot decide the trial, even if all the available numbers look good.
+    """
+    if not topics:
+        return {}
+    judges = judges_for(rows)
+    totals = {a: {"facts": 0.0, "story": 0.0} for a in PICTURE_ARMS}
+    for tid in topics:
+        expected = {(a, who, order) for a in PICTURE_ARMS for who in judges[tid] for order in ("AB", "BA")}
+        ratings = [v for v in scored if v.get("topic") == tid]
+        if not expected or len(ratings) != len(expected):
+            return {}
+        weight = len(PICTURE_ARMS) / (len(expected) * len(topics))
+        for v in ratings:
+            reading = (v.get("arm"), v.get("judge"), v.get("order"))
+            if reading not in expected or any(type(v.get(k)) is not int or not 1 <= v[k] <= 10 for k in SCORES):
+                return {}
+            expected.remove(reading)
+            total = totals[v["arm"]]
+            total["facts"] += v["facts"] * weight
+            total["story"] += (v["first_line"] + v["pull"] + v["end"]) * weight / 3
+    return {a: {k: round(value, 10) for k, value in measures.items()} for a, measures in totals.items()}
+
+
 def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped: str = "",
               left_out: dict[str, str] | None = None) -> dict[str, Any]:
     """PASS, FAIL or NOT DECIDED for the picture list, from the numbers alone, over the topics that count (counted);
@@ -576,6 +605,7 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
     judged by their words alone."""
     base, new = "without", "with"
     both, dropped = counted(rows, left_out)
+    ratings = _blind_scores(rows, scored, both)
     arms: dict[str, dict[str, Any]] = {}
     for a in (base, new):
         mine = [r for r in rows if r["arm"] == a and not r["mixed"]]
@@ -584,14 +614,13 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
         key = {k: sum(r["key"][k] for r in used) for k in ("facts", "told", "by_words", "words_all")}
         unmeasured = sum(len(r["key"]["not_measured"]) for r in used)
         words_lost = sum(len(r["key"]["words_lost"]) for r in used)
-        facts = [v["facts"] for v in scored if v.get("arm") == a and "facts" in v and v.get("topic") in both]
         arms[a] = {**total, "shown_share": _share(total["shown"], total["sentences"]),
                    "key_facts": key["facts"], "key_told": key["told"], "key_not_measured": unmeasured,
                    "key_judged_by_words": key["by_words"],
                    "key_told_share": _share(key["told"], key["facts"] - unmeasured),
                    "key_unmeasured_share": _share(unmeasured, key["facts"]),
                    "key_words_kept_share": _share(key["words_all"] - words_lost, key["words_all"]),
-                   "facts_score": sum(facts) / len(facts) if facts else None,
+                   "facts_score": ratings.get(a, {}).get("facts"), "story_score": ratings.get(a, {}).get("story"),
                    "scripts": len(mine), "passed_fact_check": sum(not r["failed"] for r in mine),
                    "pass_rate": _share(sum(not r["failed"] for r in mine), len(mine))}
     b, n = arms[base], arms[new]
@@ -623,7 +652,9 @@ def pass_mark(rows: list[dict[str, Any]], scored: list[dict[str, Any]], stopped:
         check("blind score for being true to its facts", "not lower",
               n["facts_score"] >= b["facts_score"] - 1e-9 if both_have("facts_score") else None),
         check("scripts that passed the fact check", "the same share, or more",
-              n["pass_rate"] >= b["pass_rate"] - 1e-9 if both_have("pass_rate") else None)]
+              n["pass_rate"] >= b["pass_rate"] - 1e-9 if both_have("pass_rate") else None),
+        check("blind story score (opening, pull and ending)", "not lower",
+              n["story_score"] >= b["story_score"] - 1e-9 if both_have("story_score") else None)]
     why = ([f"it stopped early ({stopped})"] if stopped else []) + (
         [f"only {len(both)} topic{'s' * (len(both) != 1)} counted, {PASS_MARK['least_topics']} are needed"]
         if len(both) < PASS_MARK["least_topics"] else []) + (
@@ -644,11 +675,14 @@ def _pct(value: float | None) -> str:
 def pass_mark_words(mark: dict[str, Any]) -> list[str]:
     """The pass mark's outcome in plain lines (HTML)."""
     b, n = mark["arms"]["without"], mark["arms"]["with"]
-    score = {a: "–" if x["facts_score"] is None else f"{x['facts_score']:.1f}" for a, x in mark["arms"].items()}
+    def scores(key: str) -> str:
+        return " → ".join("–" if x.get(key) is None else f"{x[key]:.1f}" for x in (b, n))
+
     numbers = [f"{_pct(b['shown_share'])} → {_pct(n['shown_share'])}", f"{b['rewrite']} → {n['rewrite']}",
                f"{n['baseline_key_facts_told']} of {n['baseline_key_facts']}; in all {b['key_told']} → {n['key_told']}",
-               f"{score['without']} → {score['with']}",
-               f"{b['passed_fact_check']} of {b['scripts']} → {n['passed_fact_check']} of {n['scripts']}"]
+               scores("facts_score"),
+               f"{b['passed_fact_check']} of {b['scripts']} → {n['passed_fact_check']} of {n['scripts']}",
+               scores("story_score")]
     sign = {True: "✅", False: "❌", None: "❔"}
     count = len(mark["topics_counted"])
     lines = ["", f"🖼 <b>Picture list: {mark['verdict']}</b>",
@@ -722,7 +756,7 @@ def judge(texts: dict[str, dict[str, str]], judges: dict[str, list[str]], where:
                     raise purse.why
                 row = {"topic": tid, "judge": who, "order": "".join(order)}
                 by = {s.text.strip().upper()[-1:]: s for s in got.scores} if got else {}
-                if set(by) != set(by_letter):
+                if set(by) != set(by_letter) or not got or len(got.scores) != len(by_letter):
                     said.append({**row, "left_out": "no whole verdict"})
                     continue
                 said += [{**row, "text": n, **by[n].model_dump(exclude={"text"})} for n in order]

@@ -4227,6 +4227,23 @@ class ScriptEngine:
         """What the run's photos show, for this call's writer: [] when none was given or the call hides it."""
         return [] if self.__dict__.get("_pictures_hidden") else list(getattr(self, "picture_inventory", None) or [])
 
+    def _picture_brief(self, mark: str, sheet: dict[str, Any] | None, *, edit: bool = False,
+                       with_note: bool = True, brief: str = "") -> str:
+        """Use local options beside the same photos in a first draft and an eligible correction."""
+        pictures = available_pictures(self._picture_list(), mark, PICTURES_EDIT_RULE if edit else PICTURES_RULE,
+                                      with_note=with_note, brief=brief)
+        topic = getattr(self, "picture_topic", None)
+        if not pictures or not topic:
+            return pictures
+        if getattr(self, "visual_options", None) is None:
+            from .writer_visuals import options
+            self.visual_options = options(topic, sheet)
+        if not self.visual_options:
+            return pictures
+        return (pictures + "\n" + prompt_fence.fence("visual_options", self.visual_options, mark)
+                + "\nThese are possible visuals only, subject to placement, rights and budget checks. "
+                "They supply no facts. Never read out these labels or rely on a clip or drawing being used.")
+
     def _revised(self, previous: dict[str, Any], findings: str, sheet: dict[str, Any]) -> ScriptPackage | None:
         """_revise_surgically for a length or fact finding, which may take a sentence out. The edit is told which
         sentences alone keep the title's and the cover's promise (production, 2026-12-26: a cover said burned and
@@ -4273,8 +4290,8 @@ class ScriptEngine:
         Returns None if the edits can't be applied cleanly (the caller then rewrites the draft)."""
         draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
         mark = prompt_fence.new_token()
-        pictures = available_pictures(self._picture_list(), mark, PICTURES_EDIT_RULE,
-                                      brief=findings) if self.__dict__.get("_edit_sees_pictures") else ""
+        pictures = (self._picture_brief(mark, sheet, edit=True, brief=findings)
+                    if self.__dict__.get("_edit_sees_pictures") else "")
         result = _structured(
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
@@ -4969,7 +4986,6 @@ class ScriptEngine:
         )
         sheet = self._sheet(topic)
         mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
-        inventory = self._picture_list()
         if sheet is not None:
             # Verify first, then write: the writer may use only the verified facts, with their hedges.
             notes, retrieved = self._sheet_context(sheet)
@@ -4985,7 +5001,7 @@ class ScriptEngine:
                         seen_q.add(q_text)
                         evidence_listing.append(f"- \"{q_text[:400]}\"")
             evidence_block = "\n".join(evidence_listing[:35])
-            pictures = available_pictures(inventory, mark, with_note=not evidence_block, brief=feedback)
+            pictures = self._picture_brief(mark, sheet, with_note=not evidence_block, brief=feedback)
             raw_evidence_str = (
                 "\n\n" + prompt_fence.fence_note(mark) + "\n"
                 + prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n"
@@ -5010,7 +5026,7 @@ class ScriptEngine:
                     raise LLMError("Research cited no sources; refusing to write an ungrounded script.")
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
-            pictures = available_pictures(inventory, mark, brief=feedback)
+            pictures = self._picture_brief(mark, sheet, brief=feedback)
             prompt = (
                 caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"

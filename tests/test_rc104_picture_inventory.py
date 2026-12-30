@@ -463,8 +463,42 @@ def _row(rows, arm, topic="a"):
 
 
 def _scored(without=8, with_=8, topics="abcde"):
-    return [{"topic": t, "arm": arm, "facts": facts, "judge": "j", "order": "AB"}
-            for arm, facts in (("without", without), ("with", with_)) for t in topics]
+    judges = compare.judges_for(_rows(topics=topics))
+    return [{"topic": t, "arm": arm, "facts": facts, "judge": who, "order": order,
+             "first_line": 8, "pull": 7, "end": 9}
+            for arm, facts in (("without", without), ("with", with_)) for t in topics
+            for who in judges[t] for order in ("AB", "BA")]
+
+
+@pytest.mark.parametrize("part", ["first_line", "pull", "end"])
+def test_story_cannot_get_worse_even_if_the_script_shows_more_and_loses_no_fact(part):
+    ratings = _scored()
+    for row in ratings:
+        if row["arm"] == "with":
+            row[part] -= 3
+    mark = compare.pass_mark(_rows(), ratings)
+    assert mark["verdict"] == "FAIL"
+    assert mark["arms"]["with"]["story_score"] == 7
+    assert mark["arms"]["without"]["story_score"] == 8
+    words = "\n".join(compare.pass_mark_words(mark))
+    assert "blind story score" in words and "8.0 → 7.0" in words
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda rows: rows[0].pop("end"),
+    lambda rows: rows[0].update(pull=11),
+    lambda rows: rows.pop(),
+    lambda rows: rows.append(dict(rows[0])),
+    lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["topic"] != "b"]),
+    lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["order"] != "BA"]),
+    lambda rows: rows[0].update(judge="claude-opus-5-6"),
+])
+def test_partial_duplicate_or_unblinded_readings_do_not_decide_the_picture_trial(break_it):
+    ratings = _scored()
+    break_it(ratings)
+    mark = compare.pass_mark(_rows(), ratings)
+    assert mark["verdict"] == "NOT DECIDED"
+    assert all(arm["story_score"] is None for arm in mark["arms"].values())
 
 
 def _ok(mark):
@@ -478,7 +512,7 @@ def test_the_pass_mark_is_the_one_set_beforehand():
 
 def test_it_passes_when_every_number_meets_the_mark():
     mark = compare.pass_mark(_rows(), _scored())   # 40% -> 55%, 20 -> 10 lines, 20 of 20 key facts
-    assert mark["verdict"] == "PASS" and _ok(mark) == [True] * 5 and mark["topics_counted"] == list("abcde")
+    assert mark["verdict"] == "PASS" and _ok(mark) == [True] * 6 and mark["topics_counted"] == list("abcde")
     assert mark["arms"]["without"]["shown_share"] == 0.4 and mark["arms"]["with"]["rewrite"] == 10
     assert mark["arms"]["with"]["key_told_share"] == 1.0 and mark["arms"]["with"]["pass_rate"] == 1.0
     assert mark["topics_left_out"] == {} and mark["not_decided_because"] == []
@@ -493,7 +527,7 @@ def test_it_passes_when_every_number_meets_the_mark():
 ])
 def test_it_fails_on_any_one_number(without, with_, scores, fails):
     mark = compare.pass_mark(_rows(without, with_), _scored(*scores))
-    assert mark["verdict"] == "FAIL" and _ok(mark) == [i != fails for i in range(5)]
+    assert mark["verdict"] == "FAIL" and _ok(mark) == [i != fails for i in range(6)]
 
 
 def test_a_baseline_without_such_lines_passes_when_the_list_adds_none():
@@ -512,11 +546,11 @@ def test_key_facts_are_held_against_what_the_baseline_told_fact_by_fact():
     assert "told 90% (reported only)" in "\n".join(compare.pass_mark_words(weak))
     assert marked((1, 2), (1, 2, 3))["verdict"] == "PASS"     # and one more
     other = marked((1, 2, 3), (1, 2, 4))                      # as many, but one the baseline told is gone: 18 of 19
-    assert other["verdict"] == "FAIL" and _ok(other) == [True, True, False, True, True]
+    assert other["verdict"] == "FAIL" and _ok(other) == [True, True, False, True, True, True]
     assert (other["arms"]["with"]["baseline_key_facts"], other["arms"]["with"]["baseline_key_facts_told"]) == (19, 18)
     fewer = marked((1, 2, 3, 4), (1, 2, 3))                   # 95% of the baseline's 20, but fewer in all
     assert fewer["arms"]["with"]["baseline_key_facts_told_share"] == 0.95
-    assert fewer["verdict"] == "FAIL" and _ok(fewer) == [True, True, False, True, True]
+    assert fewer["verdict"] == "FAIL" and _ok(fewer) == [True, True, False, True, True, True]
     # exactly 95%: the baseline told four of each topic's five; the list's script lost one of them and told the fifth
     rows = _rows(facts=5)
     _tells(rows, "with", 2, 3, 4, 5)
@@ -528,7 +562,7 @@ def test_key_facts_are_held_against_what_the_baseline_told_fact_by_fact():
 def test_it_fails_when_fewer_scripts_pass_the_fact_check():
     rows = _rows(topics="abcdef", failed={("with", "f")})
     mark = compare.pass_mark(rows, _scored())
-    assert mark["verdict"] == "FAIL" and _ok(mark) == [True, True, True, True, False]
+    assert mark["verdict"] == "FAIL" and _ok(mark) == [True, True, True, True, False, True]
     assert mark["arms"]["with"]["passed_fact_check"] == 5 and mark["arms"]["with"]["scripts"] == 6
     assert mark["topics_counted"] == list("abcde") and "with the picture list" in mark["topics_left_out"]["f"]
 
@@ -564,7 +598,7 @@ def test_a_topic_counts_only_when_both_arms_had_the_same_models(change, why):
 @pytest.mark.parametrize("topics", ["a", "abcd"])
 def test_fewer_than_five_topics_decide_nothing(topics):
     mark = compare.pass_mark(_rows(topics=topics), _scored(topics=topics))
-    assert mark["verdict"] == "NOT DECIDED" and _ok(mark) == [True] * 5
+    assert mark["verdict"] == "NOT DECIDED" and _ok(mark) == [True] * 6
     assert mark["not_decided_because"] == [
         f"only {len(topics)} topic{'s' * (len(topics) != 1)} counted, 5 are needed"]
 

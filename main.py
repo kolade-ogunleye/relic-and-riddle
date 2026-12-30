@@ -5191,6 +5191,8 @@ class PipelineCoordinator:
         for_run, pictures = getattr(self, "_writer_pictures", None) or ("", [])
         self.script_engine.picture_inventory = list(pictures) if for_run == run_id else []
         given = len(self.script_engine.picture_inventory)
+        self.script_engine.picture_topic = topic if given else None
+        self.script_engine.visual_options = None
         if given:
             log.info("The writer is given what %d photo%s of this topic show.", given, "s" * (given != 1))
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
@@ -6221,6 +6223,15 @@ class PipelineCoordinator:
             improve.note("video.picture_relevance", text, source="picture_fit")
         return result
 
+    @staticmethod
+    def _scene_sources(pool, beats, topic, run_dir, query_plan):
+        """Only the online search needs a query plan. Approved film already lives in the topic folder."""
+        photos = (submit_with_context(pool, beat_images.source, beats, topic, run_dir / "beat_images",
+                                      plan=query_plan) if query_plan else None)
+        film = (submit_with_context(pool, footage.source, beats, topic, run_dir / "footage")
+                if config.FOOTAGE_ENABLED else None)
+        return photos, film
+
     def _render_approve_publish(self, topic, run_id, run_dir, payload, scene_media, hero_img,
                                 vo_path, bed_path, words, vo_dur, auto_approve, dry_run, previous_status,
                                 prepared=None, bed_for_cuts=None):
@@ -6290,13 +6301,12 @@ class PipelineCoordinator:
         # Kept with the run: the audience's retention curve is read beat by beat later (audience.beat_drops).
         payload["beat_times"] = [{"start": round(float(b["start"]), 2), "text": str(b.get("text") or "")} for b in beats]
         # Extra candidates searched for the concrete subject of individual beats (openly licensed).
-        # One query plan (picture subjects per beat) serves both beat images and real footage.
         query_plan = None
         if llm_available():
             try:
                 query_plan = beat_images.plan_queries(beats, topic)
             except Exception as e:
-                log.warning("Beat query planning failed (%s); no beat images or footage this run.", e)
+                log.warning("Beat query planning failed (%s). No online picture search this run.", e)
 
         from src.checkpoints import Checkpoints, cached_artifacts, file_inputs
         from src.image_presentation import policy_inputs
@@ -6367,12 +6377,7 @@ class PipelineCoordinator:
                 payload.setdefault("photo_holds", []).append({"deck": "carousel", "error": carousel_problem,
                                                               "moved": []})
 
-            fut_beats = (submit_with_context(pool, beat_images.source, beats, topic, run_dir / "beat_images",
-                                             plan=query_plan)
-                         if query_plan else None)
-            fut_footage = (submit_with_context(pool, footage.source, beats, topic, run_dir / "footage",
-                                               plan=query_plan)
-                           if query_plan else None)
+            fut_beats, fut_footage = self._scene_sources(pool, beats, topic, run_dir, query_plan)
             fut_callouts = submit_with_context(
                 pool, on_surface, "photo callouts",
                 callouts.make, payload, topic, scene_media, run_dir / "graphics", words=words,

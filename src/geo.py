@@ -440,7 +440,7 @@ def _wikidata_point(query: str, country: dict[str, Any], country_name: str) -> d
     return None
 
 
-def locate(topic: dict[str, Any]) -> dict[str, Any] | None:
+def locate(topic: dict[str, Any], *, local_only: bool = False) -> dict[str, Any] | None:
     """{"lat", "lon", "qid", "label", "country", "approximate", "matched"} for the topic's place, or None if no
     Wikidata candidate falls inside the stated country. `matched` says which of the topic's names the point is for
     ("name", "city" or "region"; 2026-11-02: the map draws a region's point as an area, not a precise pin)."""
@@ -464,6 +464,8 @@ def locate(topic: dict[str, Any]) -> dict[str, Any] | None:
             return {"lat": lat, "lon": lon, "qid": "", "label": name, "country": country_name, "approximate": False,
                     "matched": "name"}
         log.warning("Map: stored coordinates for '%s' are not in %s; trying Wikidata.", name, country_name)
+    if local_only:   # the writer's inventory can use stored coordinates, never trigger a new lookup
+        return None
     result = None
     # The site's own name first, then its city and region (a coarser but still correct pin).
     for kind, query in [(k, q) for k, q in (("name", name), ("city", loc.get("city")), ("region", loc.get("region")))

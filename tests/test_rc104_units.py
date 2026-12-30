@@ -176,3 +176,12 @@ def test_a_fact_in_short_tons_is_not_relabelled_because_a_different_fact_uses_to
     sheet = _sheet("The first stone weighs 340 short tons.", "Another weighs 308 tonnes.")
     assert not ut.loose_tons([("slide", "The first stone weighs 340 short tons.")], sheet)
     assert ut.us_figures(_sheet("It weighs 3 tonnes (3.3 short tons)."))[0].us == "6,600 pounds"
+
+
+@pytest.mark.parametrize("mass", [
+    "1.2 million tons", "2 MILLION TONS", "1,200+ tons", "twenty tons", "twenty-five tons",
+    "one hundred and five tons", "10–20 tons", "10 to 20 tons", "3.5 million short tons",
+])
+def test_the_advisory_quotes_the_whole_mass_including_scale_or_span(mass):
+    assert _said([("graphic", f"It moved {mass} of stone.")], OBELISK) == [(mass, "graphic")]
+    assert not _said([("graphic", "1.2 million metric tons, twenty-five tonnes and 10–20 metric tons.")], OBELISK)

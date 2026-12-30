@@ -46,6 +46,7 @@ from functools import lru_cache
 from itertools import pairwise, product
 from typing import Any
 
+from .figures import NUMBER_WORDS, SCALE_WORDS
 from .figures import _value as figure_value   # the one number reader (figures.py: commas, a sign, number words)
 
 # (kind, size in the kind's base unit) for each unit's canonical name; temperature is converted by _temperature.
@@ -92,7 +93,8 @@ _CANON = {s: unit for unit, spelled in _SPELLINGS.items() for s in spelled}
 _UNIT = "|".join(re.escape(s) for s in sorted(_CANON, key=len, reverse=True))
 _WORDS = {w: str(i) for i, w in enumerate(
     ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"), 1)}
-_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|(?:" + "|".join(_WORDS) + r")\b"
+_DIGIT_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_NUM = _DIGIT_NUMBER + r"|(?:" + "|".join(_WORDS) + r")\b"
 # a number word that ends a longer one ("twenty-five", "one hundred and five"): its last word is not the figure
 _LONGER_WORD = re.compile(r"\b(?:\w+ty|hundred|thousand|million|point)[\s-]+(?:and\s+)?$", re.IGNORECASE)
 _FRACTION = "/½¼¾⅓⅔⅛⅜⅝⅞"
@@ -723,9 +725,13 @@ def us_note(sheet: dict[str, Any] | None) -> str:
     return "\n\n" + US_RULE + "\n<us_figures>\n" + "\n".join(lines) + "\n</us_figures>" if lines else ""
 
 
-# A figure in tons that does not say "metric": "1,200 short tons", "1,650 tons", "a 1,650-ton block", "1,200 US tons"
-_LOOSE_TON = re.compile(r"(?<![\w.,/])(?:" + _NUM + r")[\s‑–-]*"
-                        r"(?:(?P<which>metric|short|long|U\.?S\.?|imperial)[\s‑–-]+)?"
+# Quote a whole figure on the review card, including a scale word, a compound number or a span. This is
+# text for a reader, so recognising "twenty-five tons" here gives the number checker no new conversions.
+_TON_WORD = r"(?:" + "|".join((*NUMBER_WORDS, "hundred", *SCALE_WORDS)) + r")\b"
+_TON_END = (rf"(?:(?:{_DIGIT_NUMBER})(?:[\s‑-]+(?:{'|'.join(SCALE_WORDS)}))?"
+            rf"|{_TON_WORD}(?:[\s‑-]+(?:and\s+)?{_TON_WORD}){{0,12}})")
+_LOOSE_TON = re.compile(rf"(?<![\w.,/]){_TON_END}(?:\s*(?:[–—-]|\bto\b|\band\b)\s*{_TON_END})?"
+                        r"\+?[\s‑–-]*(?:(?P<which>metric|short|long|U\.?S\.?|imperial)[\s‑–-]+)?"
                         r"tons?(?![\w²³])", re.IGNORECASE)
 LOOSE_TON = 'a ton that is not said as a metric ton; say the mass as its fact gives it, a tonne as "metric tons"'
 

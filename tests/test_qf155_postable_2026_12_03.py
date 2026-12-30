@@ -15,7 +15,7 @@ Each entry lists the fix, its individual reversion and the tests that fail.
 - F1c. Always say "Post for real is on each one's page" in the pointer, including when it names held runs.
   * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
   * test_the_pointer_does_not_promise_post_for_real_for_a_held_run
-- F1d. Always use "🚀 Newest dry run", changing 📄 to 🚀 when the newest is held.
+- F1d. Always use 🚀 on the pointer's button, changing 📄 to 🚀 when the newest is held.
   * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
   * test_the_pointer_does_not_promise_post_for_real_for_a_held_run
 - F2a. Return `stopped_after_render` in list_recent_runs creation order in place of finish order.
@@ -37,6 +37,7 @@ from datetime import UTC, datetime, timedelta
 
 from src import config, control, notice_conditions
 from src.control import HISTORY_BUTTON, HOME, make_command_handler
+from tests.test_qf154_reviews_pointers_2026_12_03 import _named
 
 FAIL = {"checks": [{"name": "visual_checks", "status": "fail",
                     "detail": [{"issue": "beat 2: caption clipped at the edge", "severity": "major"}]}]}
@@ -101,7 +102,7 @@ def test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere(db, tmp_path, mo
     # still pointed to, newest first, with the truth about Post for real
     assert "2 finished dry runs · in 📚 History" in lines
     assert "<i>Not listed here as post candidates; the release gate held them: their pages say why.</i>" in lines
-    assert buttons[0] == [{"text": "📄 Newest dry run", "callback_data": f"chist:{db.run_key(s1)}"}]
+    assert buttons[0] == [{"text": _named(db, s1, "📄"), "callback_data": f"chist:{db.run_key(s1)}"}]
     for run_id in (s1, d1):
         page, pbuttons = h("chist", db.run_key(run_id))
         assert "• release gate: visual_checks" in page and pbuttons == [[HOME]]
@@ -133,12 +134,12 @@ def test_the_pointer_does_not_promise_post_for_real_for_a_held_run(db, tmp_path,
         "<i>Not listed here as post candidates; Post for real is on each one's page, "
         "except the 1 held by the release gate.</i>"
     ) in lines
-    assert buttons[0] == [{"text": "📄 Newest dry run", "callback_data": f"chist:{db.run_key(held)}"}]
+    assert buttons[0] == [{"text": _named(db, held, "📄"), "callback_data": f"chist:{db.run_key(held)}"}]
     # none held: the line stays as QF-154 wrote it, and the newest is offered with 🚀
     (tmp_path / held / "release_report.json").write_text(json.dumps(PASS), encoding="utf-8")
     text, buttons = h("creviews", "")
     assert "<i>Not listed here as post candidates; Post for real is on each one's page.</i>" in text.split("\n")
-    assert buttons[0][0]["text"] == "🚀 Newest dry run"
+    assert buttons[0][0]["text"] == _named(db, held)
     # one, held: singular
     (tmp_path / held / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
     with db._conn() as conn:
@@ -164,7 +165,7 @@ def test_newest_dry_run_is_the_one_that_finished_last(db, tmp_path, monkeypatch)
     _run(db, tmp_path, "run_a", "simulated", 120, updated_h=50)     # created first, finished last
     _run(db, tmp_path, "run_b", "simulated", 100, n=1)
     text, buttons = h("creviews", "")
-    assert buttons == [[{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key('run_a')}"}],
+    assert buttons == [[{"text": _named(db, "run_a"), "callback_data": f"chist:{db.run_key('run_a')}"}],
                        [HISTORY_BUTTON], [HOME]]
     # 2026-12-03 (QF-156, S3-1, lander ruling): both times for the re-rendered run, the created label otherwise
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == [
@@ -181,4 +182,4 @@ def test_a_dry_run_of_the_last_two_days_is_not_called_earlier(db, tmp_path, monk
     lines = text.split("\n")
     assert lines[0].startswith("🎬 <b>Reviews waiting</b> · 1")
     assert "2 finished dry runs · in 📚 History" in lines and "earlier" not in text
-    assert _callbacks(buttons)[1] == f"chist:{db.run_key('run_c1')}"
+    assert _callbacks(buttons) == [f"rvshow:{db.run_key('run_wait')}", "chistory:", HOME["callback_data"]]   # rc104

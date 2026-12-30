@@ -201,7 +201,7 @@ SendPhoto = Callable[[Path, str, Optional[list]], bool]
 PHOTO_UNDO_KEPT_FOR_RUN = ("This topic's video is being made — your Undo is kept; you'll be told here when it "
                            "runs.")
 UNDO_POLL_SECONDS = 30   # how often a kept photo, film or clip Undo looks whether the topic's run has ended
-from .telegram_ui import HOME
+from .telegram_ui import BUTTON_LIMIT, HOME
 from .local_time import show as show_time
 from . import host_state
 
@@ -3107,11 +3107,14 @@ POINTER_SHOWN = 3  # labels a Reviews pointer names before "and N more" (the das
 
 
 def reviews_pointers(
-    db: PipelineDatabase, listed: list[dict[str, Any]]
+    db: PipelineDatabase, listed: list[dict[str, Any]], *, reviews_wait: bool = False
 ) -> tuple[list[str], list[list[dict[str, str]]]]:
     """The lines Reviews ends with, so it is never a dead end (QF-154): renders that stopped after rendering (the
     release gate, mostly) and the finished dry runs Reviews does not list as post candidates (`listed`), which
-    History keeps. Lines and buttons; none of the buttons approves anything."""
+    History keeps. Lines and buttons; none of the buttons approves anything. `reviews_wait`: the page lists waiting
+    reviews, so the finished runs are named and no button opens one: under the reviews, "Newest video" opened an
+    approved run of a week before whose only action is Post for real (production, 2026-12-29). 📚 Review history,
+    on every Reviews page, keeps them."""
     lines: list[str] = []
     buttons: list[list[dict[str, str]]] = []
     stopped = stopped_after_render(db)
@@ -3136,9 +3139,17 @@ def reviews_pointers(
         lines += ["", f"{n} finished {what}{'s' if n != 1 else ''}{', not booked' if real else ''} · in 📚 History",
                   f"<i>Not listed here as post candidates; {where}.</i>"]
         lines += _capped(db, earlier, held=lambda r: not _postable(r, db))   # "· held" on each held one (QF-156)
-        newest = earlier[0]
-        buttons.append([{"text": ("🚀" if _postable(newest, db) else "📄") + f" Newest {what}",
-                         "callback_data": f"chist:{db.run_key(newest['run_id'])}"}])
+        if not reviews_wait:
+            # named by its episode and its day, as its line above: "Newest video" read as the newest review (rc104)
+            from .local_time import local
+            newest = earlier[0]["run_id"]
+            try:
+                end = " · " + local(earlier[0]["created_at"]).strftime("%d %b")   # the day of its label, above
+            except (TypeError, ValueError):
+                end = ""
+            head = "🚀 " if _postable(earlier[0], db) else "📄 "
+            buttons.append([{"text": head + db.run_name_within(newest, BUTTON_LIMIT - len(head) - len(end)) + end,
+                             "callback_data": f"chist:{db.run_key(newest)}"}])
     return lines, buttons
 
 
@@ -4608,7 +4619,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 blocked = f" · cannot be approved{yet}: {found.words}" if found.words else ""
                 lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale or blocked}")
             buttons = number_buttons([f"rvshow:{db.run_key(w.run_id)}" for w in shown], page * LIST_PAGE + 1)
-            more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
+            # this page lists no candidates: History keeps them, and no button here opens one (rc104)
+            more, more_buttons = reviews_pointers(db, [], reviews_wait=True)
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
                     + older + [[HISTORY_BUTTON], [HOME]])
         if command == "v2.older":

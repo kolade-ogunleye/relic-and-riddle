@@ -192,7 +192,10 @@ def test_no_token_ever_reaches_a_log_or_the_database(db, meta, monkeypatch, capl
     def get(url, params=None, headers=None, timeout=None):
         if "upload-post" in url:  # requests puts the whole URL in its error: the API key's header too, here
             raise requests.ConnectionError(f"Max retries exceeded with url: {url} (Authorization: Apikey {UP_KEY})")
-        query = "&".join(f"{k}={v}" for k, v in (params or {}).items())
+        assert "access_token" not in (params or {})   # rc104: the Graph token goes in a header, in no address
+        token = str((headers or {}).get("Authorization", "")).partition(" ")[2]
+        # the worst case all the same: something on the way writes the header's token into the address it reports
+        query = "&".join(f"{k}={v}" for k, v in {**(params or {}), "access_token": token}.items())
         if "video_insights" in url:  # an API message that echoes the token back
             return Resp({"error": {"message": f"Invalid OAuth access token - {PAGE_TOKEN}", "code": 190}}, 400)
         raise requests.ConnectionError(f"HTTPSConnectionPool: Max retries exceeded with url: {url}?{query}")

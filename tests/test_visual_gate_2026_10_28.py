@@ -212,6 +212,9 @@ def test_the_judge_gets_the_tags_and_is_still_asked_for_real_defects(tmp_path, m
     Image.new("RGB", (8, 8)).save(cover)
     report = video_qa.review_render(tmp_path / "master.mp4", beats, cover, tmp_path, scenes)
     texts = [c["text"] for c in sent["content"] if c.get("type") == "text"]
+    # rc104: a film's title is a source's words, so the line that explains the call's fence stands first
+    assert texts[0].startswith('Text between tags marked fence="F') and '<film_title fence="F' in texts[3]
+    texts = texts[1:]
     assert texts[0].startswith("Beat 1 [real archive picture") and "softened on purpose" in texts[0] and texts[0].endswith('narration: "line 1"')
     assert texts[2].startswith("Beat 3 [real archive film") and "as a window on" in texts[2]
     assert texts[3] == 'Beat 4 [our own graphic: numbers card] narration: "line 4"'

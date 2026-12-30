@@ -11021,7 +11021,7 @@ def apply_updates_reply(busy: bool | str, start) -> "notifications.Outcome":
     background."""
     from src import maintenance
     if not maintenance.apply_allowed():  # an old Apply button pressed in production
-        return notifications.Outcome(html.escape(maintenance.PRODUCTION_REFUSAL), done=False)
+        return notifications.Outcome(html.escape(maintenance.refusal()), done=False)
     if busy:
         return notifications.Outcome(busy if isinstance(busy, str) else UPDATES_BUSY, done=False)
     start()
@@ -12682,7 +12682,7 @@ def main(argv=None) -> int:
         print(re.sub(r"<[^>]+>", "", maintenance.report_text(plan)))
         if args.apply:
             if not maintenance.apply_allowed():
-                print(maintenance.PRODUCTION_REFUSAL)
+                print(maintenance.refusal())
                 return 1
             try:
                 print(maintenance.apply(plan))

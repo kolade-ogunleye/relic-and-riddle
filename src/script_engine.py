@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from typing import Callable, Dict, Any, List, NamedTuple, Optional, Tuple
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError, create_model
 
@@ -1101,6 +1102,40 @@ _GRAPHIC_PATH = re.compile(r"^\s*(\w+)\s*(?:\[\s*(\d+)\s*\])?\s*(?:\.\s*(\w+))?\
 _NESTED_PATH = re.compile(r"^\s*(\w+)\s*\.\s*(\w+)\s*\[\s*(\d+)\s*\]\s*(?:\.\s*(\w+))?\s*$")
 _JSON_PAIR = re.compile(r'"(\w+)"\s*:\s*("(?:[^"\\]|\\.)*("?)|-?\d+(?:\.\d+)?|true|false|null)')
 _JSON_SYNTAX = re.compile(r'[\s,{}\[\]":]+')
+
+
+def _source_label(url: Any) -> str:
+    """A short label when cleaning removed a page's entire title. Never use the raw title as a fallback."""
+    try:
+        location = urlsplit(str(url or ""))
+        host = location.hostname or ""
+    except ValueError:
+        return "Source"
+    if location.scheme in ("http", "https") and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", host):
+        return host
+    return "Source"
+
+
+def shown_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    """`draft` as a writer is shown it again (the reviser's <draft>, <previous_draft>, the other writer's
+    <best_draft>): the same package, its sources' titles as plain words. A draft is the writer's own text except
+    those titles, which are whatever a page's author wrote; they stand outside the call's fence here, so they are
+    made harmless as a kept caption is (prompt_fence.plain_caption: markup and sentences that address a model left
+    out, `<` and `>` escaped). An ordinary title is shown as it was. The draft itself is not changed."""
+    sources = draft.get("sources")
+    if not isinstance(sources, list):
+        return draft
+
+    def shown(source):
+        if not isinstance(source, dict):
+            return source
+        title = prompt_fence.plain_caption(source.get("title"), SOURCE_TITLE_CHARS)
+        return {**source, "title": title or _source_label(source.get("url"))}
+
+    return {**draft, "sources": [shown(source) for source in sources]}
+
+
+SOURCE_TITLE_CHARS = 300   # of a shown source's title; a page's title is far shorter
 
 
 def graphic_paths(draft: Dict[str, Any]) -> List[str]:
@@ -3864,7 +3899,8 @@ class ScriptEngine:
             if revision_notes and previous:
                 draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
                 base_feedback = (
-                    "\n\n<previous_draft>\n" + json.dumps(draft, ensure_ascii=False, indent=1) + "\n</previous_draft>\n"
+                    "\n\n<previous_draft>\n" + json.dumps(shown_draft(draft), ensure_ascii=False, indent=1)
+                    + "\n</previous_draft>\n"
                     "This draft failed fact-checking. Revise it, changing only what the findings below require. For "
                     "each finding: if disputed, hedge it with the range or wording the finding gives; if unsupported "
                     "or false, delete that sentence or replace it with a fact stated in the research notes. Do NOT "
@@ -4045,7 +4081,7 @@ class ScriptEngine:
         self._other_asks = self.__dict__.get("_other_asks", 0) + 1
         pkg, problems = best
         core = {k: v for k, v in pkg.model_dump().items() if k in ScriptCore.model_fields}
-        feedback = (base_feedback + "\n\n<best_draft>\n" + json.dumps(core, ensure_ascii=False, indent=1)
+        feedback = (base_feedback + "\n\n<best_draft>\n" + json.dumps(shown_draft(core), ensure_ascii=False, indent=1)
                     + "\n</best_draft>\nAnother writer's draft, refused only for the problems below. Return the whole "
                     "package with these fixed and everything that is sound kept as it is; add no fact the verified "
                     "facts do not state.\n<problems>\n" + "\n".join(f"- {p}" for p in problems) + "\n</problems>")
@@ -4213,7 +4249,7 @@ class ScriptEngine:
         result = _structured(
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
-            f"<draft>\n{json.dumps(draft, ensure_ascii=False, indent=1)}\n</draft>\n\n"
+            f"<draft>\n{json.dumps(shown_draft(draft), ensure_ascii=False, indent=1)}\n</draft>\n\n"
             + "<narration_sentences>\n" + script_edits.numbered(draft.get("narration_script") or "")
             + "\n</narration_sentences>\n\n"
             + (f"<graphics>\n" + "\n".join(graphic_paths(draft)) + "\n</graphics>\n\n" if graphic_paths(draft) else "")
@@ -4871,11 +4907,13 @@ class ScriptEngine:
         """The finished script with its planned graphics (optional: a failure leaves them out) and only
         sources the research retrieved."""
         prompt, schema = _graphics_request()
+        mark = prompt_fence.new_token()   # the notes may retell web pages (the way without a fact sheet): quoted
         try:
-            extras = _structured(
+            extras = prompt_fence.check_reply(_structured(
                 GRAPHICS_SYSTEM,
-                f"<narration>\n{core.narration_script}\n</narration>\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + prompt + feedback, schema, effort="medium")  # revision notes and hedges cover graphics too
+                f"<narration>\n{core.narration_script}\n</narration>\n\n" + prompt_fence.fence_note(mark) + "\n"
+                + prompt_fence.fence("research_notes", notes, mark) + "\n\n"
+                + prompt + feedback, schema, effort="medium"), mark)  # revision notes and hedges cover graphics too
         except LLMError as e:
             log.warning("Graphics planning failed (%s); this script has no planned graphics.", e)
             extras = GraphicsPlan()
@@ -4917,17 +4955,15 @@ class ScriptEngine:
                         evidence_listing.append(f"- \"{q_text[:400]}\"")
             evidence_block = "\n".join(evidence_listing[:35])
             mark = prompt_fence.new_token()   # quoted web text, its tags escaped, inside this call's fence (QF-41)
-            raw_evidence_str = (
-                "\n\n" + prompt_fence.fence_note(mark) + "\n"
-                + prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n"
-                if evidence_block else ""
-            )
+            # the note stands also without quotes: the sources' titles below are the pages' own words
+            raw_evidence_str = "\n\n" + prompt_fence.fence_note(mark) + "\n" + (
+                prompt_fence.fence("raw_evidence_quotes", evidence_block, mark) + "\n" if evidence_block else "")
 
             prompt = (
                 caption_rules(VERIFIED_USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>"
                 + raw_evidence_str
-                + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+                + "\n" + prompt_fence.fence("retrieved_sources", format_sources(retrieved), mark) + "\n"
                 + FACTS_ONLY_RULES + fact_sheet.best_facts_note(sheet) + mandatory_hedges_note(sheet)
                 + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}"
                 + traps_note(topic) + improve.learned_rules() + feedback
@@ -4941,10 +4977,10 @@ class ScriptEngine:
                     raise LLMError("Research cited no sources; refusing to write an ungrounded script.")
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
+            mark = prompt_fence.new_token()   # the notes retell web pages: quoted, inside this call's fence
             prompt = (
-                caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
-                + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + f"<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
+                caption_rules(USER_PROMPT_TEMPLATE).format(**fields) + "\n\n"
+                + prompt_fence.research_blocks("research_notes", notes, format_sources(retrieved), mark) + "\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."
                 + traps_note(topic) + feedback
             )
@@ -4952,8 +4988,7 @@ class ScriptEngine:
         from .hook_learning import steer_note
         steers = steer_note(topic.get("hook_form")) + engagement_steer(topic.get("engagement_forms"))
         core = (ask or _structured)(SYSTEM_PROMPT, prompt + steers + length_target_note(), ScriptCore, effort="high")
-        if sheet is not None:
-            prompt_fence.check_reply(core, mark)
+        prompt_fence.check_reply(core, mark)   # both ways of writing fence their quoted material
         if spoken_length_problems(ScriptPackage(**core.model_dump())):
             # This draft will be sent back for its length: graphics are planned only for one that can be kept.
             return ScriptPackage(**core.model_dump())

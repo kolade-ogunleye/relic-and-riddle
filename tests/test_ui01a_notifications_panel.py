@@ -1017,14 +1017,18 @@ def test_the_earlier_chat_keeps_its_weekly_update_message_with_apply(db, monkeyp
     assert len(sent) == 1 and "upd:apply" in sent[0]["reply_markup"]
 
 
-@pytest.mark.parametrize("production", [False, True])
-def test_a_refused_apply_updates_keeps_its_item_open_saying_why(db, monkeypatch, production):
+@pytest.mark.parametrize("environment, declared, why", [
+    ("development", True, "A production run is in progress"),
+    ("production", True, "not applied in production"),
+    ("development", False, "does not say that it is one"),
+])
+def test_a_refused_apply_updates_keeps_its_item_open_saying_why(db, monkeypatch, environment, declared, why):
     """Review 3 (UI-01a blocking 1): "A production run is in progress" (or production itself) is not done: the item
     stays open with "Not done: <reason>", the toast says it, nothing is sent and nothing starts."""
     import main
-    from src import maintenance
     from src.control import make_command_handler
-    monkeypatch.setattr(maintenance, "apply_allowed", lambda: not production)
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", environment)
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT_SET", declared)
     n = notes()
     bot, fake = make_bot(db, monkeypatch)
     dashboard = bot.show_dashboard("🏛️ before the tap", [[{"text": "x", "callback_data": "cdash:"}]])
@@ -1036,13 +1040,12 @@ def test_a_refused_apply_updates_keeps_its_item_open_saying_why(db, monkeypatch,
                                     apply_updates=lambda: main.apply_updates_reply(busy, lambda: started.append(1)))
     sends = len(fake.sends())
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'upd:apply'})}", handler_for(True))
-    why = "not applied in production" if production else "A production run is in progress"
     after = n.get(db, item["id"])
     assert after["state"] == "open" and why.lower() in after["note"].lower() and started == []
     assert "⚠️ <i>Not done: " in n.render(db)[0] and why.lower() in n.plain(n.render(db)[0]).lower()
     assert why.lower() in _toasts(fake)[-1].lower() and len(fake.sends()) == sends
     assert fake.messages[dashboard]["text"].startswith("🏛️ before the tap")   # not drawn over
-    if production:
+    if environment != "development" or not declared:
         return
     tap(bot, f"n:{item['id']}:{n.action_ref({'callback_data': 'upd:apply'})}", handler_for(False))
     assert n.get(db, item["id"])["state"] == "handled" and started == [1]

@@ -4,7 +4,7 @@ Upload-Post's post analytics give YouTube's counts (views, likes, comments) but 
 Analytics API reports it per video: audienceWatchRatio at 100 points of the video's length
 (dimension elapsedVideoTimeRatio, 0.01 to 1.0); on Shorts it can pass 1, since looping and rewinding count.
 It needs the channel owner's consent once (scope yt-analytics.readonly, read-only): run
-scripts/youtube_analytics_auth.py on your machine and put the three values it prints in production's .env:
+scripts/youtube_analytics_auth.py on your machine and put the three lines it saves in production's .env:
 
     YOUTUBE_ANALYTICS_CLIENT_ID, YOUTUBE_ANALYTICS_CLIENT_SECRET, YOUTUBE_ANALYTICS_REFRESH_TOKEN
 

@@ -97,8 +97,9 @@ def _read(video: str) -> str:
     """The text Facebook shows on this video, "" when its answer has none."""
     from .audience import GRAPH, _get
     from .meta_token import with_page_token
+    from .token_mask import bearer
     body = with_page_token(lambda token: _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video}",
-                                              {"fields": "description", "access_token": token}), "text")
+                                              {"fields": "description"}, bearer(token)), "text")
     return str(body.get("description") or "")
 
 

@@ -9,8 +9,32 @@ Every hop is checked before it is requested: HTTPS on the default port, a host t
 link-local or otherwise non-public address nor a local name, and (per caller) one of the provider's hosts.
 Redirects are never followed by the HTTP library; follow() takes each Location by hand and checks it the same way.
 A host name is resolved and refused when any of its addresses is not public (an internal name, or a public name
-pointed at 127.0.0.1). The library resolves again when it connects, so a name that changes its answer between the
-two lookups is not caught here; the fixed provider hosts and HTTPS certificate checks cover the image downloads.
+pointed at 127.0.0.1). The library resolves again when it connects, so a name may change its answer between the
+two lookups. follow() therefore looks at the answer's own connection (peer_address) before handing it on: an answer
+whose peer is known and is not a public address is closed unread and refused.
+
+What that does and does not close (audit of rc103, security-6):
+- of an answer whose peer is known and not public, nothing is read or returned: not its status, its headers or
+  its body;
+- the request line itself has been sent by then (a GET or HEAD without a body, with the caller's headers). The
+  connection is HTTPS with certificate checks, so it got that far only if the host at that address holds a valid
+  certificate for the public name;
+- the peer is read from the answer's connection while the library still holds it (an HTTP/1.1 answer that keeps
+  its connection), and otherwise from the socket the answer's unread body still comes through (an answer with
+  "Connection: close", an HTTP/1.0 answer: the library has let the connection go by then, the body's socket
+  stays). Measured on loopback against the pinned requests and urllib3, plain and over TLS, in
+  tests/test_rc104_url_guard_peer.py. That covers every answer that is handed on with a body to read, which is
+  how every body is fetched here (a streamed GET: free_evidence.page_text, the image downloads, the credits page);
+- The HEAD before a cited page is streamed too, so the attached connection can still identify its peer.
+  If the server closed a bodyless response there may be no socket left to check.
+- The library can also release the connection before follow() sees a redirect or a non-streamed response.
+  Only the redirect's Location is used, and only as the next hop. Each hop is checked before it is asked,
+  and its answer is judged like any other.
+- NOT judged: anything through a proxy (HTTP, CONNECT or SOCKS). The peer is the proxy there, so it says nothing;
+- a peer that cannot be known is "not known" (None), never a refusal: the answer is handed on as before rc104.
+Connecting to the checked address itself (an adapter that pins it and keeps the name for the certificate) would
+also keep the request line back; it was left because it reaches into the HTTP library's connection pool for every
+caller's own request function, and cannot be proven here without a live rebinding name.
 """
 
 import ipaddress
@@ -69,6 +93,48 @@ def public_host(host: str, resolve: bool = True) -> bool:
     return True
 
 
+def _body_socket(raw: object) -> object | None:
+    """The socket an answer's unread body still comes through, by the names the HTTP library keeps it under
+    (urllib3's answer, http.client's answer, its buffered reader, the reader's SocketIO, the socket). None when
+    any of them is missing: the body was read to its end, or the library changed."""
+    found = raw
+    for name in ("_fp", "fp", "raw", "_sock"):
+        found = getattr(found, name, None)
+        if found is None:
+            return None
+    return found
+
+
+def _socks(conn: object, pool: object) -> bool:
+    kw = getattr(pool, "conn_kw", None)
+    return bool(getattr(conn, "_socks_options", None) or (isinstance(kw, dict) and kw.get("_socks_options")))
+
+
+def peer_address(resp: object) -> ipaddress._BaseAddress | None:
+    """The address the answer's connection really reached; None when it cannot be known (the answer was read to its
+    end and its socket let go, a proxy stands between, or this is no answer of the HTTP library). Never raises.
+
+    Read from the connection the answer still holds; when the library has already let that go ("Connection: close",
+    HTTP/1.0), from the socket its unread body comes through. The second way has no connection to ask about a
+    proxy, so it is taken only when the answer's pool is there and says that it has none."""
+    try:
+        raw = getattr(resp, "raw", None)
+        conn = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
+        pool = getattr(raw, "_pool", None)
+        if (getattr(conn, "proxy", None) is not None or getattr(conn, "_tunnel_host", None)
+                or getattr(pool, "proxy", None) is not None or _socks(conn, pool)):
+            return None
+        sock = getattr(conn, "sock", None)
+        if sock is None and pool is not None:
+            sock = _body_socket(raw)
+        if sock is None:
+            return None
+        peer = sock.getpeername()
+        return _address(peer[0]) if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None
+    except Exception:  # noqa: BLE001 - an unknown peer is "not known", never a failed download
+        return None
+
+
 def checked(url: str, host_allowed: Callable[[str], bool], resolve: bool = True) -> bool:
     """HTTPS, default port, no credentials in the URL, a host `host_allowed` accepts and public_host() accepts."""
     try:
@@ -92,10 +158,17 @@ def follow(url: str, request: Callable[..., object], allowed: Callable[[str], bo
             parsed = urlparse(url or "")
             raise RefusedURL(f"refusing to request {parsed.scheme}://{parsed.hostname}")
         resp = request(url, allow_redirects=False, **kwargs)
+        close = getattr(resp, "close", None)
+        peer = peer_address(resp)
+        if peer is not None and _not_public(peer):   # the name answered differently when the library connected
+            if callable(close):
+                close()
+            parsed = urlparse(url or "")
+            raise RefusedURL(f"refusing the answer of {parsed.scheme}://{parsed.hostname}: it came from an address "
+                             "that is not public")
         if not getattr(resp, "is_redirect", False):
             return resp
         location = (getattr(resp, "headers", None) or {}).get("Location", "")
-        close = getattr(resp, "close", None)
         if callable(close):
             close()
         url = urljoin(url, location)

@@ -49,7 +49,7 @@ import requests
 
 from . import config
 from .config import is_configured
-from .token_mask import meta_tokens, refusal
+from .token_mask import bearer, meta_tokens, refusal
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +107,8 @@ def _secrets() -> List[str]:
 
 def _redact(text: Any) -> str:
     """Any message that may reach a log or the database, without a credential: requests' own errors
-    carry the full URL, query string (access_token=...) included."""
+    carry the full URL, query string included. The Graph token travels in a header now (token_mask.bearer), so it
+    is in no URL; the access_token= rule stays for an answer or a proxy that writes one out all the same."""
     text = meta_tokens(str(text))
     for s in _secrets():
         text = text.replace(s, "***")
@@ -269,8 +270,8 @@ def instagram_media_id(post: Dict[str, Any], posted: Optional[datetime] = None,
     if not _ig_configured():
         return None, "not configured (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID)"
     body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_IG_ACCOUNT_ID}/media",
-                {"fields": "id,permalink,timestamp,media_product_type,media_type", "limit": 50,
-                 "access_token": config.META_ACCESS_TOKEN})
+                {"fields": "id,permalink,timestamp,media_product_type,media_type", "limit": 50},
+                bearer(config.META_ACCESS_TOKEN))
     media = body.get("data") or []
     if carousel:   # only an album can be the carousel (a Reel posted the same hour is not)
         media = [m for m in media if m.get("media_type") == "CAROUSEL_ALBUM"]
@@ -300,7 +301,7 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
     from .meta_token import with_page_token
     body = with_page_token(lambda token: _get(
         f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_PAGE_ID}/video_reels",
-        {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": token}), "reels")
+        {"fields": "id,created_time,permalink_url", "limit": 25}, bearer(token)), "reels")
     hit = _nearest(body.get("data") or [], posted, MATCH_WINDOW, taken or set(), "created_time")
     return (str(hit["id"]), "graph timestamp") if hit else (None, "no Page reel matched")
 
@@ -312,7 +313,7 @@ def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tup
     one metric at a time; any other failure is the request's own and raises at once."""
     errors: list[str] = []
     try:
-        rows = _get(base, {"metric": ",".join(metrics), "access_token": token}).get("data", [])
+        rows = _get(base, {"metric": ",".join(metrics)}, bearer(token)).get("data", [])
     except RuntimeError as first:
         if not _refused_metric(first):
             raise
@@ -320,7 +321,7 @@ def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tup
         rows = []
         for m in metrics:
             try:
-                rows += _get(base, {"metric": m, "access_token": token}).get("data", [])
+                rows += _get(base, {"metric": m}, bearer(token)).get("data", [])
             except RuntimeError as e:
                 errors.append(f"{m}: {e}")
                 log.debug("%s metric %s unavailable: %s", kind, m, e)

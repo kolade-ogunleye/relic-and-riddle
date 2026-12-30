@@ -141,7 +141,7 @@ AGENCY_SERIES = {
     531473: "111-SC U.S. Army Signal Corps Photographs of Military Activity, World War II and Korea",
     532388: "127-GVB Photographs of Marine Corps Activities in Vietnam",
     279687: "142 Construction Progress Negatives (Tennessee Valley Authority)",
-    279689: "142 Kodak Negative File (Tennessee Valley Authority)",
+    279689: "142 Negative File, series 279689 (Tennessee Valley Authority)",
     535444: "185-G Photographs of the Construction of the Panama Canal",
     536000: "210-G Central Photographic File of the War Relocation Authority",
     540230: "245-MS Photographs of the Medical Survey of the Bituminous Coal Industry",

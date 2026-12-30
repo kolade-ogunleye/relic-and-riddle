@@ -326,3 +326,55 @@ def test_without_a_list_on_this_computer_an_idea_joins_undecided_and_nobody_is_a
     world.passed("Amber Kettle")
     tp.add_many(world.db, ["amber_kettle"])
     assert "unesco_id" not in topic(world.db, "amber_kettle")["location"]
+
+
+@pytest.mark.parametrize("name", [
+    "London: The Great Stink", "Paris: The Liberation", "Warsaw — The Uprising", "London",
+])
+def test_a_city_only_title_or_title_head_is_not_a_particular_site(shipped, name):
+    assert found(shipped, name) is None
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("<latitude>0</latitude><longitude>14.25</longitude>", (0.0, 14.25)),
+    ("<latitude>17.5</latitude><longitude>0</longitude>", (17.5, 0.0)),
+    ("<latitude>0</latitude><longitude>0</longitude>", (None, None)),
+    ("<latitude>90.1</latitude><longitude>10</longitude>", (None, None)),
+    ("<latitude>10</latitude><longitude>181</longitude>", (None, None)),
+    ("<latitude>NaN</latitude><longitude>1</longitude>", (None, None)),
+    ("<latitude>12</latitude></poi><poi><longitude>22</longitude>", (None, None)),
+    ("<latitude>1</latitude><longitude>2</longitude></poi><poi>"
+     "<latitude>3</latitude><longitude>4</longitude>", (None, None)),
+    ("<latitude>1</latitude><longitude>2</longitude></poi><poi>"
+     "<latitude>1</latitude><longitude>2</longitude>", (1.0, 2.0)),
+])
+def test_list_points_use_a_single_unambiguous_valid_pair(tmp_path, body, expected):
+    source = tmp_path / "sites.xml"
+    source.write_text("<query><row><id_number>9</id_number><site>A place</site>"
+                      f"<geolocations><poi>{body}</poi></geolocations></row></query>", encoding="utf-8")
+    site = unesco.held_sites(source)[9]
+    assert (site.latitude, site.longitude) == expected
+
+
+def test_direct_and_nested_coordinates_are_never_mixed(tmp_path):
+    source = tmp_path / "sites.xml"
+    def pin(coords):
+        source.write_text(f"<query><row><id_number>9</id_number>{coords}<geolocations><poi>"
+                          "<latitude>11.5</latitude><longitude>-22</longitude></poi></geolocations>"
+                          "</row></query>", encoding="utf-8")
+        site = unesco.held_sites(source)[9]
+        return site.latitude, site.longitude
+    assert pin("<latitude>3</latitude>") == (11.5, -22.0)
+    assert pin("<latitude>3</latitude><longitude>4</longitude>") == (3.0, 4.0)
+    assert pin("<latitude>0</latitude><longitude>0</longitude>") == (11.5, -22.0)
+
+
+def test_a_date_and_a_modern_subject_survive_offline_shot_queries():
+    from src import shot_archetypes as shots
+    result = shots._heuristic_decomposition("The U-2 Photographs of Cuba, 1962")
+    assert set(result["archetypes"]) == {"landscape", "interior", "artifact", "schematic"}
+    for query in result["queries"]:
+        assert "u-2" in query.lower() and "1962" in query
+        assert not any(w in query for w in ("chamber", "excavation", "relic"))
+    assert not any(w in str(shots.ShotDecomposition.model_json_schema()).lower()
+                   for w in ("excavation", "vault", "archaeological"))

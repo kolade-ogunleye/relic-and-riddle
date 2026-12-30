@@ -642,3 +642,97 @@ def test_the_words_say_topics_where_a_file_adds_them(files):
     assert "✅ Add 3, change 3" in labels and all(len(label) <= BUTTON_LIMIT for label in labels)
     for longest in ("✅ Add 40, change 100", "↩️ Try the rest again", "📄 Back to the file"):
         assert len(longest) <= BUTTON_LIMIT
+
+
+@pytest.mark.parametrize("text", [
+    '{"tower":{"hook":"one"},"tower ":{"hook":"two"}}',
+    '{"tower":{"hook":"one"," hook":"two"}}',
+    '{"tower":{"location":{"name":"one","name\\u200b":"two"}}}',
+])
+def test_normalization_cannot_silently_replace_a_second_record_or_field(text):
+    with pytest.raises(Refusal, match="twice"):
+        tu.parse(text.encode())
+
+
+def test_refreshing_a_claimed_topic_applies_and_removes_location_theme_and_hashtags(cuba):
+    former = topic(cuba)
+    token = send(cuba, {"tower": FIX})
+    cuba.handle("v2.factsok", token)
+    now = tu.as_claimed(cuba, {**former, "run_label": "ours"})
+    for field in ("location", "hashtags", "sub_theme"):
+        assert now[field] == topic(cuba)[field]
+    assert now["run_label"] == "ours"
+    cuba.handle("v2.factsundo", token)
+    restored = tu.as_claimed(cuba, now)
+    for field in ("location", "hashtags", "sub_theme"):
+        assert restored[field] == former[field]
+
+
+def test_file_created_facts_still_need_evidence_after_an_edit_a_second_add_and_an_undo(files):
+    from src import fact_sheet
+    key = "spirit_of_st_louis"
+    token = send(files, {key: FULL})
+    files.handle("v2.factsok", token)
+    assert fact_sheet.loaded_missing(topic(files, key), []) == [1, 2, 3, 4, 5, 6]
+    edit = send(files, {key: {"hook": "How did a pilot see where the plane was going?"}})
+    files.handle("v2.factsok", edit)
+    files.handle("v2.factsok", send(files, others(1)))
+    files.handle("v2.factsundo", edit)
+    assert fact_sheet.loaded_missing(topic(files, key), []) == [1, 2, 3, 4, 5, 6]
+    files.handle("v2.factsundo", token)
+    assert topic(files, key) is None
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_mixed_file_recovers_the_edits_and_the_added_topics_together(files, monkeypatch, undo):
+    class PowerCut(BaseException):
+        pass
+
+    key = "spirit_of_st_louis"
+    token = send(files, {key: FULL, "tower": RECORD})
+    if undo:
+        files.handle("v2.factsok", token)
+    with monkeypatch.context() as failure, pytest.raises(PowerCut):
+        failure.setattr(topic_store, "write_updates", raises(PowerCut()))
+        files.handle("v2.factsundo" if undo else "v2.factsok", token)
+    # A fresh PipelineDatabase is how the bot reads the same files at restart.
+    assert topic(files)["key_facts"] == (rc103.OLD["key_facts"] if undo else FACTS)
+    assert (topic(files, key) is None) == undo
+    assert (key in searches(files)) != undo
+    assert not files.topic_bank_file.with_suffix(".transaction.json").exists()
+
+
+def test_a_mixed_import_checks_approval_again_with_the_database_locked(files, monkeypatch, tmp_path):
+    rc103._review(files, tmp_path)
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    seed = files._seed_topics_from_json
+
+    def approve_and_seed(**kwargs):
+        if files.get_approval("r1")["decision"] == "pending":
+            assert files.update_approval_decision("r1", "approved")
+        seed(**kwargs)
+
+    with monkeypatch.context() as changed, pytest.raises(Refusal, match="Nothing was changed"):
+        changed.setattr(files, "_seed_topics_from_json", approve_and_seed)
+        files.handle("v2.factsok", token)
+    assert topic(files)["key_facts"] == rc103.OLD["key_facts"]
+    assert topic(files, key) is None and key not in searches(files)
+
+
+def test_undo_does_not_remove_a_topic_promoted_during_the_confirmation(files, monkeypatch):
+    key = "spirit_of_st_louis"
+    token = send(files, {key: NEW, "tower": RECORD})
+    files.handle("v2.factsok", token)
+    seed = files._seed_topics_from_json
+
+    def promote_and_seed(**kwargs):
+        with files._conn() as conn:
+            conn.execute("UPDATE topics SET priority=5 WHERE id=?", (key,))
+        seed(**kwargs)
+
+    with monkeypatch.context() as changed, pytest.raises(Refusal, match="Nothing was changed"):
+        changed.setattr(files, "_seed_topics_from_json", promote_and_seed)
+        files.handle("v2.factsundo", token)
+    assert topic(files, key)["priority"] == 5 and key in searches(files)
+    assert topic(files)["key_facts"] == FACTS

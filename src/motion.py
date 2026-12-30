@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 from PIL import Image
 
-from . import config, media_budget
+from . import config, media_budget, provider_status
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
 from .footage import download, probe
 from .typography import cover_crop
@@ -448,17 +448,16 @@ def out_of_credit(message: str) -> bool:
 
 def fallback_note(used: List[str], tried_paid: bool) -> str:
     """The review card's line when no AI motion was made because a paid provider is out of credit, or because this
-    run's paid clip showed no visible motion ("" otherwise): "Opening motion: parallax (Kling out of credit)"."""
+    run's paid clip showed no visible motion ("" otherwise): "Motion: Kling has no balance; stills used"."""
     if used or not tried_paid:
         return ""
-    from . import provider_status
     shut = [n for n in ("kling",) if n in provider_status.capped()]
     if not shut:
         if last_motion_rejection:  # paid for and refused: the operator sees where the money went
             return f"🎞 Opening motion: parallax (the paid clip had {last_motion_rejection}; kept in motion/rejected)"
         return ""
     names = ", ".join(provider_status.NAMES.get(n, n) for n in shut)
-    return f"🎞 Opening motion: parallax ({names} out of credit)"
+    return f"🎞 Motion: {names} has no balance; stills used"
 
 
 def kling_available() -> bool:
@@ -479,13 +478,11 @@ def animate_kling(image: Path, out: Path, prompt: Optional[str] = None, archetyp
     data = resp.json() if resp.content else {}
     if resp.status_code >= 400 or data.get("code") not in (0, None):
         message = str(data.get('message') or resp.text[:300])
-        if out_of_credit(message):
+        if resp.status_code == 402 or out_of_credit(message):   # payment required, in a status or in words
             # Said on the dashboard as soon as it is seen, not only in the log (production Derinkuyu, 2026-10-29:
             # "Account balance not enough" fell back to parallax silently).
-            from . import provider_status
             provider_status.note_capped("kling", f"the account balance is not enough ({message[:120]}); top up Kling")
         raise MotionError(f"Kling rejected the request ({resp.status_code}): {message}")
-    from . import provider_status
     provider_status.clear("kling")  # a request accepted: any out-of-credit notice is over
     task_id = (data.get("data") or {}).get("id")
     if not task_id:
@@ -557,6 +554,11 @@ def animate(
     for name, available, run, cost in prov_list:
         if not available():
             fallback_reasons.append(f"{name}: unconfigured (missing API key)")
+            continue
+        if provider_status.asked_today(name.partition("-")[0]):   # "kling-3.0" is provider_status's "kling"
+            # rc104: 36 runs in a row each sent the request its account had no balance for
+            log.info("Motion: %s not asked: it refused for want of balance today; it is asked again tomorrow.", name)
+            fallback_reasons.append(f"{name}: no balance (asked once a day)")
             continue
         if not media_budget.allow(db, cost):
             log.info("Motion: %s skipped (media budget).", name)

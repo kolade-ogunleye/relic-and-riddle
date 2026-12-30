@@ -1,0 +1,96 @@
+"""rc104 (row 51): the paid motion provider refused every request from 29 October on for want of balance. It is now
+asked once a day, Status says since when, one message says it for each day it refused, and each review card has its
+line.
+
+Every request is a stand-in: nothing here reaches a network."""
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from PIL import Image
+
+from src import config, media_budget, motion, notice_conditions, notifications, provider_status
+
+
+class _Kling:
+    def __init__(self, status, data):
+        self.status_code, self._data, self.content, self.text = status, data, b"{}", str(data)
+
+    def json(self):
+        return self._data
+
+
+NO_BALANCE = {"words": _Kling(200, {"code": 1102, "message": "Account balance not enough"}),
+              "status": _Kling(402, {"message": "Payment Required"})}
+
+
+@pytest.fixture
+def clips(monkeypatch, tmp_path):
+    """Motion clips switched on with money to spend, and an opening photo that may take one."""
+    monkeypatch.setattr(config, "KLING_API_KEY", "k" * 30)
+    monkeypatch.setattr(config, "MOTION_MAX_CLIPS", 1)
+    monkeypatch.setattr(config, "MEDIA_MONTHLY_BUDGET_USD", 5.0)
+    monkeypatch.setattr(motion, "animatable", lambda photo: True)
+    monkeypatch.setattr(motion, "can_move", lambda photo: None)
+    photo = tmp_path / "p.jpg"
+    Image.new("RGB", (1600, 1200), (120, 100, 80)).save(photo)
+    return photo
+
+
+def _quiet_items(db):
+    return [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:providers-quiet"]
+
+
+@pytest.mark.parametrize("answer", ["words", "status"])
+def test_three_runs_refused_for_balance_are_one_request_one_status_line_one_message_three_card_lines(
+        db, clips, monkeypatch, tmp_path, answer):
+    asked, cards, messages = [], [], []
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **k: asked.append(a[0]) or NO_BALANCE[answer])
+    for run in range(3):
+        scenes, used = motion.apply(db, [clips], tmp_path / f"run{run}" / "motion")
+        assert (scenes, used) == ([clips], [])
+        cards.append(motion.fallback_note(used, tried_paid=True))
+        notice_conditions.sync(db)
+        messages += [i["id"] for i in _quiet_items(db)]
+    assert len(asked) == 1                                       # no request a run: asked once a day
+    assert cards == ["🎞 Motion: Kling has no balance; stills used"] * 3
+    today = provider_status._day({"at": datetime.now(UTC).isoformat()}, "at")
+    assert provider_status.quiet_lines() == [
+        f"💤 Kling is out of credit or at its limit since {today}: the opening picture moves without it"]
+    assert provider_status.dashboard_lines() == []               # an extra: it never rings (rc93)
+    assert len(set(messages)) == 1 and len(_quiet_items(db)) == 1
+    assert f"since {today}" in _quiet_items(db)[0]["body"] and _quiet_items(db)[0]["section"] == notifications.INFO
+    assert media_budget.spent(db) == 0
+
+
+def test_the_next_day_it_is_asked_once_more_and_said_once_more_since_the_first_day(db, clips, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **k: asked.append(a[0]) or NO_BALANCE["words"])
+    clock = {"now": datetime(2026, 10, 29, 18, 0, tzinfo=UTC)}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"]
+    monkeypatch.setattr(provider_status, "datetime", Clock)
+    motion.apply(db, [clips], tmp_path / "a" / "motion")
+    notice_conditions.sync(db)
+    first = _quiet_items(db)[0]
+    notifications.close_key(db, "cond:providers-quiet", notifications.DISMISSED)   # you dismissed it
+    motion.apply(db, [clips], tmp_path / "b" / "motion")
+    notice_conditions.sync(db)
+    assert len(asked) == 1 and _quiet_items(db) == []           # the same day: not asked, not said again
+    clock["now"] += timedelta(days=1)
+    for folder in ("c", "d"):
+        motion.apply(db, [clips], tmp_path / folder / "motion")
+        notice_conditions.sync(db)
+    assert len(asked) == 2
+    [again] = _quiet_items(db)
+    assert again["id"] != first["id"] and "since 29 Oct" in again["body"] and "last refused on 30 Oct" in again["body"]
+    assert "since 29 Oct" in provider_status.quiet_lines()[0]
+    # a request the provider takes again ends all of it
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **k: _Kling(200, {"code": 0, "data": {}}))
+    clock["now"] += timedelta(days=1)
+    motion.apply(db, [clips], tmp_path / "e" / "motion")        # no task id: no clip, but the account answered
+    notice_conditions.sync(db)
+    assert provider_status.capped() == {} and provider_status.quiet_lines() == [] and _quiet_items(db) == []
+    assert motion.fallback_note([], tried_paid=True) == ""

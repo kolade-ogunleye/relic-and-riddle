@@ -10,10 +10,11 @@ Claude call failing ("You will regain access on 2026-11-01") and the log the onl
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from . import config
+from .local_time import show
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +58,25 @@ def next_month() -> str:
 
 
 def note_capped(provider: str, message: str, until: Optional[str] = None) -> None:
-    """Records that a provider refused for want of credit or quota. Never raises."""
-    data = _load()
-    data[provider] = {"message": message[:300], "until": until or until_from(message),
-                      "at": datetime.now(timezone.utc).isoformat()}
+    """Records that a provider refused for want of credit or quota: "at" is this refusal, "since" the first one of
+    the row of them (rc104: Kling refused every run from 29 October on and each refusal looked like the first).
+    Never raises."""
+    data, now = _load(), datetime.now(timezone.utc).isoformat()
+    data[provider] = {"message": message[:300], "until": until or until_from(message), "at": now,
+                      "since": (data.get(provider) or {}).get("since") or now}
     _save(data)
+
+
+def _day(entry: dict, key: str) -> str:
+    """The operator's day an entry's time fell on ("29 Oct"), "" when it has none."""
+    return show(entry[key], "%d %b").lstrip("0") if entry.get(key) else ""
+
+
+def asked_today(provider: str) -> bool:
+    """Whether this shut provider already refused a request today: it is asked once a day, not once a run, and that
+    one request is what finds the balance back."""
+    entry = capped().get(provider) or {}
+    return bool(entry.get("at")) and _day(entry, "at") == _day({"at": datetime.now(UTC)}, "at")
 
 
 def clear(provider: str) -> None:
@@ -122,8 +137,20 @@ def matters(provider: str, shut: dict[str, dict]) -> bool:
 def quiet_lines() -> list[str]:
     """One quiet line on Status for each provider that is shut, in use, and needs nothing of you (HTML)."""
     shut = capped()
-    return [f"💤 {NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit or at its limit: {FALLBACKS[p]}"
+    return [f"💤 {NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit or at its limit"
+            f"{' since ' + day if (day := _day(shut[p], 'since')) else ''}: {FALLBACKS[p]}"
             for p in shut if p in NAMES and used(p) and not matters(p, shut)]
+
+
+def quiet_notice() -> tuple[str, list[str]]:
+    """(the words, what they are about) of the one message for the shut providers of quiet_lines: said once for each
+    day one of them refused, not once a run. ("", []) when there is none."""
+    shut = capped()
+    quiet = [p for p in shut if p in NAMES and used(p) and not matters(p, shut)]
+    lines = [f"{NAMES[p][:1].upper() + NAMES[p][1:]} has no credit left or is at its limit"
+             f"{' since ' + day if (day := _day(shut[p], 'since')) else ''}; it last refused on "
+             f"{_day(shut[p], 'at') or 'a day not recorded'}. Meanwhile {FALLBACKS[p]}." for p in quiet]
+    return "\n".join(lines), [f"{p} {_day(shut[p], 'at')}" for p in quiet]
 
 
 def dashboard_lines() -> List[str]:

@@ -355,3 +355,70 @@ def test_two_orders_keep_separate_fields_and_sentence_ranges(monkeypatch, scope,
           item(order=second.replace("'tower'", "'bridge'"), line=2 if join == ". " else 1, where=right, words="tower"))
     with pytest.raises(notes.NoteConflict, match="bridge"):
         notes.check(request(changed), payload, SHEET)
+
+
+@pytest.mark.parametrize("join", ["; ", " and ", " but ", " then "])
+@pytest.mark.parametrize("label, surface", [
+    ("Title: ", "title"), ("Caption: ", "caption"), ("Slide 1: ", "slide 1"),
+    ("YouTube title: ", "YouTube title"), ("Carousel caption: ", "carousel caption"),
+    ("Cover text: ", "on-screen cover"), ("First comment: ", "comment"),
+    ("In the first two sentences ", "narration"),
+])
+def test_commands_with_one_heading_keep_it_for_literals_and_evidence(monkeypatch, label, surface, join):
+    first = label + "say 'city'"
+    second = "do not name 'China'."
+    note = first + join + second
+
+    def package(body, ending):
+        return dict(copy(body + " A tower. " + ending), title=body, caption=body,
+                    thumbnail={"line1": body}, youtube_title=body, carousel_caption=body,
+                    first_comment=body, carousel_slides=[{"heading": "Site", "body": body}])
+
+    good, bad = "A city.", "A city in China."
+    one = item(order=first, where=surface, words="city")
+    # The conjunction can be included with the second excerpt or just punctuation.
+    two = join.strip() + " " + second
+    calls = reply(monkeypatch, one, item(order=two, where=surface, words=good))
+    notes.check(request(note), package(good, bad), SHEET)
+    assert len(calls) == 1
+    calls = reply(monkeypatch, one, item(order=two, where=surface, words=bad))
+    with pytest.raises(notes.NoteConflict, match="china"):
+        notes.check(request(note), package(bad, good), SHEET)
+    assert calls == []
+    where = "title" if surface == "narration" else "narration"
+    reply(monkeypatch, one, item(order=two, where=where, words=good))
+    with pytest.raises(notes.NoteConflict, match="could not verify"):
+        notes.check(request(note), package(good, good), SHEET)
+
+
+@pytest.mark.parametrize("second, surface", [
+    ("YouTube title: ", "YouTube title"), ("Carousel caption: ", "carousel caption"),
+    ("In the narration ", "narration"), ("In the final sentence ", "narration"),
+])
+def test_new_heading_replaces_the_previous_heading(monkeypatch, second, surface):
+    first = "Slide 1: say 'city'"
+    next_order = second + "say 'tower'."
+    note = first + "; " + next_order
+    payload = dict(copy("A road. A tower."), youtube_title="A tower.", carousel_caption="A tower.",
+                   carousel_slides=[{"heading": "Site", "body": "A city."}])
+    reply(monkeypatch, item(order=first, where="slide 1", words="city"),
+          item(order=next_order, where=surface, words="tower"))
+    notes.check(request(note), payload, SHEET)
+    missing = next_order.replace("tower", "bridge")
+    calls = reply(monkeypatch, item(order=first, where="slide 1", words="city"),
+                  item(order=missing, where=surface, words="tower"))
+    with pytest.raises(notes.NoteConflict, match="bridge"):
+        notes.check(request(first + "; " + missing), payload, SHEET)
+    assert not calls
+
+
+@pytest.mark.parametrize("phrase", ["city; tower", "city (tower)", "city and say 'tower' here",
+                                    "first sentence", "the title"])
+@pytest.mark.parametrize("ban", [True, False])
+def test_quoted_text_does_not_start_or_end_a_command(monkeypatch, phrase, ban):
+    note = ('Do not say ' if ban else 'Say ') + f'"{phrase}".'
+    said = phrase if ban else "An unrelated phrase."
+    calls = reply(monkeypatch, item(order=note, words=said))
+    with pytest.raises(notes.NoteConflict, match="still says|missing the requested words"):
+        notes.check(request(note), copy(said), SHEET)
+    assert not calls

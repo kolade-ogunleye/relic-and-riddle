@@ -48,6 +48,7 @@ STAGE = "picture_lines"
 RECORD_FILE = "picture_lines.json"
 NOTE_LABEL = "🖼 Lines no photo shows"
 POOL_MAX = 24          # image_review.MAX_PHOTOS: the pool a video can draw on
+PHOTOS_LEAD = "The photos: "           # in the writer's brief, before the photos' descriptions (revision_note)
 
 
 class LineVerdict(ReconstructionAssessment):
@@ -98,8 +99,9 @@ def sentences(narration: str) -> List[str]:
 
 
 def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]]:
-    """[{"file", "text"}] for each photo the video can use that has a record in the topic's credits.json: its
-    archive caption and the photo review's reason. Photos without a record (the shared suite, a clip) have
+    """[{"file", "text", "caption", "reason"}] for each photo the video can use that has a record in the topic's
+    credits.json: its archive caption and the photo review's reason, as one text for the line check and each on its
+    own for the writer's picture list. Photos without a record (the shared suite, a clip) have
     nothing to say and are left out; a prepared copy is resolved through checked source lineage."""
     from .credits import load_credits
     from .llm import verdict_reason
@@ -124,8 +126,9 @@ def pool_descriptions(topic_dir: Path, media: List[Path]) -> List[Dict[str, str]
             continue
         seen.add(rec["file"])
         reason = verdict_reason((rec.get("vision_review") or {}).get("reason"))  # a stored stray note too
-        text = _archive_words(rec) + (f" (the photo review: {reason})" if reason else "")
-        out.append({"file": rec["file"], "text": text})
+        caption = _archive_words(rec)
+        text = caption + (f" (the photo review: {reason})" if reason else "")
+        out.append({"file": rec["file"], "text": text, "caption": caption, "reason": reason or ""})
     return out[:POOL_MAX]
 
 
@@ -493,7 +496,7 @@ def revision_note(lines: List[Dict[str, Any]], photos: List[Dict[str, str]], min
     return (note + "Keep every other sentence word for word, keep the length, and use only the verified facts. "
             + ("The reviewer sent this version back for its pictures only: change as few words as you can in these "
                "sentences, keep the same facts in them, and change nothing else at all. " if minimal else "")
-            + "The photos: " + "; ".join(f"{i}. {p['text']}" for i, p in enumerate(photos, 1)) + ".")
+            + PHOTOS_LEAD + "; ".join(f"{i}. {p['text']}" for i, p in enumerate(photos, 1)) + ".")
 
 
 # A regeneration whose reason is the pictures (production Derinkuyu re-render, 2026-10-29): the script it kept word

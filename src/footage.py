@@ -476,6 +476,9 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
                 cand = {}
         else:
             cand = {}
+        if not isinstance(cand, dict):
+            log.warning("Curated footage %s skipped: its rights record is malformed.", p.name)
+            continue
         # A record that names its clip's bytes vouches only for them (an uploaded clip's, an approved archive
         # film's): other bytes at that path carry no rights and are not used (TG-G3 review).
         from .credits import sha256_file
@@ -569,6 +572,11 @@ def approved_seconds(topic_id: str) -> list[float]:
     files in assets/<topic>/footage/ (never pending/: not approved), whose rights record is for their bytes and gives a
     public-domain film its worldwide basis, readable and at least a segment long. Its ingest picture check (black,
     freeze, flashing) runs on the cut segment, so a clip it later refuses is counted here. Footage off: none."""
+    return [seconds for _, seconds in approved_clips(topic_id)]
+
+
+def approved_clips(topic_id: str) -> list[tuple[dict[str, Any], float]]:
+    """Record and usable seconds of each local candidate, before cutting and checking the rendered segment."""
     if not config.FOOTAGE_ENABLED or not topic_id:
         return []
     folder = config.ASSETS_DIR / topic_id / "footage"
@@ -589,14 +597,21 @@ def approved_seconds(topic_id: str) -> list[float]:
                     or clip_licence_problem({**record, "artist": record.get("artist") or record.get("uploader")
                                              or record.get("channel")})):
                 continue
-            duration = probe(p)["duration"]
-        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            info = probe(p)
+            duration = info["duration"]
+            if not (duration > 0 and info["width"] > 0 and info["height"] > 0):
+                continue
+            if record.get("segment"):
+                if segment_problem(record, info):
+                    continue
+                seconds = round(min(duration, float(record["segment"]["seconds"])), 3)
+                if seconds > 0:
+                    out.append((record, seconds))
+            elif duration >= SEGMENT_SECONDS:
+                out.append((record, SEGMENT_SECONDS))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
             log.info("Footage %s not counted: %s", p.name, e)
             continue
-        if record.get("segment"):
-            out.append(round(duration, 3))
-        elif duration >= SEGMENT_SECONDS:
-            out.append(SEGMENT_SECONDS)
     return out
 
 

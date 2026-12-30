@@ -1689,8 +1689,7 @@
    "E501": 1
   },
   "tests/test_qf115_startup_pool_count.py": {
-   "E501": 1,
-   "E731": 1
+   "E501": 1
   },
   "tests/test_qf126_cc_by_credits.py": {
    "E501": 18

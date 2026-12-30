@@ -74,6 +74,12 @@ Gemini. The second fact check follows who wrote (`src/trace_check.py`, `_second_
 Claude model that neither wrote nor traced it; such an episode's check is made again by another provider before anything
 of it posts (`src/second_check.py`). A documentary's acts are traced by another provider than wrote them. In development
 `/claude compare` sends scripts and their facts to Claude and Gemini to be scored (`src/claude_compare.py`).
+With `WRITER_PICTURE_INVENTORY=true` (off by default) the script writer also gets one cleaned line for each photo the
+video can use, its archive caption and the photo review's reason (`src/script_engine.py`, `available_pictures`); the
+line check before voicing already sends the same lines. The writer also sees options supported by the checked facts,
+stored map positions and approved local film. Film descriptions contain cleaned titles, relevant place or time
+names, clip type and duration. No clip bytes go to the writer. Preparing this list makes no new network requests.
+`/claude compare pictures` tries this in development and checks the blind scores for facts and storytelling.
 
 Google's terms for the unpaid tier (Gemini API Additional Terms of Service, effective 23 March 2026, read
 2026-12-11) say: "Google uses the content you submit to the Services and any generated responses to provide,

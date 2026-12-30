@@ -60,7 +60,7 @@ from .config import is_configured
 log = logging.getLogger(__name__)
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-PROMPT_VERSION = "engraving-2026-11-13"     # QF-61 round 7: the subject is whole number-free sentences
+PROMPT_VERSION = "engraving-2026-12-30"     # Do not reuse drawings made with unverified material instructions
 CANDIDATE_DIR = "illustration_candidates"
 BUDGET_FILE = "illustration_budget.json"
 ALLOWED_SURFACES = ("beat",)   # never a hook, cover, thumbnail or carousel slide
@@ -428,7 +428,8 @@ def never_generate_reason(line: str, facts_text: str = "", disputed: bool = Fals
 
 
 # ------------------------------------------------------------------ the spec, from the fact sheet
-_MATERIALS = ("bronze", "copper", "iron", "steel", "gold", "silver", "lead", "tin", "brass", "marble", "limestone",
+_MATERIALS = ("rock salt", "iron oxide", "bronze", "copper", "iron", "steel", "gold", "silver", "lead", "tin",
+              "brass", "marble", "limestone",
               "granite", "basalt", "sandstone", "tuff", "volcanic rock", "volcanic ash", "stone", "brick", "concrete",
               "mortar", "timber", "wood", "oak", "cedar", "clay", "terracotta", "glass", "ivory", "obsidian", "rope",
               "canvas", "leather", "plaster", "rock")
@@ -436,11 +437,16 @@ _FORMS = ("arch", "arches", "dome", "vault", "tower", "column", "columns", "pill
           "mast", "sail", "chamber", "chambers", "tunnel", "tunnels", "staircase", "stairs", "shaft", "shafts", "wall",
           "walls", "pyramid", "aqueduct", "channel", "canal", "harbour", "harbor", "pier", "piers", "bridge", "furnace",
           "kiln", "mechanism", "dial", "lever", "pulley", "crane", "door", "doors", "level", "levels", "floor", "floors",
-          "well", "cistern", "temple", "fortress", "ship", "vessel", "cup", "bowl", "lamp", "anchor", "statue base")
+          "well", "cistern", "temple", "fortress", "ship", "vessel", "cup", "bowl", "lamp", "anchor", "statue base",
+          "obelisk", "obelisks", "trench", "aqueducts", "towers", "catacombs", "cliff", "geoglyph", "geoglyphs",
+          "siphon", "barrels", "fire pots", "stables", "cellars", "oil presses", "salt deposits", "goatskin binding",
+          "flint artifacts", "subterranean monument", "barographs", "throwing machines")
 _STRUCTURES = {"chamber", "chambers", "tunnel", "tunnels", "staircase", "stairs", "shaft", "shafts", "level", "levels",
                "floor", "floors", "well", "cistern", "temple", "fortress", "pyramid", "aqueduct", "tower", "dome",
-               "vault", "harbour", "harbor", "canal", "channel"}
-_MECHANISMS = {"gear", "gears", "mechanism", "dial", "lever", "pulley", "crane", "wheel"}
+               "vault", "harbour", "harbor", "canal", "channel", "aqueducts", "towers", "catacombs",
+               "cellars", "subterranean monument"}
+_MECHANISMS = {"gear", "gears", "mechanism", "dial", "lever", "pulley", "crane", "wheel", "siphon", "oil presses",
+               "barographs", "throwing machines"}
 _LARGE = re.compile(r"\b\d[\d,]*(?:\.\d+)?\s*(?:m|metres?|meters?|ft|feet|km|kilomet(?:re|er)s?|levels?|floors?|"
                     r"storeys?|stories)\b", re.IGNORECASE)
 
@@ -550,6 +556,64 @@ def _supporting_facts(line: str, fact_sheet: dict[str, Any] | None, payload: dic
     return [f for _, f in scored[:2]]
 
 
+# Be conservative about the noun. "As well as", "well-known" and "preserved well" in the source
+# material previously told the illustrator to include a water well, even changing the viewpoint.
+_PHYSICAL_WELL = re.compile(
+    r"\b(?:a|the|this|that|its|their|our|each|an)\s+(?:(?:water|deep|old|ancient|dry|stone|lined|"
+    r"circular|narrow|central|underground|vertical|drinking|brick|hand-dug)[ -]+)*well"
+    r"(?=\s*(?:$|[.,;:!?)]|\b(?:was|is|had|has|stood|lay|ran|reached|in|at|to|on|of|with|and|"
+    r"beneath|inside|near|beside|under|by|from|for|that|which)\b))", re.I)
+
+
+_CONTRAST = re.compile(
+    r"\b(?:rather than|instead of|in place of|resembl\w*|like|similar to|as if|"
+    r"compared (?:with|to)|in contrast to|unlike|mistaken for|in imitation of)\b", re.I)
+_ABSENT = re.compile(
+    r"\b(?:absent|missing|lacks?|lacked|lacking|lost|disappeared|destroyed|demolished|removed|"
+    r"no longer|nonexistent|unbuilt|hypothetical|imaginary|imagined|proposed)\b", re.I)
+_TOOL = re.compile(r"\b(?:tools?|implements?|blades?|chisels?|hammers?|drills?|picks?)\b", re.I)
+
+
+def _descriptors(statements: str) -> tuple[list[str], list[str], set[str], set[str]]:
+    """Only positive descriptions can require a feature. Keep comparisons, missing objects and
+    tool materials out of the requirements. Never change the checked sentences used as the subject."""
+    from .illustration_elements import canonical, extract, sentences
+    named: set[str] = set()
+    terms: set[str] = set()
+    materials: set[str] = set()
+    forms: set[str] = set()
+    for sentence in sentences(statements):
+        if _ABSENT.search(sentence):
+            continue
+        direct = _CONTRAST.split(sentence, maxsplit=1)[0]
+        if not direct.strip():
+            continue
+        inventory = extract(direct, _FORMS)
+        words = set(inventory["inventory_terms"])
+        objects = set(inventory["allowed_elements"])
+        if not _PHYSICAL_WELL.search(direct):
+            words.discard("well")
+            objects.discard("well")
+        text = f" {_norm(direct)} "
+        for form in _FORMS:
+            if f" {form} " in text and canonical(form) in objects:
+                forms.add(form)
+        if not _TOOL.search(direct):
+            # Qualifying words change the material. Salt is not rock and a coating of oxide is not metal.
+            for material in _MATERIALS:
+                if f" {material} " in text and all(canonical(w) in words for w in material.split()):
+                    if material == "rock" and not re.search(r"\brock\b(?! salt\b)", text):
+                        continue
+                    if material == "iron" and not re.search(r"\biron\b(?! oxide\b)", text):
+                        continue
+                    if material == "stone" and not re.search(r"\bstone\b(?! age\b)", text):
+                        continue
+                    materials.add(material)
+        named.update(objects)
+        terms.update(words)
+    return ([m for m in _MATERIALS if m in materials][:3], [f for f in _FORMS if f in forms][:3], named, terms)
+
+
 def spec_from_facts(line: str, topic: dict[str, Any] | None, fact_sheet: dict[str, Any] | None,
                     payload: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str]:
     """(the illustration's spec, "") from the facts that support `line` (its sentence_trace, else word overlap) and
@@ -558,16 +622,9 @@ def spec_from_facts(line: str, topic: dict[str, Any] | None, fact_sheet: dict[st
     if not facts:
         return None, "no fact-sheet fact supports the line"
     statements = " ".join(str(f.get("statement") or "") for f in facts)
-    quotes = " ".join(str(e.get("quote") or "") for f in facts for e in f.get("evidence") or [] if isinstance(e, dict))
     why = never_generate_reason(line, statements, disputed=any(f.get("disputed") for f in facts))
     if why:
         return None, why
-    text = f" {_norm(statements)} {_norm(quotes)} "
-    materials = [m for m in _MATERIALS if f" {m} " in text][:3]
-    forms = [m for m in _FORMS if f" {m} " in text][:3]
-    required = materials + [f for f in forms if f not in materials]
-    if not required:
-        return None, "the facts give no physical descriptor to draw from"
     # QF-61 (operator decision 2026-11-12, structured counts only): no number is read out of the prose. An unclear
     # quantity in it still refuses the picture; the counts and measures come only from the facts' signed quantities
     # records (src/fact_quantities.py), "exact" entries only; the prose that reaches the prompt has its numbers removed
@@ -577,6 +634,12 @@ def spec_from_facts(line: str, topic: dict[str, Any] | None, fact_sheet: dict[st
     if fidelity["unresolved_quantities"]:
         return None, ("a physical quantity in the facts is not exact and clear: "
                       + "; ".join(fidelity["unresolved_quantities"][:3]))
+    # The vision check allows objects from positive statements. An adjacent sentence in a quotation
+    # (for example a nearby temple in an account of a quarry) cannot introduce an object to draw.
+    materials, forms, named, terms = _descriptors(statements)
+    required = materials + [f for f in forms if f not in materials]
+    if not required:
+        return None, "the facts give no physical descriptor to draw from"
     counts, measures, seen = [], [], {}
     for f in facts:
         q = checked(f)
@@ -588,7 +651,7 @@ def spec_from_facts(line: str, topic: dict[str, Any] | None, fact_sheet: dict[st
     if any(len(v) > 1 for v in seen.values()):
         return None, "a physical quantity in the facts is not exact and clear: two facts give different counts"
     counts = list({canonical(c["element"]): c for c in counts}.values())
-    allowed = sorted(set(fidelity["allowed_elements"]) | {canonical(c["element"]) for c in counts})
+    allowed = sorted(named | {canonical(c["element"]) for c in counts})
     era = derive_era(topic, fact_sheet)
     if set(forms) & _MECHANISMS:
         viewpoint = "an exploded axonometric view"
@@ -607,7 +670,7 @@ def spec_from_facts(line: str, topic: dict[str, Any] | None, fact_sheet: dict[st
             "human_scale": bool(_LARGE.search(" ".join(measures))), "era": era, "era_label": ERA_LABEL[era],
             "setting": "" if has_number(place) else _clean(place, 60), "viewpoint": viewpoint,
             "fact_ids": [str(f.get("id")) for f in facts], "counts": counts, "physical_measures": measures,
-            "allowed_elements": allowed, "inventory_terms": sorted(set(fidelity["inventory_terms"]) | set(allowed))}
+            "allowed_elements": allowed, "inventory_terms": sorted(terms | set(allowed))}
     return spec, ""
 
 
@@ -623,7 +686,8 @@ def build_prompt(spec: dict[str, Any]) -> str:
     parts = [HOUSE_STYLE, ERA_IDIOM[era],
              f"Subject: {spec.get('subject')}" + (f" ({spec['topic']})" if spec.get("topic") else "") + "."]
     if spec.get("materials"):
-        parts.append(f"Material: it is made of {', '.join(spec['materials'])}, shown by the texture of the line work.")
+        parts.append(f"Material: show {', '.join(spec['materials'])} only where the subject explicitly places it. "
+                     "Use the texture of the line work.")
     if spec.get("forms"):
         parts.append(f"It clearly shows: {', '.join(spec['forms'])}.")
     if spec.get("measures"):

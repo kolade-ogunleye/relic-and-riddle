@@ -1328,3 +1328,107 @@ def test_a_stream_checks_the_permission_on_its_own_thread(monkeypatch, reason):
     with ft.heard_between(permission), pytest.raises(reason):
         send("fake")
     assert released == ["held"] and not charged
+
+
+@pytest.mark.parametrize("reserve", [True, False])
+@pytest.mark.parametrize("path", ["iterations", "ordinary", "malformed", "timeout", "no_usage"])
+def test_test_drafts_count_every_claude_cost_in_the_ledger(dry, monkeypatch, path, reserve):
+    from types import SimpleNamespace as Box
+    from src import claude_first, provider_status
+
+    model = "claude-opus-5-5"
+    start = {"iterations": 7.80, "ordinary": 7.89, "malformed": 7.88, "timeout": 7.99, "no_usage": 7.99}[path]
+    dry.set_setting(feed_budget.SPENT, json.dumps({"week": feed_budget.week_of(SUNDAY), "usd": start}))
+    monkeypatch.setattr(trial, "MOST", 2)
+    monkeypatch.setattr(claude_first, "on", lambda: reserve)
+    monkeypatch.setattr(claude_first, "hold", lambda _: "offline")
+    monkeypatch.setattr(claude_first, "release", lambda _: None)
+    monkeypatch.setattr(claude_first, "_db", lambda: dry)
+    monkeypatch.setattr(llm, "model_chain", lambda _: [model])
+    monkeypatch.setattr(llm, "RETRY_PAUSE_SECONDS", 0)
+    monkeypatch.setattr(provider_status, "clear", lambda *_: None)
+    calls, ledger, logical = [], [], []
+
+    def record(model, input_tokens, output_tokens, web_searches, cost_usd, task):
+        ledger.append(cost_usd)
+    monkeypatch.setattr(dry, "record_llm_usage", record)
+    monkeypatch.setattr(llm, "_record_usage", record)
+
+    def transport(**kwargs):
+        calls.append(kwargs["model"])
+        if len(calls) == 1:
+            if path == "malformed":
+                raise ValueError("malformed answer")
+            if path == "timeout":
+                raise llm.anthropic.APITimeoutError(request=Box())
+        parts = [Box(model=model, input_tokens=20_000, output_tokens=0),
+                 Box(model="claude-opus-4-8", input_tokens=20_000, output_tokens=1_000)] if path == "iterations" else []
+        usage = Box(input_tokens=20_000, output_tokens=1_000, iterations=parts) if path != "no_usage" else None
+        value = dry.models.write("system", kwargs["messages"][0]["content"], ft.TextPostDraft)
+        return Box(usage=usage, model=model, stop_reason="end_turn", parsed_output=value)
+    monkeypatch.setattr(llm, "_client", lambda: Box(beta=Box(messages=Box(parse=transport))))
+    monkeypatch.setattr(script_engine, "_structured", llm.structured_call)
+
+    if path == "no_usage" and not reserve:
+        with pytest.raises(operator_jobs.Refusal):
+            trial.job(dry, SUNDAY)
+        assert len(calls) == 1 and dry.get_setting(feed_budget.PENDING_TEST)
+        return
+    with ops.on_llm_call(lambda *args: logical.append(args)):
+        trial.job(dry, SUNDAY)
+    if path == "iterations":
+        assert ledger == [pytest.approx(0.205)]
+        assert logical == [(model, 20_000, 1000)]
+    if path == "ordinary":
+        assert ledger == [pytest.approx(0.10)] * 2
+    assert ledger and all(usd > 0 for usd in ledger)
+    assert len(ledger) == len(calls) == (2 if path in ("malformed", "ordinary") or (path == "timeout" and not reserve)
+                                        else 1)
+    assert trial.spent_by(dry) == pytest.approx(round(sum(ledger), 4), abs=0.0001)
+    assert feed_budget.spent(dry, SUNDAY) == pytest.approx(round(start + sum(ledger), 4), abs=0.0001)
+    assert _rows(dry) == 0 and not dry.get_setting(feed_budget.PENDING_TEST)
+
+
+@pytest.mark.parametrize("mode", ["timeout", "cancel", "monday", "success"])
+def test_last_tier_checks_after_client_setup_and_counts_an_unanswered_request(dry, monkeypatch, mode):
+    from types import SimpleNamespace as Box
+    import openai
+    from src import openai_llm, provider_status
+
+    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(trial, "MOST", 2)
+    dry.set_setting(feed_budget.SPENT, json.dumps({"week": feed_budget.week_of(SUNDAY), "usd": 7.99}))
+    calls, ledger, stop, now = [], [], threading.Event(), [SUNDAY]
+    monkeypatch.setattr(openai_llm, "_db", lambda: dry)
+    monkeypatch.setattr(dry, "record_llm_usage", lambda *a, **k: ledger.append(a[4]))
+    monkeypatch.setattr(provider_status, "clear", lambda *_: None)
+
+    def create(**kwargs):
+        calls.append(now[0])
+        if mode == "timeout":
+            raise openai.APITimeoutError(request=Box())
+        return Box(usage=Box(input_tokens=4000, output_tokens=500))
+
+    def build():
+        if mode == "cancel":
+            stop.set()
+        if mode == "monday":
+            now[0] += timedelta(days=1)
+        return Box(responses=Box(create=create))
+
+    def ask(s, p, schema, **kw):
+        monkeypatch.setattr(openai_llm, "_answer", lambda *_: dry.models.write(s, p, schema))
+        return openai_llm.structured("s", "p" * 6000, schema)
+    monkeypatch.setattr(openai_llm, "_client", build)
+    monkeypatch.setattr(script_engine, "_structured", ask)
+    if mode in ("cancel", "monday"):
+        exc = operator_jobs.JobCancelled if mode == "cancel" else operator_jobs.Refusal
+        with pytest.raises(exc), operator_jobs.cancellable(stop):
+            trial.job(dry, lambda: now[0])
+        assert not calls and not ledger
+    else:
+        trial.job(dry, SUNDAY)
+        assert len(calls) == len(ledger) == 1 and ledger[0] > 0.01
+    assert trial.spent_by(dry) == pytest.approx(round(sum(ledger), 4))
+    assert feed_budget.spent(dry, SUNDAY) == pytest.approx(round(7.99 + sum(ledger), 4))
+    assert _rows(dry) == 0

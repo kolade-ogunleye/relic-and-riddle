@@ -147,16 +147,20 @@ def metered(db: Any, now: datetime, *, trial: bool = False) -> Iterator[Callable
     costs: list[float] = []
     uncertain = False
 
+    def charge(usd: float | None) -> None:
+        nonlocal uncertain
+        if usd is None or not math.isfinite(usd) or usd < 0:
+            uncertain = True
+            return
+        costs.append(usd)
+
     def count(model: str, tokens_in: int, tokens_out: int) -> None:
         nonlocal uncertain
         if not trial:
             costs.append(equivalent(model, tokens_in, tokens_out))
             return
         try:
-            price = equivalent(model, tokens_in, tokens_out)
-            if not math.isfinite(price) or price < 0:
-                raise ValueError("Invalid price")
-            costs.append(price)
+            charge(equivalent(model, tokens_in, tokens_out))
         except Exception as exc:  # noqa: BLE001 - a paid call must not be taken for a provider outage
             uncertain = True
             log.warning("A test draft price could not be counted (%s).", type(exc).__name__)
@@ -171,7 +175,7 @@ def metered(db: Any, now: datetime, *, trial: bool = False) -> Iterator[Callable
         except Exception as exc:
             raise CostUncertain("Could not record the start of this test draft.") from exc
     try:
-        with run_context(RUN), on_llm_call(count, include_retries=trial):
+        with run_context(RUN), on_llm_call(count, charge=charge if trial else None):
             yield check_cost
     finally:
         try:

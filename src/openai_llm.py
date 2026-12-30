@@ -304,11 +304,20 @@ def _answer(response, schema: type[T]) -> T:
 
 
 def _record_spend(model: str, usage, task_class: str) -> None:
+    from .ops import record_llm_charge
     if usage is None:
+        record_llm_charge(None)
         return
     try:
+        cost = round(call_cost(model, usage), 6)
+    except Exception as e:
+        record_llm_charge(None)
+        log.warning("Could not price OpenAI usage: %s", type(e).__name__)
+        return
+    record_llm_charge(cost)
+    try:
         _db().record_llm_usage(f"{model} (OpenAI fallback)", int(getattr(usage, "input_tokens", 0) or 0),
-                               int(getattr(usage, "output_tokens", 0) or 0), 0, round(call_cost(model, usage), 6),
+                               int(getattr(usage, "output_tokens", 0) or 0), 0, cost,
                                task=f"{TASK_PREFIX}:{task_class}")
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record OpenAI usage: %s", type(e).__name__)
@@ -316,9 +325,16 @@ def _record_spend(model: str, usage, task_class: str) -> None:
 
 def _record_estimate(model: str, tokens_in: int, task_class: str) -> None:
     """A timed-out request's input at the input rate, recorded against the cap as a conservative estimate."""
+    from .ops import record_llm_charge
     try:
-        cost = tokens_in * _prices(model, tokens_in)[0] / 1e6
-        _db().record_llm_usage(f"{model} (OpenAI fallback, timed out: estimate)", tokens_in, 0, 0, round(cost, 6),
+        cost = round(tokens_in * _prices(model, tokens_in)[0] / 1e6, 6)
+    except Exception as e:
+        record_llm_charge(None)
+        log.warning("Could not price OpenAI usage: %s", type(e).__name__)
+        return
+    record_llm_charge(cost)
+    try:
+        _db().record_llm_usage(f"{model} (OpenAI fallback, timed out: estimate)", tokens_in, 0, 0, cost,
                                task=f"{TASK_PREFIX}:{task_class}")
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record OpenAI usage: %s", type(e).__name__)
@@ -341,7 +357,13 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
     response, status = None, "ok"
     try:
         try:
-            response = _client().responses.create(**kwargs)
+            create = _client().responses.create
+        except Exception as e:
+            status = _status(e)
+            raise _translate(e, model) from None
+        check_dispatch()  # client construction may have waited. A local stop is not an SDK failure.
+        try:
+            response = create(**kwargs)
         except Exception as e:  # noqa: BLE001 - the SDK's errors become the pipeline's (_translate)
             status = _status(e)
             if status == "timeout":   # possibly billed: its input counted against the cap (lander ruling)
@@ -359,11 +381,11 @@ def structured(system: str, prompt, schema: type[T], *, role: str = "writer", ta
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
                         tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
                         tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
-                        attempts=[{"key": "openai", "status": status,
+                        metered_attempts=True, attempts=[{"key": "openai", "status": status,
                                    "seconds": round(time.perf_counter() - started, 2)}])
         raise
     usage = getattr(response, "usage", None)
-    record_llm_call(current_task(), model, time.perf_counter() - started, role=role,
+    record_llm_call(current_task(), model, time.perf_counter() - started, role=role, metered_attempts=True,
                     tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
                     tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
                     attempts=[{"key": "openai", "status": "ok", "seconds": round(time.perf_counter() - started, 2)}])

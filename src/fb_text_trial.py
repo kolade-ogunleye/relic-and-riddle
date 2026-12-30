@@ -220,12 +220,17 @@ def spent_by(db: Any) -> float:
     return round(_spending.get(str(db.db_path), 0.0), 4)
 
 
-def _count(db: Any) -> Callable[[str, int, int], None]:
-    key = str(db.db_path)
+def _charge(db: Any, usd: float | None) -> None:
+    import math
+    if usd is not None and math.isfinite(usd) and usd >= 0:
+        key = str(db.db_path)
+        _spending[key] = _spending.get(key, 0.0) + usd
 
+
+def _count(db: Any) -> Callable[[str, int, int], None]:
     def count(model: str, tokens_in: int, tokens_out: int) -> None:
         try:
-            _spending[key] = _spending.get(key, 0.0) + feed_budget.equivalent(model, tokens_in, tokens_out)
+            _charge(db, feed_budget.equivalent(model, tokens_in, tokens_out))
         except Exception as e:  # noqa: BLE001 - a figure for the Cancel question never stops a model call
             log.debug("A test draft's model call was not counted: %s", e)
     return count
@@ -248,7 +253,7 @@ def job(db: Any, now: datetime | Callable[[], datetime] | None = None, *, confir
     made_at = datetime.now(UTC).isoformat()
     _spending[str(db.db_path)] = 0.0
     drafts: list[dict[str, Any]] = []
-    with supply.dry_runs_count(), on_llm_call(_count(db), include_retries=True):
+    with supply.dry_runs_count(), on_llm_call(_count(db), charge=lambda usd: _charge(db, usd)):
         days = _days(db, began)
         made = supply.told(db)
         planned = _offers(db, days, made) if days else []

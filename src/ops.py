@@ -505,9 +505,13 @@ _meters: contextvars.ContextVar[tuple] = contextvars.ContextVar("llm_meters", de
 
 
 @contextmanager
-def on_llm_call(count, *, include_retries: bool = False):
-    """Listen to logical calls, or to each underlying request when the provider reports them separately."""
-    token = _meters.set((*_meters.get(), (count, include_retries)))
+def on_llm_call(count, *, charge=None):
+    """Listen to logical calls. A budget with a charge callback instead takes individual request costs.
+
+    For such a budget, Gemini reports each attempt's tokens to count (including its free equivalents).
+    Claude and OpenAI report priced usage or an estimate to charge, including a fallback's own rate.
+    """
+    token = _meters.set((*_meters.get(), (count, charge)))
     try:
         yield
     finally:
@@ -516,9 +520,16 @@ def on_llm_call(count, *, include_retries: bool = False):
 
 def record_llm_attempt(model: str, tokens_in: int, tokens_out: int) -> None:
     """A retried request can consume tokens even when it returns no usable text."""
-    for count, per_request in _meters.get():
-        if per_request and (tokens_in or tokens_out):
+    for count, charge in _meters.get():
+        if charge is not None and (tokens_in or tokens_out):
             count(model, tokens_in, tokens_out)
+
+
+def record_llm_charge(usd: float | None) -> None:
+    """The same price as the provider ledger, or None when a sent request has no price or estimate."""
+    for _, charge in _meters.get():
+        if charge is not None:
+            charge(usd)
 
 
 def record_llm_call(task: str, model: str, seconds: float, tokens_in: int = 0, tokens_out: int = 0,
@@ -526,8 +537,8 @@ def record_llm_call(task: str, model: str, seconds: float, tokens_in: int = 0, t
                     metered_attempts: bool = False) -> None:
     """One line per model call in the current run's llm_calls.jsonl. Never raises. `attempts`: each request of
     a free-model call in order ({"key", "status", "seconds"}, and "waited": the backoff slept before it)."""
-    for count, per_request in _meters.get():
-        if not (per_request and metered_attempts):
+    for count, charge in _meters.get():
+        if not (charge is not None and metered_attempts):
             count(model, int(tokens_in or 0), int(tokens_out or 0))
     run_dir = _run_dir_for_evidence
     if run_dir is None:

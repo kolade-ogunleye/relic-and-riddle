@@ -470,7 +470,7 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
             if e.status_code >= 400:
                 claude_first.release(key)
             else:
-                claude_first.settle(key, model, tokens, most)
+                _record_estimate(model, tokens, most, held=key)
             raise
         except BaseException as e:
             if _never_sent(e):   # nothing reached Anthropic, so nothing was billed
@@ -478,7 +478,7 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
                 raise
             # no answer in time, a connection that dropped, or an answer that cannot be read (most often one that ran
             # on to its last token): it may all have been billed
-            claude_first.settle(key, model, tokens, most)
+            _record_estimate(model, tokens, most, held=key)
             raise
         _hold.set((key, model, tokens, most))
         return response
@@ -494,7 +494,13 @@ def _never_sent(e: BaseException) -> bool:
     return isinstance(e.__cause__, httpx2.ConnectTimeout | httpx2.ConnectError | httpx2.PoolTimeout)
 
 
-def _record_estimate(model: str, tokens_in: int, usd: float) -> None:
+def _record_estimate(model: str, tokens_in: int, usd: float, *, held: str | None = None) -> None:
+    from .ops import record_llm_charge
+    record_llm_charge(round(usd, 6))
+    if held is not None:
+        from . import claude_first
+        claude_first.settle(held, model, tokens_in, usd)
+        return
     if _record_usage is None:
         return
     try:
@@ -514,26 +520,38 @@ def _record(response) -> None:
     if written:
         claude_first.release(key)
     elif getattr(response, "usage", None) is None:   # an answer that tells no usage: the most it may have cost
-        claude_first.settle(key, model, tokens, most)
+        _record_estimate(model, tokens, most, held=key)
     # else the ledger could not be written: the hold stays, and is booked at the most when it runs out
 
 
 def _record_answer(response) -> bool:
     """Whether the answer's cost is in the ledger."""
+    from .ops import record_llm_charge
     usage = getattr(response, "usage", None)
     record = _record_usage
     if record is None and _hold.get():   # a process that wired no ledger (a script): the cap still counts it
         from .db import PipelineDatabase
         record = PipelineDatabase().record_llm_usage
-    if usage is None or record is None:
+    if usage is None:
+        if not _hold.get():  # a held request without usage is settled at its estimate by _record
+            record_llm_charge(None)
         return False
     model = getattr(response, "model", CLAUDE_MODEL)
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
     try:
+        price = round(call_cost(model, usage), 6)
+    except Exception as e:  # an unreadable price must stop a trial without replacing the provider's response
+        record_llm_charge(None)
+        log.warning("Could not price Claude usage: %s", type(e).__name__)
+        return False
+    record_llm_charge(price)
+    if record is None:
+        return False
+    try:
         parts = [u for _, u in _attempts(model, usage)]
         record(model=model, input_tokens=sum(sum(_input_parts(u)) for u in parts),
                output_tokens=sum(getattr(u, "output_tokens", 0) or 0 for u in parts),
-               web_searches=searches, cost_usd=round(call_cost(model, usage), 6), task=_task.get())
+               web_searches=searches, cost_usd=price, task=_task.get())
     except Exception as e:  # accounting must never break a run
         log.warning("Could not record Claude usage: %s", e)
         return False
@@ -732,7 +750,7 @@ class _CallRecord:
         import time as _time
         from .ops import record_llm_call
         record_llm_call(current_task(), model, _time.perf_counter() - self.started, tokens_in=self.tokens_in,
-                        tokens_out=self.tokens_out, outcome=outcome, searches=self.searches)
+                        tokens_out=self.tokens_out, outcome=outcome, searches=self.searches, metered_attempts=True)
 
 
 def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "high",
@@ -960,16 +978,18 @@ def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, 
             # The SDK could not parse the answer (pydantic's ValidationError is a ValueError): a truncated or
             # degenerate body, as when a trace check repeated "ok." until max_tokens (writer trial, 2026-10-24).
             # One more sample usually parses; after that the caller gets an LLMError, not a crash.
-            record_llm_call(current_task(), "claude", _time.perf_counter() - started, outcome=type(e).__name__)
+            record_llm_call(current_task(), "claude", _time.perf_counter() - started, outcome=type(e).__name__,
+                            metered_attempts=True)
             if attempt == 2:
                 raise LLMError(f"Claude's structured answer did not parse twice: {str(e)[:200]}") from e
             log.warning("Claude's structured answer did not parse (%s); asking once more.", str(e)[:120])
             started = _time.perf_counter()
         except Exception as e:  # the run's record says what failed and how long it took
-            record_llm_call(current_task(), "claude", _time.perf_counter() - started, outcome=type(e).__name__)
+            record_llm_call(current_task(), "claude", _time.perf_counter() - started, outcome=type(e).__name__,
+                            metered_attempts=True)
             raise
     usage = getattr(response, "usage", None)
-    record_llm_call(current_task(), model_used, _time.perf_counter() - started,
+    record_llm_call(current_task(), model_used, _time.perf_counter() - started, metered_attempts=True,
                     tokens_in=sum(_input_parts(usage)), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
     _record(response)
     _check_stop(response)

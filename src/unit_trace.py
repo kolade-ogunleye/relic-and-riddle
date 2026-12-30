@@ -46,6 +46,7 @@ from functools import lru_cache
 from itertools import pairwise, product
 from typing import Any
 
+from .figures import GLUED_SCALE, NUMBER_WORDS, SCALE_WORDS
 from .figures import _value as figure_value   # the one number reader (figures.py: commas, a sign, number words)
 
 # (kind, size in the kind's base unit) for each unit's canonical name; temperature is converted by _temperature.
@@ -92,7 +93,8 @@ _CANON = {s: unit for unit, spelled in _SPELLINGS.items() for s in spelled}
 _UNIT = "|".join(re.escape(s) for s in sorted(_CANON, key=len, reverse=True))
 _WORDS = {w: str(i) for i, w in enumerate(
     ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"), 1)}
-_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|(?:" + "|".join(_WORDS) + r")\b"
+_DIGIT_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_NUM = _DIGIT_NUMBER + r"|(?:" + "|".join(_WORDS) + r")\b"
 # a number word that ends a longer one ("twenty-five", "one hundred and five"): its last word is not the figure
 _LONGER_WORD = re.compile(r"\b(?:\w+ty|hundred|thousand|million|point)[\s-]+(?:and\s+)?$", re.IGNORECASE)
 _FRACTION = "/½¼¾⅓⅔⅛⅜⅝⅞"
@@ -474,11 +476,13 @@ _METRIC_FIGURE = re.compile(r"(?<![\w.,])(?:" + _NUM + r")[\s-]*(?:(?P<small>" +
 @dataclass(frozen=True)
 class UsFigure:
     """A metric measure of a fact as the fact says it (`said`) and its US figure as copy says it (`us`: "about 280
-    feet"), or `us` "" and the reason there is none (`why`)."""
+    feet"), or `us` "" and the reason there is none (`why`). `kept`: a mass in tonnes that has none, as copy says it
+    ("1,090 metric tons": the fact's own number)."""
     fact_id: str
     said: str
     us: str
     why: str = ""
+    kept: str = ""
 
 
 def _us_units(m: Measure) -> tuple[str, ...]:
@@ -489,11 +493,21 @@ def _us_units(m: Measure) -> tuple[str, ...]:
             return ("mi", "ft") if largest >= 1590 else ("ft",)
         return ("in",) if largest < 1 else ("ft",)
     if m.kind == "mass":
-        if m.unit == "t":
-            return ("lb",) if largest < 5000 else ("short ton",)
+        if m.unit == "t":   # a heavier one keeps the fact's own number, in "metric tons" (_metric_tons; rc104)
+            return ("lb",) if largest < 5000 else ()
         return ("oz",) if largest < 0.45 else ("lb",)
     return {"m2": ("ft2",), "ha": ("acre",), "km2": ("mi2", "acre") if largest >= 2.56e6 else ("acre",),
             "m3": ("ft3",), "l": ("gal",), "m/s": ("mph",), "km/h": ("mph",), "c": ("f",)}.get(m.unit, ())
+
+
+def _metric_tons(m: Measure) -> str:
+    """A mass in tonnes with no US unit in use, as American copy says it: the fact's own number and words, the unit
+    spelled "metric tons" (rc104: the Unfinished Obelisk's "1090 metric tons" was handed to the writer as "about 1,200
+    short tons" and published so). "" for any other measure."""
+    if m.unit != "t" or _us_units(m):
+        return ""
+    return " ".join(x for x in (m.bound_words, " to ".join(m.ends),
+                                "metric ton" if m.ends == ("1",) else "metric tons") if x)
 
 
 def _rounded_to(value: float, places: int, bound: str) -> list[str]:
@@ -586,10 +600,18 @@ def _same_ends(a: Measure, b: Measure) -> bool:
     return [_value(e) for e in a.ends] == [_value(e) for e in b.ends]
 
 
+def _counterpart(copy: Measure, fact: Measure) -> bool:
+    """The same quantity in another unit, allowing for the rounding the number check accepts."""
+    return _converts(copy, fact) and all(_within(a, b, fact, copy.unit)
+                                          for a, b in zip(copy.ends, fact.ends, strict=True))
+
+
 def _stated_us(text: str, m: Measure, found: list[Measure]) -> str:
     """The US figure the fact itself gives for `m` ("44 meters (144 feet)"), its unit spelled as us_figure's, or ""."""
-    own = [u for u in found if u.unit not in _METRIC and _converts(u, m)
-           and all(_within(a, b, m, u.unit) for a, b in zip(u.ends, m.ends, strict=True))]
+    if _metric_tons(m):  # Even when a source prints both units, the writer and metric_only keep the metric mass.
+        return ""
+    own = [u for u in found if u.unit not in _METRIC and _counterpart(u, m)
+           and not (m.unit == "t" and u.unit in ("short ton", "long ton"))]
     near = min(own, key=lambda u: abs(u.start - m.start), default=None)
     if near is None:
         return ""
@@ -669,7 +691,8 @@ def us_figures(sheet: dict[str, Any] | None) -> list[UsFigure]:
                 said = " ".join(x for x in (m.bound_words, text[m.start:m.end]) if x)
                 us = _stated_us(text, m, found) or us_figure(m)
                 out.setdefault((fid, said.lower()), UsFigure(fid, said, us, "" if us else (
-                    "every US figure rounded as it is would misstate it" if _us_units(m) else NO_US_UNIT)))
+                    "every US figure rounded as it is would misstate it" if _us_units(m) else NO_US_UNIT),
+                    "" if us else _metric_tons(m)))
             for x in _METRIC_FIGURE.finditer(text):
                 if not any(m.start <= x.start() < m.end for m in found):
                     why = (NO_US_UNIT if x.group("small") else
@@ -690,14 +713,49 @@ its "about" included. Never convert or round anything yourself: a measure with n
 - Titles and covers: the US figure alone, with its hedge. A number card: "About 280 ft (85 m)" within its limit, else
   the US figure alone, and only a figure the narration says. A scale comparison: the US figure's number, in ft.
 - A limit keeps the fact's own words on the metric figure: "about 20 feet, or just over 6 meters".
+- A mass whose line here is in metric tons is said once, exactly as that line gives it, on every surface, a number card
+  too ("1,090 metric tons"): never converted to short tons, and never a bare "tons".
 - A disputed fact's hedge covers both figures: "by one estimate, about 280 feet, or 85 meters"."""
 
 
 def us_note(sheet: dict[str, Any] | None) -> str:
-    """The writer's and every editor's units block: the one rule and each metric measure's ready US figure; "" when the
-    sheet has none (nothing to convert)."""
-    lines = [f'{u.fact_id}: "{u.said}" = {u.us}' for u in us_figures(sheet) if u.us]
+    """The writer's and every editor's units block: the one rule and each metric measure's ready US figure, a mass in
+    tonnes as it is said (its own number in "metric tons"); "" when the sheet has none (nothing to convert)."""
+    lines = [f'{u.fact_id}: "{u.said}" = {u.us or u.kept}' for u in us_figures(sheet) if u.us or u.kept]
     return "\n\n" + US_RULE + "\n<us_figures>\n" + "\n".join(lines) + "\n</us_figures>" if lines else ""
+
+
+# Quote a whole figure on the review card, including a scale word, a compound number or a span. This is
+# text for a reader, so recognising "twenty-five tons" here gives the number checker no new conversions.
+_TON_WORD = r"(?:" + "|".join((*NUMBER_WORDS, "hundred", *SCALE_WORDS)) + r")\b"
+_TON_SCALE = rf"(?:[\s‑-]+(?:{'|'.join(SCALE_WORDS)})|(?:{'|'.join(GLUED_SCALE)})\b)"
+_TON_END = (rf"(?:(?:{_DIGIT_NUMBER}){_TON_SCALE}?"
+            rf"|{_TON_WORD}(?:[\s‑-]+(?:(?:and|point)\s+)?{_TON_WORD}){{0,12}})")
+_LOOSE_TON = re.compile(rf"(?<![\w.,/]){_TON_END}(?:\s*(?:[–—-]|\bto\b|\band\b)\s*{_TON_END})?"
+                        r"\+?[\s‑–-]*(?:(?P<which>metric|short|long|U\.?S\.?|imperial)[\s‑–-]+)?"
+                        r"tons?(?![\w²³])", re.IGNORECASE)
+LOOSE_TON = 'a ton that is not said as a metric ton; say the mass as its fact gives it, a tonne as "metric tons"'
+
+
+def loose_tons(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    """(the figure as said, where, why) for each figure of `pairs` (where, text) in tons that are not metric tons: a
+    bare "tons" or a conversion. Only a fact that states the mass in short or long tons alone keeps that unit.
+    A conversion in a supporting quote cannot override the fact. Once per figure, its surfaces joined."""
+    stated = _fact_measures(sheet)
+    given = [m for fid, _, m in stated if m.unit in ("short ton", "long ton")
+             and not any(other == fid and t.unit == "t" and _counterpart(m, t) for other, _, t in stated)]
+    out: dict[str, tuple[str, list[str]]] = {}
+    for where, text in pairs:
+        found = measures(text)
+        for x in _LOOSE_TON.finditer(text):
+            own = next((m for m in found if m.start <= x.start() < m.end), None)
+            if (x.group("which") or "").lower() == "metric" or (
+                    own and any(g.unit == own.unit and _same_ends(g, own) for g in given)):
+                continue
+            places = out.setdefault(x.group(0).lower(), (x.group(0), []))[1]
+            if where not in places:
+                places.append(where)
+    return [(said, ", ".join(places), LOOSE_TON) for said, places in out.values()]
 
 
 def metric_only(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None) -> list[tuple[str, str, str]]:

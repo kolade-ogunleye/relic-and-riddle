@@ -61,7 +61,7 @@ def test_no_wrong_rounding_of_rc88_comes_back(bound, said, fact):
     ("over two kilometres", "over 6,500 feet"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
     ("50 square kilometers and 450 square kilometers", "about 19 to 174 square miles"),
     ("50 to 60 metres", "164 to 197 feet"), ("13 centimetres", "5.1 inches"), ("3 tonnes", "6,600 pounds"),
-    ("nearly 1,090 tonnes", "about 1,200 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
+    ("nearly 1,090 tonnes", ""), ("1,200 °C", "about 2,200 degrees Fahrenheit"),   # rc104: said in metric tons
     # a limit no two-digit figure is true of is said with "about" (round 2: "over 19.6 feet" is not said aloud)
     ("over 6 metres", "about 20 feet"), ("more than 10 metres", "about 33 feet"),
     ("slightly over 33 cm", "about 13 inches"), ("almost 50 kilometres", "about 31 miles"),

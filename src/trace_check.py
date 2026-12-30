@@ -1012,8 +1012,9 @@ COPY_CHECK_SHOWN = 3   # findings the note quotes; the rest are counted
 def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> str:
     """The review card's note of the copy checks (rc88; advisory by the review round 1 ruling: they never refuse a
     draft or the final copy): each sentence of the published surfaces that says a people lived at or built the place
-    with no fact saying so, or tells another reading than the narration's, quoted with where it is, and each measure
-    given in metric only though the facts have a US figure for it (rc89: unit_trace.metric_only); "" when none."""
+    with no fact saying so, or tells another reading than the narration's, quoted with where it is, each measure
+    given in metric only though the facts have a US figure for it (rc89: unit_trace.metric_only), and each figure in
+    tons that are not metric tons (rc104: unit_trace.loose_tons); "" when none."""
     if not sheet:
         return ""
     pairs = surfaces(payload)
@@ -1023,7 +1024,8 @@ def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> st
              + unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
              + [_finding(said, where, f"metric only; in US units it is {us}")
                 for said, where, us in unit_trace.metric_only(
-                    [p for p in pairs if not p[1].startswith("Scale graphic:")], sheet)])   # it draws both units
+                    [p for p in pairs if not p[1].startswith("Scale graphic:")], sheet)]   # it draws both units
+             + [_finding(said, where, why) for said, where, why in unit_trace.loose_tons(pairs, sheet)])
     if not found:
         return ""
     shown = "; ".join(f"“{f['claim']}” ({f['where']}): {f['why']}" for f in found[:COPY_CHECK_SHOWN])

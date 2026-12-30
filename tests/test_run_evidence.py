@@ -52,13 +52,16 @@ def test_a_claude_call_is_recorded_with_its_task_tokens_and_time(tmp_path, monke
                                usage=SimpleNamespace(input_tokens=321, output_tokens=45))
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=lambda **kw: response))))
     monkeypatch.setattr(llm, "model_chain", lambda models=None: ["claude-opus-5-5"])
-    monkeypatch.setattr(llm, "_record", lambda r: None)
+    recorded = []
+    monkeypatch.setattr(llm, "_record_usage", lambda **row: recorded.append(row))
     sink = RunLog(tmp_path / "run_x").start()
     with llm.task("scene_plan"):
         assert llm.structured_call("s", "p", _Out).text == "ok"
     sink.stop()
     row = json.loads((tmp_path / "run_x" / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert (row["task"], row["model"], row["tokens_in"], row["tokens_out"], row["outcome"]) == ("scene_plan", "claude-opus-5-5", 321, 45, "ok")
+    assert [(r["task"], r["model"], r["input_tokens"], r["output_tokens"]) for r in recorded] == [
+        ("scene_plan", "claude-opus-5-5", 321, 45)]
 
 
 def test_a_web_searching_call_is_recorded_once_with_all_its_continuations(tmp_path, monkeypatch):

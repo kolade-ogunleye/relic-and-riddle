@@ -468,8 +468,9 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
     and labels, as whole words; see src/graphic_match.py), best matches first, one graphic per beat.
     Beat 0 is the hook and keeps its photo or video.
 
-    The map is placed first (map_beat), on a beat that names its place; one no free beat names is placed last, on a
-    beat left free that follows the naming. A Reel's map never stands before beat_cues.MAP_EARLIEST_S."""
+    The map is placed first (map_beat), on a beat that names its place early in the Reel; with none it is placed
+    last, on the first beat left free that names it or follows the naming. A Reel's map never stands before
+    beat_cues.MAP_EARLIEST_S, nor on a line that names another place."""
     from . import card_composition
     locked: Dict[int, Path] = {}
     placed: set = set()
@@ -527,10 +528,11 @@ def map_beat(beats: List[Dict[str, Any]], graphic: Path, taken: Collection[int] 
              carried: bool = True) -> Optional[int]:
     """The beat (never the hook, never one of `taken`) the locator map belongs on.
 
-    A Reel's (its beats carry their words' times): the first beat that starts at or after beat_cues.MAP_EARLIEST_S
-    and names its place (the site, city, region or country it declares; its sentence may, around the cut); with
-    none and `carried`, the first such beat that follows the narration which named it. None: no free beat from
-    MAP_EARLIEST_S on can carry it (map_note says so on the review card).
+    A Reel's (its beats carry their words' times), of the beats that start at or after beat_cues.MAP_EARLIEST_S and
+    whose own line names no other place: the first that names its place (the site, city, region or country it
+    declares; its sentence may, around the cut) while that one starts in the Reel's first beat_cues.MAP_NAMED_BY;
+    else, with `carried`, the first that names it or follows the narration which named it. None: no free beat can
+    carry it (map_note says so on the review card).
 
     Cuts with no word times (a documentary's): the one whose words name its place most strongly, the earliest of
     equals, the cut after the opening when that is the opening's; with that one taken (a chapter's authored start
@@ -539,8 +541,9 @@ def map_beat(beats: List[Dict[str, Any]], graphic: Path, taken: Collection[int] 
         return None
     if beats[1].get("words"):
         free = [k for k in range(1, len(beats)) if k not in taken]       # (on_beat: 0 before MAP_EARLIEST_S)
-        named = (k for k in free
-                 if graphic_match.on_beat(graphic, {**beats[k], "earlier": ""}) >= graphic_match.THRESHOLD)
+        soon = float(beats[-1]["end"]) * beat_cues.MAP_NAMED_BY
+        named = (k for k in free if float(beats[k]["start"]) <= soon
+                 and graphic_match.on_beat(graphic, {**beats[k], "earlier": ""}) >= graphic_match.THRESHOLD)
         after = (k for k in free if carried and graphic_match.on_beat(graphic, beats[k]) >= graphic_match.THRESHOLD)
         return next(named, next(after, None))
     best, neg = max((graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats))
@@ -567,8 +570,8 @@ def map_note(beats: list[dict[str, Any]], scenes: list[Path], pool: Iterable[Pat
     if all(beat_cues.map_early(b["start"]) for b in beats):
         why = f"No line starts at or after {floor}, and the map never comes earlier."
     elif map_beat(beats, made) is None:
-        why = (f"No line from {floor} on can carry it: its place is not said by then, or the line is too short to "
-               "read it.")
+        why = (f"No line from {floor} on can carry it: its place is not said by then, or the line names another "
+               "place or is too short to read it.")
     else:
         why = f"The lines from {floor} on that could carry it went to other pictures."
     return f"🗺️ Map: not shown. {why}"
@@ -3324,7 +3327,8 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     """A narration beat runs until the next one starts, so a pause can keep a still on screen past the hold limit
     (production sample: 3 of 341 Reel beats, up to 6.32 s). Such a still's cut moves into that pause: the cut after
     it earlier, else the cut before it later, only while every word stays on its own shot at least HOLD_CUT_MARGIN
-    from the cut and a still on the other side stays within the limit. Cuts still land between words. Returns
+    from the cut and a still on the other side stays within the limit; never a cut that would start the map before
+    beat_cues.MAP_EARLIEST_S. Cuts still land between words. Returns
     (beats, durations, moves); a shot whose words alone run past the limit is left for reel_photo_coverage."""
     limit = config.REEL_PHOTO_HOLD_MAX if limit is None else limit
     n = len(scenes)
@@ -3367,7 +3371,8 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
         if excess > 1e-6:
             said_end, said_start = spoken(b), spoken(a)
             if (b + 1 < n and said_end and float(beats[b]["end"]) - excess >= said_end[1] + HOLD_CUT_MARGIN
-                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0 and room(b + 1, excess)):
+                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0 and room(b + 1, excess)
+                    and not (_is_map(scenes[b + 1]) and beat_cues.map_early(float(beats[b + 1]["start"]) - excess))):
                 durations[b] -= excess
                 durations[b + 1] += excess
                 beats[b]["end"] = float(beats[b]["end"]) - excess

@@ -3,8 +3,8 @@
 Production, 27 to 29 Dec: the map stood on the beat after the hook, at 3 to 5 s, in 10 of the 11 run folders read
 (scene_planner.map_beat took the strongest naming beat whatever its time, and the beat after the hook when the hook
 named the place). The rule now reads the beats' start times: the first beat from 10.0 s on that names the place (or
-whose sentence does), else the first free beat from 10.0 s on once the place has been named, else no map and one
-line on the review card saying why.
+whose sentence does) while that is in the Reel's first half, else the first free beat from 10.0 s on once the place
+has been named, never a line that names another place; else no map and one line on the review card saying why.
 
 tests/fixtures/rc104_map_runs.json holds what the placement reads of those eleven runs and nothing else: the words
 and their times (words.json), the beats' starts (script_metadata.json "beat_times"), the topic's place, the beats
@@ -16,16 +16,18 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import config, graphic_match, scene_planner as sp
+from src import beat_cues, config, graphic_match, scene_planner as sp
 from src.lineage import record_graphic
 
 RUNS = json.loads((Path(__file__).parent / "fixtures" / "rc104_map_runs.json").read_text(encoding="utf-8"))
-# beat (1-based) and first frame's time of the map under the rule. cal, sph and san3 have a beat from 10 s on that
-# names the place; the others take the first free beat from 10 s on (ob, ob2, ob3 and hal: after another graphic's)
-NOW = {"ob": (5, 19.6), "ob2": (5, 17.4), "ob3": (5, 17.4), "ob4": (4, 11.433), "gw": (4, 13.533),
-       "san2": (4, 12.167), "baal2": (4, 12.867), "cal": (8, 34.633), "hal": (5, 18.233), "sph": (6, 19.233),
+# beat (1-based) and first frame's time of the map under the rule. sph and san3 have a beat from 10 s on, in the Reel's
+# first half, that names the place; the others take the first free beat from 10 s on that names no other place (ob,
+# ob2, ob3: after the number card's; gw: after "discerned at the Moon,"; hal: after "Inside the Oracle Room,"; cal:
+# its naming beat, at 34.6 s of 49.5, is past the half)
+NOW = {"ob": (5, 19.6), "ob2": (5, 17.4), "ob3": (5, 17.4), "ob4": (4, 11.433), "gw": (5, 19.267),
+       "san2": (4, 12.167), "baal2": (4, 12.867), "cal": (4, 13.533), "hal": (6, 21.933), "sph": (6, 19.233),
        "san3": (6, 17.6)}
-NAMED = {"cal", "sph", "san3"}
+NAMED = {"sph", "san3"}
 
 
 def _graphic(folder: Path, name: str, inputs: dict) -> Path:
@@ -122,6 +124,7 @@ def test_no_graphic_lock_of_a_production_run_shows_the_map_early(tmp_path, name)
 # ---------------------------------------------------------------- the rule, on made-up lines
 
 PLACE = {"name": "Stone City", "city": "Harlow", "region": "North Vale", "country": "Freedonia"}
+PLACE_SAID = {"label": "Stone City", "city": "Harlow", "region": "North Vale", "country": "Freedonia"}
 LINES = [(0.0, "Why was the Stone City in Freedonia left unfinished?"), (4.0, "Workers cut the first blocks by hand."),
          (8.0, "Then the quarry flooded."), (11.0, "Nobody came back for a century."),
          (15.0, "Today the Stone City stands in Freedonia."), (19.0, "And the question stays open.")]
@@ -132,11 +135,16 @@ def _made(tmp_path: Path, lines: list[tuple[float, str]]) -> tuple[list[dict], l
     return _beats(words, [t for t, _ in lines], lines[-1][0] + 4.0), words, _map(tmp_path, PLACE)
 
 
-def test_the_first_beat_from_ten_seconds_that_names_the_place_wins(tmp_path):
-    beats, _, place = _made(tmp_path, LINES)
+def test_the_first_beat_from_ten_seconds_that_names_the_place_wins_in_the_reel_s_first_half(tmp_path):
+    longer = [*LINES, (23.0, "Its builders left no record."), (27.0, "Was the rock or the plan at fault?")]
+    beats, _, place = _made(tmp_path, longer)               # 31 s
     assert sp.map_beat(beats, place) == 4                   # 15.0 s: named there; not 4.0 s, not 11.0 s
     assert sp.map_beat(beats, place, {4}) == 3              # that beat taken: the first free one from 10 s on
     assert sp.map_beat(beats, place, {3, 4}) == 5
+    assert sp.map_beat(beats, place, carried=False) == 4 and sp.map_beat(beats, place, {4}, carried=False) is None
+    beats, _, _ = _made(tmp_path, LINES)                    # 23 s: named at 15.0 s, past its half
+    assert sp.map_beat(beats, place) == 3 and beats[3]["start"] == 11.0     # the first line that follows the naming
+    assert sp.map_beat(beats, place, carried=False) is None
 
 
 def test_a_place_named_only_before_ten_seconds_is_shown_on_the_first_beat_from_ten(tmp_path):
@@ -158,18 +166,21 @@ def test_no_beat_from_ten_seconds_or_a_place_never_named_gives_no_map_and_one_li
     beats, _, _ = _made(tmp_path, unnamed)
     assert sp.map_beat(beats, place) is None
     assert sp.map_note(beats, photos, [photos[0], place]) == (
-        "🗺️ Map: not shown. No line from 10 s on can carry it: its place is not said by then, or the line is too "
-        "short to read it.")
+        "🗺️ Map: not shown. No line from 10 s on can carry it: its place is not said by then, or the line names "
+        "another place or is too short to read it.")
     beats, _, _ = _made(tmp_path, LINES)
     assert sp.map_note(beats, photos, [photos[0], place]) == (
         "🗺️ Map: not shown. The lines from 10 s on that could carry it went to other pictures.")
     assert sp.map_note(beats, [*photos[:4], place, photos[0]], [photos[0], place]) == ""    # it is on screen
     assert sp.map_note(beats, photos, photos) == ""                                         # no map was made
+    main = (Path(__file__).parents[1] / "main.py").read_text(encoding="utf-8")              # on the review card
+    card = main.split('payload["scene_plan_note"] = "\\n".join(n for n in (d')[1][:400]
+    assert "map_note(beats, scenes, candidates)," in card
 
 
 def test_the_planner_cannot_put_the_map_before_ten_seconds(tmp_path, monkeypatch):
     """The picture planner's own pick of the map for the beat after the hook (it names the place) becomes a photo
-    there; the map stands once, on the beat from 10 s on that names it."""
+    there; the map stands once, on the first beat from 10 s on."""
     beats, _, place = _made(tmp_path, LINES)
     photos = []
     for i in range(6):
@@ -179,7 +190,7 @@ def test_the_planner_cannot_put_the_map_before_ten_seconds(tmp_path, monkeypatch
     monkeypatch.setattr(sp.free_llm, "enabled", lambda: False)
     monkeypatch.setattr(sp, "structured_call", lambda *a, **k: sp.ScenePlan(images=[1, 7, 2, 3, 4, 5], notes="planner"))
     scenes, _, _ = sp.plan_scenes(beats, [*photos, place], use_storyboard=False)
-    assert [k for k, s in enumerate(scenes) if s == place] == [4]
+    assert [k for k, s in enumerate(scenes) if s == place] == [3]
     early = [dict(b) for b in beats[:3]]                    # a Reel with no beat from 10 s on: the pick is refused
     monkeypatch.setattr(sp, "structured_call", lambda *a, **k: sp.ScenePlan(images=[1, 7, 2], notes="planner"))
     scenes, _, _ = sp.plan_scenes(early, [*photos, place], use_storyboard=False)
@@ -206,8 +217,8 @@ def test_a_cut_is_never_moved_to_start_the_map_before_ten_seconds(tmp_path, monk
 
 def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
     """graphics.draw_for_beats cuts its beats from the words: a map on a beat from 10 s on is worded by the place
-    said before it; one left on a beat before 10 s (the planner gives it none) is not drawn for it, and its row and
-    the review card say why."""
+    said before it; one on a beat before 10 s (the planner gives it none; a cut moved after the plan) is refused: a
+    photograph of the video stands there, and its row and the review card say so."""
     from src import graphics
     run = RUNS["ob"]
     words, clip = _words(run), _map(tmp_path, run["location"])
@@ -221,18 +232,24 @@ def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
     monkeypatch.setattr(graphics, "make_all", fake)
     monkeypatch.setattr(graphics, "map_place", lambda topic: dict(graphic_match.place_of(clip)))
 
+    shown: list[Path] = []
+
     def draw(at: int) -> tuple[dict, dict]:
         asked.clear()
         payload: dict = {}
         scenes = [clip if k == at else tmp_path / f"p{k}.jpg" for k in range(len(starts))]
-        _scenes, rows = graphics.draw_for_beats(scenes, durations, run["seconds"], words, payload, {}, tmp_path)
+        shown[:], rows = graphics.draw_for_beats(scenes, durations, run["seconds"], words, payload, {}, tmp_path)
         return rows[0], payload
     row, payload = draw(4)                                   # 19.6 s, "weighing around 1,200 short tons, ..."
     plan = asked[0][2]
     assert plan is not None and plan.place["name"] == "Aswan Granite Quarries" and row["start"] == 19.6
+    assert shown[4] == clip                                  # (the stub draws nothing: its resting picture)
     row, payload = draw(1)                                   # 4.4 s, "In the stone quarries of Aswan, Egypt, ..."
-    assert [b[2] for b in asked] == [None] and row["start"] == 4.4          # (the stub draws nothing: asked once)
-    assert "map graphic stays on beat 2, but its beat starts before 10 s" in payload["scene_plan_note"]
+    assert asked == [] and row["start"] == 4.4 and row["why"] == "its beat starts before 10 s"
+    assert clip not in shown and shown[1] == tmp_path / "p9.jpg" and row["shown"] == "p9.jpg"   # the furthest photo
+    assert payload["scene_plan_note"] == (
+        "🗺️ Map: not shown. Beat 2 starts before 10 s, and the map never comes earlier: a photo of the video stands "
+        "there.")
     # with nothing said before it, a beat from 10 s on that does not name the place cannot carry it
     elsewhere = {**graphic_match.place_of(clip), "label": "Stone City", "city": "Harlow", "region": "Vale",
                  "country": "Ruritania"}
@@ -240,3 +257,101 @@ def test_the_draw_for_a_beat_reads_the_same_clock(tmp_path, monkeypatch):
     row, payload = draw(4)
     assert [b[2] for b in asked] == [None]
     assert "map graphic stays on beat 5, but its beat does not name the place" in payload["scene_plan_note"]
+
+
+# ---------------------------------------------------------------- review round 1 (29 Dec): the holes
+
+ELSEWHERE = [*LINES[:3], (11.0, "The blocks were shipped down the river to Karnak and Luxor."),
+             (16.0, "And the question stays open today.")]
+
+
+def test_a_long_held_still_never_gives_its_pause_to_a_map_before_ten_seconds(tmp_path):
+    """fit_holds runs after fit_graphic_beats: a still held 6.6 s before the map's beat at 10.4 s, its words over by
+    5.6 s, moved the map's cut to 9.8 s."""
+    lines = [LINES[0], (3.8, "Workers cut blocks by hand."), (10.4, "Nobody came back for a century."),
+             (14.0, "And the question stays open today.")]
+    beats, words, place = _made(tmp_path, lines)
+    assert sp.map_beat(beats, place) == 2
+    stills = [tmp_path / f"{c}.jpg" for c in "abcd"]
+    durations = [b["end"] - b["start"] for b in beats]
+
+    def fitted(scenes: list[Path]) -> tuple[list[dict], list[float], list[dict]]:
+        nb, nd, _ = sp.fit_graphic_beats([dict(b) for b in beats], scenes, list(durations), words)
+        return sp.fit_holds(nb, scenes, nd, words)
+    nb, nd, moves = fitted([*stills[:2], tmp_path / "graphic_numbers.mp4", stills[3]])
+    assert nb[2]["start"] == pytest.approx(9.8) and [m["cut"] for m in moves] == ["earlier"]   # any other graphic
+    nb, nd, moves = fitted([*stills[:2], place, stills[3]])
+    assert nb[2]["start"] == pytest.approx(10.4) and not beat_cues.map_early(nb[2]["start"])
+    assert nd == pytest.approx(durations) and graphic_match.cued(place, nb[2])
+    assert all(m["beat"] != 3 for m in moves)
+
+
+@pytest.mark.parametrize("line", [
+    "The blocks were shipped down the river to Karnak and Luxor.",
+    "William Stukeley wrote the wall may be discerned at the Moon, and a 1932 Ripley's",      # gw, beat 4
+    "Its twin stands in Rome today.", "Traders carried the salt from Timbuktu.",
+    "A copy was raised near Paris, France, a century later."])
+def test_a_line_that_names_another_place_is_told(line):
+    assert beat_cues.names_another(PLACE_SAID, line)
+
+
+@pytest.mark.parametrize("line", [
+    "Nobody came back for a century.", "Today the Stone City stands in Freedonia.",
+    "In Harlow, the quarry lies in North Vale.", "In 1922, Reginald Engelbach investigated the unfinished obelisk.",
+    "Cannonfire from Napoleon Bonaparte's troops during his 1798 Egyptian campaign",          # sph, beat 4
+    "Antonio de la Ascension's chart, and Henry Briggs printed the insular claim in",         # cal, beat 4
+    "It was meant for the Temple of Jupiter.", "In Roman times the work stopped.",
+    "In January the rains came. Then the quarry flooded."])
+def test_a_line_that_names_no_other_place_is_not(line):
+    assert not beat_cues.names_another(PLACE_SAID, line)
+
+
+def test_a_name_the_beat_before_said_is_not_this_beat_s():
+    """gw, beats 4 and 5: "... discerned at the Moon, and a 1932 Ripley's | cartoon repeated the claim."."""
+    before = "William Stukeley wrote the wall may be discerned at the Moon, and a 1932 Ripley's"
+    assert not beat_cues.names_another(PLACE_SAID, "cartoon repeated the claim.", before)
+    assert beat_cues.names_another(PLACE_SAID, "Karnak and Luxor, where they stand.", "The blocks went to")
+    assert beat_cues.names_another(PLACE_SAID, "Valley, far away.", "The blocks went to Karnak")
+
+
+def test_a_line_about_another_place_never_gets_the_map(tmp_path):
+    """The narration before a beat from 10 s on is carried with it, so the map was taken on "shipped down the river to
+    Karnak and Luxor": the lock, the planner's own pick, the filler and the cascade's map tier all read the same
+    plan (beat_cues.map_plan), which now reads the beat's own line too."""
+    from src import picture_coverage as pc
+    beats, _, place = _made(tmp_path, ELSEWHERE)
+    photo = tmp_path / "photo.jpg"
+    assert "Karnak" in beats[3]["text"] and beats[3]["start"] == 11.0
+    assert sp.map_beat(beats, place) == 4
+    assert graphic_match._plan(place, beats[3]).why == "its beat names another place"
+    assert not graphic_match.carries(place, beats[3]) and graphic_match.carries(place, beats[4])
+    assert sp.lock_narrative_graphics(beats, [place]) == {4: place}
+    assert sp.keep_if_it_matches(place, beats[3], photo) == photo
+    assert sp.keep_if_it_matches(place, beats[4], photo) == place
+    out, durations = [photo] * 5, [b["end"] - b["start"] for b in beats]
+    assert sp._filler_graphic(3, beats[3], out, [place], durations) is None
+    assert sp._filler_graphic(4, beats[4], out, [place], durations) == place
+
+    def cascade(k: int) -> tuple[str, Path] | None:
+        return sp._cascade_fill(k, beats[k]["text"], out, [place], durations, {}, None, "", only=(pc.MAP,),
+                                beat=beats[k])
+    assert cascade(3) is None and cascade(4) == (pc.MAP, place)
+    # the place's own name beside another's: "in doubt the beat keeps its photograph"
+    both = [*LINES[:3], (11.0, "Stone City granite was shipped down the river to Karnak."), ELSEWHERE[4]]
+    beats, _, _ = _made(tmp_path, both)
+    assert sp.map_beat(beats, place) == 4
+    beats, _, _ = _made(tmp_path, ELSEWHERE[:4])          # no other line from 10 s on: no map, and the card says so
+    assert sp.map_beat(beats, place) is None
+    assert sp.map_note(beats, [photo] * 4, [photo, place]) == (
+        "🗺️ Map: not shown. No line from 10 s on can carry it: its place is not said by then, or the line names "
+        "another place or is too short to read it.")
+
+
+@pytest.mark.parametrize("name", sorted(RUNS))
+def test_no_production_run_shows_the_map_on_a_line_that_names_another_place(tmp_path, name):
+    beats, place, taken = _run(tmp_path, name)
+    spec = graphic_match.place_of(place)
+    for k, beat in enumerate(beats):
+        if beat_cues.names_another(spec, beat["text"], " ".join(beat["before"])):
+            assert not graphic_match.carries(place, beat)
+            assert sp.map_beat(beats, place, taken) != k

@@ -651,3 +651,30 @@ def test_the_document_counts_the_imports_of_main_as_the_baseline_does():
     said = (f"the {words[sum(every.values())]} imports of `main` from `src/`, in {words[len(every)]} modules, all "
             f"fetch one helper; {words[upward]} of them point upward")
     assert said in doc.lower().replace("\n", " "), said
+
+
+@pytest.mark.parametrize("condition, expected", [
+    ("TYPE_CHECKING", ["db"]),
+    ("not TYPE_CHECKING", ["bot"]),
+    ("typing.TYPE_CHECKING or enabled", ["bot", "db"]),
+    ("enabled and TYPE_CHECKING", ["db"]),
+    ("not (enabled and TYPE_CHECKING)", ["bot"]),
+    ("enabled or not typing.TYPE_CHECKING", ["bot"]),
+])
+@pytest.mark.parametrize("statement", ["from src import bot", "import_module('src.bot')", "__import__('src.bot')"])
+def test_only_the_unreachable_side_of_a_typing_guard_is_excluded(condition, expected, statement):
+    text = f"if {condition}:\n    {statement}\nelse:\n    from src import db\n"
+    assert [name for name, _, _ in layer_ratchet.imports(text, {"bot", "db"})] == expected
+
+
+@pytest.mark.parametrize("empty", [None, False, [], {}, 0])
+def test_growth_and_moves_must_have_an_actual_text_reason(empty):
+    growth = [{"path": "src/a.py", "from": 1600, "to": 1601, "reason": empty}]
+    size = {"files": {"src/a.py": 1600}, "functions": {}}
+    assert size_ratchet.since(size, {**size, "files": {"src/a.py": 1601}, "growth": growth})
+    old = recorded(total=1600, upward={"db": {"bot": 1600}})
+    new = recorded(total=1601, upward={"db": {"bot": 1601}}, growth=growth)
+    assert layer_ratchet.since(old, new)
+    moved = recorded(changed(db={"layer": "content"}))
+    moved["moves"] = [{"module": "db", "to": moved["placement"]["db"], "reason": empty}]
+    assert layer_ratchet.since(old, moved)

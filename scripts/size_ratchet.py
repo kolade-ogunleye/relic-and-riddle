@@ -180,7 +180,8 @@ def since(old: dict | None, new: dict) -> list[str]:
     limits, earlier = new.get("thresholds", {}), old.get("thresholds", {})
     problems = [f"the {what} threshold rose from {earlier[what]} to {limits[what]}: fewer units are held"
                 for what in ("file", "function") if what in earlier and limits.get(what, 0) > earlier[what]]
-    fresh = [g for g in new.get("growth", []) if g not in old.get("growth", []) and str(g.get("reason", "")).strip()]
+    fresh = [g for g in new.get("growth", []) if g not in old.get("growth", [])
+             and isinstance(g.get("reason"), str) and g["reason"].strip()]
     for key, n, was in grown(new, old):
         if not any((g.get("path"), g.get("function", "")) == key and g.get("to", 0) >= n for g in fresh):
             problems.append(f"{label(key)}: the baseline rose from {was or 'nothing'} to {n} with no reason recorded "

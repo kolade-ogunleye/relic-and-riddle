@@ -134,9 +134,22 @@ def _is_package(name: str, names: set[str]) -> bool:
     return any(other.startswith(name + ".") for other in names)
 
 
-def _type_checking(test: ast.expr) -> bool:
-    return any(isinstance(n, ast.Name) and n.id == "TYPE_CHECKING"
-               or isinstance(n, ast.Attribute) and n.attr == "TYPE_CHECKING" for n in ast.walk(test))
+def _runtime_guard(test: ast.expr) -> bool | None:
+    """Which branch runs with TYPE_CHECKING false, or None if either can run."""
+    if (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING"
+            or isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"):
+        return False
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        value = _runtime_guard(test.operand)
+        return None if value is None else not value
+    if isinstance(test, ast.BoolOp):
+        decisive = isinstance(test.op, ast.Or)
+        values = [_runtime_guard(value) for value in test.values]
+        if decisive in values:
+            return decisive
+        if None not in values:
+            return not decisive
+    return None
 
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")   # where a statement holds other statements
@@ -154,9 +167,10 @@ def import_statements(tree: ast.AST) -> list[tuple[ImportNode, bool, bool]]:
                 found.append((node, in_function, type_only))
                 continue
             inside = in_function or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            if isinstance(node, ast.If) and _type_checking(node.test):
-                walk(node.body, inside, True)            # the body loads nothing at run time; an else branch does
-                walk(node.orelse, inside, type_only)
+            if isinstance(node, ast.If):
+                guard = _runtime_guard(node.test)
+                walk(node.body, inside, type_only or guard is False)
+                walk(node.orelse, inside, type_only or guard is True)
                 continue
             for block in _BLOCKS:
                 children = getattr(node, block, None)
@@ -204,7 +218,11 @@ def _dynamic(tree: ast.AST, names: set[str], package: tuple[str, ...] | None) ->
     found: list[tuple[str, int, bool]] = []
 
     def walk(node: ast.AST, in_function: bool) -> None:
-        for child in ast.iter_child_nodes(node):
+        if isinstance(node, ast.If) and (guard := _runtime_guard(node.test)) is not None:
+            children = [node.test, *(node.body if guard else node.orelse)]
+        else:
+            children = ast.iter_child_nodes(node)
+        for child in children:
             if isinstance(child, ast.Call):
                 target = _dynamic_target(child, names, package)
                 if target:
@@ -421,14 +439,16 @@ def since(old: dict | None, new: dict) -> list[str]:
         return ["the layer baseline is gone or empty; the earlier commit has one"]
     problems = []
     was, now = total(old.get("upward", {})), total(new.get("upward", {}))
-    fresh = [g for g in new.get("growth", []) if g not in old.get("growth", []) and str(g.get("reason", "")).strip()]
+    fresh = [g for g in new.get("growth", []) if g not in old.get("growth", [])
+             and isinstance(g.get("reason"), str) and g["reason"].strip()]
     if now > was and not any(g.get("to", 0) >= now for g in fresh):
         problems.append(f"the baseline's total rose from {was} to {now} with no reason recorded since: only "
                         f"`{UPDATE} --allow-growth \"<reason>\"` raises it")
     if "placement" in old:
         if "placement" not in new or "layers" not in new:
             return problems + ["the baseline no longer records where the modules are placed; the earlier commit's did"]
-        moves = [m for m in new.get("moves", []) if m not in old.get("moves", []) and str(m.get("reason", "")).strip()]
+        moves = [m for m in new.get("moves", []) if m not in old.get("moves", [])
+                 and isinstance(m.get("reason"), str) and m["reason"].strip()]
         for name in sorted(set(old["placement"]) & set(new["placement"])):
             before, after = old["placement"][name], new["placement"][name]
             if _layer(before) != _layer(after) and not any(

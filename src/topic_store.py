@@ -109,7 +109,7 @@ _LISTS = ("key_facts", "traps", "sensitivity", "sources", "hashtags")
 _SAID: set[tuple[str, str]] = set()   # what was logged already: the bank is read many times an hour
 
 
-def _readable(entry: object) -> bool:
+def readable_entry(entry: object) -> bool:
     """Whether an entry has the shape this version writes; a later version's, or a damaged one, has not."""
     if not isinstance(entry, dict) or not all(isinstance(entry.get(k), dict) for k in ("old", "new")):
         return False
@@ -156,7 +156,7 @@ def updates(bank) -> dict:
 def readable_updates(bank, held: dict) -> dict:
     """Use the same snapshot for checking and applying edits. Keep unknown entries intact on disk."""
     path = host_state.host_copy(Path(bank).with_name(UPDATES_FILE))
-    for topic_id in (skipped := [i for i, entry in held.items() if not _readable(entry)]):
+    for topic_id in (skipped := [i for i, entry in held.items() if not readable_entry(entry)]):
         _say_once(path, f"the changed record of {topic_id[:80]!r} cannot be read")
     return {i: entry for i, entry in held.items() if i not in skipped}
 

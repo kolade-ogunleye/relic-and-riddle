@@ -484,17 +484,50 @@ def _never_run(db: Any, topic_id: str) -> str:
 Button = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def saved_action(db: Any, job: dict[str, Any], position: int) -> tuple[str, dict[str, str]] | None:
+def _undo_record(db: Any, token: str) -> dict[str, Any] | None:
+    """A damaged receipt cannot safely restore the old records, even on a button already sent."""
+    from .telegram_state import get
+    unreadable = "The saved Undo record cannot be read. No change was made."
+    try:
+        changes = get(db, UNDO, token)
+    except (ValueError, RecursionError) as exc:
+        raise Refusal(unreadable) from exc
+    if changes is None:
+        return None
+    if not isinstance(changes, dict) or not changes:
+        raise Refusal(unreadable)
+    for topic_id, change in changes.items():
+        if not topic_id or not isinstance(change, dict):
+            raise Refusal(unreadable)
+        if "added" in change:
+            added = change["added"]
+            if (not isinstance(added, dict) or added.get("id") != topic_id
+                    or not isinstance(added.get("title"), str) or not isinstance(change.get("search"), dict)
+                    or "before" in change or "now" in change):
+                raise Refusal(unreadable)
+        elif not all(k in change and (change[k] is None or topic_store.readable_entry(change[k]))
+                     for k in ("before", "now")):
+            raise Refusal(unreadable)
+    return changes
+
+
+def saved_action(db: Any, job: dict[str, Any]) -> tuple[str, dict[str, str] | None] | None:
     """Match each short Undo label to the file's own audit number and visible topic names."""
     if job.get("resource") != RESOURCE or not job.get("id"):
         return None
     from .telegram_state import get_record
     result = get_record(db, "topic-file-result", job["id"])
     key = (result or {}).get("token")
-    if not isinstance(key, str) or not key or not (changes := get_record(db, UNDO, key)):
+    if not isinstance(key, str) or not re.fullmatch(r"[\w-]{1,40}", key, re.ASCII):
         return None
     number = (result or {}).get("number")
-    label = f"#{number}" if type(number) is int and number > 0 else f"file {position}"
+    label = f"#{number}" if type(number) is int and number > 0 else f"file {job['id']}"
+    try:
+        changes = _undo_record(db, key)
+    except Refusal:
+        return f"Saved {label} · Undo cannot be read", None
+    if changes is None:
+        return None
     added = [k for k, change in changes.items() if "added" in change]
     edited = [k for k, change in changes.items() if "added" not in change]
 
@@ -1083,7 +1116,7 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
     initialize(db)
     back = [[{"text": "↩️ Undo", "callback_data": f"v2.factsundo:{token}"}], QUEUE]
     held = get(db, FILE, token)
-    if held is None and isinstance(was := get(db, UNDO, token), dict):   # a second tap, or the bot stopped in between
+    if held is None and (was := _undo_record(db, token)):   # a second tap, or the bot stopped in between
         return (f"✅ <b>{'Added or changed' if any('added' in c for c in was.values()) else 'Changed'} already: "
                 f"{_topics(len(was))}</b>"), back
     rows = _file(db, token)
@@ -1115,9 +1148,9 @@ def _changed(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
 
 
 def _undone(db: Any, token: str) -> tuple[str, list[list[dict[str, str]]]]:
-    from .telegram_state import get, initialize
+    from .telegram_state import initialize
     initialize(db)
-    held = get(db, UNDO, token) if token else None
+    held = _undo_record(db, token) if token else None
     if not isinstance(held, dict):
         raise Refusal("This was undone already")
 

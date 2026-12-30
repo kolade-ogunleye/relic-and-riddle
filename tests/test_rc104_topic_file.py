@@ -538,9 +538,9 @@ def test_an_empty_theme_takes_a_wrong_one_away(cuba):
 def test_the_earlier_version_skips_an_entry_it_cannot_read_and_this_one_reads_it(cuba):
     cuba.handle("v2.factsok", send(cuba, {"tower": FIX}))
     held = topic_store.stored_updates(cuba.topic_bank_file)["tower"]
-    assert topic_store._readable(held) and isinstance(held["new"]["location"], dict)
-    assert not topic_store._readable({**held, "new": {"location": "Cuba"}})
-    assert not topic_store._readable({**held, "new": {"hashtags": [5]}})
+    assert topic_store.readable_entry(held) and isinstance(held["new"]["location"], dict)
+    assert not topic_store.readable_entry({**held, "new": {"location": "Cuba"}})
+    assert not topic_store.readable_entry({**held, "new": {"hashtags": [5]}})
 
 
 # ------------------------------------------------------------------ the List's own page, care, IDs, hashtags, words
@@ -1471,3 +1471,103 @@ def test_same_minute_undos_identify_the_file_and_its_topics_even_after_restart(f
         assert "Put back: 1 topic" in files.handle("v2.factsundo", older)[0]
         assert db.get_topic_by_id("tower")["hook"] == "h"
     assert f"v2.factsundo:{older}" not in codes(bot.jobs_view(restarted)[1])
+
+
+def _saved_without_delivery(db, key, name):
+    token = send(db, {key: {**NEW, "title": name}})
+    identifier = _TopicPanel(db).start(token)
+    job = json.loads(db.get_setting("operator_job:" + identifier))
+    job.pop("delivery", None)
+    db.set_setting("operator_job:" + identifier, json.dumps({**job, "told": False}))
+    return token, identifier
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("saved", [False, True])
+def test_earlier_chat_reports_an_interruption_before_or_after_saving(files, monkeypatch, tmp_path, saved, release):
+    import time
+    from datetime import UTC, datetime
+
+    from src import config, telegram_bot
+
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
+    monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    if saved:
+        token, identifier = _saved_without_delivery(files, "spirit_of_st_louis", NEW["title"])
+    else:
+        identifier = "beforeapply"
+        job = {"id": identifier, "title": tu.JOB_TITLE, "resource": tu.RESOURCE, "state": "running",
+               "updated_at": datetime.now(UTC).isoformat()}
+        files.set_setting("operator_job:" + identifier, json.dumps(job))
+    screen = _TopicPanel(files)
+    bot = telegram_bot.TelegramApprovalBot(files, bot_token="1:test", chat_id="1", approver_ids={"1"})
+    bot._last_maintenance = time.monotonic()
+    monkeypatch.setattr(bot, "_api", lambda method, **kw: [] if method == "getUpdates" else pytest.fail(method))
+    monkeypatch.setattr(bot, "notify", screen.notify)
+    if release:
+        import main
+        from types import SimpleNamespace
+        receipt = tmp_path / "receipt.json"
+        receipt.write_text(json.dumps({"tag": "test-version", "outcome": "deployed", "at": "2026-12-30T00:00:00Z"}),
+                           encoding="utf-8")
+        monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+        notice = main.announce_release(files, SimpleNamespace(clear_chat=lambda: None), startup=True)
+        assert "test-version" in notice and tu.JOB_TITLE not in notice
+    bot.poll_once()
+    bot.poll_once()
+    assert len(screen.notices) == 1
+    text, details = screen.notices[0]
+    assert tu.JOB_TITLE in text and "jobs:" in codes(details["buttons"])
+    assert json.loads(files.get_setting("operator_job:" + identifier))["told"] is True
+    if saved:
+        assert NEW["title"] in text and "saved" in text.lower()
+        assert f"v2.factsundo:{token}" in codes(details["buttons"])
+    else:
+        assert "saved" not in text.lower() and "factsundo" not in str(details)
+
+
+@pytest.mark.parametrize("damaged", [None, [], {"added": None}, {"added": "?"}, {"now": [1]}, {},
+                                     {"now": {}, "before": 4}])
+def test_one_damaged_saved_file_never_hides_another_job(files, monkeypatch, damaged):
+    from src import config, telegram_bot, telegram_state
+
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    bad, _ = _saved_without_delivery(files, "spirit_of_st_louis", NEW["title"])
+    good, _ = _saved_without_delivery(files, "iron_lighthouse", "Iron Lighthouse")
+    telegram_state.put(files, tu.UNDO, bad, {"tower": damaged})
+    fresh = _TopicPanel(files)
+    bot = telegram_bot.TelegramApprovalBot
+    bot._say_cut_off_jobs(fresh)
+    assert len(fresh.notices) == 1
+    notice, details = fresh.notices[0]
+    panel, buttons = bot.jobs_view(fresh)
+    for text, rows in [(notice, [details["actions"]]), (panel, buttons)]:
+        assert "Iron Lighthouse" in text
+        assert f"v2.factsundo:{good}" in codes(rows) and f"v2.factsundo:{bad}" not in codes(rows)
+    with pytest.raises(Refusal, match="read"):
+        tu._undone(files, bad)
+    assert telegram_state.get_record(files, tu.UNDO, bad) == {"tower": damaged}
+    assert "Out of the queue again" in files.handle("v2.factsundo", good)[0]
+    assert topic(files, "spirit_of_st_louis") and not topic(files, "iron_lighthouse")
+
+
+def test_legacy_saves_keep_their_labels_when_jobs_changes_order(files, monkeypatch):
+    from src import config, telegram_bot, telegram_state
+
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(operator_jobs, "owner_state", lambda _: "gone")
+    for key, name in [("spirit_of_st_louis", NEW["title"]), ("iron_lighthouse", "Iron Lighthouse")]:
+        token, identifier = _saved_without_delivery(files, key, name)
+        telegram_state.put(files, "topic-file-result", identifier, {"token": token})
+    screen = _TopicPanel(files)
+    bot = telegram_bot.TelegramApprovalBot
+    bot._say_cut_off_jobs(screen)
+    actions = screen.notices[0][1]["actions"]
+    _, buttons = bot.jobs_view(screen)
+
+    def labels(rows):
+        return {b["callback_data"]: b["text"] for row in rows for b in row if "v2.factsundo:" in b["callback_data"]}
+
+    assert len(set(labels(buttons).values())) == 2
+    assert labels([actions]) == labels(buttons)

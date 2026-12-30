@@ -488,7 +488,7 @@ class Jobs:
                 self.db.set_setting("operator_job:" + job["id"], json.dumps(job))
         return out
 
-    def interrupted(self, since: datetime | None = None, quiet=()) -> list[dict]:
+    def interrupted(self, since: datetime | None = None, quiet=(), *, only: str = "") -> list[dict]:
         """rc103: the jobs an earlier process did not end, last written `since`, each told once. Not those of `quiet`
         (the pages that only take a moment), nor a message being received: Telegram's record says those."""
         marks = ("queued", "running", "cancelling")
@@ -503,7 +503,7 @@ class Jobs:
             job = json.loads(row[0])
             kind = job_names.split(job.get("resource") or "")[0]
             if (not job.get("id") or job["id"] in self.active or job.get("told") or kind in quiet
-                    or kind == "telegram-upload" or owner_state(job) != "gone"):
+                    or (only and kind != only) or kind == "telegram-upload" or owner_state(job) != "gone"):
                 continue
             self.db.set_setting("operator_job:" + job["id"], json.dumps({**job, "told": True}))
             if since is None or str(job.get("updated_at", "")) >= since.isoformat():

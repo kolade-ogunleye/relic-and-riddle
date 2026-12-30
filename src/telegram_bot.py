@@ -2302,13 +2302,14 @@ class TelegramApprovalBot:
         finished = [j for j in jobs if j not in running][:8]
         if finished:
             lines += ["", "<b>Recent</b>"]
-        for position, job in enumerate(finished, 1):
+        for job in finished:
             line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {called(job)}"
-            saved = topic_updates.saved_action(self.db, job, position)
+            saved = topic_updates.saved_action(self.db, job)
             if saved:
                 summary, undo = saved
                 line += " · " + e(summary)
-                buttons.append([undo])
+                if undo:
+                    buttons.append([undo])
             elif job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == "interrupted":
@@ -5514,24 +5515,29 @@ class TelegramApprovalBot:
         from . import job_names, topic_updates
         from . import notifications as notes
         try:
-            jobs = self.jobs.interrupted(quiet=QUIET_PAGES)
+            # Release notices leave file results for this screen in both chat layouts.
+            # The earlier layout otherwise keeps its own restart reporting.
+            clean = config.TELEGRAM_CLEAN_CHAT
+            jobs = self.jobs.interrupted(quiet=QUIET_PAGES, only="" if clean else topic_updates.RESOURCE)
             if not jobs:
                 return
             names, saved = [], []
-            for position, job in enumerate(jobs, 1):
+            for job in jobs:
                 name = " · ".join(x for x in (str(job["title"]), job_names.of(self.db, job)[1]) if x)
-                if result := topic_updates.saved_action(self.db, job, position):
+                if result := topic_updates.saved_action(self.db, job):
                     summary, action = result
                     name += " · " + summary
-                    saved.append(action)
+                    if action:
+                        saved.append(action)
                 names.append(name)
             again = [{"text": f"🔁 {job_names.of(self.db, job)[1] or job['title']}"[:28],
                       "callback_data": job["resource"]}
                      for job in jobs if job_names.split(job.get("resource") or "")[0] in ("fetchimages", "filmfind")]
+            actions = [*(saved + again)[:3], {"text": "🧰 Jobs", "callback_data": "jobs:"}]
             notes.say(self.notify, "⏹ <b>Cut off by the restart</b>\n\n" + "\n".join(
                 f"• {html.escape(name)}" for name in names) + ("\n\nStart it again below." if again else ""),
                 group="info", section="info", key="jobs-cut-off", replace=True,
-                actions=[*(saved + again)[:3], {"text": "🧰 Jobs", "callback_data": "jobs:"}])
+                actions=actions, buttons=None if clean else [[action] for action in actions])
         except Exception as e:  # noqa: BLE001 - Jobs says it of each
             log.warning("The jobs a restart cut off could not be said: %s", _MASKER.mask(str(e)))
 
@@ -5845,7 +5851,7 @@ class TelegramApprovalBot:
             self._inbox_checked = True
             if clean and (cut_off := self.jobs.cut_off()):
                 self._say_not_done(*cut_off)
-            if clean:
+            if clean or not config.TELEGRAM_CLEAN_CHAT:
                 self._say_cut_off_jobs()
             self._say_interrupted_taps()
             self._say_cut_off_shorts()

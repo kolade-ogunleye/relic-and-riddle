@@ -4364,7 +4364,8 @@ class ScriptEngine:
             + (f"<graphics>\n" + "\n".join(graphic_paths(draft)) + "\n</graphics>\n\n" if graphic_paths(draft) else "")
             + f"<findings>\n{findings}\n</findings>"
             + mandatory_hedges_note(sheet) + unit_trace.us_note(sheet)
-            + repeat_rules(draft.get("narration_script") or "") + pictures + _operator_order(mark, explained=bool(pictures)),
+            + repeat_rules(draft.get("narration_script") or "") + pictures
+            + _operator_order(mark, explained=bool(pictures)),
             Edits, effort="medium", max_tokens=6000)
         prompt_fence.check_reply(result, mark)
         placed = self._edited_by_number(draft, result.edits, findings)

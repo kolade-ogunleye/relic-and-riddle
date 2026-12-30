@@ -1537,7 +1537,8 @@ def card_ground(work_dir: Path | None, said: str, pool: Sequence[Path], shown: S
     from .picture_coverage import _norm, _record_verdicts
     words = _norm(said)
     verdicts = (_record_verdicts(Path(work_dir)) or []) if work_dir and words else []
-    own = [v for v in verdicts if words in _norm(v.get("sentence"))]
+    # whole words: "13 feet" is not said by a sentence that says "113 feet"
+    own = [v for v in verdicts if f" {words} " in f" {_norm(v.get('sentence'))} "]
     if len(own) != 1 or own[0].get("kind") != "shown":
         return None
     name = _cited_photos(work_dir, own)[0]

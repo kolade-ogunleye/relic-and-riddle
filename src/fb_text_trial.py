@@ -74,7 +74,8 @@ def allowed(db: Any) -> bool:
     from .control import RUNS_DRY_KEY
     from .posting_view import POSTS_ONLY_PROMOTED_KEY
     try:
-        return db.get_setting(RUNS_DRY_KEY) == "true" and db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true"
+        return (db.current_dry_run is True and db.current_promoted_only is True
+                and db.get_setting(RUNS_DRY_KEY) == "true" and db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true")
     except Exception as e:  # noqa: BLE001 - not known: no leave
         log.debug("Whether this bot's runs are dry runs is not known: %s", e)
         return False
@@ -85,7 +86,9 @@ def held_up(db: Any, now: datetime) -> str:
     from .control import is_paused
     if not allowed(db):
         return DRY_ONLY
-    return "the bot is paused" if is_paused(db) else feed_budget.braked(db, now)
+    if is_paused(db):
+        return "the bot is paused"
+    return feed_budget.test_cost_problem(db, now) or feed_budget.braked(db, now)
 
 
 def _days(db: Any, now: datetime) -> list[date]:
@@ -146,7 +149,7 @@ def ask(db: Any, now: datetime) -> Screen:
     left = max(0.0, feed_budget.WEEKLY_USD - used)
     token = secrets.token_urlsafe(6)
     initialize(db)
-    put(db, CONSENT_NS, token, {"until": time.time() + CONSENT_SECONDS})
+    put(db, CONSENT_NS, token, {"until": time.time() + CONSENT_SECONDS, "week": feed_budget.week_of(now)})
     lines = [
         f"🧪 <b>Write {n} test draft{'' if n == 1 else 's'} now?</b>", "",
         f"Up to {n} Facebook text post{'' if n == 1 else 's'}, one for each of the next days, by the same writer and "
@@ -159,7 +162,7 @@ def ask(db: Any, now: datetime) -> Screen:
         f"day{'' if n == 1 else 's'} can cost up to {n * ft.TRIES} drafts. It counts towards this week's limit for "
         f"writing posts and costs at most what is left of it, ${left:.2f} (${used:.2f} of "
         f"${feed_budget.WEEKLY_USD:.2f} used), and the draft being written when the limit is reached: the test stops "
-        "there.", "",
+        "there. This confirmation ends when the week ends. A new week needs a new confirmation.", "",
         "A video being made goes first. You can cancel it in Jobs: the days that are finished are kept."]
     rows = [[{"text": "✅ Write the test drafts", "callback_data": f"{GO}:{token}"}]]
     if _to_see(_stored(db)):
@@ -167,7 +170,7 @@ def ask(db: Any, now: datetime) -> Screen:
     return "\n".join(lines), [*rows, [BACK]]
 
 
-def answer(db: Any, command: str, args: str, start: Callable[[], Any] | None, now: datetime | None = None
+def answer(db: Any, command: str, args: str, start: Callable[[str], Any] | None, now: datetime | None = None
            ) -> Screen | None:
     """The question, the last test's drafts ("show") and the confirmation. None: the job draws its own screen."""
     from .telegram_state import initialize, take
@@ -180,9 +183,11 @@ def answer(db: Any, command: str, args: str, start: Callable[[], Any] | None, no
     kept = take(db, CONSENT_NS, args.strip()) if args.strip() else None
     if not isinstance(kept, dict) or time.time() >= float(kept.get("until") or 0):
         return _no("this confirmation was used or ran out. Tap Draft now (test) again")
+    if kept.get("week") != feed_budget.week_of(now):
+        return _no("the week changed. Tap Draft now (test) again to check the new cost")
     if start is None:
         return _no("this bot cannot start the job")
-    start()
+    start(kept["week"])
     return None
 
 
@@ -226,28 +231,31 @@ def _count(db: Any) -> Callable[[str, int, int], None]:
     return count
 
 
-def job(db: Any, now: datetime | Callable[[], datetime] | None = None) -> Screen:
+def job(db: Any, now: datetime | Callable[[], datetime] | None = None, *, confirmed_week: str | None = None) -> Screen:
     """Writes the test drafts and keeps each day in STORE as soon as it is done. Returns the result's screen. `now`:
     the time, or a clock: the days are those ahead when it begins, and each draft asks the time anew (a wait for a
-    video can last past Monday, when the week's limit opens again)."""
+    video can last past Monday, when a new confirmation is needed)."""
     from .ops import on_llm_call
 
     def clock() -> datetime:
         return now() if callable(now) else now or datetime.now(UTC)
     began = clock()
+    week = feed_budget.week_of(began)
+    if confirmed_week is not None and confirmed_week != week:
+        raise Refusal("The week changed. Tap Draft now (test) again to check the new cost.")
     if why := held_up(db, began):
         raise Refusal(why[:1].upper() + why[1:])
     made_at = datetime.now(UTC).isoformat()
     _spending[str(db.db_path)] = 0.0
     drafts: list[dict[str, Any]] = []
-    with supply.dry_runs_count(), on_llm_call(_count(db)), ft.heard_between(lambda: checkpoint()):
+    with supply.dry_runs_count(), on_llm_call(_count(db)):
         days = _days(db, began)
         made = supply.told(db)
         planned = _offers(db, days, made) if days else []
         tried: list[supply.Told] = []   # what this test wrote or failed on: no row says it, so the next tries are told
         for n, (slot, offer, only_here) in enumerate(planned):
             later = [supply.virtual(o, s) for s, o, _ in planned[n + 1:] if o]
-            day = _one(db, slot, offer, clock, tried, later)
+            day = _one(db, slot, offer, clock, tried, later, week)
             if not offer:
                 day["why"] = _nothing(db, slot, [*made, *tried, *later])
             elif only_here:
@@ -330,7 +338,7 @@ def _nothing(db: Any, slot: datetime, told: list[supply.Told]) -> str:
 
 
 def _one(db: Any, slot: datetime, offer: Any, clock: Callable[[], datetime], tried: list[supply.Told],
-         later: list[supply.Told]) -> dict[str, Any]:
+         later: list[supply.Told], week: str) -> dict[str, Any]:
     """One day's test draft, or why it has none: up to fb_text_post.TRIES topics, as the planner tries them. Each try
     asks the time anew for the week's limit, once it is its turn to write."""
     out: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "why": "nothing left fits"}
@@ -342,10 +350,18 @@ def _one(db: Any, slot: datetime, offer: Any, clock: Callable[[], datetime], tri
         try:
             with _turn():
                 at = clock()
+                if feed_budget.week_of(at) != week:
+                    return {**out, "why": "the week changed and a new cost confirmation is needed"}
                 if why := held_up(db, at):
                     return {**out, "why": why}
-                with feed_budget.metered(db, at):
-                    text, _, problems, scores = ft.write_copy(db, sel, sheet, run, POST_KEY)
+                with feed_budget.metered(db, at, trial=True) as check_cost:
+                    def before_call() -> None:
+                        checkpoint()
+                        check_cost()
+                    with ft.heard_between(before_call):
+                        text, _, problems, scores = ft.write_copy(db, sel, sheet, run, POST_KEY)
+        except feed_budget.CostUncertain as exc:
+            raise Refusal("The test stopped. Check the last draft’s cost before trying again.") from exc
         except JobCancelled:   # heard while it waited for its turn or between a draft's steps: never an outage
             raise
         except Exception as e:   # noqa: BLE001 - an outage costs this day; the others go on

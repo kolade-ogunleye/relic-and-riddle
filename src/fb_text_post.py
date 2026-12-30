@@ -1197,12 +1197,14 @@ def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, A
     if trace:
         payload["sentence_trace"] = trace
     if "trace" not in done:
+        _between.get()()
         passed, _, _, notes = trace_check.check(payload, sheet)
         if not passed:
             return [f"fact check: {notes}"]
         done.add("trace")
     if not quoted or "evidence" in done:
         return []
+    _between.get()()
     status, _, _, notes = trace_check.evidence_check(payload, sheet)
     if status == "unavailable":
         raise CheckUnavailable(notes)
@@ -1246,8 +1248,7 @@ def second_read(body: str, trace: list[dict[str, Any]], sel: Selection, wrote: l
 
 
 Checked = tuple[list[str], str, list[dict[str, Any]]]   # (problems, body, trace)
-# Called before the writer is asked and before the second reader is: nothing for a post, a cancel's ear for the test
-# drafts' job (heard_between). Outside the checks' own `try`, so what it raises is never taken for an outage.
+# Check between the writer, both fact checks and the reader. Only a test job installs a listener.
 _between: ContextVar[Callable[[], None]] = ContextVar("fb_text_post_between", default=lambda: None)
 
 
@@ -1271,6 +1272,7 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
     draft, which `held` brings back: only the missing check is asked then. `wrote`: filled with the models that wrote
     the draft in hand, for its second check; it is kept with the draft."""
     from .llm import watch_served
+    from .operator_jobs import JobCancelled
     held = held or {}
     problems: list[str] = []
     scores: dict[str, Any] = {}
@@ -1281,6 +1283,8 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
     wrote[:] = held.get("writers") or []
 
     def kept(e: Exception) -> Unfinished:
+        if draft is None:
+            raise e
         return Unfinished(e, {"draft": draft.model_dump(), "done": sorted(done), "left": left, "writers": list(wrote)})
     while True:
         if draft is None:
@@ -1291,6 +1295,8 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
         by = "rules"
         try:
             problems, body, trace = check(draft, done)
+        except JobCancelled:
+            raise
         except Exception as e:
             raise kept(e) from e
         if not problems:
@@ -1298,6 +1304,8 @@ def written(sel: Selection, ask: Callable[[list[str]], Any], check: Callable[[An
             _between.get()()
             try:
                 problems, scores = second_read(body, trace, sel, wrote)
+            except JobCancelled:
+                raise
             except Exception as e:
                 raise kept(e) from e
         if not problems:

@@ -10322,7 +10322,9 @@ POSTS_ONLY_PROMOTED_KEY = "posts_only_promoted"
 def record_posting_mode(coordinator) -> None:
     """Keeps whether this process posts only promoted runs, for Posting and Slots; never stops a start."""
     try:
+        coordinator.db.current_promoted_only = False
         coordinator.db.set_setting(POSTS_ONLY_PROMOTED_KEY, "true" if coordinator.only_promoted else "false")
+        coordinator.db.current_promoted_only = bool(coordinator.only_promoted)
     except Exception as e:
         log.debug("Posting mode not recorded: %s", e)
 
@@ -11180,12 +11182,13 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     return (lease.get("review") or None) if isinstance(lease, dict) else None
 
 
-def _fb_test_drafts(db, bot) -> Callable[[], None]:
+def _fb_test_drafts(db, bot) -> Callable[[str], None]:
     """🧪 Draft now (test) on Facebook week, once confirmed (a bot whose runs are dry runs; src/fb_text_trial.py
     refuses on any other): an operator job, shown in Jobs with its Cancel."""
-    def start() -> None:
+    def start(week: str) -> None:
         from src import fb_text_trial
-        bot.start_operator_job("Writing test drafts", lambda: fb_text_trial.job(db), resource=fb_text_trial.RESOURCE,
+        bot.start_operator_job("Writing test drafts", lambda: fb_text_trial.job(db, confirmed_week=week),
+                               resource=fb_text_trial.RESOURCE,
                                late=True, subject=f"up to {fb_text_trial.MOST} Facebook text posts")
     return start
 

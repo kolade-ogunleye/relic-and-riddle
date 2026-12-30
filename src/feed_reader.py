@@ -148,7 +148,8 @@ FLAGS = {"humour": "humour", "holds_back": "holds something back", "settled": "c
 
 def flag_words(kept: dict[str, Any] | None) -> str:
     """The reader's three answers as it gave them, for the test drafts' card: only those the record has."""
-    said = [f"{words} {'yes' if kept[name] else 'no'}" for name, words in FLAGS.items() if name in (kept or {})]
+    answers = kept or {}
+    said = [f"{words} {'yes' if answers[name] else 'no'}" for name, words in FLAGS.items() if name in answers]
     return "The second reader also says: " + "; ".join(said) + "." if said else ""
 
 

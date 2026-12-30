@@ -3150,7 +3150,11 @@ RUNS_DRY_KEY = "process_runs_dry"
 def record_run_mode(db: PipelineDatabase, dry_run: bool) -> None:
     """Keeps the starting process's run mode for the dashboard masthead; never stops a start."""
     try:
+        # A live process may inherit saved values from an older dry session.
+        db.current_dry_run = False
+        db.current_promoted_only = False
         db.set_setting(RUNS_DRY_KEY, "true" if dry_run else "false")
+        db.current_dry_run = bool(dry_run)
     except (sqlite3.Error, OSError, AttributeError) as e:  # a stand-in database without settings
         log.debug("Run mode not recorded: %s", e)
 

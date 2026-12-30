@@ -178,6 +178,11 @@ CLAUDE_CAP_ROWS = ("COALESCE(task, '') NOT LIKE 'openai-fallback:%' AND COALESCE
 
 
 class PipelineDatabase:
+    # Set only by successful mode records at startup. A reopened database
+    # cannot authorize a test on the strength of an older session.
+    current_dry_run = False
+    current_promoted_only = False
+
     def __init__(self, db_path: Path = DB_PATH, topic_bank_file: Optional[Path] = None):
         self.db_path = db_path
         self.topic_bank_file = topic_bank_file or (TOPICS_DIR / "topic_bank.json")

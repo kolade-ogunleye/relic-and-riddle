@@ -30,8 +30,10 @@ def no_planner_here(monkeypatch):
 
 
 def _dry(db, dry=True):
+    from types import SimpleNamespace
+
     control.record_run_mode(db, dry)
-    db.set_setting(POSTS_ONLY_PROMOTED_KEY, "true" if dry else "false")
+    day.main.record_posting_mode(SimpleNamespace(db=db, only_promoted=dry))
 
 
 @pytest.fixture
@@ -164,7 +166,7 @@ def test_the_button_is_on_a_dry_run_bot_only(desk):
         desk.set_setting(POSTS_ONLY_PROMOTED_KEY, posting)
         assert not offered() and not trial.allowed(desk)
         assert "only on a bot whose runs are dry runs" in trial.answer(desk, trial.ASK, "", None, SUNDAY)[0]
-        text, rows = trial.answer(desk, trial.GO, "any", lambda: started.append(1), SUNDAY)
+        text, rows = trial.answer(desk, trial.GO, "any", lambda week: started.append(1), SUNDAY)
         assert "only on a bot whose runs are dry runs" in text and not started
         with pytest.raises(operator_jobs.Refusal):
             trial.job(desk, SUNDAY)
@@ -178,9 +180,10 @@ def test_the_first_tap_says_what_it_does_and_costs_and_the_confirmation_is_used_
     assert "tried again from another topic, up to 3 drafts for a day: 3 days can cost up to 9 drafts" in text
     started = []
     code = next(c for c in _codes(rows) if c.startswith(trial.GO + ":")).partition(":")[2]
-    assert trial.answer(dry, trial.GO, code, lambda: started.append(1), SUNDAY) is None and started == [1]
-    assert "used or ran out" in trial.answer(dry, trial.GO, code, lambda: started.append(1), SUNDAY)[0]
-    assert started == [1] and not dry.models.prompts              # the question and the tap ask no model
+    assert trial.answer(dry, trial.GO, code, started.append, SUNDAY) is None
+    assert started == [feed_budget.week_of(SUNDAY)]
+    assert "used or ran out" in trial.answer(dry, trial.GO, code, started.append, SUNDAY)[0]
+    assert started == [feed_budget.week_of(SUNDAY)] and not dry.models.prompts
     dry.set_setting(control.PAUSED_KEY, "true")
     assert "The bot is paused" in trial.answer(dry, trial.ASK, "", None, SUNDAY)[0]
     dry.set_setting(control.PAUSED_KEY, "false")
@@ -336,7 +339,7 @@ def test_a_draft_a_real_check_refuses_is_no_test_draft_either(dry, monkeypatch):
 def test_the_test_drafts_are_wired_into_the_bot_and_its_jobs(dry):
     started = []
     handle = control.make_command_handler(dry, lambda: None, lambda *a: "",
-                                          run_actions={trial.GO: lambda: started.append(1)})
+                                          run_actions={trial.GO: lambda week: started.append(1)})
     text, rows = handle("v2.week", "")
     assert trial.BUTTON in [b for row in rows for b in row] and telegram_ui.long_labels(rows) == []
     text, rows = handle(trial.ASK, "")
@@ -388,7 +391,7 @@ def test_a_bot_whose_mode_is_not_recorded_as_dry_gets_no_test_drafts(desk, monke
     only = trial.DRY_ONLY[1:]
     assert only in trial.answer(desk, trial.ASK, "", None, SUNDAY)[0]
     started = []
-    assert only in trial.answer(desk, trial.GO, "any", lambda: started.append(1), SUNDAY)[0] and not started
+    assert only in trial.answer(desk, trial.GO, "any", started.append, SUNDAY)[0] and not started
     with pytest.raises(operator_jobs.Refusal, match="only on a bot whose runs are dry runs"):
         trial.job(desk, SUNDAY)
     assert trial.BUTTON not in [b for row in trial.shown(desk)[1] for b in row]
@@ -581,15 +584,23 @@ def test_the_job_s_own_spend_is_what_it_added_to_the_week_s_counter(dry, monkeyp
 
 
 # ------------------------------------------------------------------ 10: each draft asks the time anew
-def test_a_job_that_waits_past_monday_reads_and_writes_the_new_week(dry, monkeypatch):
+def test_a_job_that_waits_past_monday_needs_fresh_consent_for_the_new_week(dry, monkeypatch):
     each = _paid(monkeypatch)
     old = {"week": "2026-12-28", "usd": feed_budget.WEEKLY_USD - 0.5 * each}     # one more draft fills the old week
     dry.set_setting(feed_budget.SPENT, json.dumps(old))
     times = iter([SUNDAY, SUNDAY])                        # it begins and writes a day on Sunday; then it is Monday
     monday = SUNDAY + timedelta(days=1)
     text, _ = trial.job(dry, lambda: next(times, monday))
-    assert "Test drafts: 3 written" in text and "limit" not in text
-    assert json.loads(dry.get_setting(feed_budget.SPENT)) == {"week": "2027-01-04", "usd": round(2 * each, 4)}
+    assert "Test drafts: 1 written" in text and "week changed" in text
+    assert feed_budget.spent(dry, SUNDAY) == pytest.approx(round(old["usd"] + each, 4))
+    assert feed_budget.spent(dry, monday) == 0
+    with pytest.raises(operator_jobs.Refusal, match="week changed"):
+        trial.job(dry, monday, confirmed_week=feed_budget.week_of(SUNDAY))
+    code = next(c for c in _codes(trial.ask(dry, monday)[1]) if c.startswith(trial.GO + ":"))
+    weeks = []
+    assert trial.answer(dry, trial.GO, code.partition(":")[2], weeks.append, monday) is None
+    trial.job(dry, monday, confirmed_week=weeks[0])
+    assert feed_budget.spent(dry, monday) > 0
     dry.set_setting(feed_budget.SPENT, json.dumps(old))
     text, _ = trial.job(dry, SUNDAY)                      # the same week throughout: the limit holds
     assert "Test drafts: 1 written" in text and text.count("no draft, because this week") == 2
@@ -828,7 +839,7 @@ def test_finished_drafts_keep_one_home_on_the_real_job_panel_and_never_replay(dr
 
     bot._api = record
 
-    def start():
+    def start(week):
         bot.start_operator_job("Writing test drafts", lambda: trial.job(dry, SUNDAY),
                                resource=trial.RESOURCE, late=True, subject="up to 3 Facebook text posts")
 
@@ -856,3 +867,154 @@ def test_finished_drafts_keep_one_home_on_the_real_job_panel_and_never_replay(dr
     tap(4, go)
     assert len(dry.models.prompts) == 3 and _rows(dry) == 0
     assert tap(5, trial.ASK + ":show")[1].count("cdash:") == 1
+
+
+@pytest.mark.parametrize("stop_at", [1, 2, 3, 5, 6])
+def test_cancelling_a_model_call_never_starts_the_next_charge(dry, monkeypatch, stop_at):
+    from src import trace_check
+
+    calls, stop = [], threading.Event()
+
+    def trace(owner, name, label):
+        original = getattr(owner, name)
+
+        def call(*args, **kwargs):
+            calls.append(label)
+            result = original(*args, **kwargs)
+            if len(calls) == stop_at:
+                stop.set()
+            return result
+        monkeypatch.setattr(owner, name, call)
+
+    trace(script_engine, "_structured", "writer")
+    trace(trace_check, "check", "trace")
+    trace(trace_check, "evidence_check", "evidence")
+    trace(ft, "second_read", "reader")
+    with pytest.raises(operator_jobs.JobCancelled), operator_jobs.cancellable(stop):
+        trial.job(dry, SUNDAY)
+    assert calls == (["writer", "trace", "evidence", "reader"] * 2)[:stop_at]
+    assert not ft._planning.locked() and _rows(dry) == 0
+
+
+def test_failed_meter_write_blocks_the_remaining_days_and_another_test(dry, monkeypatch):
+    each = _paid(monkeypatch)
+    dry.set_setting(feed_budget.SPENT, json.dumps({"week": "2026-12-28", "usd": feed_budget.WEEKLY_USD - each / 2}))
+    save, failed = dry.set_setting, []
+
+    def lose_once(key, value):
+        if key == feed_budget.SPENT and not failed:
+            failed.append(True)
+            raise OSError("cannot save total")
+        save(key, value)
+    monkeypatch.setattr(dry, "set_setting", lose_once)
+    with pytest.raises(operator_jobs.Refusal, match="cost"):
+        trial.job(dry, SUNDAY)
+    assert failed and len(dry.models.prompts) == 1
+    assert trial.spent_by(dry) == pytest.approx(each)
+    assert not ft._planning.locked() and _rows(dry) == 0
+    with pytest.raises(operator_jobs.Refusal, match="cost"):
+        trial.job(dry, SUNDAY)
+    assert len(dry.models.prompts) == 1
+
+
+def test_a_previous_dry_session_cannot_authorize_a_new_live_session_on_write_failure(dry, monkeypatch):
+    from types import SimpleNamespace
+
+    assert trial.allowed(dry)
+
+    def failed(*args, **kwargs):
+        raise OSError("database busy")
+    with monkeypatch.context() as fail:
+        fail.setattr(dry, "set_setting", failed)
+        control.record_run_mode(dry, False)
+        day.main.record_posting_mode(SimpleNamespace(db=dry, only_promoted=False))
+    assert dry.get_setting(POSTS_ONLY_PROMOTED_KEY) == dry.get_setting(control.RUNS_DRY_KEY) == "true"
+    assert not trial.allowed(dry)
+    with pytest.raises(operator_jobs.Refusal):
+        trial.job(dry, SUNDAY)
+    assert not dry.models.prompts
+
+
+def test_the_price_confirmation_cannot_cross_the_week_boundary(dry):
+    monday = SUNDAY + timedelta(days=1)
+    code = next(c for c in _codes(trial.ask(dry, SUNDAY)[1]) if c.startswith(trial.GO + ":"))
+    started = []
+    text, _ = trial.answer(dry, trial.GO, code.partition(":")[2], started.append, monday)
+    assert not started and "week" in text and not dry.models.prompts
+
+
+def test_a_trial_cannot_consume_the_following_weeks_budget(dry, monkeypatch):
+    each = _paid(monkeypatch)
+    times = iter([SUNDAY, SUNDAY])
+    text, _ = trial.job(dry, lambda: next(times, SUNDAY + timedelta(days=1)))
+    assert "Test drafts: 1 written" in text and "week" in text
+    assert len(dry.models.prompts) == 1
+    assert feed_budget.spent(dry, SUNDAY) == pytest.approx(each)
+    assert feed_budget.spent(dry, SUNDAY + timedelta(days=1)) == 0
+
+
+@pytest.mark.parametrize("bad", ["bad json", "{}", "false", "", '{"week":"2026-12-28","usd":false}',
+                                  '{"week":"2026-12-28","usd":-1}', '{"week":"2026-12-28","usd":NaN}',
+                                  '{"week":"2026-12-29","usd":1}', '{"week":"2027-01-04","usd":1}'])
+def test_a_test_draft_cannot_overwrite_an_uncertain_or_future_total(dry, bad):
+    dry.set_setting(feed_budget.SPENT, bad)
+    with pytest.raises(operator_jobs.Refusal, match="cost"):
+        trial.job(dry, SUNDAY)
+    assert dry.get_setting(feed_budget.SPENT) == bad and not dry.models.prompts
+
+
+def test_a_missing_start_record_stops_even_the_first_test_charge(dry, monkeypatch):
+    original = dry.set_setting
+
+    def reject(key, value):
+        if key == feed_budget.PENDING_TEST:
+            raise OSError("interrupted")
+        original(key, value)
+
+    monkeypatch.setattr(dry, "set_setting", reject)
+    with pytest.raises(operator_jobs.Refusal, match="cost"):
+        trial.job(dry, SUNDAY)
+    assert not dry.models.prompts and not ft._planning.locked()
+
+
+@pytest.mark.parametrize("bad", [None, -1, float("nan"), float("inf")])
+def test_an_unpriced_request_stops_before_the_next_call_and_keeps_a_restart_marker(dry, monkeypatch, bad):
+    from src import trace_check
+
+    original = script_engine._structured
+    calls = []
+
+    def writer(*args, **kwargs):
+        calls.append("writer")
+        result = original(*args, **kwargs)
+        ops.record_llm_call("fb_text_post", "unpriced", 0.1, 3, 4)
+        return result
+
+    def unreliable(*args):
+        if bad is None:
+            raise ValueError("unpriced")
+        return bad
+
+    monkeypatch.setattr(script_engine, "_structured", writer)
+    monkeypatch.setattr(feed_budget, "equivalent", unreliable)
+    monkeypatch.setattr(trace_check, "check", lambda *_: calls.append("trace"))
+    for _ in range(2):
+        with pytest.raises(operator_jobs.Refusal, match="cost"):
+            trial.job(dry, SUNDAY)
+    assert calls == ["writer"] and dry.get_setting(feed_budget.PENDING_TEST) == feed_budget.week_of(SUNDAY)
+    assert not ft._planning.locked() and _rows(dry) == 0
+
+
+def test_the_live_callback_keeps_the_week_authorized_on_the_operator_screen(dry, monkeypatch):
+    from types import SimpleNamespace
+
+    jobs = []
+    seen = []
+    bot = SimpleNamespace(start_operator_job=lambda title, task, **kwargs: jobs.append(task))
+    start = day.main._fb_test_drafts(dry, bot)
+    code = next(c for c in _codes(trial.ask(dry, SUNDAY)[1]) if c.startswith(trial.GO + ":"))
+    assert trial.answer(dry, trial.GO, code.partition(":")[2], start, SUNDAY) is None
+    monkeypatch.setattr(trial, "job", lambda db, *, confirmed_week: seen.append((db, confirmed_week)))
+    assert len(jobs) == 1 and not seen
+    jobs[0]()
+    assert seen == [(dry, feed_budget.week_of(SUNDAY))]

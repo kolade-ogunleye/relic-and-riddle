@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+import math
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -30,6 +31,7 @@ WEEKLY_USD = 8.0
 TRIES_A_DAY = 3
 BACKOFF = (timedelta(hours=1), timedelta(hours=3))   # after the first and the second failure of a day
 SPENT = "facebook_feed:spent"      # {"week": its Monday, "usd": so far}
+PENDING_TEST = "facebook_feed:pending_test_cost"
 TRIED = "facebook_feed:tried"      # {what: {"day", "n", "next"}}
 RUN = "facebook-feed"              # the usage records' run id of these calls: they belong to no episode's run
 
@@ -93,6 +95,35 @@ def _read(db: Any, key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def week_of(now: datetime) -> str:
+    return _monday(now).isoformat()
+
+
+def test_cost_problem(db: Any, now: datetime, *, recording: bool = False) -> str:
+    """A trial needs a readable counter and no unfinished write from an earlier test."""
+    try:
+        if not recording and db.get_setting(PENDING_TEST):
+            return "a test draft cost still needs to be reconciled before another test"
+        saved = db.get_setting(SPENT)
+        if saved is None:
+            return ""
+        held = json.loads(saved)
+        if isinstance(held, dict) and isinstance(held.get("week"), str):
+            week = date.fromisoformat(held["week"])
+            paid = held.get("usd")
+            if (week.weekday() == 0 and week.isoformat() == held["week"] and week <= _monday(now)
+                    and isinstance(paid, (int, float)) and not isinstance(paid, bool)
+                    and math.isfinite(paid) and paid >= 0):
+                return ""
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return "the weekly cost cannot be read safely"
+
+
+class CostUncertain(RuntimeError):
+    """Stop before buying another draft while the previous charge is unresolved."""
+
+
 def spent(db: Any, now: datetime) -> float:
     held = _read(db, SPENT)
     return float(held.get("usd") or 0) if held.get("week") == _monday(now).isoformat() else 0.0
@@ -105,18 +136,53 @@ def braked(db: Any, now: datetime) -> str:
 
 
 @contextmanager
-def metered(db: Any, now: datetime) -> Iterator[None]:
-    """Counts every model call made inside it towards the week."""
+def metered(db: Any, now: datetime, *, trial: bool = False) -> Iterator[Callable[[], None]]:
+    """Counts each model call. A test also checks for an unknown price before each subsequent call."""
     from .ops import on_llm_call
     from .run_cost import run_context
     costs: list[float] = []
+    uncertain = False
+
+    def count(model: str, tokens_in: int, tokens_out: int) -> None:
+        nonlocal uncertain
+        if not trial:
+            costs.append(equivalent(model, tokens_in, tokens_out))
+            return
+        try:
+            price = equivalent(model, tokens_in, tokens_out)
+            if not math.isfinite(price) or price < 0:
+                raise ValueError("Invalid price")
+            costs.append(price)
+        except Exception as exc:  # noqa: BLE001 - a paid call must not be taken for a provider outage
+            uncertain = True
+            log.warning("A test draft price could not be counted (%s).", type(exc).__name__)
+
+    def check_cost() -> None:
+        if uncertain:
+            raise CostUncertain("The cost of a test call is unknown.")
+
+    if trial:
+        try:
+            db.set_setting(PENDING_TEST, week_of(now))
+        except Exception as exc:
+            raise CostUncertain("Could not record the start of this test draft.") from exc
     try:
-        with run_context(RUN), on_llm_call(lambda model, i, o: costs.append(equivalent(model, i, o))):
-            yield
+        with run_context(RUN), on_llm_call(count):
+            yield check_cost
     finally:
-        if any(costs):
-            db.set_setting(SPENT, json.dumps({"week": _monday(now).isoformat(),
-                                              "usd": round(spent(db, now) + sum(costs), 4)}))
+        try:
+            check_cost()
+            if any(costs):
+                if trial and (test_cost_problem(db, now, recording=True) or not math.isfinite(sum(costs))):
+                    raise CostUncertain("The test draft cost could not be added.")
+                db.set_setting(SPENT, json.dumps({"week": week_of(now),
+                                                  "usd": round(spent(db, now) + sum(costs), 4)}))
+            if trial:
+                db.set_setting(PENDING_TEST, "")
+        except Exception as exc:
+            if trial:
+                raise CostUncertain("The test draft cost could not be recorded.") from exc
+            raise
 
 
 # ------------------------------------------------------------------ the tries

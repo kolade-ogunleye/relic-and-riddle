@@ -46,7 +46,7 @@ from functools import lru_cache
 from itertools import pairwise, product
 from typing import Any
 
-from .figures import NUMBER_WORDS, SCALE_WORDS
+from .figures import GLUED_SCALE, NUMBER_WORDS, SCALE_WORDS
 from .figures import _value as figure_value   # the one number reader (figures.py: commas, a sign, number words)
 
 # (kind, size in the kind's base unit) for each unit's canonical name; temperature is converted by _temperature.
@@ -728,8 +728,9 @@ def us_note(sheet: dict[str, Any] | None) -> str:
 # Quote a whole figure on the review card, including a scale word, a compound number or a span. This is
 # text for a reader, so recognising "twenty-five tons" here gives the number checker no new conversions.
 _TON_WORD = r"(?:" + "|".join((*NUMBER_WORDS, "hundred", *SCALE_WORDS)) + r")\b"
-_TON_END = (rf"(?:(?:{_DIGIT_NUMBER})(?:[\s‑-]+(?:{'|'.join(SCALE_WORDS)}))?"
-            rf"|{_TON_WORD}(?:[\s‑-]+(?:and\s+)?{_TON_WORD}){{0,12}})")
+_TON_SCALE = rf"(?:[\s‑-]+(?:{'|'.join(SCALE_WORDS)})|(?:{'|'.join(GLUED_SCALE)})\b)"
+_TON_END = (rf"(?:(?:{_DIGIT_NUMBER}){_TON_SCALE}?"
+            rf"|{_TON_WORD}(?:[\s‑-]+(?:(?:and|point)\s+)?{_TON_WORD}){{0,12}})")
 _LOOSE_TON = re.compile(rf"(?<![\w.,/]){_TON_END}(?:\s*(?:[–—-]|\bto\b|\band\b)\s*{_TON_END})?"
                         r"\+?[\s‑–-]*(?:(?P<which>metric|short|long|U\.?S\.?|imperial)[\s‑–-]+)?"
                         r"tons?(?![\w²³])", re.IGNORECASE)

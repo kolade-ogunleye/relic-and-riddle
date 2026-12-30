@@ -181,6 +181,7 @@ def test_a_fact_in_short_tons_is_not_relabelled_because_a_different_fact_uses_to
 @pytest.mark.parametrize("mass", [
     "1.2 million tons", "2 MILLION TONS", "1,200+ tons", "twenty tons", "twenty-five tons",
     "one hundred and five tons", "10–20 tons", "10 to 20 tons", "3.5 million short tons",
+    "1.2M tons", "3bn tons", "one point two million tons",
 ])
 def test_the_advisory_quotes_the_whole_mass_including_scale_or_span(mass):
     assert _said([("graphic", f"It moved {mass} of stone.")], OBELISK) == [(mass, "graphic")]

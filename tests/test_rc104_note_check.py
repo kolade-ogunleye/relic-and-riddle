@@ -422,3 +422,56 @@ def test_quoted_text_does_not_start_or_end_a_command(monkeypatch, phrase, ban):
     with pytest.raises(notes.NoteConflict, match="still says|missing the requested words"):
         notes.check(request(note), copy(said), SHEET)
     assert not calls
+
+
+@pytest.mark.parametrize("cue", [
+    "Show the Kennedy photo on slide 1", "Use the Kennedy photo during the first sentence",
+    "Show the library on the cover", "Move the picture above the caption box",
+])
+@pytest.mark.parametrize("join", [" and ", "; ", " then "])
+@pytest.mark.parametrize("ban", [True, False])
+def test_a_picture_placement_never_lends_its_scope_to_an_order_to_speak(monkeypatch, cue, join, ban):
+    command = "do not say 'Bundy brought the photographs'." if ban else "say 'Bundy told Kennedy'."
+    note = cue + join + command
+    spoken = "A morning in October. " + ("Bundy brought the photographs." if ban else "Bundy told Kennedy.")
+    payload = dict(copy(spoken), carousel_slides=[{"heading": "Place", "body": "The house."}])
+    answer = item(order=join.strip() + " " + command, words=spoken)
+    calls = reply(monkeypatch, item("visual", order=cue, where="", words=""), answer)
+    if ban:
+        with pytest.raises(notes.NoteConflict, match="bundy brought"):
+            notes.check(request(note), payload, SHEET)
+        assert not calls
+    else:
+        notes.check(request(note), payload, SHEET)
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize("note, closing", [
+    ("One question from first to last sentence.", False),
+    ("Do not end by repeating the first sentence.", True),
+    ("Say only one question from first to last sentence.", False),
+    ("Do not repeat the first sentence at the end.", True),
+])
+def test_comparing_the_opening_and_the_ending_is_not_a_span_restriction(monkeypatch, note, closing):
+    first = "Why did Romans leave this giant stone in a quarry in Lebanon?"
+    last = "In 2014, archaeologists uncovered that larger block beneath the giant stone."
+    evidence = last if closing else first
+    calls = reply(monkeypatch, item(order=note, words=evidence))
+    notes.check(request(note, "facts"), copy(first + " " + last), SHEET)
+    assert len(calls) == 1
+    reply(monkeypatch, item("clash", order=note, words=evidence, why="Concrete conflict."))
+    with pytest.raises(notes.NoteConflict, match="Concrete conflict"):
+        notes.check(request(note, "facts"), copy(first + " " + last), SHEET)
+
+
+@pytest.mark.parametrize("limit", ["In the first sentence, ", "For the hook ", "First sentence: "])
+def test_real_sentence_limit_requires_local_evidence(monkeypatch, limit):
+    first, last = "A city grew.", "The river flooded."
+    note = limit + "say 'city' and do not say 'river'."
+    one = item(order=limit + "say 'city'", words=first)
+    second = "and do not say 'river'."
+    reply(monkeypatch, one, item(order=second, words=last))
+    with pytest.raises(notes.NoteConflict, match="could not verify"):
+        notes.check(request(note), copy(first + " " + last), SHEET)
+    reply(monkeypatch, one, item(order=second, words=first))
+    notes.check(request(note), copy(first + " " + last), SHEET)

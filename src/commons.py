@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 from PIL import Image, ImageOps
 
-from . import config  # every setting is read once, in config (COMMONS_CONTACT came out empty when read here first)
+from . import archives_hold, config  # Read COMMONS_CONTACT once, in config.
 from .credits import license_allowed, names_any, normalize, sanitise_credit_text
 
 log = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ def hold_seconds(retry_after, host: str) -> int:
     return max(RATE_LIMIT_HOLD, min(asked, RATE_LIMIT_HOLD_MAX))
 # rc104: a host whose first 429 is final, whatever wait it names: nothing is waited out and asked again, the host is
 # held at once (the US National Archives catalogue, src/national_archives.py: its searches and its picture files).
-STOP_AT_429 = frozenset({"catalog.archives.gov"})
+STOP_AT_429 = frozenset({archives_hold.HOST})
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
 HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
 DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
@@ -227,6 +227,17 @@ def _shared_hold_ends():
     return ends if ends is not None and ends > datetime.now(UTC) else None
 
 
+def check_archives_hold() -> None:
+    """Recheck both kinds of hold after each delay, including the final pause before a file or search."""
+    host = archives_hold.HOST
+    held = archives_hold.held_until()
+    if held is not None:
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it until "
+                          f"{held:%Y-%m-%d %H:%M} UTC")
+    if host in held_hosts():
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
+
+
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
@@ -251,6 +262,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         params = {"maxlag": MAXLAG, **(params or {})}   # a caller's own maxlag (a longer one for a batch) stands
     for attempt in range(5):
         time.sleep(1.0)
+        if host == archives_hold.HOST:
+            check_archives_hold()
         # the contact only for a Wikimedia host, decided per request (and so per redirect hop through url_guard)
         resp = requests.get(url, params=params, headers=headers_for(url), timeout=timeout, **hops,
                             **({"stream": True} if stream else {}))
@@ -288,6 +301,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     if resp.status_code == 429:
         hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
         _held_until[host] = time.monotonic() + hold
+        if host == archives_hold.HOST:
+            archives_hold.keep(hold)
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
         if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
             from datetime import UTC, datetime, timedelta

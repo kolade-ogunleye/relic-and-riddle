@@ -60,6 +60,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/asset_names.py` | Assets named as the operator knows them on every operator screen: a topic photo by its /photos sheet name, a file the run made by its plain name, never a file name or a host path (r5). |
 | `src/asked_pictures.py` | What a topic asks to see (the two tones, the bright weapons): searched first, and waited for. |
 | `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
+| `src/archives_hold.py` | Shares National Archives rate limits across catalogue searches and picture downloads. |
 | `src/atomic_files.py` | Atomic replacement of small application metadata files. |
 | `src/audience.py` | How the published videos actually did, measured where the platforms measure it. |
 | `src/audience_chart.py` | The audience chart sent to Telegram: views 7 days after posting for the last six Reels, one row per Reel (newest on top), one marker per platform... |

@@ -39,8 +39,8 @@ The credit never names an author the catalogue does not: the photographer(s) the
 Archives" with the record group it is held in.
 
 A 429 stops the source at once: nothing is waited out or asked again (commons.STOP_AT_429 holds the host for this
-process, downloads included, for its Retry-After or commons.RATE_LIMIT_HOLD), and the hold's end is kept in HOLD_FILE
-so the next process's search asks nothing either. No contact is sent: the client's name and purpose only
+process, downloads included, for its Retry-After or commons.RATE_LIMIT_HOLD), and archives_hold keeps it on disk
+so the next process asks nothing either. No contact is sent: the client's name and purpose only
 (commons.PLAIN_HEADERS; the contact goes only where a policy asks for it).
 """
 
@@ -49,17 +49,15 @@ import logging
 import re
 import threading
 import time
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TypeGuard
 
-from . import commons, config
+from . import archives_hold, commons, config
 from .image_rights import basis
 from .museum_sources import _candidate, _note
 
 log = logging.getLogger(__name__)
 
-HOST = "catalog.archives.gov"
+HOST = archives_hold.HOST
 SEARCH = f"https://{HOST}/proxy/records/search"
 RECORD_PAGE = f"https://{HOST}/id/"        # + the National Archives identifier: the record's public page
 PROVIDER = "nara"
@@ -76,7 +74,6 @@ TIMEOUT = 30
 ANSWER_MAX_BYTES = 8 * 1024 * 1024
 OBJECT_TYPES = ("Image (JPG)",)            # a TIFF is not taken for now: none has been decoded here
 TIFF = "Image (TIFF)"
-HOLD_FILE = config.BASE_DIR / "cache" / "national_archives_hold.json"
 
 # Somebody else's claim, stated in the record's own words: such a picture is not taken on the catalogue's status
 # alone (image_rights reads "courtesy" the same way for a Commons PD-USGov file).
@@ -189,52 +186,20 @@ _last_search = 0.0
 _pace = threading.Lock()
 
 
-def _held_until() -> datetime | None:
-    """When a 429 another process met stops ending (HOLD_FILE), or None when nothing holds the catalogue now."""
-    try:
-        ends = datetime.fromisoformat(str(json.loads(Path(HOLD_FILE).read_text(encoding="utf-8"))["until"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if ends.tzinfo is None:
-        return None
-    return ends if ends > datetime.now(UTC) else None
-
-
-def _keep_hold(seconds: int) -> None:
-    """Keeps a hold's end where the next process reads it. A file that cannot be written holds this process alone."""
-    from .atomic_files import write_json
-    try:
-        write_json(Path(HOLD_FILE), {"until": (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()})
-    except (OSError, ValueError, TypeError) as e:
-        log.warning("The National Archives hold could not be kept for other processes: %s", e)
-
-
-def _check_hold() -> None:
-    held = _held_until()
-    if held is not None:
-        raise commons.RateLimited(f"{HOST} asked us to slow down (HTTP 429); nothing more is asked of it until "
-                                  f"{held:%Y-%m-%d %H:%M} UTC")
-
-
 def _answer(params: dict) -> dict | None:
     """The catalogue's answer to one search, or None when it could not be read (told once, and noted for the asking
     fetch). A request that fails raises requests.RequestException; a 429 raises commons.RateLimited, kept in
-    HOLD_FILE, and is never asked again here."""
+    archives_hold.HOLD_FILE, and is never asked again here."""
     global _last_search
-    _check_hold()
+    commons.check_archives_hold()
     with _pace:   # one search at a time, PAUSE apart
         wait = PAUSE - (time.monotonic() - _last_search)
         if wait > 0:
             time.sleep(wait)
-        _check_hold()  # a different process may have met a 429 while this search was waiting
+        commons.check_archives_hold()  # a different process may have met a 429 while this search was waiting
         try:
             # max_wait=0: no refusal is waited out (a 429 or a 503 ends the search); stream: the body is read capped
             resp = commons._get(SEARCH, params=params, timeout=TIMEOUT, max_wait=0, stream=True)
-        except commons.RateLimited as e:
-            response = getattr(e, "response", None)
-            if response is not None:   # met now (not a hold already kept): the next process is told too
-                _keep_hold(commons.hold_seconds(response.headers.get("Retry-After", ""), HOST))
-            raise
         finally:
             _last_search = time.monotonic()
         try:
@@ -295,7 +260,7 @@ def _record_group(record: dict) -> dict | None:
     if not _entries(record.get("ancestors")):
         return None
     ancestors = record["ancestors"]
-    if any(not a.get("levelOfDescription") or a["levelOfDescription"] == "collection" for a in ancestors):
+    if any(a.get("levelOfDescription") not in (*FEDERAL_LEVELS, "series", "fileUnit") for a in ancestors):
         return None
     groups = [a for a in ancestors if a["levelOfDescription"] in FEDERAL_LEVELS]
     return groups[0] if len(groups) == 1 else None
@@ -321,7 +286,7 @@ def _other_origin(record: dict) -> bool:
 
 def _year(dated) -> int | None:
     year = dated.get("year") if isinstance(dated, dict) else None
-    return year if isinstance(year, int) and not isinstance(year, bool) else None
+    return year if isinstance(year, int) and not isinstance(year, bool) and 1 <= year <= 9999 else None
 
 
 def _older_than_series(record: dict) -> bool:
@@ -421,6 +386,8 @@ def refusal(record: dict) -> str:
     dates = record.get("productionDates")
     if dates is not None and (not _entries(dates) or any(_year(d) is None for d in dates)):
         return "its production dates cannot be read"
+    if _year((_series(record) or {}).get("inclusiveStartDate")) is None:
+        return "its series start date cannot be read"
     if _older_than_series(record):
         return "older than its series: a copy of an earlier picture"
     named = _contributors(record)
@@ -431,7 +398,8 @@ def refusal(record: dict) -> str:
         return "a drawn or printed work, or its stock is not a photograph's"
     notes = record.get("generalNotes")
     if notes is not None and (not isinstance(notes, list) or any(
-            not (isinstance(n, str) or isinstance(n, dict) and isinstance(n.get("note"), str)) for n in notes)):
+            not (isinstance(n, str) or isinstance(n, dict) and set(n) == {"note"} and isinstance(n["note"], str))
+            for n in notes)):
         return "its notes cannot be read"
     if record.get("copyrightDates") or THIRD_PARTY.search(_own_text(record)):
         return "its own text names somebody else's claim"

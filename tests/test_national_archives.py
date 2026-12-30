@@ -17,7 +17,7 @@ import pytest
 import requests
 from PIL import Image
 
-from src import commons, config, credits, footage, image_rights
+from src import archives_hold, commons, config, credits, footage, image_rights
 from src import museum_sources as ms
 from src import national_archives as na
 from src.source_policy import blocked_source
@@ -138,7 +138,7 @@ def test_a_malformed_condition_in_a_good_record_is_not_dropped(bad):
 
 def test_another_process_may_set_a_hold_while_this_search_is_waiting(net, tmp_path, monkeypatch):
     hold = tmp_path / "hold.json"
-    monkeypatch.setattr(na, "HOLD_FILE", hold)
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", hold)
     monkeypatch.setattr(na, "_last_search", na.time.monotonic())
     net.replies = [_Reply(body=FIXTURE.read_bytes())]
 
@@ -149,6 +149,65 @@ def test_another_process_may_set_a_hold_while_this_search_is_waiting(net, tmp_pa
     with pytest.raises(commons.RateLimited):
         na.search("photographs")
     assert hold.exists() and net.seen == []
+
+
+@pytest.mark.parametrize("operation", ["search", "file"])
+@pytest.mark.parametrize("persistent", [False, True])
+def test_archives_hold_arriving_during_final_wait_prevents_dispatch(net, tmp_path, monkeypatch, operation, persistent):
+    hold = tmp_path / "hold.json"
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", hold)
+    net.replies = [_Reply(status=404)]
+
+    def final_pause(seconds):
+        net.slept.append(seconds)
+        if persistent:
+            until = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+            hold.write_text(json.dumps({"until": until}), encoding="utf-8")
+        else:
+            commons._held_until[na.HOST] = na.time.monotonic() + 300
+
+    monkeypatch.setattr(commons.time, "sleep", final_pause)
+    with pytest.raises(commons.RateLimited):
+        if operation == "search":
+            na.search("photographs")
+        else:
+            commons.download_jpeg(f"https://{na.HOST}/medialz/a.jpg", tmp_path / "a.png", provider="nara")
+    assert net.seen == [] and net.slept == [1.0]
+
+
+def test_file_429_also_stops_search_in_the_next_process(net, tmp_path, monkeypatch):
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
+    net.replies = [_Reply(status=429, headers={"Retry-After": "7200"}), _Reply(body=FIXTURE.read_bytes())]
+    with pytest.raises(commons.RateLimited):
+        commons.download_jpeg(f"https://{na.HOST}/medialz/a.jpg", tmp_path / "a.png", provider="nara")
+    commons._held_until.clear()
+    with pytest.raises(commons.RateLimited):
+        na.search("photographs")
+    assert len(net.seen) == 1
+
+
+@pytest.mark.parametrize("start", [{"year": "1982"}, {"year": False}, {"year": 0}, {"year": -1}, {}, "1982", None])
+def test_archives_series_with_an_unreadable_start_cannot_admit_an_old_copy(start):
+    record = _good()
+    record["productionDates"] = [{"year": 1906}]
+    series = na._series(record)
+    series["inclusiveStartDate"] = {"year": 1982}
+    assert na.refusal(record) == OLDER
+    series["inclusiveStartDate"] = start
+    assert na.refusal(record) and na.candidate(record) is None
+
+
+@pytest.mark.parametrize("change", [
+    lambda r: r.update(generalNotes=[{"note": "Description", "credit": "Associated Press photograph."}]),
+    lambda r: r["ancestors"].append({"levelOfDescription": ["collection"]}),
+    lambda r: r["ancestors"].append({"levelOfDescription": "Collection "}),
+    lambda r: r["ancestors"].append({"levelOfDescription": "unrecognised"}),
+    lambda r: na._series(r).pop("inclusiveStartDate"),
+])
+def test_archives_ambiguous_provenance_is_not_silently_discarded(change):
+    record = _good()
+    change(record)
+    assert na.refusal(record) and na.candidate(record) is None
 
 
 # ------------------------------------------------------------------ which records are taken
@@ -633,7 +692,7 @@ def test_searches_are_paced(net, monkeypatch):
 
 
 def test_a_429_stops_the_source_at_once_and_nothing_is_asked_again(net, tmp_path, monkeypatch):
-    monkeypatch.setattr(na, "HOLD_FILE", tmp_path / "hold.json")
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
     net.replies = [_Reply(status=429, headers={"Retry-After": "1"})]   # a wait short enough to be waited out
     with pytest.raises(commons.RateLimited):
         na.search("Nixon Elvis")
@@ -652,7 +711,7 @@ def test_a_429_stops_the_source_at_once_and_nothing_is_asked_again(net, tmp_path
 
 def test_a_hold_another_process_met_is_kept(net, tmp_path, monkeypatch):
     hold = tmp_path / "hold.json"
-    monkeypatch.setattr(na, "HOLD_FILE", hold)
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", hold)
     hold.write_text(json.dumps({"until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}), encoding="utf-8")
     net.replies = [_Reply(body=FIXTURE.read_bytes())]
     with pytest.raises(commons.RateLimited):
@@ -666,7 +725,7 @@ def test_a_hold_another_process_met_is_kept(net, tmp_path, monkeypatch):
 
 
 def test_a_long_retry_after_is_kept_whole(net, tmp_path, monkeypatch):
-    monkeypatch.setattr(na, "HOLD_FILE", tmp_path / "hold.json")
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
     net.replies = [_Reply(status=429, headers={"Retry-After": "7200"})]
     with pytest.raises(commons.RateLimited):
         na.search("Nixon Elvis")
@@ -797,7 +856,7 @@ def test_only_a_picture_that_names_the_subject_reaches_the_set(catalogue, monkey
 
 
 def test_a_source_that_fails_is_not_asked_again_in_its_fetch(net, tmp_path, monkeypatch):
-    monkeypatch.setattr(na, "HOLD_FILE", tmp_path / "hold.json")
+    monkeypatch.setattr(archives_hold, "HOLD_FILE", tmp_path / "hold.json")
     monkeypatch.setattr(ms, "SOURCES", {"nara": ms.national_archives_search})
     net.replies = [_Reply(status=429)]
     with ms.fetch_session("a topic") as session:

@@ -6640,9 +6640,10 @@ class PipelineCoordinator:
             payload["late_cuts"] = late_cuts(beats, durations, words, tolerance=0.5 / config.VIDEO_FPS)
             if payload["late_cuts"]:
                 log.warning("Cut(s) after their line's first word: %s", payload["late_cuts"])
-            from src.scene_planner import hold_note, storyboard_opening_note
+            from src.scene_planner import hold_note, map_note, storyboard_opening_note
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),
+                                                               map_note(beats, scenes, candidates),
                                                                fit_note(fit_report), hold_note(held, reserve_used, fit_report),
                                                                graphic_repair.withdrawal_note(run_dir),
                                                                graphic_repair.exclusion_note(run_dir)) if n)

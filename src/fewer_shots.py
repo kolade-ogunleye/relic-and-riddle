@@ -220,12 +220,7 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
             made = [{**beats[s.old], "start": s.start, "end": s.stop, "text": _line(words, s),
                      "word_span": [s.first, s.end]} for s in cut.shots]
             if all("words" in b for b in made):
-                hook = beats[1].get("hook")
                 made = _worded(made, words)
-                for b in made:
-                    b.pop("hook", None)
-                if a == 1 and hook is not None:
-                    made[0]["hook"] = hook
             trial = ([*beats[:a], *made, *beats[a + size:]], [*scenes[:cut.gone], *scenes[cut.gone + 1:]],
                      [*durations[:a], *(s.stop - s.start for s in cut.shots), *durations[a + size:]])
             after = judge(*trial)

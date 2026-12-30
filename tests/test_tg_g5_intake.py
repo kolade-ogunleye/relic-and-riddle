@@ -509,6 +509,9 @@ def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, mo
     from pathlib import Path
     root, payload = a_review(db, Path(tempfile.mkdtemp()), monkeypatch, "ap")
     mid = deliver_review(bot, db, root, payload, "ap")
+    # Keep the panel's idea of today fixed even if the clock rolls over while the tap is handled.
+    now = bot.review.clock()
+    monkeypatch.setattr(bot.review, "clock", lambda: now)
     slot = datetime.now(UTC) + timedelta(minutes=240)   # the review offered a slot 4 hours away, not booked yet
     real = publishable.shown_record
     monkeypatch.setattr(publishable, "shown_record", lambda db_, run_id: {**real(db_, run_id), "posting": "slot",
@@ -518,10 +521,24 @@ def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, mo
     until = bot.review.undo_until("ap")
     assert abs(until - (decided + 10 * 60)) < 1                       # the enforceable window, not slot - 15 min
     assert abs(until - tb.undo_until(db.get_approval("ap"))) < 1
-    from src.local_time import show
-    assert f"Undo until {show(until, '%H:%M %Z')}." in items(db, "posted:ap")[0]["body"]
+    from src.local_time import local, show
+    fmt = "%H:%M %Z" if local(now).date() == local(until).date() else "%a %H:%M %Z"
+    assert f"Undo until {show(until, fmt)}." in items(db, "posted:ap")[0]["body"]
     db.add_scheduled_post("ap", "reel", slot.isoformat(), [])         # booked: now the booking's own deadline
     assert abs(bot.review.undo_until("ap") - (slot.timestamp() - 15 * 60)) < 1
+
+
+def test_qf191_undo_shows_the_weekday_only_across_local_midnight(db, monkeypatch):
+    from datetime import UTC, datetime
+
+    from tests.test_ui01e_review_panel import make_bot as review_bot
+    bot, _ = review_bot(db, monkeypatch)
+    monkeypatch.setattr(config, "TIMEZONE", "America/New_York")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "")
+    now = datetime(2026, 12, 30, 4, 55, tzinfo=UTC).timestamp()  # Tuesday 23:55 in New York
+    monkeypatch.setattr(bot.review, "clock", lambda: now)
+    assert bot.review._undo_ends(now + 120) == "23:57 EST"
+    assert bot.review._undo_ends(now + 600) == "Wed 00:05 EST"
 
 
 # ------------------------------------------------------------------------------------------------ QF-192

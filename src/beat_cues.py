@@ -37,6 +37,14 @@ NUMBER_IN_S = 8 / 30    # s: a number card's figure comes in over this and is in
 NUMBER_HOLD_S = 2.2    # s: and stands at least this long after it
 LATE_S = 1.2           # s: a figure said in the beat's last LATE_S is not shown (the last word's rest)
 WORD_SAID_BY = 1.0     # s: a spelled number's words are one number while each follows the last within this
+# s: a Reel's locator map is never on screen before this (operator, 28 Dec 2026; production had it at 3 to 5 s, on
+# the beat after the hook, in 10 of 11 runs). A beat that starts later may show a place the narration named before it.
+MAP_EARLIEST_S = 10.0
+# The beat that names the place is the map's while it starts in this share of the Reel; later than that (production:
+# "California is not an island" at 34.6 s of 49.5) the first line from MAP_EARLIEST_S on that follows the naming has it.
+MAP_NAMED_BY = 0.5
+MAP_EARLY = f"its beat starts before {MAP_EARLIEST_S:g} s"
+MAP_ELSEWHERE = "its beat names another place"
 _ERA_BC = re.compile(r"^b\.?\s?c", re.IGNORECASE)
 _ERA = re.compile(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
 _ERA_AD = re.compile(r"^(?:a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
@@ -62,13 +70,13 @@ class Said:
 @dataclass(frozen=True)
 class Beat:
     """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, the few words said after
-    its cut (an era or a unit: "400 | BCE"), the words of its sentence said before it began and, for the beat straight
-    after the hook alone, the hook's words: a place the hook names may lead on that beat."""
+    its cut (an era or a unit: "400 | BCE"), the words of its sentence said before it began and, for a beat that starts
+    at or after MAP_EARLIEST_S alone, the narration before it: a map may show there a place that was named earlier."""
     seconds: float
     words: tuple[tuple[str, float], ...] = ()
     after: tuple[str, ...] = ()
     before: tuple[str, ...] = ()
-    hook: str = ""
+    earlier: str = ""
 
     @classmethod
     def of(cls, beat: Mapping[str, Any]) -> Beat | None:
@@ -78,18 +86,19 @@ class Beat:
             return None
         start = float(beat["start"])
         return cls(float(beat["end"]) - start, tuple((str(w), float(t) - start) for w, t in said),
-                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()), str(beat.get("hook") or ""))
+                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()), str(beat.get("earlier") or ""))
 
     @classmethod
-    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float, second: bool = False) -> Beat:
-        """The beat of `seconds` from `start` of a narration's words (words.json); `second`: the one after the hook."""
+    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float, carried: bool = False) -> Beat:
+        """The beat of `seconds` from `start` of a narration's words (words.json); `carried`: with the narration
+        before it (a map's beat that starts at or after MAP_EARLIEST_S)."""
         end = start + seconds
         inside = [w for w in words if start - 1e-3 <= float(w["start"]) < end - 1e-3]
         spoken = [str(w["word"]) for w in words]
         first = sum(float(w["start"]) < start - 1e-3 for w in words)
         return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside),
                    tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first),
-                   " ".join(spoken[:first]) if second else "")
+                   " ".join(spoken[:first]) if carried else "")
 
 
 AFTER_WORDS = 4
@@ -436,28 +445,110 @@ _KINDS = {"mine", "mines", "temple", "temples", "palace", "tomb", "tombs", "chur
           "statue", "statues", "monument", "ruins", "shipwreck", "wreck", "lighthouse", "mausoleum", "stones"}
 
 
+def _marked(text: str) -> list[tuple[str, str, str, bool]]:
+    """The text's words as (as written, folded, the mark after it, whether it is a sentence's first)."""
+    said: list[tuple[str, str, str, bool]] = []
+    for raw in re.split(r"[\s/()]+", text):
+        words, mark = _name_words(raw), re.search(r"[,;:.!?\u2014\u2013]+[\"'\u2019\u201d]*$", raw)
+        opens = not said or said[-1][2][:1] in (".", "!", "?")
+        said += [(w, f, mark.group() if mark and k == len(words) - 1 else "", opens and k == 0)
+                 for k, (w, f) in enumerate(words)]
+    return said
+
+
+def _own_names(place: Mapping[str, Any]) -> tuple[list[str], set[str]]:
+    """(the topic's own names: its place, town, region, country and that country's other names; their words, folded,
+    with the continents': no place of another's)."""
+    from .geo import ALIASES
+    names = [str(place.get(key) or "") for key in ("label", "city", "region", "country")]
+    state = names[-1].strip().lower()
+    names += [ALIASES.get(state, ""), *(k for k, v in ALIASES.items() if v in (state, ALIASES.get(state)))]
+    return names, {f for name in names for _w, f in _name_words(name)} - _DIRECTIONS - _NO_NAME | _CONTINENTS
+
+
+def _proper(said: Sequence[tuple[str, str, str, bool]], k: int) -> bool:
+    """Whether word k is a name: capitalised, not a sentence's first word, no word of time or direction."""
+    return (0 <= k < len(said) and said[k][0][:1].isupper() and said[k][1] not in _NO_PLACE | _DIRECTIONS
+            and not said[k][3])
+
+
+_WHERE = (_LINKS | _GOALS | {"through", "beyond"}) - {"of", "on", "under", "beneath"}
+
+
+def names_another(place: Mapping[str, Any], text: str, before: str = "", *,
+                  named: tuple[int, int] | None = None) -> bool:
+    """Whether the text names a place that is not the topic's: a name after a word of place or of a way there that
+    ends its phrase, with no word of ours in it ("shipped down the river to Karnak and Luxor", "discerned at the
+    Moon,"). Never a name something else is called after ("from Napoleon Bonaparte's troops", "in Roman times").
+    `before`: its sentence before the cut, for a name the cut falls in or after its small word ("to | Karnak"); a
+    name said wholly there is the beat before's. The map is the topic's own: such a line keeps its photograph,
+    whatever the narration before it named. 'named' gives the span of our place in the sentence, if said on this
+    beat. Allow its immediate surroundings ("Machu Picchu in the Andes"), never a second statement about another
+    place ("Machu Picchu had a twin in Paris")."""
+    from .unesco import GENERIC_WORDS
+
+    lead = len(_marked(before))
+    sentence = " ".join(filter(None, (before, text)))
+    said, (names, ours) = _marked(sentence), _own_names(place)
+    ours -= GENERIC_WORDS
+    # An explicit destination can also be the subject ("Karnak was their destination").
+    destination = re.match(r"([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)*)\s+(?:is|was) (?:the|their|its) destination\b", text)
+    if destination and not ours.intersection(f for _, f in _name_words(destination[1])):
+        return True
+    for at, (raw, word, mark, first) in enumerate(said):
+        # A town and country can stand alone at the start of a sentence ("Rome, Italy, ...").
+        if (first and at >= lead and raw[:1].isupper() and word not in ours | _NO_PLACE | _DIRECTIONS
+                and mark.startswith(",") and _proper(said, at + 1) and said[at + 1][1] not in ours
+                and said[at + 1][2].startswith(",")):
+            return True
+        if mark or word not in _WHERE:
+            continue
+        if named and at == named[1] and word in _LINKS and not said[at - 1][2]:
+            continue
+        k = at + 1
+        while k < len(said) and said[k][1] in _DIRECTIONS and not said[k][2]:
+            k += 1
+        if (k + 2 < len(said) and said[k][1] in {"city", "town", "port", "island", "village", "country"}
+                and said[k + 1][1] == "of"):
+            k += 2
+        elif word == "for" and not any(w in {"left", "bound", "sailed", "headed", "departed", "set", "destined"}
+                                       for _, w, _, _ in said[max(0, at - 5):at]):
+            continue                                       # "meant for the Temple of Jupiter"
+        run = []
+        while _proper(said, k):
+            run.append(said[k][1])
+            k += 1
+            if said[k - 1][2]:
+                break
+        # A lowercase connector can end the capitalized run inside a name we already matched in full
+        # ("Great Wall | of China", "Valley | of the Kings"). Only exempt words inside that very match.
+        if named and named[0] <= k - len(run) < k <= named[1]:
+            continue
+        if not run or k <= lead or ours & set(run) or any(run == [f for _, f in _name_words(n)] for n in names):
+            continue
+        if (named and word in _LINKS and k < named[0] and not said[k - 1][2]
+                and all(f in _DIRECTIONS and not m for _, f, m, _ in said[k:named[0]])):
+            continue                                       # "Near Krakow in southern Poland"
+        if k < len(said) and not said[k - 1][2] and said[k][1] not in _AFTER:
+            if said[k][1] in {"times", "days", "era", "period", "antiquity"}:
+                continue
+            if re.search(rf"\b{re.escape(said[k - 1][0])}['’]s\s+{re.escape(said[k][0])}\b", sentence):
+                continue                                   # "from Napoleon Bonaparte's troops"
+        return True
+    return False
+
+
 def _speaks_of_another(place: Mapping[str, Any], text: str, first: int, count: int, level: str) -> bool:
     """Whether the words `first` to `first` + `count` of the text name the topic's town, region or country as another
     place's: "near Phnom Penh, Cambodia" and "born in Frankfurt, Germany" (a place not ours straight before it),
     "between Greece and Turkey" (two joined), "deliver water to Rome" (something's way there); or the topic's own name
     as another's, "the Pantheon in Paris" (never a whole name of two words or more: there is one Machu Picchu). In doubt
     it does: the beat keeps its photograph."""
-    from .geo import ALIASES
-    said: list[tuple[str, str, str, bool]] = []         # (as written, folded, the mark after it, a sentence's first)
-    for raw in re.split(r"[\s/()]+", text):
-        words, mark = _name_words(raw), re.search(r"[,;:.!?\u2014\u2013]+[\"'\u2019\u201d]*$", raw)
-        opens = not said or said[-1][2][:1] in (".", "!", "?")
-        said += [(w, f, mark.group() if mark and k == len(words) - 1 else "", opens and k == 0)
-                 for k, (w, f) in enumerate(words)]
-    names = [str(place.get(key) or "") for key in ("label", "city", "region", "country")]
-    state = names[-1].strip().lower()
-    names += [ALIASES.get(state, ""), *(k for k, v in ALIASES.items() if v in (state, ALIASES.get(state)))]
-    ours = {f for name in names for _w, f in _name_words(name)} - _DIRECTIONS - _NO_NAME | _CONTINENTS
+    said, names, ours = _marked(text), *_own_names(place)
     last = first + count - 1
 
     def proper(k: int) -> bool:
-        return (0 <= k < len(said) and said[k][0][:1].isupper() and said[k][1] not in _NO_PLACE | _DIRECTIONS
-                and not said[k][3])
+        return _proper(said, k)
 
     def another(k: int, step: int) -> bool:
         """Whether the run of names from word `k` on (`step` -1: back from it) is no name of ours."""
@@ -546,23 +637,33 @@ def map_clock(seconds: float) -> MapClock:
     return MapClock(min(MAP_MOVE_S[1], max(MAP_MOVE_S[0], 1.0 + 0.28 * (seconds - 3.0))))
 
 
+def map_early(start: float) -> bool:
+    """Whether a Reel's beat that starts at `start` is too early for the map: its first frame, on the composer's frame
+    grid, would be on screen before MAP_EARLIEST_S."""
+    return float(start) < MAP_EARLIEST_S - 1e-3
+
+
 def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
-    """The map on a beat that names its place, or a part of it (the country it stands in): it points at the topic's own
+    """The map on a beat that names its place, or a part of it (the country it stands in), or that follows the narration
+    which named it (beat.earlier, from MAP_EARLIEST_S on): it points at the topic's own
     place and names it, whatever part of it the cut left in the beat. Where the beat has no time to read all of it even
     after the shortest flight: its name over its country, its name alone, the part of its own name the voice says
     ("Ellora Caves"), its city where that is said; else the photograph. Never a region's name or a country's on a
-    site's pin, and no map where the line speaks of another place there (_speaks_of_another)."""
+    site's pin, and no map where the line speaks of another place there (_speaks_of_another), nor on a beat that only
+    follows the naming where its own line names another place (names_another: this line is about Karnak)."""
     from .geo import place_kind
     text, before, after = " ".join(w for w, _t in beat.words), " ".join(beat.before), " ".join(beat.after)
     levels = ("site", "city", "region", "country")
-    lines = [(text, before, after), *([(beat.hook, "", "")] if beat.hook else [])]
+    lines = [(text, before, after), *([(beat.earlier, "", "")] if beat.earlier else [])]
     heard = next(((got, line) for line in lines if (got := _place_heard(place, *line, levels))), None)
     if heard is None:
         return Plan(beat, why="its beat does not name the place")
     (said, first, count), line_ = heard
     sentence = " ".join(filter(None, (line_[1], line_[0], line_[2])))
-    if _speaks_of_another(place, sentence, first, count, _level_heard(place, sentence, first, count, said["level"])):
-        return Plan(beat, why="its beat speaks of another place there")
+    level = _level_heard(place, sentence, first, count, said["level"])
+    named = (first, first + count) if line_ is lines[0] else None
+    if _speaks_of_another(place, sentence, first, count, level) or names_another(place, text, before, named=named):
+        return Plan(beat, why=MAP_ELSEWHERE)
     kind = place_kind(place)
     if kind == "unknown" or not str(place.get("label") or "").strip():
         ways = [said]

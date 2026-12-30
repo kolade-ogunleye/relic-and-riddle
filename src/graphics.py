@@ -17109,7 +17109,8 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
     whose names lead, at the speed its reading needs. Returns (scenes, rows: {beat, clip, drawn, seconds, cues, or
     why}). A beat that cannot carry its graphic shows the drawing as designed, as fast as its reading needs, said in its
     row and on the review card (payload["scene_plan_note"]): the planner gives a graphic no such beat, so this is a
-    picture the operator placed there (an approved storyboard)."""
+    picture the operator placed there (an approved storyboard). A map must still fit its final cut and line.
+    Stop if it no longer fits. Borrowing a photo now would bypass the coverage and credit checks."""
     from . import graphic_timing
     by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
     scenes, rows = list(scenes), []
@@ -17121,11 +17122,17 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         if name is None:
             continue
         rec = graphic_timing.read(clip)
-        beat = beat_cues.Beat.cut(words, start, seconds, second=index == 1)
-        plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
         row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "start": round(start, 3),
                                "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)
+        beat = beat_cues.Beat.cut(words, start, seconds, carried=name == "map")
+        plan = (beat_cues.Plan(beat, why=beat_cues.MAP_EARLY) if name == "map" and beat_cues.map_early(start)
+                else beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec))
+        if name == "map" and not plan.holds:
+            from .visual_engine import MissingAssetsError
+            reason = f"🗺️ Map refused on beat {index + 1} because {plan.why}. Choose a photo or move the map."
+            payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), reason]))
+            raise MissingAssetsError(reason)
         held = plan if plan.holds else None
         if held is None:
             row["why"] = plan.why

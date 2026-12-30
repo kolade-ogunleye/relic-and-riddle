@@ -138,6 +138,8 @@ def _plan(path: Path, beat: Mapping[str, Any]) -> Any:
     kind = inputs.get("builder")
     if cut is None or not kind:
         return None
+    if kind == "map" and beat_cues.map_early(beat["start"]):          # (a beat with word times is a Reel's)
+        return beat_cues.Plan(cut, why=beat_cues.MAP_EARLY)
     spec = inputs.get("place") if kind == "map" else (inputs.get("payload") or {}).get(SPEC_KEYS.get(kind, ""))
     return beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
 

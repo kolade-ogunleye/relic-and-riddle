@@ -29,11 +29,11 @@ def words(text, step=0.4):
     return [{"word": w, "start": round(k * step, 3), "dur": step - 0.05} for k, w in enumerate(text.split())]
 
 
-def beat(text, first, last=None, step=0.4, second=False):
+def beat(text, first, last=None, step=0.4, carried=False):
     """The beat of the text's words `first` to `last`, its neighbours' words beside it as a run has them."""
     count = len(text.split())
     last = min(count, first + 12) if last is None else last
-    return beat_cues.Beat.cut(words(text, step), first * step, (last - first) * step, second=second)
+    return beat_cues.Beat.cut(words(text, step), first * step, (last - first) * step, carried=carried)
 
 
 # ------------------------------------------------------------------------------------------------ the map's own name
@@ -106,10 +106,10 @@ ELLORA = {"label": "Kailasa Temple, Ellora Caves", "city": "Aurangabad", "region
           "lat": 20.0239, "lon": 75.1792, "matched": "name", "approximate": False}
 
 
-def shown(place, seconds, text, hook=""):
+def shown(place, seconds, text, earlier=""):
     """(the map's name, the line under it) on a beat of `seconds` that says `text`, or None."""
     said = text.split()
-    on = beat_cues.Beat(seconds, tuple((w, k * seconds / len(said)) for k, w in enumerate(said)), hook=hook)
+    on = beat_cues.Beat(seconds, tuple((w, k * seconds / len(said)) for k, w in enumerate(said)), earlier=earlier)
     plan = beat_cues.plan("map", place, on)
     return (plan.place["name"], beat_cues.map_line(place, plan.place)) if plan.holds else None
 
@@ -166,7 +166,7 @@ GOBEKLI = {**ANGKOR, "label": "Gobekli Tepe", "region": "Southeastern Anatolia",
     ({**MACHU, "country": "Mexico"}, "found in New Mexico last year")])
 def test_a_line_about_another_place_there_gets_no_map_of_ours(place, text):
     assert shown(place, 4.0, text) is None
-    assert shown(place, 4.0, "The workers cut it by hand over many years.", hook=text) is None
+    assert shown(place, 4.0, "The workers cut it by hand over many years.", earlier=text) is None
 
 
 @pytest.mark.parametrize(("place", "text"), [

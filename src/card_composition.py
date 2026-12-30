@@ -213,7 +213,7 @@ def card_cuts(beats: list[dict], cards, words=None) -> list[dict]:
     """
     from .design_cards import MAX_SECONDS
     from .image_review import required_photos
-    from .scene_planner import MAX_GRAPHICS
+    from .scene_planner import MAX_GRAPHICS, _worded
     out = [dict(b) for b in beats]
     for card in cards:
         record = load_contract(card)
@@ -230,7 +230,13 @@ def card_cuts(beats: list[dict], cards, words=None) -> list[dict]:
                 if end - start > 1 and len(out) - (end - start) + 1 - MAX_GRAPHICS < required_photos():
                     break  # a card cannot spend the distinct-photo slots needed by the Reel
                 if matches(card, joined, words):
-                    out[start:end] = [joined]
+                    if len(block) > 1:
+                        # Preserve the Reel clock. A beat without its word times is a documentary cut to the
+                        # graphic planner, so the map would lose its timing and place checks here.
+                        if words and all(b.get("word_span") for b in block):
+                            joined["word_span"] = [block[0]["word_span"][0], block[-1]["word_span"][1]]
+                            _worded([joined], words)
+                        out[start:end] = [joined]
                     found = True
                     break
             if found:

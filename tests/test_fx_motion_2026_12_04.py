@@ -125,8 +125,10 @@ def test_no_record_plays_as_before(tmp_path):
     assert gt.fit(gt.read(tmp_path / "graphic_x.mp4"), 3.0)["decision"] == "no record"
 
 
-def _graphic_map(tmp_path, records):
-    clip = tmp_path / "graphic_map.mp4"
+def _graphic_map(tmp_path, records, name="graphic_map.mp4"):
+    """A clip with the map's timing record; under another graphic's name where the test moves a cut before 10 s (a
+    map's own never is: tests/test_rc104_map_not_before_ten.py)."""
+    clip = tmp_path / name
     clip.write_bytes(b"")
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
     return clip
@@ -173,7 +175,7 @@ def test_the_cut_after_a_graphic_stays_at_the_next_lines_first_word(tmp_path, re
 def test_planner_lengthens_a_beat_into_the_pause_after_the_line_before(tmp_path, records):
     """rc85: with no pause after it, the cut before the graphic moves earlier into the pause after the line before,
     HOLD_CUT_MARGIN clear of its last word; what neither pause covers is recorded "kept"."""
-    clip = _graphic_map(tmp_path, records)
+    clip = _graphic_map(tmp_path, records, "graphic_scale.mp4")
     from src.scene_planner import HOLD_CUT_MARGIN, fit_graphic_beats, late_cuts
     short = gt.short_by(clip, 3.533)
     last_end = round(4.2 - short - HOLD_CUT_MARGIN - 0.2, 3)   # the line before ends well before the cut
@@ -198,7 +200,7 @@ def test_planner_lengthens_a_beat_into_the_pause_after_the_line_before(tmp_path,
 def test_a_planned_beat_is_never_recorded_short_for_its_frame_rounding(tmp_path, records):
     """Round 2 A1: the planner fits the beat itself (no frame of margin); the composer's fit, and
     the drawing for the beat allow the frame its cuts may land short by."""
-    clip = _graphic_map(tmp_path, records)
+    clip = _graphic_map(tmp_path, records, "graphic_scale.mp4")
     from src.scene_planner import fit_graphic_beats
     words = _said(0.0, 1.0) + _said(4.2, 7.733) + _said(7.733, 15.0)    # a long pause after the line before
     beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 15.0}]

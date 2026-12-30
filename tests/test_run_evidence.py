@@ -112,8 +112,16 @@ def test_a_free_model_call_is_recorded_with_its_role_and_failure(tmp_path, monke
 def test_a_run_opens_and_closes_its_evidence_sink(db, tmp_path, monkeypatch):
     import main
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
-    coordinator = SimpleNamespace(db=db, topic_engine=SimpleNamespace(get_topic_by_id=lambda t: {"id": t, "title": "T", "times_published": 0}, record_status=lambda *a, **k: None),
-                                  progress_msg_id=None, telegram_bot=SimpleNamespace(), _alert=lambda *a, **k: None)
+    # Use the production resume checks alongside the real evidence sink. Only production work is stubbed.
+    class Coordinator(SimpleNamespace):
+        _saved_feedback = main.PipelineCoordinator._saved_feedback
+        _resume_feedback = main.PipelineCoordinator._resume_feedback
+
+    other = {"from_run": "another_run"}
+    engine = SimpleNamespace(get_topic_by_id=lambda t: {"id": t, "title": "T", "times_published": 0},
+                             record_status=lambda *a, **k: None)
+    coordinator = Coordinator(db=db, topic_engine=engine, _operator_feedback=other, progress_msg_id=None,
+                              telegram_bot=SimpleNamespace(), _alert=lambda *a, **k: None)
     filed = []
     coordinator._finish_progress = lambda *a, **k: None
     coordinator._collect_findings = lambda *a, **k: filed.append(a)
@@ -126,9 +134,11 @@ def test_a_run_opens_and_closes_its_evidence_sink(db, tmp_path, monkeypatch):
     def produce(topic, run_id, run_dir, auto_approve, dry_run, previous_status):
         logging.getLogger("src.stage").debug("inside the run")
         assert ops._run_dir_for_evidence == run_dir
+        assert coordinator._operator_feedback is None
         return {"status": "simulated", "run_id": run_id}
     coordinator._produce_and_publish = produce
     assert main.PipelineCoordinator.resume_run(coordinator, "run_r")["status"] == "simulated"
+    assert coordinator._operator_feedback is other
     assert filed and filed[0][0] == "run_r"                    # a resumed run files its findings (the self-audit) too
     assert "inside the run" in (tmp_path / "run_r" / "run.log").read_text(encoding="utf-8")
     assert ops._run_dir_for_evidence is None

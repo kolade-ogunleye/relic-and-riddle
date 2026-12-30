@@ -2067,7 +2067,7 @@
    "F401": 1
   },
   "tests/test_run_evidence.py": {
-   "E501": 9
+   "E501": 8
   },
   "tests/test_runtime_fixes_2026_10_25.py": {
    "E501": 3,

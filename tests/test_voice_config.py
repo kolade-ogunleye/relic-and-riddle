@@ -23,7 +23,8 @@ def test_rejected_model_falls_back_without_failing(monkeypatch, tmp_path):
     def post(url, headers=None, json=None, timeout=None):
         sent.append(json["model_id"])
         if json["model_id"] == "eleven_v4":
-            return SimpleNamespace(status_code=422, raise_for_status=lambda: None)
+            return SimpleNamespace(status_code=422, raise_for_status=lambda: None,
+                                   json=lambda: {"detail": {"status": "model_not_found"}})
         import base64
         data = {"audio_base64": base64.b64encode(b"mp3").decode(),
                 "alignment": {"characters": list("Hi"), "character_start_times_seconds": [0.0, 0.1],

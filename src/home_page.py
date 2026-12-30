@@ -206,7 +206,7 @@ def _today(db, active, paused: bool) -> tuple[str, bool]:
 
 
 def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
-    from . import storage
+    from . import provider_status, storage
     from .bot_identity import tag
     from .control import (
         agent_line,
@@ -254,6 +254,8 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         blocks[-1] += f"\n{line}"
     if low := storage.warning(db):
         blocks.append(low)
+    if motion := provider_status.motion_line():
+        blocks.append(motion)
 
     top: list[list[dict[str, str]]] = []
     reviews = _review_button(db)

@@ -98,6 +98,25 @@ def test_three_broken_answers_are_an_outage_not_a_missing_licence(monkeypatch, t
     assert not isinstance(stopped.value, NoLicensedVoice) and stopped.value.headline() == "ElevenLabs was unavailable"
 
 
+@pytest.mark.parametrize("status", [400, 403, 422])
+@pytest.mark.parametrize("reason", ["quota_exceeded", "not_authorized"])
+def test_a_refusal_is_not_a_model_or_format_negotiation(monkeypatch, tmp_path, status, reason):
+    engine, _, pauses = _voice(monkeypatch, [], quota={**PAID, "tier": "pro"})
+    attempts = []
+
+    def refuse(url, **kwargs):
+        attempts.append((url, kwargs["json"]["model_id"]))
+        response = _refusal(status)
+        response.json = lambda: {"detail": {"status": reason}}
+        return response
+
+    monkeypatch.setattr(audio_engine.requests, "post", refuse)
+    with pytest.raises(NoLicensedVoice, match=f"HTTP {status}"):
+        engine.generate_narration(SCRIPT, tmp_path / "voiceover.wav", licensed_only=True)
+    assert len(attempts) == 1 and not pauses
+    assert not (tmp_path / "voiceover.wav").exists()
+
+
 def test_a_plan_the_network_hid_is_read_again_and_is_an_outage_too(monkeypatch, tmp_path):
     engine, sent, pauses = _voice(monkeypatch, [None], quota=None)
     asked = []

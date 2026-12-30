@@ -101,3 +101,63 @@ def test_a_cap_that_ends_by_itself_is_a_status_line_and_no_message(db, clips):
     notice_conditions.sync(db)
     assert len(provider_status.quiet_lines()) == 1 and provider_status.quiet_notice() == ("", [])
     assert _quiet_items(db) == []
+
+
+@pytest.mark.parametrize("case", ["plain", "message", "task", "poll"])
+def test_payment_refusals_at_either_step_stop_the_days_requests(db, clips, monkeypatch, tmp_path, case):
+    class Plain:
+        status_code, content, text = 402, b"Payment Required", "Payment Required"
+
+        def json(self):
+            raise ValueError("plain text")
+
+    first = {"plain": Plain(), "message": _Kling(200, {"code": 1102, "message": "Payment required"})}
+    start = first.get(case, _Kling(200, {"code": 0, "data": {"id": "x"}}))
+    poll = Plain() if case == "poll" else _Kling(200, {"data": [
+        {"status": "failed", "message": "Account balance not enough"}]})
+    sent, polled = [], []
+    monkeypatch.setattr(motion, "POLL_SECONDS", 0)
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: sent.append(1) or start)
+    monkeypatch.setattr(motion.requests, "get", lambda *a, **kw: polled.append(1) or poll)
+    for i in range(3):
+        scenes, used = motion.apply(db, [clips], tmp_path / str(i) / "motion")
+        assert (scenes, used) == ([clips], [])
+        notice_conditions.sync(db)
+    assert (len(sent), len(polled)) == (1, int(case in ("task", "poll")))
+    assert len(_quiet_items(db)) == 1 and len(provider_status.quiet_lines()) == 1
+    assert "Kling has no balance" in motion.fallback_note([], True) and media_budget.spent(db) == 0
+
+
+def test_a_bad_photo_does_not_silence_motion_for_the_day(db, clips, monkeypatch, tmp_path):
+    rejected = _Kling(400, {"message": "Insufficient image resolution"})
+    monkeypatch.setattr(motion.requests, "post", lambda *a, **kw: rejected)
+    motion.apply(db, [clips], tmp_path / "motion")
+    assert "kling" not in provider_status.capped()
+    assert not motion.fallback_note([], True)
+
+
+def test_keep_the_first_known_day_even_across_the_upgrade_and_new_year(db, clips, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 29, 18, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(provider_status, "datetime", Clock)
+    # rc103 stored at but no since. It was the same day of the month, a year ago.
+    then = "2025-10-29T18:00:00+00:00"
+    provider_status._save({"kling": {"message": "No balance", "at": then}})
+    assert not provider_status.asked_today("kling")
+    provider_status.note_capped("kling", "No balance")
+    assert provider_status.capped()["kling"]["since"] == then
+    assert provider_status.asked_today("kling")
+
+
+def test_home_names_the_motion_fallback_once_and_ignores_disabled_motion(db, clips, monkeypatch, tmp_path):
+    from src import home_page
+    provider_status.note_capped("kling", "No balance")
+    line, = provider_status.quiet_lines()
+    assert "since" in line
+    home, _ = home_page.home(db, tmp_path)
+    assert home.splitlines().count(line) == 1
+    monkeypatch.setattr(config, "MOTION_MAX_CLIPS", 0)
+    assert "Kling" not in home_page.home(db, tmp_path)[0]

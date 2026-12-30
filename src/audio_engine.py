@@ -586,6 +586,28 @@ class VoiceUnreachable(ProviderUnavailable):
 NETWORK_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 VOICE_TRY_PAUSES = (5.0, 20.0)   # seconds before the second and the third try: three tries in all
 
+
+def _voice_option_rejected(response: requests.Response) -> bool:
+    """Allow QF-08's alternative settings only when the service identifies an unsupported option.
+
+    HTTP 400, 403 and 422 can also be final refusals, including exhausted quota.
+    """
+    if response.status_code not in (400, 403, 422):
+        return False
+    try:
+        data = response.json()
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    detail = data.get("detail", data)
+    if not isinstance(detail, dict):
+        return False
+    code = str(detail.get("status") or detail.get("code") or "").lower()
+    return code in {"output_format_not_allowed", "invalid_output_format", "unsupported_output_format",
+                    "model_not_found", "unsupported_model", "invalid_model", "invalid_voice_settings"}
+
+
 BROKEN_TIMINGS = "the voice's word timings came back broken twice; a new take is needed"
 TIMING_RETRIES_PER_STAGE = 1   # a broken take is made again once per voice stage, across every call (review F7)
 
@@ -672,12 +694,12 @@ class AudioEngine:
             previous_format = fmt
             url = f"{base}?output_format={fmt}"
             resp = self._ask_elevenlabs(url, text, ELEVENLABS_MODEL)
-            if resp.status_code in (400, 422) and has_fallback_model:
+            if resp.status_code in (400, 422) and has_fallback_model and _voice_option_rejected(resp):
                 # The model may not support timestamped output (or these settings).
                 log.warning("ElevenLabs %s rejected the request (HTTP %d); using %s.", ELEVENLABS_MODEL,
                             resp.status_code, ELEVENLABS_FALLBACK_MODEL)
                 resp = self._ask_elevenlabs(url, text, ELEVENLABS_FALLBACK_MODEL)
-            if resp.status_code not in (400, 403, 422):
+            if not _voice_option_rejected(resp):
                 break
         self.last_output_format = fmt
         resp.raise_for_status()

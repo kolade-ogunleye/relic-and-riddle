@@ -27,6 +27,10 @@ class NoteConflict(ValueError):
 # These are requests to edit words. An image cue such as "when the narration says X"
 # or "show the map at the first sentence" must not discard an otherwise reusable take.
 _START = (r"(?:^|[.;:!?\n,(]\s*|\b(?:and|but|instead|you should|you must|I want you to)\s+|"
+          r"\b(?:in|for|on|within|during|at)\s+(?:(?:the|your|our)\s+)?"
+          r"(?:(?:first|last|final|opening)\s+(?:(?:two|three|\d+)\s+)?)?"
+          r"(?:sentences?|script|narration|voice[- ]?over|(?:carousel )?caption|description|(?:youtube )?title|"
+          r"first comment|cover text|slide \d+|hook)\s+|"
           r"\b(?:script|narration|voice[- ]?over|caption|description|title|first comment|cover text|slide \d+|"
           r"sentence|hook)\s+(?:must|should|shall|can|may|needs? to)\s+)"
           r"(?:\s*(?:[-–—*•▪]+|\(?\d+[.)])\s*)?(?:please\s+)?")
@@ -95,7 +99,7 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     """Reuse only a successful check of the same words, evidence, request and saved script."""
     if not (request := identity(fb)):
         return
-    inputs = {"version": 2, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    inputs = {"version": 3, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -114,7 +118,7 @@ def _contains(words: str, phrase: str) -> bool:
 # Direct speech only. The comparison handles conditions, alternatives, scope and paraphrases.
 _SAY = re.compile(_START + rf"(?P<no>{_NO} )?(?:say|state|mention|name|read) (?:only )?"
                   r"(?P<words>[^;()]+)", re.I)
-_QUOTE = re.compile(r"""(?P<q>["'])(?P<phrase>.+?)(?P=q)(?!\w)""")
+_QUOTE = re.compile(r"""(?<!\w)(?P<q>["'])(?P<phrase>.+?)(?P=q)(?!\w)""")
 _EXCLUDE = re.compile(r",\s*(?:not|never)\s+", re.I)
 _AMOUNT = re.compile(r"\d[\d,.]*\s+(?:(?:short|long|metric|square|cubic)\s+)?"
                      r"(?:tons?|tonnes?|metres?|meters?|feet|miles?|pounds?|kilograms?)\b", re.I)
@@ -141,12 +145,27 @@ def _figures(wanted: str, sheet: dict[str, Any] | None) -> list[str]:
     return [f"{problem}. Please load it with its source." for problem in problems]
 
 
+def _directions(lines: list[str]) -> Iterator[str]:
+    """Keep each command with its target. Do not cut at punctuation inside a quotation."""
+    for line in lines:
+        plain = _plain(line)
+        quotes = [match.span() for match in _QUOTE.finditer(plain)]
+        first = 0
+        for boundary in re.finditer(r";\s*|,?\s+(?:and|but|then)\s+", plain):
+            if any(left < boundary.start() < right for left, right in quotes):
+                continue
+            following = plain[boundary.end():]
+            if _ORDER.match(following) or _COPY.match(following):
+                yield plain[first:boundary.start()]
+                first = boundary.end()
+        yield plain[first:]
+
+
 def _literals(lines: list[str], copy: dict[str, str], sheet: dict[str, Any] | None) -> list[str]:
     issues = []
-    for line in lines:
-        if _CONDITIONAL.search(line):
+    for plain in _directions(lines):
+        if _CONDITIONAL.search(plain):
             continue
-        plain = _plain(line)
         target = _target(plain) or "narration"
         spoken = _span(copy.get(target, ""), plain)
         for match in _SAY.finditer(plain):

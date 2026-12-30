@@ -953,7 +953,7 @@ class PipelineDatabase:
             )
             if settings:
                 conn.executemany("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                                 [(key, value, now) for key, value in settings.items()])
+                                 [(key, meta_tokens(value), now) for key, value in settings.items()])
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""

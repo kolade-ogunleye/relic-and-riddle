@@ -288,3 +288,12 @@ def test_a_refused_note_write_cannot_leave_a_resumable_row_or_orphaned_mode(worl
         worker.run_cycle(TOPIC, auto_approve=False, dry_run=True, named=True, run_id="partial")
     assert not db.get_run("partial") and db.get_setting("run_mode:partial") is None
     assert db.get_setting(prefix + "partial") is None
+
+
+def test_the_atomic_run_context_uses_the_same_text_filter_as_an_ordinary_setting(world, monkeypatch):
+    from src import db as database
+    db, _, _ = world
+    monkeypatch.setattr(database, "meta_tokens", lambda text: text.replace("INERT", "[filtered]"))
+    db.set_setting("comparison", "Please replace INERT")
+    db.create_run("with_filter", TOPIC, settings={"sample": "Please replace INERT"})
+    assert db.get_setting("sample") == db.get_setting("comparison") == "Please replace [filtered]"

@@ -316,3 +316,42 @@ def test_literal_opening_rules_cannot_be_satisfied_elsewhere(note, monkeypatch):
         notes.check(request(note), copy(bad), SHEET)
     reply(monkeypatch, item(order=note, words=good))
     notes.check(request(note), copy(good), SHEET)
+
+
+@pytest.mark.parametrize("reason", ["pictures", "sound", "voice", "other", "facts", "hook", "cover", "pacing", ""])
+@pytest.mark.parametrize("lead", ["In the first sentence ", "In the narration ", "On the voice-over ",
+                                  "In your script ", "For the hook "])
+def test_a_spoken_instruction_needs_no_comma_after_its_target(reason, lead, monkeypatch):
+    words = "The stone weighed 1,200 short tons."
+    note = lead + "do not say 1,200 short tons."
+    fb = request("Show the stone. " + note, reason)
+    assert notes.identity(fb)
+    reply(monkeypatch, item("visual", order="Show the stone.", where="", words=""),
+          item(line=2, order=note, words=words))
+    with pytest.raises(notes.NoteConflict, match="short tons"):
+        notes.check(fb, copy(words), SHEET)
+    note = lead + "say ‘800 tons’."
+    reply(monkeypatch, item(order=note, words="800 tons"))
+    with pytest.raises(notes.NoteConflict, match="load it with its source"):
+        notes.check(request(note, reason), copy("800 tons"), SHEET)
+
+
+@pytest.mark.parametrize("scope", ["copy", "opening", "slides"])
+@pytest.mark.parametrize("join", ["; ", ". "])
+def test_two_orders_keep_separate_fields_and_sentence_ranges(monkeypatch, scope, join):
+    payload = dict(copy("A city. A tower."), caption="A city.", title="A tower.",
+                   carousel_slides=[{"heading": "Place", "body": "A city."}, {"heading": "Site", "body": "A tower."}])
+    first, second, left, right = {
+        "copy": ("Caption: say 'city'", "Title: say 'tower'.", "caption", "title"),
+        "opening": ("Say 'city' in the first sentence", "Say 'tower' in the final sentence.", "narration", "narration"),
+        "slides": ("Slide 1: say 'city'", "Slide 2: say 'tower'.", "slide 1", "slide 2"),
+    }[scope]
+    note = first + join + second
+    reply(monkeypatch, item(order=first, where=left, words="city"),
+          item(order=second, line=2 if join == ". " else 1, where=right, words="tower"))
+    notes.check(request(note), payload, SHEET)
+    changed = note.replace("'tower'", "'bridge'")
+    reply(monkeypatch, item(order=first, where=left, words="city"),
+          item(order=second.replace("'tower'", "'bridge'"), line=2 if join == ". " else 1, where=right, words="tower"))
+    with pytest.raises(notes.NoteConflict, match="bridge"):
+        notes.check(request(changed), payload, SHEET)

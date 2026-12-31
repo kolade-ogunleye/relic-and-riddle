@@ -1006,8 +1006,30 @@ def test_the_real_voice_step_holds_a_real_run(db, tmp_path, monkeypatch):
     monkeypatch.setattr(coord, "_collect_findings", lambda *a, **k: None)
     monkeypatch.setattr(coord, "_upright_photos", lambda topic: set())
     monkeypatch.setattr(coord, "_screen_photos", lambda topic: None)
-    coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None,
-                                          assets_dir=tmp_path / "assets")
+    # Exercise the actual pre-voice picture check before the real licence check. Only the picture
+    # judge and provider responses use test doubles. An empty photo pool now stops earlier.
+    from PIL import Image
+    from test_rc93_pictures import a_row
+
+    from src import prevoice_lines as pl
+    from src.credits import save_credits
+
+    folder = tmp_path / "assets" / "01_topic"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(config, "ASSETS_DIR", folder.parent)
+    media = [folder / "house.png", folder / "city.png"]
+    for n, path in enumerate(media):
+        Image.new("RGB", (180, 320), (30, 100 * n, 60)).save(path)
+    save_credits(folder, dict(reviewed=True, reviewed_by="operator", images=[a_row(p.name) for p in media]))
+
+    def judged(narration, photos, title):
+        assert len(photos) == len(media)
+        return [dict(sentence=line, kind="shown", visual="named_subject", photo=n)
+                for n, line in enumerate(pl.sentences(narration), 1)]
+
+    monkeypatch.setattr(pl, "judge", judged)
+    coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: media, hero_image=lambda m, **_: None,
+                                          assets_dir=folder.parent)
     monkeypatch.setattr(main.beat_images, "without_burned_in_text", lambda media, *a, **k: media)
     monkeypatch.setattr("src.image_review.strong_stems", lambda folder: set())
     monkeypatch.setattr("src.fact_evidence.current_fact_review", lambda payload: True)
@@ -1028,6 +1050,7 @@ def test_the_real_voice_step_holds_a_real_run(db, tmp_path, monkeypatch):
                                              "fact_sheet": file_inputs([config.DATA_DIR / "fact_sheets" / "01_topic.json"])},
                                   [saved])
     result = coord.resume_run("r9", dry_run=False)
+    assert (run_dir / pl.RECORD_FILE).is_file()
     assert result["status"] == "held" and result["reason"] == "no_licensed_voice"
     assert calls == []                                                   # Azure F0 was never asked: nothing voiced
     assert not list(run_dir.glob("voiceover.*")) and not (run_dir / "voice.json").exists()

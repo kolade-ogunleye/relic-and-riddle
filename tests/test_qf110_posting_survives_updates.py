@@ -398,22 +398,32 @@ def test_a_published_run_with_a_live_booking_is_kept(db, tmp_path):
     assert free_run_intermediates(out, db, 7, apply=False)["protected"] == 1
 
 
-def test_the_cache_keeps_every_entry_a_run_references(tmp_path):
+def test_the_cache_keeps_every_entry_a_run_references(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import retention
     from src.retention import free_caches
+
+    # Same tick on Windows or Linux. A file exactly on the cutoff still belongs to the cache.
+    now = int(time.time())
+    cutoff = now - 30 * 86400
+    monkeypatch.setattr(retention, "time", SimpleNamespace(time=lambda: now))
     out, cache = tmp_path / "output", tmp_path / "cache"
     (cache / "upscaled").mkdir(parents=True)
     used, unused, fresh = (cache / "upscaled" / n for n in ("used.png", "unused.png", "fresh.png"))
-    for f in (used, unused, fresh):
+    edge = used.with_name("boundary.png")
+    for f in (used, unused, fresh, edge):
         f.write_bytes(b"x")
     for f in (used, unused):
-        _old(f)
+        os.utime(f, (cutoff - 2, cutoff - 2))
+    os.utime(edge, (cutoff, cutoff))
     (out / "run_k").mkdir(parents=True)
     (out / "run_k" / "provenance.json").write_text(json.dumps({"derived_sources": [{"path": str(used)}]}),
                                                    encoding="utf-8")
     dry = free_caches(cache, out, days=30, apply=False)
     assert dry["folders"]["upscaled"]["freed"] == 1 and unused.exists()
     free_caches(cache, out, days=30)
-    assert used.exists() and fresh.exists() and not unused.exists()
+    assert used.exists() and fresh.exists() and edge.exists() and not unused.exists()
 
 
 def _legacy_run(tmp_path, monkeypatch):

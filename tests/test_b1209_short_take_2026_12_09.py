@@ -354,11 +354,39 @@ def test_a_short_elevenlabs_take_is_extended_never_read_again(db, monkeypatch, t
     longer = dict(short, narration_script=short["narration_script"].replace(
         short["closing_sentence"], added + " " + short["closing_sentence"]))
     coord, seen = _coordinator(db, monkeypatch, tmp_path, short, [TOXIC_TAKE, 43.2], longer, provider="elevenlabs")
+    from PIL import Image
+    from test_rc93_pictures import a_row
+
+    from src import prevoice_lines as pl
+    from src.credits import save_credits
+
+    # Both the first paid take and the extension must pass the current picture check.
+    folder = tmp_path / "assets" / "01_topic"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(config, "ASSETS_DIR", folder.parent)
+    monkeypatch.setattr(coord.visual_engine, "assets_dir", folder.parent)
+    media = []
+    for n, _ in enumerate(pl.sentences(longer["narration_script"])):
+        path = folder / f"shot_{n}.png"
+        Image.new("RGB", (180, 320), (15, 70, n)).save(path)
+        media.append(path)
+    save_credits(folder, dict(reviewed=True, reviewed_by="operator", images=[a_row(p.name) for p in media]))
+    monkeypatch.setattr(coord.visual_engine, "get_scene_sequence", lambda t: media)
+    monkeypatch.setattr("src.beat_images.without_burned_in_text", lambda files, *a, **kw: files)
+    checked = []
+
+    def judge(narration, photos, title):
+        checked.append(len(narration.split()))
+        assert len(photos) >= len(pl.sentences(narration))
+        return [dict(sentence=s, kind="shown", visual="named_subject", photo=i)
+                for i, s in enumerate(pl.sentences(narration), 1)]
+    monkeypatch.setattr(pl, "judge", judge)
     db.create_run("r_toxic", "01_topic")
     run_dir = tmp_path / "r_toxic"
     run_dir.mkdir()
     out = coord._produce_and_publish({"id": "01_topic", "title": "Topic 1"}, "r_toxic", run_dir, True, True, "queued")
     assert out == {"status": "pending_approval"}
+    assert checked == [94, 108]
     assert seen["voiced"] == [94, 108]                       # extended and voiced once more; never read again as is
     assert "This draft is 94 words; extend the narration to 102-" in seen["notes"][1]   # at 39.44 s / 94 words
     assert set(seen["judged"]) == {"elevenlabs:Lw3t0NVPjUgkx9YLkoH0:" + config.ELEVENLABS_MODEL}

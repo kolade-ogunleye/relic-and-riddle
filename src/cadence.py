@@ -260,9 +260,10 @@ def is_second(db: Any, topic_id: str) -> bool:
     return kept.get("topic") == topic_id and kept.get("day") == _today(datetime.now(UTC)).isoformat()
 
 
-def claim(db: Any, chosen: dict[str, str]) -> None:
+def claim(db: Any, chosen: dict[str, str], *, connection=None) -> None:
     db.set_setting(SECOND, json.dumps({**chosen, "day": _today(datetime.now(UTC)).isoformat(),
-                                       "at": datetime.now(UTC).isoformat()}))
+                                       "at": datetime.now(UTC).isoformat()}),
+                   **({"connection": connection} if connection is not None else {}))
 
 
 def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], now: datetime | None = None

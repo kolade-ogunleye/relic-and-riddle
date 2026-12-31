@@ -47,7 +47,7 @@ from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, Q
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, making_paused, ping_healthcheck, record_run_mode
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
-                         queued_run_ids, queued_wait_text, remove_manual_run)
+                         queued_run_ids, queued_wait_text, launch_if_current)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import autopilot, recovery
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
@@ -11342,7 +11342,7 @@ def say_update_report(bot, plan) -> None:
 
 def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, timeout: Optional[float] = None,
                   extra: Optional[List[str]] = None, resume: Optional[str] = None, db=None, *,
-                  attempt: str = "") -> Dict[str, Any]:
+                  attempt: str = "", dispatch: Callable | None = None) -> Dict[str, Any]:
     """Runs one production cycle in its own process (main.py run), as the development bot already does.
     A native crash in a run (2026-10-23: a GPU library brought a worker down) then costs that run only,
     not the daemon with its bot and schedule. The daemon's poller keeps handling Telegram; the worker
@@ -11363,9 +11363,18 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
     cmd = ([sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
            + (["--dry-run"] if dry_run else []) + (["--schedule-posts"] if schedule_posts else []) + list(extra or []))
     try:
-        proc = subprocess.Popen(cmd, cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace",
-                                env=dict(os.environ, RELIC_WORKER_ATTEMPT=attempt), **worker_deadline.launch_options())
+        # Finish command preparation before the daemon makes its final, serialized start decision.
+        options = worker_deadline.launch_options()
+        environment = dict(os.environ, RELIC_WORKER_ATTEMPT=attempt)
+
+        def spawn():
+            return subprocess.Popen(cmd, cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                    env=environment, **options)
+
+        proc = dispatch(spawn) if dispatch else spawn()
+        if proc is None:
+            return {"status": "deferred"}
         try:
             _, stderr, stopped = worker_deadline.supervise(proc, limit, db, attempt)
         except BaseException:  # never leave an unsupervised worker behind
@@ -13443,17 +13452,29 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - the queue is kept; the next run's end tries again
                 log.warning("Could not read the queued manual runs: %s", e)
                 return
-            scheduler.add_job(production_run, kwargs={"manual": True, **queued, "queued": True})
+            batch_at = {"batch_at": coordinator.db.get_setting(BATCH_STARTED_KEY)} if queued.get("batch") else {}
+            scheduler.add_job(production_run, kwargs={"manual": True, **queued, "queued": True, **batch_at})
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
+                           batch_at: str | None = None,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
                            waited: bool = False,
                            own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
             # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
+            import uuid
+
             from src import today
-            if (not manual or batch) and making_paused(coordinator.db):
+            db = coordinator.db
+            if batch:
+                current = db.get_setting(BATCH_STARTED_KEY)
+                if (batch_at is not None and batch_at != current) or batch_expired(db):
+                    batch_starting.clear()
+                    end_expired_batch(db)
+                    return
+                batch_at = current
+            if (not manual or batch) and making_paused(db):
                 log.info("Scheduled run skipped: paused.")
                 if batch:
                     batch_starting.clear()
@@ -13476,8 +13497,8 @@ def main(argv=None) -> int:
             run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
             batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
             entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
-            if acquired and queued and not remove_manual_run(coordinator.db, entry):
-                run_lock.release()   # started already by another drain, or cancelled meanwhile
+            if acquired and queued and startable_manual_run(db) is None:
+                run_lock.release()
                 return
             if acquired and second and today.waiting(coordinator.db):
                 run_lock.release()   # the day's first run still waits for its turn: it goes first
@@ -13488,25 +13509,13 @@ def main(argv=None) -> int:
             if acquired and by_itself and not manual and not second and not own and stock_full():
                 run_lock.release()   # rc98: enough finished videos are ahead
                 return
-            attempt = ""
-            if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
-                try:
-                    attempt = autopilot.started(coordinator.db, datetime.now(UTC), own["what"])
-                except Exception as e:  # noqa: BLE001 - asked again in ten minutes, by the scheduler alone
-                    log.error("No run starts by itself: its start could not be written down: %s", e)
-                    run_lock.release()
-                    return
+            attempt = uuid.uuid4().hex if not manual else ""
+            daily_due = daily_wait = None
             if not manual and not second and not own and not (waited and not acquired):
-                due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
-                try:   # a wait of another day never had its turn; this day's ends with this start
-                    if waits and not waited and not (due and today.same_day(waits, due)):
-                        end_daily_wait(lost=None if today.made_on(coordinator.db, waits) else waits)
-                    elif waits and acquired:
-                        end_daily_wait()
-                    if acquired:
-                        today.started(coordinator.db, waits if waited else due, run_started)
-                except Exception as e:  # noqa: BLE001 - never in the way of the run
-                    log.warning("The daily run's start was not put on record: %s", e)
+                daily_due, daily_wait = today.due_time(db, run_started), today.waiting(db)
+                if daily_wait and not waited and not (daily_due and today.same_day(daily_wait, daily_due)):
+                    end_daily_wait(lost=None if today.made_on(db, daily_wait) else daily_wait)
+                    daily_wait = None
             if not acquired and (queued or second or waited or own):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
@@ -13529,26 +13538,50 @@ def main(argv=None) -> int:
                                   f"is before {until}. If not, a message rings.",
                                   group="info", key="daily-skipped", replace=True)
                 return
+            def record(conn):
+                if manual:
+                    return True
+                try:
+                    what = own["what"] if own else "second" if second else "daily"
+                    autopilot.started(db, datetime.now(UTC), what, preview=not by_itself and own is None,
+                                      attempt=attempt, connection=conn)
+                except Exception as e:
+                    if own:
+                        log.error("No run starts by itself: its start could not be written down: %s", e)
+                        return False
+                    log.warning("The start of this run was not counted: %s", e)
+                if second:
+                    cadence.claim(db, second, connection=conn)
+                elif not own:
+                    if daily_wait:
+                        today.wait(db, None, connection=conn)
+                    today.started(db, daily_wait if waited else daily_due, run_started, connection=conn)
+                return True
+
+            def dispatch(spawn):
+                proc = launch_if_current(db, entry, queued, batch_at, spawn,
+                                         automatic=not manual, record=record)
+                if proc is not None and daily_wait:
+                    try:
+                        notifications.resolve(db, "daily-skipped")
+                    except Exception as e:
+                        log.warning("Could not close the daily wait notice after launch: %s", e)
+                return proc
+
             status, result = None, {}
             handed_off = daily_hand_off = False
             try:
                 if second:
-                    cadence.claim(coordinator.db, second)
-                    extra = ["--topic-id", second["topic"], "--offered"]   # chosen by the bot, not asked for by you
+                    extra = ["--topic-id", second["topic"], "--offered"]
                 if own:
                     extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
-                if not manual and not own:
-                    try:
-                        attempt = autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily",
-                                                    preview=not by_itself)
-                    except Exception as e:  # noqa: BLE001 - never in the way of the daily run
-                        log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 worker_began = time.time()
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
                                            extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
-                                           resume=resume, **({"attempt": attempt} if attempt else {}))
+                                           resume=resume, dispatch=dispatch,
+                                           **({"attempt": attempt} if attempt else {}))
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
                     # The worker gave its open review's wait to the daemon (item 5: once its card is out; QF-70
@@ -13618,12 +13651,12 @@ def main(argv=None) -> int:
                     say_run_not_begun(coordinator, bot, not manual and not second and (
                         not own or own["what"] == "again"), why, run_started)
                 try:
-                    if not handed_off:   # a handed-off review's wait continues the batch once it is decided
+                    if not handed_off and status != "deferred":
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
-                if by_itself:
+                if by_itself and status != "deferred":
                     try:
                         if not manual:
                             died = status == "crashed" and not resume and not run_made_since(
@@ -13633,7 +13666,7 @@ def main(argv=None) -> int:
                         scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
                     except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
                         log.warning("What comes after this run was not looked up: %s", e)
-                if not daily_hand_off:   # F2: that hand-off freed the slot for the daily run, which drains when it ends
+                if not daily_hand_off and status != "deferred":
                     drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
 
         def waits_until(result: dict[str, Any]) -> datetime | None:
@@ -14308,8 +14341,9 @@ def main(argv=None) -> int:
             checks = rehearsing.is_set()   # rc98: no run holds the slot: this one is queued behind the check
             if run_lock.locked() and not checks:
                 return "A run is already in progress."
-            scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format, "extra": extra,
-                                                      **({"batch": True} if batch else {})})
+            mark = {"batch": True, "batch_at": coordinator.db.get_setting(BATCH_STARTED_KEY)} if batch else {}
+            scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format,
+                                                      "extra": extra, **mark})
             options = render_options_words(extra)
             if checks:
                 asked = f" ({html.escape(options)})" if options else ""

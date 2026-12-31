@@ -1619,9 +1619,9 @@ class PipelineDatabase:
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else default
 
-    def set_setting(self, key: str, value: str):
+    def set_setting(self, key: str, value: str, *, connection: sqlite3.Connection | None = None):
         value = meta_tokens(value) if isinstance(value, str) else value     # no Meta token is ever stored
-        with self._conn() as conn:
+        with (self._conn() if connection is None else nullcontext(connection)) as conn:
             conn.execute("""
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at

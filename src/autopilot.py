@@ -16,6 +16,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -87,11 +88,12 @@ def day(db: Any, now: datetime) -> dict[str, Any]:
 
 
 def _record(db: Any, now: datetime, *, key: str = LOG, entry: dict[str, Any] | None = None,
-            ending: str = "", **fields: Any) -> None:
+            ending: str = "", connection: Any = None, **fields: Any) -> None:
     """The launcher, an earlier worker's completion and a new claim must not overwrite each other."""
     date = _midnight(now).date().isoformat()
-    with db._conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+    with (nullcontext(connection) if connection is not None else db._conn()) as conn:
+        if connection is None:
+            conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         saved = json.loads(row[0]) if row and row[0] else {}
         if saved.get("day", "") > date:
@@ -107,11 +109,12 @@ def _record(db: Any, now: datetime, *, key: str = LOG, entry: dict[str, Any] | N
                      (key, json.dumps(saved), datetime.now(UTC).isoformat()))
 
 
-def started(db: Any, now: datetime, what: str = "run", run: str = "", *, preview: bool = False) -> str:
+def started(db: Any, now: datetime, what: str = "run", run: str = "", *,
+            preview: bool = False, attempt: str = "", connection: Any = None) -> str:
     """Count launches before starting. Keep the development schedule separate from the automatic spending log."""
-    attempt = uuid.uuid4().hex
+    attempt = attempt or uuid.uuid4().hex
     entry = {"at": now.isoformat(), "what": what, "run": run, "attempt": attempt}
-    _record(db, now, key=PREVIEW if preview else LOG, entry=entry)
+    _record(db, now, key=PREVIEW if preview else LOG, entry=entry, connection=connection)
     return attempt
 
 

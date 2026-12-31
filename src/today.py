@@ -58,15 +58,17 @@ def waiting(db) -> datetime | None:
         return None
 
 
-def wait(db, due: datetime | None) -> None:
+def wait(db, due: datetime | None, *, connection=None) -> None:
     """Keeps the daily run that waits, also over a restart; None: none waits."""
-    db.set_setting(WAITS_KEY, due.isoformat() if due else "")
+    db.set_setting(WAITS_KEY, due.isoformat() if due else "",
+                   **({"connection": connection} if connection is not None else {}))
 
 
-def started(db, due: datetime | None, now: float) -> None:
+def started(db, due: datetime | None, now: float, *, connection=None) -> None:
     """The daily run of `due` starts now: until it has a run on record, this is all that tells of it."""
     if due:
-        db.set_setting(STARTED_KEY, json.dumps({"due": due.isoformat(), "at": now}))
+        db.set_setting(STARTED_KEY, json.dumps({"due": due.isoformat(), "at": now}),
+                       **({"connection": connection} if connection is not None else {}))
 
 
 def _started_at(db, due: datetime) -> float:

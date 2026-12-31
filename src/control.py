@@ -1177,17 +1177,53 @@ MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the r
 _MANUAL_QUEUE_LOCK = threading.Lock()
 
 
+def _request(entry: dict[str, Any]) -> dict[str, Any]:
+    request = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
+    return {**request, "batch": True} if entry.get("batch") else request
+
+
+def _requests(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (MANUAL_QUEUE_KEY,)).fetchone()
+    return json.loads(row[0] or "[]") if row else []
+
+
+def _save_requests(conn: sqlite3.Connection, jobs: list[dict[str, Any]]) -> None:
+    from .token_mask import meta_tokens
+    conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?,?,?)",
+                 (MANUAL_QUEUE_KEY, meta_tokens(json.dumps(jobs)), datetime.now(UTC).isoformat()))
+
+
+def _append_request(conn: sqlite3.Connection, entry: dict[str, Any]) -> int:
+    jobs = _requests(conn)
+    jobs.append(_request(entry))
+    _save_requests(conn, jobs)
+    return len(jobs)
+
+
+def _remove_request(conn: sqlite3.Connection, entry: dict[str, Any]) -> bool:
+    jobs = _requests(conn)
+    for index, saved in enumerate(jobs):
+        if _request(saved) == _request(entry):
+            del jobs[index]
+            _save_requests(conn, jobs)
+            return True
+    return False
+
+
 def queue_manual_run(db, run: dict[str, Any]) -> int:
     """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
     progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
     line, after the operator had been told it was queued). Returns how many wait. A /produce batch's episode is
     marked "batch": its outcome moves the batch on (main.batch_step)."""
     with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")}
-                      | ({"batch": True} if run.get("batch") else {}))
-        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
-        return len(queued)
+        if not hasattr(db, "_conn"):
+            queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+            queued.append(_request(run))
+            db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
+            return len(queued)
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return _append_request(conn, run)
 
 
 def startable_manual_run(db) -> dict[str, Any] | None:
@@ -1204,31 +1240,31 @@ def startable_manual_run(db) -> dict[str, Any] | None:
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
-def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any]):
-    """The bot prepares a worker before Popen. A pause or cancellation during that work must win.
+def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any],
+                      *, automatic: bool = False, record: Callable[[sqlite3.Connection], bool] | None = None):
+    """Recheck at the last boundary shared by the daemon and the standalone bot.
 
-    Serialize the final check and dispatch with both launchers. A failed launch rolls back without
-    removing the request. Single manual episodes still run while automatic production is paused.
+    Serialize dispatch with cancellation, pause and the start counter. A failed Popen rolls
+    back the removal and the counter. A single manual request still runs during a pause.
     """
     batch = bool(entry.get("batch"))
-    if not queued and not batch:
+    if not queued and not batch and not automatic:
         return launch()
     if batch and batch_expired(db):
         end_expired_batch(db)
         return None
     with _MANUAL_QUEUE_LOCK, db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if queue_wait_reason(db, entry):
-            return None
         if batch and (db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db)):
             return None
-        if queued:
-            jobs = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-            if entry not in jobs:
-                return None
-            jobs.remove(entry)
-            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=?",
-                         (json.dumps(jobs), datetime.now(UTC).isoformat(), MANUAL_QUEUE_KEY))
+        if (automatic and making_paused(db)) or queue_wait_reason(db, entry):
+            if batch and not queued:
+                _append_request(conn, entry)
+            return None
+        if queued and not _remove_request(conn, entry):
+            return None
+        if record is not None and not record(conn):
+            return None
         return launch()
 
 
@@ -1238,14 +1274,9 @@ def remove_manual_run(db, entry: dict[str, Any]) -> bool:
     if entry.get("batch") and batch_expired(db):
         end_expired_batch(db)
         return False
-    with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}
-        for i, e in enumerate(queued):
-            if {k: e.get(k) for k in wanted} | {"batch": bool(e.get("batch"))} == wanted:
-                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
-                return True
-        return False
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _remove_request(conn, entry)
 
 
 RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart

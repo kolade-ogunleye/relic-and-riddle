@@ -386,6 +386,8 @@ def _daemon(db, monkeypatch, during, topic, decision="regenerate", approval=None
         return _stand_in_handler()
 
     def run_in_worker(*a, **k):
+        if (dispatch := k.pop("dispatch", None)) and dispatch(lambda: True) is None:
+            return {"status": "deferred"}
         monkeypatch.setattr(main, "threading", fake_threading)
         result = during(captured) if during else None
         monkeypatch.setattr(main, "threading", threading)

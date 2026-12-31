@@ -365,6 +365,106 @@ def test_making_pause_keeps_the_due_booking_and_one_manual_render_independent(
     assert db.get_run("finished")["status"] == "scheduled"
 
 
+@pytest.mark.parametrize("lane", ["first", "queued", "daily", "second", "own", "manual"])
+@pytest.mark.parametrize("event", ["full", "making", "clear"])
+def test_a_pause_during_daemon_worker_setup_precedes_dispatch_and_counting(
+        daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("lane", ["first", "queued"])
+@pytest.mark.parametrize("event", ["expired", "replaced", "old_on_entry"])
+def test_an_old_daemon_callback_never_claims_the_replacement_batch(daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("event", ["cancelled", "lost", "spawn_error"])
+def test_daemon_rechecks_the_exact_queue_request_before_opening_a_worker(daemon_env, db, monkeypatch, event):
+    _daemon_dispatch(db, monkeypatch, "queued", event)
+
+
+def _daemon_dispatch(db, monkeypatch, lane, event):
+    import json
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    from src import autopilot, cadence, control, env_sync, stock, today
+    from src.db import PipelineDatabase
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    monkeypatch.setattr(main, "say_run_not_begun", lambda *a: None)
+    monkeypatch.setattr(main, "say_worker_crash", lambda *args: None)
+    monkeypatch.setattr(main.config, "run_deadline_limits", lambda *a: (60, 120))
+    monkeypatch.setattr(main.worker_deadline, "supervise", lambda *a: ("", "", False))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    scheduled = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                     if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    now = datetime.now(UTC)
+    other = PipelineDatabase(db.db_path)
+    batch = lane in ("queued", "first")
+    if batch:
+        start = now if event != "old_on_entry" else now - timedelta(days=2)
+        db.set_setting(control.BATCH_STARTED_KEY, start.isoformat())
+        db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    entry = {"batch": True, "content_format": "reel"}
+    if lane == "queued":
+        control.queue_manual_run(db, entry)
+    options = {"daily": {}, "manual": {"manual": True}, "own": {"own": {"what": "again"}},
+               "second": {"second": {"topic": "01_topic", "slot": "afternoon"}},
+               "queued": {"manual": True, "queued": True, "batch": True}, "first": {"manual": True, "batch": True}}
+    prepared, launched = [], []
+    original = main.subprocess.Popen
+
+    def prepare():
+        prepared.append(event)
+        if event in ("full", "making"):
+            other.set_setting(control.PAUSED_KEY if event == "full" else control.MAKING_PAUSED_KEY, "true")
+        elif event in ("cancelled", "lost"):
+            other.set_setting(control.MANUAL_QUEUE_KEY, "[]")
+            if event == "lost":
+                control.queue_manual_run(other, {"resume": "unrelated", "content_format": "reel"})
+        elif event in ("expired", "replaced"):
+            at = now + (timedelta(seconds=1) if event == "replaced" else -timedelta(days=2))
+            other.set_setting(control.BATCH_STARTED_KEY, at.isoformat())
+        return {}
+
+    def spawn(cmd, **kwargs):
+        if "main.py" not in cmd:
+            return original(cmd, **kwargs)
+        launched.append(cmd)
+        if event == "spawn_error":
+            raise OSError("simulated worker launch failure")
+        Path(cmd[cmd.index("--result-file") + 1]).write_text('{"status":"simulated"}', encoding="utf-8")
+        return SimpleNamespace(pid=123, returncode=0)
+
+    monkeypatch.setattr(main.worker_deadline, "launch_options", prepare)
+    monkeypatch.setattr(main.subprocess, "Popen", spawn)
+    scheduled(**options[lane])
+    if event != "old_on_entry":
+        assert prepared == [event]
+    ran = event == "clear" or lane == "manual"
+    assert len(launched) == int(ran or event == "spawn_error")
+    if lane in ("daily", "second", "own"):
+        assert len(autopilot.day(other, now)["starts"]) == int(ran)
+    if lane == "second":
+        assert bool(other.get_setting(cadence.SECOND)) == ran
+    if lane == "daily" and not ran:
+        assert not other.get_setting(today.STARTED_KEY)
+    jobs = json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]")
+    if event == "lost":
+        assert [item.get("resume") for item in jobs] == ["unrelated"]
+    elif batch:
+        retained = event in ("full", "making", "spawn_error") or (event == "replaced" and lane == "queued")
+        assert [item.get("batch") for item in jobs] == ([True] if retained else [])
+
+
 @pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual", "preview"])
 def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env, db, monkeypatch, kind):
     import json
@@ -379,11 +479,13 @@ def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env,
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
     monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
     monkeypatch.setattr(stock, "full", lambda *a: False)
-    monkeypatch.setattr(cadence, "claim", lambda *a: None)
+    monkeypatch.setattr(cadence, "claim", lambda *a, **kw: None)
     monkeypatch.setattr(today, "waiting", lambda *a: None)
     attempts = []
 
     def worker(fmt, **kwargs):
+        if (dispatch := kwargs.pop("dispatch", None)) and dispatch(lambda: True) is None:
+            return {"status": "deferred"}
         attempt = kwargs.get("attempt", "")
         attempts.append(attempt)
         # The daemon launches subprocesses in production. Here the worker claims the same isolated database.
@@ -428,6 +530,8 @@ def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env,
 def test_daemon_runs_production_in_a_worker_process(daemon_env, monkeypatch):
     # 2026-10-23: a native crash in a run would have taken the daemon (its bot and schedule) down with it.
     calls, notes, cleared = _daemon_run(monkeypatch, daemon_env, {"status": "simulated", "run_id": "r1"})
+    assert callable(calls[0][1].pop("dispatch"))
+    assert calls[0][1].pop("attempt")
     assert calls == [("dual", {"dry_run": True, "schedule_posts": main.POST_SCHEDULING, "extra": ["--scheduled"],
                               "resume": None})]   # rc92: the worker knows it is the daily run
     assert notes == ["ping"] and not cleared

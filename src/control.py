@@ -1084,6 +1084,9 @@ def batch_waits(db) -> str:
         held = sum(bool(entry.get("batch")) for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
     except (AttributeError, TypeError, ValueError):
         return ""
+    if held and batch_expired(db):
+        end_expired_batch(db)
+        return ""
     n = held + batch_remaining(db) if held else 0
     reason = "production is paused" if is_paused(db) else "making is paused"
     return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: {reason}" if n else ""
@@ -1115,27 +1118,47 @@ def batch_ended_notice(left: int, started_iso: str | None) -> str:
 
 
 def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
-    """Ends a /produce batch older than BATCH_MAX_HOURS: its counter goes to 0, once (compare-and-set, so two
-    processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
-    Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
-    the item is written to the panel directly."""
-    raw = db.get_setting(BATCH_REMAINING_KEY)
-    try:
-        left = int(raw or 0)
-    except (TypeError, ValueError):
-        left = 0
-    if left <= 0 or not batch_expired(db):
+    """End an expired batch once, including its already queued next episode even for /produce 1.
+
+    The counter was reduced before enqueueing. Remove the two together so a restart, resume or new
+    batch cannot launch the parked episode, and keep every unrelated manual request in order.
+    """
+    started = db.get_setting(BATCH_STARTED_KEY)
+    if not batch_expired(db):
         return 0
-    conn_of = getattr(db, "_conn", None)
-    if conn_of is None:   # a settings stand-in
-        db.set_setting(BATCH_REMAINING_KEY, "0")
-    else:
-        with conn_of() as conn:
-            if conn.execute("UPDATE settings SET value = '0' WHERE key = ? AND value = ?",
-                            (BATCH_REMAINING_KEY, raw)).rowcount != 1:
-                return 0   # another process ended it (and said so)
+    with _MANUAL_QUEUE_LOCK:
+        raw = db.get_setting(BATCH_REMAINING_KEY)
+        try:
+            left = max(0, int(raw or 0))
+        except (TypeError, ValueError):
+            left = 0
+        queue = db.get_setting(MANUAL_QUEUE_KEY)
+        try:
+            entries = json.loads(queue or "[]")
+            kept = [item for item in entries if not item.get("batch")]
+        except (AttributeError, TypeError, ValueError):
+            return 0   # never replace an unreadable queue
+        parked = len(entries) - len(kept)
+        if not left and not parked:
+            return 0
+        conn_of = getattr(db, "_conn", None)
+        if conn_of is None:   # a settings stand-in
+            db.set_setting(BATCH_REMAINING_KEY, "0")
+            if parked:
+                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        else:
+            with conn_of() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for key, seen in ((BATCH_STARTED_KEY, started), (BATCH_REMAINING_KEY, raw), (MANUAL_QUEUE_KEY, queue)):
+                    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+                    if (row[0] if row else None) != seen:
+                        return 0   # a newer batch or a changed queue owns the next decision
+                conn.execute("UPDATE settings SET value='0' WHERE key=?", (BATCH_REMAINING_KEY,))
+                if parked:
+                    conn.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(kept), MANUAL_QUEUE_KEY))
+    left += parked
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
-    text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
+    text = batch_ended_notice(left, started)
     try:
         from .notifications import resolve
         resolve(db, "batch-failed")   # "The batch goes on" is no longer true (rc92)
@@ -1175,12 +1198,18 @@ def startable_manual_run(db) -> dict[str, Any] | None:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
+    if any(entry.get("batch") for entry in queued) and batch_expired(db):
+        end_expired_batch(db)
+        queued = [entry for entry in queued if not entry.get("batch")]
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:
     """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
     the same entry, or a Cancel that came first)."""
+    if entry.get("batch") and batch_expired(db):
+        end_expired_batch(db)
+        return False
     with _MANUAL_QUEUE_LOCK:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
         wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}

@@ -398,6 +398,7 @@ def test_6_a_regenerate_while_paused_starts_when_the_slot_is_free_and_a_batch_wa
     bot.follow("run_57", resend=False)
     _waits(bot)[-1].target()
     assert len(bot.launched) == 1 and "--regenerate-from" in bot.launched[0]   # it was queued until /resume
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
     main.queue_manual_run(db, {"content_format": "reel", "batch": True})   # a batch's next episode, while paused
     _end(bot, bot.procs[0], {"status": "simulated", "run_id": "run_58"})  # the slot frees; the drain looks
     assert len(bot.launched) == 1 and control.queue_wait_reason(db, _queue(db)[0]) == "paused (/resume starts it)"
@@ -446,6 +447,7 @@ def test_r2_f2_a_launcher_approve_keeps_a_published_topic_published(db, publishe
 
 
 def _paused_queue(db, t1):
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
     db.set_setting(control.PAUSED_KEY, "true")
     main.queue_manual_run(db, {"content_format": "reel", "batch": True})        # the batch's next episode first
     version = {"content_format": "reel", "extra": ["--regenerate-from", "run_57", "--topic-id", t1]}

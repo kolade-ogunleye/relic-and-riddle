@@ -43,7 +43,8 @@ def daemon_env(monkeypatch):
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False,
                           notify=lambda *a, **k: None, show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")
-    coordinator = SimpleNamespace(telegram_bot=bot, db=SimpleNamespace(), topic_engine=None,
+    store = SimpleNamespace(get_setting=lambda key, default=None: default)
+    coordinator = SimpleNamespace(telegram_bot=bot, db=store, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None),
                                   post_due=lambda: posted.append(1),
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None)
@@ -229,10 +230,60 @@ def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: cleared.append(db) or ["run_x"])
     coordinator = main.PipelineCoordinator()
     coordinator.telegram_bot.notify = lambda text, *a, **k: notes.append(text)
-    coordinator.db.get_setting = lambda key, default=None: default
     daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     daily(content_format="dual")
     return calls, notes, cleared
+
+
+@pytest.mark.parametrize("mode", ["making_paused", "scheduler_paused"])
+@pytest.mark.parametrize("where", ["upcoming", "line", "judgement", "search", "sheets"])
+def test_the_night_rechecks_pause_before_starting_another_topic(daemon_env, db, monkeypatch, mode, where, tmp_path):
+    import contextlib
+
+    from src import asset_pipeline as ap
+    from src import cadence, env_sync, image_review, topic_intake as ti
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    topics = [{"id": f"night_{i}", "title": f"Night topic {i}"} for i in range(6)]
+    jobs = []
+    states = {t["id"]: ti.Intake(ti.IN if i < 3 else ti.UNMEASURED) for i, t in enumerate(topics)}
+
+    def record(kind):
+        jobs.append(kind)
+        if kind == where:
+            db.set_setting(mode, "true")
+        return True
+
+    monkeypatch.setattr(db, "ranked_topics", lambda *a, **k: topics)
+    monkeypatch.setattr(main, "busy_lease", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(ti, "choose", lambda *a, **k: (topics, states))
+    monkeypatch.setattr(ti, "to_look_at", lambda ts, *a: (ts, []) if where == "judgement" else ([], []))
+    monkeypatch.setattr(ti, "due_for_search", lambda ts, *a: ts)
+    monkeypatch.setattr(ti, "pictures", lambda *a: ti.Intake(ti.SHORT))
+    monkeypatch.setattr(ti, "say_rule", lambda *a: None)
+    monkeypatch.setattr(ap, "ASSETS_DIR", tmp_path)
+    monkeypatch.setattr(ap, "documentary_step_fits", lambda *a: True)
+    monkeypatch.setattr(ap, "documentary_refresh_pick", lambda *a: None)
+    monkeypatch.setattr(ap, "documentary_space_notice", lambda *a: None)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: None)
+    monkeypatch.setattr(ap, "search_rests", lambda: False)
+    monkeypatch.setattr(ap, "ensure_pool", lambda t, *a, **k: record("upcoming" if t in topics[:3] else "search"))
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": record("judgement")})
+    monkeypatch.setattr(main, "look_for_a_line", lambda *a: record("line"))
+    monkeypatch.setattr(main, "prebuild_sheets", lambda *a, **k: record("sheets"))
+    monkeypatch.setattr(main, "ideas_job", lambda *a, **k: record("ideas"))
+    monkeypatch.setattr(cadence, "check", lambda *a: record("cadence"))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs.clear()
+    target = next(f for f, *_ in FakeScheduler.instances[-1].jobs
+                  if getattr(f, "__name__", "") == "prebuild_fact_sheets")
+    target()
+    assert where in jobs and jobs[jobs.index(where):] == [where]
 
 
 @pytest.mark.parametrize("pause, expected", [("making", 1), ("all", 0)])

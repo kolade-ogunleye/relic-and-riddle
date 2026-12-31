@@ -7624,6 +7624,8 @@ class PipelineCoordinator:
         MISSED_SLOT_GRACE (daemon off, or paused) moves to the next free slot instead of
         posting at an odd hour; a carousel or TikTok only follows a Reel that really posted.
         The daemon and the bot both call this; one pass runs at a time, the other skips."""
+        if self._posting_held():
+            return
         db_path = getattr(self.db, "db_path", None)
         if db_path is None:
             return self._post_due(now)
@@ -7651,15 +7653,20 @@ class PipelineCoordinator:
         #    again by this loop, and It posted / It didn't post decides (the existing reconciliation).
         #  - anything else (an upload in progress elsewhere, its lock held, a locked report, the network, a checker
         #    without a verdict): kept booked, tried again, said once per distinct error.
+        if self._posting_held():
+            return
         from src import story_retired
         story_retired.cancel_bookings(self.db)   # any an earlier release's process still booked
         self._recover_photo_claims()   # QF-69b: a carousel or card upload its process never finished
         self._facebook_galleries(now)   # rc99: before the pass, so one whose day was taken has moved
         for post in self.db.list_scheduled_posts(("pending",)):
+            if self._posting_held():
+                break
             self._posting_now = post
             self._post_booking(post, now)
         self._posting_now = None
-        self._post_carousel_if_due(now)
+        if not self._posting_held():
+            self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
     def _post_booking(self, post: dict[str, Any], now: datetime) -> None:
@@ -7695,12 +7702,12 @@ class PipelineCoordinator:
             what = LANES[post["kind"]].noun if post["kind"] in LANES else "TikTok"
             raise post_schedule.UnreadableBooking(
                 f"Its booked time is unreadable, so it is held: remove it on Posting with Cancel {what}")
-        if due > now:
+        if due > now or (self._posting_now is post and self._posting_held()):
             return
         if post["kind"] in ("fb_text", "fb_photo"):   # its own approval is its consent; a dry run never sends
             self._post_fb_text(post, due, now)
             return
-        if not self._may_post(post["run_id"]):
+        if not self._may_post(post["run_id"]) or (self._posting_now is post and self._posting_held()):
             return
         run = self.db.get_run(post["run_id"]) or {}
         if post["kind"] == "reel":
@@ -7708,6 +7715,9 @@ class PipelineCoordinator:
                 self._reschedule(post, run, now)
                 return
             self._need_second_check(run)   # rc102: asked for before the pass began (_ask_for_slots)
+            # Scheduled work rechecks after any lengthy gate. A rehearsal calls _post_booking directly.
+            if self._posting_now is post and self._posting_held():
+                return
             res = self._publish_booking(post["id"], post["run_id"], due=post["due_at"])
             own = {post_schedule.OWN_TIME: post["due_at"]} if post_schedule.own_at(post) else {}   # it was extra
             self.db.update_scheduled_post(post["id"], res["status"], detail={
@@ -9140,6 +9150,8 @@ class PipelineCoordinator:
         tried: set = set()
         unchecked: set = set()   # rc102: held for their second check in this pass, so the plan names the next one
         while True:
+            if self._posting_held():
+                return
             outlook = carousel_outlook(self.db, now, may_post=lambda r: r not in unchecked and self._may_post(r))
             for post in waiting:
                 for at, problem in outlook["refused"].get(post["id"], ()):
@@ -9190,7 +9202,7 @@ class PipelineCoordinator:
             # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
             reach = post_schedule.carousel_platforms(outlook["plan"][post["id"]])   # a day's second: Instagram only
             only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
-            if self._send_carousel(post, run, slot, only):   # nothing posted, and the slot is left to another
+            if self._posting_held() or self._send_carousel(post, run, slot, only):   # a held slot remains free
                 mark_day(taken_on or "")
 
     def _carousel_refused(self, post: dict[str, Any], run: dict[str, Any]) -> tuple[Exception, dict[str, bool]] | None:
@@ -10835,6 +10847,11 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
     if not 1 <= n <= BATCH_LIMIT:
         return notifications.Outcome(f"⚠️ /produce takes 1 to {BATCH_LIMIT} episodes; nothing was started.", done=False)
     with _BATCH_LOCK:
+        end_expired_batch(db)
+        # A parked final episode still owns the queue even when the counter has reached zero.
+        pending = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        if any(item.get("batch") for item in pending):
+            return notifications.Outcome("A batch episode is already queued. Nothing new was started.", done=False)
         try:
             left = int(db.get_setting("produce_remaining") or 0)
         except (TypeError, ValueError):
@@ -12336,6 +12353,8 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcom
     said, looked = False, 0   # rc98: the day worker asks for one waiting topic (`upcoming` 0), by its own clock
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
     for t in prebuild_candidates(db, upcoming, waiting=waiting, **({"but": but} if but else {})):
+        if db is not None and making_paused(db):
+            break
         # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
         if topic_intake.state(t).kind == topic_intake.FACTS and not (fits or documentary_step_fits)(
                 topic_intake.SHEET_SECONDS):
@@ -14056,11 +14075,17 @@ def main(argv=None) -> int:
                 upcoming = [t for t in ordered if t["id"] not in intake or intake[t["id"]].ready][:3]
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
+                    if making_paused(coordinator.db):
+                        return
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                if making_paused(coordinator.db):
+                    return
                 try:   # rc98: a step of its own: its failure never costs the night its search for the waiting topics
                     look_for_a_line(coordinator.db)
                 except Exception as e:  # noqa: BLE001
                     log.warning("The nightly look for a line's picture failed: %s", e)
+                if making_paused(coordinator.db):
+                    return
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 ready = sum(s.ready for s in intake.values())
@@ -14068,7 +14093,8 @@ def main(argv=None) -> int:
                 if fill:
                     sheets = min(topic_intake.FILL_SHEETS, topic_intake.FILL_UNTIL - ready)
                 topic_intake.look_for_pictures(
-                    [t for t in ranked if t["id"] in intake and not intake[t["id"]].ready], fill=fill)
+                    [t for t in ranked if t["id"] in intake and not intake[t["id"]].ready], fill=fill,
+                    paused=lambda: making_paused(coordinator.db))
             except QueueEmpty as e:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
@@ -14076,10 +14102,12 @@ def main(argv=None) -> int:
             if making_paused(coordinator.db):
                 return
             prebuild_sheets(coordinator.db, bot, sheets)
+            if making_paused(coordinator.db):
+                return
             if not args.dry_run:   # rc93: after the queue's own topics
                 from src import idea_pool
                 ideas_job(bot, coordinator.db, lambda: idea_pool.night(coordinator.db, bot.notify))
-            if POST_SCHEDULING and not args.dry_run:
+            if POST_SCHEDULING and not args.dry_run and not making_paused(coordinator.db):
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)

@@ -420,8 +420,9 @@ def test_n4_a_started_re_render_that_fails_with_a_value_error_is_a_failed_run_no
 
 
 @pytest.mark.parametrize("why", ["paused", "lock"])
-def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch, why):
+def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch, why, db):
     import main
+    from src import control
     from tests.test_qf70_stale_review import _daily
     inner = {}
 
@@ -430,10 +431,11 @@ def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch
         daily(content_format="dual")
         inner["after"] = list(said)
         return {"status": "simulated", "run_id": "r1"}
-    daily, _, _ = _daily(monkeypatch, {"status": "simulated", "run_id": "r1"}, worker=worker)
+    daily, _, _ = _daily(monkeypatch, {"status": "simulated", "run_id": "r1"}, worker=worker, database=db)
     said = _recorded(monkeypatch)
     if why == "paused":
-        monkeypatch.setattr(main, "is_paused", lambda db: True)
+        monkeypatch.setattr(main, "is_paused", control.is_paused)
+        db.set_setting(control.PAUSED_KEY, "true")
         daily(content_format="dual")
         assert said == [("Daily run", "skipped: everything was paused when it was due.")]
     else:

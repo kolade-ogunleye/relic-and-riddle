@@ -163,6 +163,9 @@ def daemon(monkeypatch, db):
     worker = {"during": None, "calls": [], "status": "simulated"}
 
     def run_in_worker(*a, **k):
+        # Commit the daemon's launch record before acting as its worker.
+        if k["dispatch"](lambda: True) is None:
+            return {"status": "deferred"}
         worker["calls"].append(k)
         if worker["during"]:
             worker["during"]()

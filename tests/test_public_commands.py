@@ -61,12 +61,12 @@ class _Scheduler:
         raise KeyboardInterrupt
 
 
-def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
+def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch, db):
     import apscheduler.schedulers.blocking as blocking
     _Scheduler.instances.clear()
     monkeypatch.setattr(blocking, "BlockingScheduler", _Scheduler)
-    settings, notices, worker_calls = {}, [], []
-    db = SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__)
+    from src import control, notifications
+    notices, worker_calls = [], []
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False, notify=lambda text, *a, **k: notices.append(text),
                           show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")
@@ -82,7 +82,15 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
     monkeypatch.setattr(main, "is_paused", lambda db: False)
     monkeypatch.setattr(main, "busy_lease", lambda *a, **k: contextlib.nullcontext())
     monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
-    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: worker_calls.append(a) or {"status": "simulated"})
+
+    def worker(*args, dispatch, **kwargs):
+        if dispatch(lambda: True) is None:
+            return {"status": "deferred"}
+        worker_calls.append(args)
+        return outcome
+
+    outcome = {"status": "simulated"}
+    monkeypatch.setattr(main, "run_in_worker", worker)
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
     assert main.main(["daemon", "--time", "07:00", "--dry-run"]) == 0
     scheduler = _Scheduler.instances[-1]
@@ -97,33 +105,34 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
             f(**{"manual": True, **kwargs})
         return len(pending)
 
-    assert "Producing 3 episode(s)" in produce(3) and settings["produce_remaining"] == "2"
+    assert "Producing 3 episode(s)" in produce(3) and db.get_setting("produce_remaining") == "2"
     assert run_pending() == 1 and len(worker_calls) == 1               # the first episode ran
-    assert settings["produce_remaining"] == "1" and any("Next episode" in n for n in notices)
-    assert run_pending() == 1 and settings["produce_remaining"] == "0"  # the second, chained after the first
+    assert db.get_setting("produce_remaining") == "1" and any("Next episode" in n for n in notices)
+    assert run_pending() == 1 and db.get_setting("produce_remaining") == "0"  # the second, chained after the first
     assert run_pending() == 1 and run_pending() == 0                   # the third; nothing after it
     assert len(worker_calls) == 3
     # a crash ends the batch
-    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: {"status": "crashed", "exit_code": 1})
+    outcome = {"status": "crashed", "exit_code": 1}
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a, **k: [])
     produce(2)
     run_pending()
-    assert settings["produce_remaining"] == "0" and any("Batch stopped" in n for n in notices)
+    assert db.get_setting("produce_remaining") == "0" and any("Batch stopped" in n for n in notices)
     # Production, 2026-10-28: a resumed review wait (rejecting a 2-day-old card) never moves a batch on, and a batch
     # left over for days is dropped, not continued
     import datetime as _dt
-    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: worker_calls.append(a) or {"status": "rejected"})
+    outcome = {"status": "rejected"}
     produce(2)                                                           # a fresh batch: 1 left after the first
     production_run = next(f for f, t, k in scheduler.jobs if t is None and f.__name__ == "production_run")
     scheduler.jobs = []
     production_run(manual=True, resume="run_old_review")                 # an old review's wait ends: rejected
-    assert settings["produce_remaining"] == "1" and not scheduler.jobs   # the batch did not move
+    assert db.get_setting("produce_remaining") == "1" and not scheduler.jobs   # the batch did not move
     production_run(manual=False)                                         # the daily run is not a batch episode
-    assert settings["produce_remaining"] == "1" and not scheduler.jobs
-    settings["produce_started_at"] = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=30)).isoformat()
+    assert db.get_setting("produce_remaining") == "1" and not scheduler.jobs
+    db.set_setting("produce_started_at", (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=30)).isoformat())
     production_run(manual=True, batch=True)                              # its episode, but the batch is stale
-    assert settings["produce_remaining"] == "0" and not scheduler.jobs
-    assert any("Batch ended" in n for n in notices)                      # said, not silent (rc68 review; rc84 item 7)
-    settings.pop("produce_started_at")
+    assert db.get_setting("produce_remaining") == "0" and not scheduler.jobs
+    assert notifications.has_open(db, control.BATCH_ENDED_KEY)  # the daemon records the notice before launch
+    with db._conn() as conn:
+        conn.execute("DELETE FROM settings WHERE key='produce_started_at'")
     assert main.batch_expired(db) is True                                # a batch from before the start was recorded
     assert any("is queued" in n for n in notices) and not any("is starting" in n for n in notices)

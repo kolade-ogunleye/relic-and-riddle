@@ -251,7 +251,7 @@ def test_a_posting_error_names_its_post(named):
     bot = SimpleNamespace(notify=lambda text, **k: said.append(text))
     post = {"id": 1, "kind": "reel", "run_id": "r1", "due_at": "2026-12-27T00:00:00+00:00"}
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    coordinator.db = SimpleNamespace(db_path=named.db.db_path)
+    coordinator.db = named.db
 
     def pass_(now=None):
         coordinator._posting_now = post

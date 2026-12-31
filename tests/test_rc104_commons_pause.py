@@ -264,6 +264,83 @@ def test_a_manual_pause_during_child_startup_is_not_an_empty_search(isolated, mo
     assert ap.search_interrupted() and not isolated.asked
 
 
+@pytest.mark.parametrize("entry", ["cli", "telegram", "direct"])
+@pytest.mark.parametrize("mode", ["manual", "429", "busy", "late", "empty"])
+def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
+        isolated, monkeypatch, tmp_path, capsys, mode, entry):
+    import sys
+
+    from scripts import fetch_commons_images as child
+    from src import commons_pause, image_review, museum_sources, photo_queries, storyboard
+    from src import telegram_images as tg
+    from src import topic_intake, topic_store
+    from src.operator_jobs import NotNow
+
+    w, tid = isolated, "01_topic"
+    topic = w.db.get_topic_by_id(tid)
+    spec = {"queries": ["Harbour"], "keywords": ["Harbour"]}
+    monkeypatch.setattr(commons, "_ANCHORS", {})
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    monkeypatch.setattr(child, "PipelineDatabase", lambda: w.db)
+    monkeypatch.setattr(child, "reconfirm_held", lambda *a: None)
+    monkeypatch.setattr(image_review, "screen_unchecked", lambda *a: None)
+    monkeypatch.setattr(storyboard, "generate_storyboard", lambda *a: None)
+    monkeypatch.setattr(topic_store, "read_queries", lambda *a: {tid: spec})
+    monkeypatch.setattr(tg, "_image_queries", lambda: {tid: spec})
+    monkeypatch.setattr(photo_queries, "with_categories", lambda spec, topic: spec)
+    monkeypatch.setattr(photo_queries, "query_plan", lambda spec: (spec["queries"], spec["keywords"], {}))
+    monkeypatch.setattr(photo_queries, "require_identity", lambda *a: None)
+    monkeypatch.setattr(photo_queries, "curated_queries", lambda spec: spec["queries"])
+    monkeypatch.setattr(photo_queries, "naming_keywords", lambda spec: spec["keywords"])
+    if mode == "429":
+        w.answer = Answer({})
+        w.answer.status_code, w.answer.ok, w.answer.headers = 429, False, {"Retry-After": "601"}
+    elif mode == "empty":
+        w.answer = Answer({"query": {"search": []}})
+
+    def ordinary(*a, **kw):
+        if mode == "manual":
+            commons_pause.switch(w.db, True)
+        return []
+
+    def museum(*a, **kw):
+        if mode == "late":
+            w.move(610)
+        return []
+
+    monkeypatch.setattr(child, "search_graded", lambda *a, **kw: [])
+    monkeypatch.setattr(child, "search", ordinary)
+    monkeypatch.setattr(museum_sources, "search_all", museum)
+    if entry == "telegram":
+        if mode == "empty":
+            assert tg.fetch_images(w.db, tmp_path, tg.topic_ref(tid))[:2] == (tid, 0)
+        else:
+            with pytest.raises(NotNow, match="busy|paused|interrupted|429"):
+                tg.fetch_images(w.db, tmp_path, tg.topic_ref(tid))
+    elif entry == "direct":
+        assert child.fetch_topic(topic, spec, assets_dir=tmp_path) == 0
+    else:
+        monkeypatch.setattr(sys, "argv", ["fetch", "--topic-id", tid, "--out-dir", str(tmp_path)])
+        child.main()
+        assert capsys.readouterr().out.count(commons_pause.PAUSE_LINE) == int(mode != "empty")
+    assert commons_pause.SKIPPED.get() is None
+    credits = ap._load_pool(tmp_path / tid)
+    assert (topic_intake.SEARCH_COMPLETE in credits) == (mode == "empty")
+    seen = SimpleNamespace(kind=topic_intake.SHORT)
+    retry = topic_intake.search_from(seen, credits)
+    assert retry and (retry > datetime.now(UTC) + timedelta(days=29)) == (mode == "empty")
+    if mode == "empty":
+        assert w.asked
+    else:
+        assert (tid, "") not in commons._ANCHORS
+        assert len(w.asked) == int(mode != "manual")
+    assert all(params.get("srnamespace") == 14 for _, params in w.asked)
+    if mode == "late":
+        assert w.seconds >= 610 and not commons.search_rest_seconds()
+
+
 @pytest.mark.parametrize("mode", ["busy", "429", "manual", "paused_elsewhere"])
 @pytest.mark.parametrize("ending", ["empty", "added", "timed_out"])
 def test_refusal_is_remembered_even_if_the_museum_pass_outlasts_it(

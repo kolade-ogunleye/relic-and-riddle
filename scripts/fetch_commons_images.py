@@ -161,7 +161,7 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     `max_downloads` (--max-downloads; rc88, the documentary's nightly intake): at most that many pictures downloaded in
     all, said on commons.DOWNLOADS_LINE. `keep_approval` (--keep-approval; the nightly search for a set you approved):
     found pictures are only added, not looked at yet; the approval and every picture the set has stay as they are."""
-    from src import commons
+    from src import commons, commons_pause
     from src.museum_sources import fetch_session
     commons.begin_run()
     cuts: list[str] = []
@@ -171,11 +171,15 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     if keep_approval:
         mode["keep_approval"] = True
     museums = None
+    # The CLI or Telegram may already be tracking the entire request, including licence checks.
+    token = commons_pause.SKIPPED.set(False) if commons_pause.SKIPPED.get() is None else None
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, target_images, assets_dir, **mode)
-        if commons.search_rest_seconds():   # the category lookup reads a failed search as no category (find_categories)
+        if commons.search_rest_seconds():
             cuts.append("Commons' search was too busy")
+        elif commons_pause.SKIPPED.get():
+            cuts.append("Commons' picture search was interrupted")
         if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
             cuts.append("the download cap was reached")
         if cuts:
@@ -183,6 +187,8 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
         else:
             _note_complete(topic, assets_dir)
     finally:
+        if token is not None:
+            commons_pause.SKIPPED.reset(token)
         if museums and museums.counts:
             print(f"  {museums.summary()}")
         if "downloads" in mode:

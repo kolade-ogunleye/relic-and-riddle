@@ -866,8 +866,9 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
         lat, lon = _float(loc.get("latitude")), _float(loc.get("longitude"))
         if lat is not None and lon is not None and (lat, lon) != (0.0, 0.0):
             found = {"kind": "near", "lat": lat, "lon": lon}
-    if found is None and search_rest_seconds():
-        return None   # the category search was too busy: asked again next time
+    from . import commons_pause
+    if commons_pause.SKIPPED.get() or (found is None and search_rest_seconds()):
+        return None   # an interrupted search says nothing about the topic's categories
     _ANCHORS[key] = (time.monotonic(), found)
     return found
 
@@ -1004,6 +1005,8 @@ def find_categories(topic_text: str, limit: int = 5, max_wait: int = 30) -> List
         results = resp.json().get("query", {}).get("search", [])
         return [r["title"] for r in results if r.get("title")]
     except Exception:
+        from . import commons_pause
+        commons_pause.interrupted()
         return []
 
 

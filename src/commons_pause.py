@@ -17,7 +17,7 @@ DELAYS = (10 * 60, 30 * 60, 2 * 3600)
 WORKER_LIMIT = len(DELAYS)
 WORKER_DAY = "day-worker"
 WORKER = ContextVar("picture_search_attempt", default="")
-# Set only inside the fetch CLI. A long museum fallback cannot lose a prior refusal or renew its deadline.
+# One CLI or Telegram request, including licence checks and the museum fallback. None outside a fetch.
 SKIPPED: ContextVar[bool | None] = ContextVar("picture_search_skipped", default=None)
 PAUSE_LINE = "Commons picture search interrupted"
 PAUSED = "Picture searches are paused. Resume them under Work by itself. Your saved photos are still available."

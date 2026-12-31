@@ -264,18 +264,29 @@ def fetch_images(db, assets_dir, ref):
                 screen_unchecked(topic, Path(assets_dir) / topic["id"])
             except Exception as e:
                 log.warning("New photos of %s not screened: %s", topic["id"], e)
+        token = commons_pause.SKIPPED.set(False)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
+            if commons_pause.SKIPPED.get():
+                raise commons.requests.RequestException("Commons interrupted the picture search.")
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
                 raise NotNow(held + standing()) from e
             raise
         except commons.requests.RequestException as e:
+            if held := held_words():
+                raise NotNow(held + standing()) from e
             if seconds := commons.search_rest_seconds():
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise NotNow(busy_words(seconds) + standing()) from e
+            if commons_pause.SKIPPED.get():
+                why = (commons_pause.PAUSED if commons_pause.paused(db)
+                       else "The Commons search was interrupted. Saved photos are kept. Please fetch again.")
+                raise NotNow(why + standing()) from e
             raise
+        finally:
+            commons_pause.SKIPPED.reset(token)
         look()
         return topic["id"], count, licences
 

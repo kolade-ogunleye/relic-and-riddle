@@ -177,4 +177,7 @@ def transfer(coordinator: Any, run: Row, source: str) -> tuple[str, str]:
                 raise ReleaseBlocked(problem)
         due = _replace(conn, db, ticket, child, now, slides)
         content_ledger.write_entries(conn, entries)
+        # Slow file checks or ledger writes can use the last few seconds. Roll back every row in that case.
+        if not hold._future(ticket["posts"], datetime.now(UTC).isoformat()):
+            raise ReleaseBlocked(hold.MISSED)
     return due, appointments

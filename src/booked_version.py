@@ -44,6 +44,20 @@ def paused(db: Any, run: str) -> bool:
     return bool(hasattr(db, "get_setting") and db.get_setting(HOLD + run))
 
 
+class DiscardedCut(ValueError):
+    """A booking reversion won the race to resume this version."""
+
+
+DISCARDED = "This cut has been replaced. Open the current video in Posting to request another version."
+
+
+def returned(db: Any, run: str) -> str:
+    """A discarded cut cannot take over the surviving booking through a retry."""
+    if not hasattr(db, "get_setting") or not db.get_setting(RETURNED + run):
+        return ""
+    return DISCARDED
+
+
 def _ticket(conn: sqlite3.Connection, run: str) -> Row:
     return json.loads(_get(conn, HOLD + run) or "{}")
 
@@ -174,6 +188,20 @@ def _future(posts: list[Row], now: str) -> bool:
     return True
 
 
+def _owns_topic(conn: sqlite3.Connection, old: Row, child: str = "") -> bool:
+    """A hold covers just the original and its replacement, never an unrelated owner of the same topic."""
+    topic, root = old["topic_id"], old["run_id"]
+    who = conn.execute("SELECT last_run_id, status FROM topics WHERE id=?", (topic,)).fetchone()
+    if not who or who["last_run_id"] not in (root, child) or who["status"] in ("published", "publish_unknown"):
+        return False
+    return not conn.execute(
+        "SELECT 1 FROM runs r WHERE r.topic_id=? AND r.run_id NOT IN (?,?) AND ("
+        "r.status IN ('publishing','scheduled','publish_unknown','producing','pending_approval','approved') "
+        "OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND p.status IN "
+        "('pending','waiting','posting','unknown','blocked')) OR (r.status='published' AND "
+        "r.rowid>(SELECT rowid FROM runs WHERE run_id=?)))", (topic, root, child, root)).fetchone()
+
+
 def _signature(conn: sqlite3.Connection, run: str, now: str) -> Row | None:
     old = _run(conn, run)
     if (old.get("status") != "scheduled" or old.get("content_format") != "reel" or old["decision"] != "approved"
@@ -195,9 +223,7 @@ def _signature(conn: sqlite3.Connection, run: str, now: str) -> Row | None:
             return None
     if "reel" not in kinds or len(set(kinds)) != len(kinds) or not _future(posts, now):
         return None
-    if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND run_id<>? AND status IN "
-                    "('publishing','scheduled','publish_unknown','producing','pending_approval','approved')",
-                    (old["topic_id"], run)).fetchone():
+    if not _owns_topic(conn, old):
         return None
     return {"old": old, "posts": posts}
 
@@ -210,7 +236,10 @@ def offer(db: Any, run: str) -> Row | None:
         return None
     with db._conn() as conn:
         plan = _signature(conn, run, datetime.now(UTC).isoformat())
-    if plan and not any(would_not_post(db, p["id"]) for p in plan["posts"]):
+    from .telegram_state import publication_problem
+    if (plan and not publication_problem(db, run, require_approval=True)
+            and not any(would_not_post(db, p["id"]) for p in plan["posts"])
+            and _future(plan["posts"], datetime.now(UTC).isoformat())):
         return plan
     return None
 
@@ -225,8 +254,12 @@ def reserve(db: Any, run: str, plan: Row) -> str | None:
         with db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             now = datetime.now(UTC).isoformat()
-            if _signature(conn, run, now) != plan:
+            from .telegram_state import publication_problem
+            if _signature(conn, run, now) != plan or publication_problem(db, run, require_approval=True):
                 return CHANGED
+            now = datetime.now(UTC).isoformat()
+            if not _future(plan["posts"], now):
+                return MISSED
             why = "decision_reason:" + run
             ticket = {**plan, "child": "", "since": now, "reason": _get(conn, why)}
             _set(conn, HOLD + run, json.dumps(ticket), now)
@@ -316,7 +349,7 @@ def _unchanged(conn: sqlite3.Connection, root: str, ticket: Row) -> bool:
     old = _run(conn, root)
     return (old == {**ticket["old"], "status": "regenerate"} and not _unsafe(conn, root)
             and Path(old["master_video_path"]).is_file() and _rehearsed(conn, ticket["posts"])
-            and _posts(conn, root) == ticket["posts"])
+            and _posts(conn, root) == ticket["posts"] and _owns_topic(conn, old, ticket["child"]))
 
 
 def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None:
@@ -335,6 +368,8 @@ def _restore(conn: sqlite3.Connection, root: str, ticket: Row, now: str) -> bool
     run = ticket["child"]
     if run and (_unsafe(conn, run) or _posts(conn, run)):
         return False
+    # Never move backwards from the caller’s observation, including after a clock correction.
+    now = max(datetime.fromisoformat(now), datetime.now(UTC)).isoformat()
     if not _future(ticket["posts"], now):
         # No late upload and no silent move to another slot. All the old files and times remain on record.
         for p in ticket["posts"]:
@@ -450,7 +485,8 @@ def keep(db: Any, command: str, args: str) -> tuple[str, list[list[Row]]]:
         conn.execute("UPDATE approvals SET decision='rejected', decision_timestamp=?, decided_by='kept original', "
                      "revision=revision+1, telegram_message_id=NULL WHERE run_id=?", (now, child))
         conn.execute("UPDATE runs SET status='rejected', updated_at=? WHERE run_id=?", (now, child))
-    if not _future(plan["ticket"]["posts"], now):
+        missed_slot = missed_reel(conn, run)
+    if missed_slot:
         return MISSED, back
     return "The original keeps its future bookings. The replacement review is closed.", back
 

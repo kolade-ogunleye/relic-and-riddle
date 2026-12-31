@@ -936,6 +936,7 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     offered, and an older one sent back to Regenerate was in no list)."""
     from datetime import datetime, timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(hours=RERENDER_HOURS)).isoformat()
+    from .booked_version import returned
     queued = queued_run_ids(db)
     made_since: set = set()
     tried_since: set = set()  # topics with any later run at all
@@ -945,6 +946,9 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
         if r.get("status") == WAITED:
             continue
         # rc103: an older one is not offered, but it still stands in for the runs of its topic before it
+        if returned(db, r["run_id"]):
+            tried_since.add(r.get("topic_id"))
+            continue
         if _stamp(r) >= since and r.get("topic_id") not in made_since and r.get("run_id") not in queued and (
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)

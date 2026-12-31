@@ -504,6 +504,12 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
+        # A booking held for a replacement survives the Older reviews expiry.
+        from . import booked_version
+        for r in conn.execute("SELECT r.topic_id FROM settings s JOIN runs r ON s.key=? || r.run_id "
+                              "WHERE s.value<>''", (booked_version.HOLD,)):
+            if r[0] in ids:
+                holds[r[0]] = HOLD_REVIEW
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
                 "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
@@ -990,6 +996,9 @@ class PipelineDatabase:
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
             from . import booked_version
+            if status == "producing" and booked_version._get(conn, booked_version.RETURNED + run_id):
+                # Roll the update back before any worker can claim or change the discarded cut.
+                raise booked_version.DiscardedCut(booked_version.DISCARDED)
             if status in booked_version.STOPPED:
                 booked_version.stopped(conn, run_id, _now())
 

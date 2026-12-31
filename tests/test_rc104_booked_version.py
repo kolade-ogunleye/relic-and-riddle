@@ -645,6 +645,200 @@ def test_a_declined_replacement_does_not_answer_yes_later(booked):
     assert not calls and not hold.paused(b.db, OLD)
 
 
+@pytest.mark.parametrize("case", ["ordinary", "current", "stale", "during_hold"])
+def test_undo_requires_cancellation_of_the_booking_shown_on_the_review(booked, monkeypatch, case):
+    from src import control, review_panel
+
+    b = booked
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"cancelpost": b.c.cancel_post})
+    if case in ("current", "during_hold"):
+        _start(b)
+    if case == "current":
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+    run = NEW if case == "current" else OLD
+    panel = review_panel.ReviewPanel(SimpleNamespace(db=b.db))
+    closed, back = [], []
+    monkeypatch.setattr(panel, "undo_until", lambda *a: panel.clock() + 60)
+    monkeypatch.setattr(panel, "_taken_back", back.append)
+    monkeypatch.setattr(panel, "_redraw_notes", lambda: None)
+    monkeypatch.setattr(panel, "redraw_decided", lambda *a: None)
+    monkeypatch.setattr(notifications, "close_key", lambda db, key, *a: closed.append(key))
+    undo = panel._undo_item(run, handler)
+    assert callable(undo)
+    if case == "stale":
+        _start(b)
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+    undo()
+    if case in ("ordinary", "current"):
+        assert not b.db.list_scheduled_posts()
+        assert back == [run] and "posted:" + run in closed
+    else:
+        assert not back and "posted:" + run not in closed
+        owner = NEW if case == "stale" else OLD
+        assert [p["run_id"] for p in b.db.list_scheduled_posts()] == [owner, owner]
+
+
+def _keep_button(b):
+    from src import booked_version as hold
+
+    _, rows = hold.keep(b.db, "keepbookask", b.db.run_key(OLD))
+    return rows[0][0]["callback_data"].split(":", 1)
+
+
+def test_an_old_review_cannot_make_a_held_topic_eligible_for_another_run(booked):
+    from src.db import REVIEW_STALE_PREFIX, PipelineDatabase
+
+    b = booked
+    _start(b)
+    b.db.record_topic_status(TOPIC, "in_production", NEW)
+    _new_cut(b, None)
+    assert b.db.mark_review_stale(NEW)
+    b.db.set_setting(REVIEW_STALE_PREFIX + NEW, (datetime.now(UTC) - timedelta(days=8)).isoformat())
+    reopened = PipelineDatabase(b.db.db_path)
+    assert TOPIC in reopened.topic_holds()
+
+
+@pytest.mark.parametrize("case", ["started", "booked", "separate_slot"])
+def test_keep_cannot_overwrite_another_owner_or_open_two_reels(booked, case):
+    from src import booked_version as hold
+
+    b = booked
+    _start(b)
+    _new_cut(b, None)
+    command, args = _keep_button(b)
+    b.db.create_run("third", TOPIC)
+    b.db.record_topic_status(TOPIC, "in_production", "third")
+    if case != "started":
+        b.db.update_run("third", "scheduled")
+        b.db.add_scheduled_post("third", "reel", (b.due + timedelta(days=3)).isoformat(), [])
+        b.db.record_topic_status(TOPIC, "scheduled", "third")
+    if case == "separate_slot":
+        b.db.record_topic_status(TOPIC, "in_production", NEW)
+    before = b.db.get_topic_by_id(TOPIC)
+    hold.keep(b.db, command, args)
+    assert b.db.get_topic_by_id(TOPIC) == before
+    assert hold.paused(b.db, OLD) and not b.db.booking_open(b.reel)
+    assert not b.db.get_approval(NEW)["decision"] or b.db.get_approval(NEW)["decision"] == "pending"
+
+
+@pytest.mark.parametrize("step", ["offer", "reserve"])
+def test_telegram_approval_evidence_is_required_even_before_making_a_replacement(booked, monkeypatch, step):
+    from src import booked_version as hold, telegram_state
+
+    b = booked
+    ticket = hold.offer(b.db, OLD)
+    assert ticket
+
+    def changed(db, run, *, require_approval):
+        assert run == OLD and require_approval
+        return "The approved thumbnail has changed."
+
+    monkeypatch.setattr(telegram_state, "publication_problem", changed)
+    if step == "offer":
+        assert not hold.offer(b.db, OLD)
+    else:
+        assert hold.reserve(b.db, OLD, ticket)
+    assert not hold.paused(b.db, OLD) and b.db.booking_open(b.reel)
+
+
+@pytest.mark.parametrize("action", ["reject", "keep", "transfer", "reserve"])
+def test_slow_checks_cannot_hand_over_or_reopen_an_appointment_after_its_time(booked, monkeypatch, action):
+    from src import booked_version as hold, booking_transfer, content_ledger, telegram_state
+    from src.release import ReleaseBlocked
+
+    b = booked
+    late = False
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return b.due if late else datetime.now(UTC)
+
+    def pass_time(fn, at=1):
+        calls = 0
+
+        def slow(*args, **kw):
+            nonlocal late, calls
+            result = fn(*args, **kw)
+            calls += 1
+            if calls == at:
+                late = True
+            return result
+        return slow
+
+    if action == "reserve":
+        ticket = hold.offer(b.db, OLD)
+        assert ticket
+        monkeypatch.setattr(hold, "datetime", Clock)
+        monkeypatch.setattr(telegram_state, "publication_problem", pass_time(telegram_state.publication_problem))
+        assert hold.reserve(b.db, OLD, ticket)
+        assert late and not hold.paused(b.db, OLD)
+        return
+    _start(b)
+    _new_cut(b, None if action == "keep" else "approved" if action == "transfer" else "rejected")
+    if action == "transfer":
+        monkeypatch.setattr(booking_transfer, "datetime", Clock)
+        monkeypatch.setattr(content_ledger, "write_entries", pass_time(content_ledger.write_entries))
+        with pytest.raises(ReleaseBlocked):
+            b.c.schedule_run(NEW)
+        assert hold.paused(b.db, OLD)
+        assert [p["run_id"] for p in b.db.list_scheduled_posts()] == [OLD, OLD]
+    else:
+        command, args = _keep_button(b) if action == "keep" else ("", "")
+        monkeypatch.setattr(hold, "datetime", Clock)
+        monkeypatch.setattr(hold, "_unchanged", pass_time(hold._unchanged, 3 if action == "keep" else 1))
+        if action == "keep":
+            assert hold.keep(b.db, command, args)[0] == hold.MISSED
+        else:
+            b.db.update_run(NEW, "rejected")
+        assert len(b.db.list_scheduled_posts(("blocked",))) == 2
+        assert not hold.paused(b.db, OLD)
+    assert late and not b.db.booking_open(b.reel)
+
+
+@pytest.mark.parametrize("outcome", ["failed", "timed_out", "rejected", "keep"])
+def test_an_abandoned_replacement_never_restarts_over_the_kept_original(booked, monkeypatch, outcome):
+    from src import booked_version as hold, config, control
+
+    b = booked
+    _start(b)
+    folder = _new_cut(b, "rejected" if outcome == "rejected" else None)
+    monkeypatch.setattr(config, "OUTPUT_DIR", b.root)
+    (folder / "checkpoints.json").write_text('{"script":{}}')
+    (folder / "verified_script.json").write_text("{}")
+    if outcome == "keep":
+        hold.keep(b.db, *_keep_button(b))
+    else:
+        if outcome != "rejected":
+            b.db.reset_approval(NEW)
+        b.db.update_run(NEW, outcome)
+    assert b.db.booking_open(b.reel)
+    assert NEW not in {r["run_id"] for r in control.rerenderable_runs(b.db)}
+    assert b.c.rerender_refusal(NEW)
+    assert b.c.remake_args(NEW) == []
+    with pytest.raises(main.ResumeRefused, match="replaced"):
+        b.c.resume_run(NEW)
+    with pytest.raises(main.ResumeRefused, match="replaced"):
+        b.c.regenerate_from(NEW)
+    assert b.db.get_topic_by_id(TOPIC)["last_run_id"] == OLD
+
+
+def test_a_resume_that_passed_its_first_check_before_reversion_cannot_claim_a_discarded_cut(booked):
+    from src import booked_version as hold
+
+    b = booked
+    _start(b)
+    assert not hold.returned(b.db, NEW)
+    b.db.update_run(NEW, "timed_out")
+    assert b.db.booking_open(b.reel)
+    with pytest.raises(ValueError, match="replaced"):
+        b.db.update_run(NEW, "producing")
+    assert b.db.get_run(NEW)["status"] == "timed_out"
+    assert b.db.get_topic_by_id(TOPIC)["last_run_id"] == OLD
+
+
 def test_the_actual_rehearsal_reaches_a_post_for_each_linked_slot_without_changing_the_original(booked, monkeypatch):
     from src import booked_version as hold, publishable
 

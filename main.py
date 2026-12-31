@@ -2896,6 +2896,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id)
         if not run:
             raise ResumeRefused(f"Unknown run '{run_id}'.")
+        from src.booked_version import returned
+        if refused := returned(self.db, run_id):
+            raise ResumeRefused(refused)
         if run["status"] not in ("failed", "timed_out", "producing"):
             raise ResumeRefused(f"Run status '{run['status']}' can't be resumed.")
         try:
@@ -2918,7 +2921,11 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
-            self.db.update_run(run_id, "producing")
+            from src.booked_version import DiscardedCut
+            try:
+                self.db.update_run(run_id, "producing")
+            except DiscardedCut as exc:
+                raise ResumeRefused(str(exc)) from exc
             claim_run(self.db, run_id)
             self.db.reset_approval(run_id)  # the new version waits for its own decision
             self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
@@ -2987,6 +2994,9 @@ class PipelineCoordinator:
         """A new version of a run sent back with Regenerate, guided by the reason given on its card. The live
         preflight travels with it (a regeneration after a resume ran without it: review, 2026-10-25)."""
         run = self.db.get_run(run_id) or {}
+        from src.booked_version import returned
+        if refused := returned(self.db, run_id):
+            raise ResumeRefused(refused)
         # Its place in its chain, kept (fix round 1: it was 1 again on a resumed run's review, one more paid version
         # per resume). At the limit nothing is made and it is said, as run_cycle does after its own review.
         count = regenerations_of(self.db, run_id) + 1
@@ -3072,6 +3082,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id)
         if not run:
             return "That run is no longer recorded."
+        from src.booked_version import returned
+        if refused := returned(self.db, run_id):
+            return refused
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
@@ -3099,7 +3112,8 @@ class PipelineCoordinator:
         """How a run is made again: a failed one is resumed in place; a rejected one is regenerated with the
         reason you gave (a new run that carries the old one's voiceover and clips over)."""
         run = self.db.get_run(run_id) or {}
-        if run.get("status") not in ("rejected", "regenerate"):
+        from src.booked_version import returned
+        if returned(self.db, run_id) or run.get("status") not in ("rejected", "regenerate"):
             return []
         return ["--regenerate-from", run_id, "--topic-id", str(run.get("topic_id") or "")]
 

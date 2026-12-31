@@ -108,6 +108,25 @@ def test_parallax_clips_reused_only_while_inputs_match(monkeypatch, tmp_path):
     assert len(renders) == 4
 
 
+def _resume_sheet(monkeypatch, tmp_path, *, current=True):
+    """Write the evidence used at review and point both checkpoint and recheck to it."""
+    import json
+    from datetime import UTC, datetime
+
+    from src import config, fact_sheet
+
+    data_dir = tmp_path / "data"
+    sheet = data_dir / "fact_sheets" / "01_topic.json"
+    sheet.parent.mkdir(parents=True)
+    record = {"facts": [], "built_at": datetime.now(UTC).isoformat()}
+    if current:
+        record["rules_version"] = fact_sheet.RULES_VERSION
+    sheet.write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(config, "DATA_DIR", data_dir)
+    monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheet.parent)
+    return sheet
+
+
 def _resumable_run(db, monkeypatch, tmp_path, curated_payload):
     """A failed run whose script and voiceover are reusable (as in test_orchestrator)."""
     import json
@@ -119,10 +138,7 @@ def _resumable_run(db, monkeypatch, tmp_path, curated_payload):
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     run_dir = tmp_path / "r5"
     run_dir.mkdir()
-    sheet = tmp_path / "data" / "fact_sheets" / "01_topic.json"
-    sheet.parent.mkdir(parents=True)
-    sheet.write_text('{"facts": []}', encoding="utf-8")
-    monkeypatch.setattr(test_config, "DATA_DIR", tmp_path / "data")
+    sheet = _resume_sheet(monkeypatch, tmp_path)
     saved = dict(curated_payload, guardrail_passed=True)
     stamp_as_checked(saved, sheet)   # the checkers passed on it (2026-11-04: a stamp needs their record)
     (run_dir / "verified_script.json").write_text(json.dumps(saved), encoding="utf-8")

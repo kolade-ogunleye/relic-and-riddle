@@ -217,14 +217,29 @@ def wikimedia_hold_ends():
 def _shared_hold_ends():
     """The shared Wikimedia hold's end (share_holds), or None; a reader that fails holds nothing more."""
     from datetime import UTC, datetime
-    if _hold_reader is None:
-        return None
+    reader = _hold_reader
+    if reader is None:
+        from .asset_pipeline import _stored_hold
+        reader = _stored_hold
     try:
-        ends = _hold_reader()
+        ends = reader()
     except Exception as e:  # noqa: BLE001 - this process's own holds still apply
         log.warning("The shared rate limit hold could not be read: %s", e)
         return None
     return ends if ends is not None and ends > datetime.now(UTC) else None
+
+
+def _answered(resp: requests.Response, url: str, stream: bool) -> bool:
+    """A successful search can be empty. HTTP 200 with an API error is still a refusal."""
+    if not wikimedia_api(url):
+        return True
+    if stream:
+        return False
+    try:
+        data = resp.json()
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(data, dict) and "error" not in data and "errors" not in data and bool(data)
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
@@ -248,6 +263,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         raise requests.RequestException(f"{host}'s search was too busy a moment ago. Try again later.")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
+    prior = ""
     started = time.monotonic()
     if wikimedia_api(url):
         params = {"maxlag": MAXLAG, **(params or {})}   # a caller's own maxlag (a longer one for a batch) stands
@@ -255,8 +271,9 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         time.sleep(1.0)
         # Recheck even on a retry. The operator or another process may have paused while this request waited.
         if pictures:
-            manual, shared = commons_pause._shared()
+            manual, shared, prior = commons_pause._shared()
             if manual:
+                commons_pause.SKIPPED.set(True)
                 raise requests.RequestException(commons_pause.PAUSED)
             if shared or time.monotonic() < _search_rests_until.get(commons_pause.HOST, 0):
                 raise requests.RequestException("Commons is too busy. No more picture requests during this pause.")
@@ -288,6 +305,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
                 if stream:
                     resp.close()
                 raise
+            if prior and 200 <= resp.status_code < 300 and _answered(resp, url, stream):
+                commons_pause.answered(prior)
             return resp
         retry_after = resp.headers.get("Retry-After", "")
         if stream:
@@ -307,10 +326,14 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
         _held_until[host] = time.monotonic() + hold
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
-        if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
+        if is_wikimedia(host):
             from datetime import UTC, datetime, timedelta
+            store = _hold_store
+            if store is None:
+                from .asset_pipeline import _store_hold
+                store = _store_hold
             try:
-                _hold_store(datetime.now(UTC) + timedelta(seconds=hold))
+                store(datetime.now(UTC) + timedelta(seconds=hold))
             except Exception as e:  # noqa: BLE001 - this process still holds it
                 log.warning("The rate limit hold could not be shared: %s", e)
         raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)

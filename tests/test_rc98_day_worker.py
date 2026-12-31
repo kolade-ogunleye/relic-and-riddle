@@ -59,12 +59,16 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ap, "documentary_space_short", lambda *a: None)
     monkeypatch.setattr(control, "release_waits", lambda: w.release)
 
+    from src import commons_pause
+
     def fetch(topic, *a, refresh=False, **k):
         w.asked.append((w.now, topic["id"]))
         stop = ap._stop.get()
         w.stops.append(stop)
         if w.busy() and topic["id"] not in w.lists:
             w.rest = w.now + timedelta(minutes=10)
+            with db._conn() as current:
+                commons_pause.attribute(current, rate_limited=False)
             return False
         w.kinds[topic["id"]] = APPROVE if int(topic["id"][1:]) % 3 else SHORT
         return False
@@ -138,7 +142,10 @@ def test_a_429_ends_the_day_s_searches(world):
     real = ap.ensure_pool
 
     def fetch(topic, *a, **k):
+        from src import commons_pause
         told(world)
+        with world.db._conn() as current:
+            commons_pause.attribute(current, rate_limited=True)
         return real(topic, *a, **k)
     ap.ensure_pool = fetch
     try:

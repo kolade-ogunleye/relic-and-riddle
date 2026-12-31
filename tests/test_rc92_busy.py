@@ -114,6 +114,21 @@ def test_no_caller_of_the_wikimedia_client_fails_for_a_busy_search(net, monkeypa
     assert got == expected
 
 
+@pytest.mark.parametrize("minutes", [10, 30, 120])
+def test_known_picture_pause_reports_the_real_delay_before_taking_any_action(world, monkeypatch, minutes):
+    from scripts import fetch_commons_images as child
+    from src import telegram_images
+
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {A: {"queries": ["Topic 1"]}})
+    monkeypatch.setattr(commons, "search_rest_seconds", lambda: minutes * 60 - 1)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: None)
+    monkeypatch.setattr(child, "reconfirm_held", lambda *a, **k: pytest.fail("entered reconfirmation"))
+    monkeypatch.setattr(child, "fetch_topic", lambda *a, **k: pytest.fail("searched"))
+    monkeypatch.setattr("src.image_review.screen_unchecked", lambda *a, **k: pytest.fail("screened"))
+    with pytest.raises(ValueError, match=f"about {minutes} minutes"):
+        telegram_images.fetch_images(world.db, world.assets, A)
+
+
 def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):
     from src import telegram_images
     monkeypatch.setattr(telegram_images, "_image_queries", lambda: {A: {

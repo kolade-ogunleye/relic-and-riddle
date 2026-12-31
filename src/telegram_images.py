@@ -232,8 +232,16 @@ def fetch_images(db, assets_dir, ref):
             held = rate_limit_hold()
             return (f"Wikimedia asked us to slow down (HTTP 429). Fetch again after {until_words(held)}."
                     if held else "")
+        def busy_words(seconds: int) -> str:
+            minutes = max(1, (seconds + 59) // 60)
+            unit = "minute" if minutes == 1 else "minutes"
+            return (f"Commons' picture search is too busy just now. What was found is kept. "
+                    f"Fetch again in about {minutes} {unit}.")
+
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
             raise NotNow(held)
+        if seconds := commons.search_rest_seconds():
+            raise NotNow(busy_words(seconds))
 
         def standing() -> str:
             """What the set has now, and who goes on (rc97: "What was found is kept" said neither how much nor whether
@@ -264,10 +272,9 @@ def fetch_images(db, assets_dir, ref):
                 raise NotNow(held + standing()) from e
             raise
         except commons.requests.RequestException as e:
-            if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
+            if seconds := commons.search_rest_seconds():
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
-                raise NotNow("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
-                             "about 10 minutes." + standing()) from e
+                raise NotNow(busy_words(seconds) + standing()) from e
             raise
         look()
         return topic["id"], count, licences

@@ -17,12 +17,12 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import autopilot, config, recovery
+from . import autopilot, commons_pause, config, recovery
 
 log = logging.getLogger(__name__)
 
 JOB = "the day worker"   # its lease: the release deployer waits for the step (scripts/release_gate.py)
-DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "sheeted": [ids],
+DAY = commons_pause.WORKER_DAY
 #                          "missed": 1 once such a topic was searched, "last", "over"}
 MARGIN = timedelta(minutes=30)   # kept free before the daily run and the nightly pass
 ROOM_USD = 0.5   # left under the day's limit for everything
@@ -90,6 +90,8 @@ def held(db: Any, now: datetime | None = None) -> str:
     if until := ap.rate_limit_hold():
         from .local_time import until_words
         return f"Wikimedia asked for a pause until {until_words(until)}"
+    if ap.search_rests():
+        return "Commons is too busy. Background work waits until picture searches resume"
     if ap.documentary_space_short():
         return "the disk is nearly full"
     if day["usd"] >= config.DAY_WORKER_USD:
@@ -159,7 +161,6 @@ def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | 
     """The next waiting topic pictures are looked for, in the night's order."""
     from . import asset_pipeline as ap
     from . import topic_intake
-    from . import commons_pause
     if ap.rate_limit_hold() or ap.search_rests() or commons_pause.paused(db) or day.get("over"):
         return None
     for topic in topic_intake.due_for_search(_waiting(db), None, now):
@@ -190,7 +191,11 @@ def _search(db: Any, now: datetime) -> str:
     tid = topic["id"]
     if topic_intake.pictures(tid).kind == topic_intake.MISSED:
         _keep(db, now, missed=1)
-    _keep(db, now, searches=day["searches"] + 1, searched={**day["searched"], tid: day["searched"].get(tid, 0) + 1})
+    from uuid import uuid4
+    attempt = uuid4().hex
+    _keep(db, now, searches=day["searches"] + 1, attempt=attempt,
+          searched={**day["searched"], tid: day["searched"].get(tid, 0) + 1})
+    token = commons_pause.WORKER.set(attempt)
     try:
         with ap.stop_when(lambda: _ends(db)):
             ready = ap.ensure_pool(topic, refresh=True)
@@ -200,14 +205,8 @@ def _search(db: Any, now: datetime) -> str:
     except Exception as e:  # noqa: BLE001 - one topic's failure never ends the day
         log.warning("Waiting topic %s: the search for its pictures failed: %s", tid, e)
         found = "the search failed"
-    if ap.search_rests():   # keep the attempt in today's count, even without a result
-        from .commons_pause import WORKER_LIMIT
-        refusals = day.get("refusals", 0) + 1
-        _keep(db, now, refusals=refusals)
-        if refusals >= WORKER_LIMIT:
-            _keep(db, now, over=f"Commons was too busy {refusals} times. No more background work today")
-    if ap.rate_limit_hold():   # a 429: no more searches today, whenever the hold ends
-        _keep(db, now, over="Wikimedia asked for a pause today")
+    finally:
+        commons_pause.WORKER.reset(token)
     return f"looked for pictures of {_name(topic)}: {found}"
 
 

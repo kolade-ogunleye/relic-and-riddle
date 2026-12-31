@@ -198,16 +198,27 @@ def long_hold(db) -> datetime | None:
     return ends if (ends - since).total_seconds() > LONG_HOLD_SECONDS else None
 
 
-def _store_hold(until: datetime) -> None:
+def _store_hold(until: datetime, *, received: bool = True) -> None:
     """Keeps a Wikimedia hold's end for every process (RATE_LIMIT_SETTING; the later end wins) and in this one, at
     most commons.RATE_LIMIT_HOLD_MAX from now (a fetch script's line is read as it stands)."""
     global _held_until
     from .commons import RATE_LIMIT_HOLD_MAX
-    until = min(until, datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD_MAX))
-    until = max([until] + [t for t in (_stored_hold(), _held_until) if t is not None])
-    _held_until = until
+    from . import commons_pause
+    now = datetime.now(UTC)
+    until = min(until, now + timedelta(seconds=RATE_LIMIT_HOLD_MAX))
+    _held_until = max(until, _held_until or until)
     try:
-        _hold_database().set_setting(RATE_LIMIT_SETTING, until.isoformat())
+        with _hold_database()._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key=?", (RATE_LIMIT_SETTING,)).fetchone()
+            prior = _capped_hold(row[0], row[1], now) if row and row[0] else None
+            if received:
+                commons_pause.attribute(conn, rate_limited=True)
+            if prior and prior >= _held_until:
+                _held_until = prior
+            else:
+                conn.execute("INSERT OR REPLACE INTO settings (key,value,updated_at) VALUES (?,?,?)",
+                             (RATE_LIMIT_SETTING, _held_until.isoformat(), now.isoformat()))
     except Exception as e:  # noqa: BLE001 - this process still holds it (_held_until)
         log.warning("The rate limit hold could not be kept: %s", e)
 
@@ -374,6 +385,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     if keep_approval:
         cmd += ["--keep-approval"]
+    if attempt := commons_pause.WORKER.get():
+        cmd += ["--worker-attempt", attempt]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
     limit, left = FETCH_TIMEOUT, _listing_left()
@@ -397,6 +410,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
             log.info("%s", line.strip())
         elif line.strip().startswith(DOWNLOADS_LINE) and line.strip()[len(DOWNLOADS_LINE):].isdigit():
             _downloads_made = int(line.strip()[len(DOWNLOADS_LINE):])
+        elif line.strip() == commons_pause.PAUSE_LINE:
+            _fetch_rate_limited = True
         elif line.strip().startswith(SEARCH_RESTS_LINE) and line.strip()[len(SEARCH_RESTS_LINE):].isdigit():
             _search_rests_until = datetime.now(UTC) + timedelta(seconds=int(line.strip()[len(SEARCH_RESTS_LINE):]))
             _fetch_rate_limited = True   # cut short: a search that added nothing is not an empty one
@@ -410,7 +425,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
                     meaning, tail or "(none)", f"\nstderr: {err[-300:]}" if err else "")
     if done.returncode == RATE_LIMITED_EXIT:
         _fetch_rate_limited = True   # cut by a hold: a search that added nothing is not an empty search (round 4)
-        _store_hold(_reported_hold(out) or datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD))
+        _store_hold(_reported_hold(out) or datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD), received=False)
     return done.returncode != POOL_BUSY_EXIT
 
 

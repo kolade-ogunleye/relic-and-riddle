@@ -763,11 +763,25 @@ def main() -> int:
     parser.add_argument("--keep-approval", action="store_true",
                         help="Only add pictures: the set's approval and its pictures stay as they are")
     parser.add_argument("--search-rests", type=int, default=0,
-                        help="Commons' search is too busy for this many seconds: only list the topic's categories")
+                        help="Leave Commons picture requests alone for this many seconds")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
+    parser.add_argument("--worker-attempt", default="", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    from src import commons_pause
 
+    token = commons_pause.WORKER.set(args.worker_attempt)
+    skipped = commons_pause.SKIPPED.set(False)
+    try:
+        return _search_topics(args)
+    finally:
+        if commons_pause.SKIPPED.get():
+            print(commons_pause.PAUSE_LINE)
+        commons_pause.SKIPPED.reset(skipped)
+        commons_pause.WORKER.reset(token)
+
+
+def _search_topics(args: argparse.Namespace) -> int:
     from src.topic_store import read_queries
     specs = read_queries(TOPICS_DIR / "image_queries.json")   # with this host's own topics' searches (QF-111)
     db = PipelineDatabase()
@@ -786,7 +800,11 @@ def main() -> int:
         if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
             break
         spec = specs.get(t["id"])
-        if commons.search_rest_seconds() or commons_pause.paused():
+        if commons_pause.paused():
+            commons_pause.SKIPPED.set(True)
+            short.append(t["id"])
+            continue
+        if commons.search_rest_seconds():
             short.append(t["id"])
             continue
         if not spec:

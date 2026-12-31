@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import sqlite3
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,12 +15,18 @@ BUSY = "commons-busy"
 SWITCH = "commons-pictures-paused"
 DELAYS = (10 * 60, 30 * 60, 2 * 3600)
 WORKER_LIMIT = len(DELAYS)
+WORKER_DAY = "day-worker"
+WORKER = ContextVar("picture_search_attempt", default="")
+SKIPPED = ContextVar("picture_search_skipped", default=False)
+PAUSE_LINE = "Commons picture search paused by operator"
 PAUSED = "Picture searches are paused. Resume them under Work by itself. Your saved photos are still available."
 HOST = "commons.wikimedia.org"
 
 
 def picture_request(host: str, path: str) -> bool:
-    return (host == HOST or host.endswith("." + HOST) or host == "commons.m.wikimedia.org"
+    host = host.lower().rstrip(".")
+    return (host == HOST or host.endswith("." + HOST)
+            or host in ("commons.m.wikimedia.org", "thumb.wikimedia.org")
             or (host == "upload.wikimedia.org" and path.startswith("/wikipedia/commons/")))
 
 
@@ -44,12 +51,12 @@ def _state(value: str, now: datetime) -> tuple[int, int]:
         return 0, 0
 
 
-def _shared() -> tuple[bool, int]:
+def _shared() -> tuple[bool, int, str]:
     """A short read per network call. Never open a database for writing to ask the question."""
     from . import db
     path = Path(db.DB_PATH)
     if not path.is_file():
-        return False, 0
+        return False, 0, ""
     try:
         connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
         try:
@@ -58,8 +65,10 @@ def _shared() -> tuple[bool, int]:
             connection.close()
     except sqlite3.Error as exc:
         log.warning("Could not check the Commons pause. Leaving requests for a later pass (%s).", exc)
-        return False, 60
-    return data.get(SWITCH) == "1", _state(data.get(BUSY, ""), _now())[0]
+        return False, 60, ""
+    prior = data.get(BUSY, "")
+    rest = _state(prior, _now())[0]
+    return data.get(SWITCH) == "1", rest, prior if not rest else ""
 
 
 def remaining() -> int:
@@ -77,6 +86,44 @@ def switch(database: Any, pause: bool) -> None:
     database.set_setting(SWITCH, "1" if pause else "")
 
 
+def attribute(conn: sqlite3.Connection, *, rate_limited: bool) -> None:
+    """Only the worker that received this reply can be charged. Commit its outcome with the shared hold."""
+    attempt = WORKER.get()
+    if not attempt:
+        return
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (WORKER_DAY,)).fetchone()
+    try:
+        day = json.loads(row[0]) if row else {}
+        if not isinstance(day, dict) or day.get("attempt") != attempt:
+            return
+        if rate_limited:
+            day["over"] = "Wikimedia asked for a pause today"
+        elif day.get("refused") != attempt:
+            day["refused"] = attempt
+            count = day["refusals"] = int(day.get("refusals", 0)) + 1
+            if count >= WORKER_LIMIT and not day.get("over"):
+                day["over"] = f"Commons was too busy {count} times. No more background work today"
+        else:
+            return
+    except (ValueError, TypeError, OverflowError):
+        return
+    conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=?",
+                 (json.dumps(day), _now().isoformat(), WORKER_DAY))
+
+
+def answered(previous: str) -> None:
+    """An answer to an older request cannot cancel a newer refusal."""
+    if not previous:
+        return
+    from .asset_pipeline import _hold_database
+
+    try:
+        with _hold_database()._conn() as conn:
+            conn.execute("DELETE FROM settings WHERE key=? AND value=?", (BUSY, previous))
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("Could not reset the Commons backoff (%s).", exc)
+
+
 def refused() -> int:
     """Record the first refusal in a window. Two late replies cannot count the same window twice."""
     from .asset_pipeline import _hold_database
@@ -85,6 +132,7 @@ def refused() -> int:
         with _hold_database()._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             now = _now()
+            attribute(conn, rate_limited=False)
             row = conn.execute("SELECT value FROM settings WHERE key=?", (BUSY,)).fetchone()
             rest, count = _state(row[0] if row else "", now)
             if rest:

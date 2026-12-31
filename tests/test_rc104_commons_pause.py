@@ -156,6 +156,146 @@ def test_manual_pause_during_pacing_stops_the_call_before_the_network(isolated, 
     assert not w.asked
 
 
+@pytest.mark.parametrize("manual", [True, False])
+def test_thumbnails_share_both_picture_holds_after_a_restart(isolated, manual):
+    from src import commons_pause
+
+    w = isolated
+    if manual:
+        commons_pause.switch(w.db, True)
+    else:
+        commons_pause.refused()
+    w.answer = Answer({"query": {}})
+    with pytest.raises(requests.RequestException, match="paused|busy"):
+        commons._get("https://thumb.wikimedia.org/wikipedia/commons/thumb/2/26/Wide.jpg/900px-Wide.jpg", stream=True)
+    assert not w.asked
+
+
+@pytest.mark.parametrize("answer", [{"query": {}}, {"error": {"code": "other"}}])
+def test_only_a_good_answer_resets_the_busy_sequence(isolated, monkeypatch, answer):
+    from src import commons_pause
+
+    w = isolated
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    _busy()
+    w.move(601)
+    w.answer = Answer(answer)
+    assert commons._get(API, SEARCH).ok
+    w.answer = Answer(BUSY)
+    _busy()
+    assert commons.search_rest_seconds() == (600 if "query" in answer else 1800)
+
+
+def test_a_success_arriving_late_cannot_clear_a_new_pause(isolated, monkeypatch):
+    from src import commons_pause
+
+    w = isolated
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    _busy()
+    w.move(601)
+
+    def answer(*args, **kw):
+        assert commons_pause.refused() == 1800
+        return Answer({"query": {}})
+
+    monkeypatch.setattr(commons.requests, "get", answer)
+    assert commons._get(API, SEARCH).ok
+    assert commons.search_rest_seconds() == 1800
+
+
+@pytest.mark.parametrize("direction", ["read", "write"])
+def test_a_standalone_client_shares_a_rate_limit_without_a_daemon(isolated, monkeypatch, direction):
+    w = isolated
+    monkeypatch.setattr(commons, "_hold_reader", None)
+    monkeypatch.setattr(commons, "_hold_store", None)
+    monkeypatch.setattr(ap, "_held_until", None)
+    if direction == "write":
+        w.answer = Answer({})
+        w.answer.status_code, w.answer.headers = 429, {"Retry-After": "60"}
+        with pytest.raises(commons.RateLimited):
+            commons._get(API, SEARCH)
+        assert ap._stored_hold()
+        assert len(w.asked) == 1
+    else:
+        ap._store_hold(datetime.now(UTC) + timedelta(hours=1))
+        w.answer = Answer({"query": {}})
+        with pytest.raises(commons.RateLimited):
+            commons._get(API, SEARCH)
+        assert not w.asked
+
+
+def test_a_stale_reader_cannot_shorten_or_refresh_another_clients_hold(isolated, monkeypatch):
+    w = isolated
+    start = datetime.now(UTC)
+    end = start + timedelta(hours=3)
+    w.db.set_setting(ap.RATE_LIMIT_SETTING, end.isoformat())
+
+    def stored():
+        with w.db._conn() as conn:
+            return tuple(conn.execute("SELECT value,updated_at FROM settings WHERE key=?",
+                                      (ap.RATE_LIMIT_SETTING,)).fetchone())
+
+    before = stored()
+    monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_stored_hold", lambda: None)  # another process has an out-of-date reading
+    ap._store_hold(start + timedelta(minutes=10))
+    assert stored() == before and ap._held_until == end
+
+
+def test_a_manual_pause_during_child_startup_is_not_an_empty_search(isolated, monkeypatch, tmp_path, capsys):
+    import sys
+    from scripts import fetch_commons_images as child
+    from src import commons_pause, topic_store
+
+    db = isolated.db
+    monkeypatch.setattr(child, "PipelineDatabase", lambda: db)
+    monkeypatch.setattr(topic_store, "read_queries", lambda *a: {"01_topic": {"queries": ["Bridge"]}})
+    monkeypatch.setattr(child, "fetch_topic", lambda *a, **k: pytest.fail("searched while paused"))
+
+    def fetch(cmd, limit):
+        monkeypatch.setattr(sys, "argv", cmd[1:])
+        commons_pause.switch(db, True)
+        code = child.main()
+        commons_pause.switch(db, False)
+        return SimpleNamespace(returncode=code, stdout=capsys.readouterr().out, stderr="")
+
+    monkeypatch.setattr(ap, "_run_fetch", fetch)
+    assert ap._fetch("01_topic", tmp_path)
+    assert ap._fetch_rate_limited and not isolated.asked
+
+
+@pytest.mark.parametrize("mode", ["busy", "429", "elsewhere", "paid"])
+def test_only_a_workers_own_refusals_are_counted_even_if_it_stops_early(world, monkeypatch, mode):
+    from src import commons_pause
+    w = world
+    w.now += timedelta(hours=11)
+    monkeypatch.setattr(ap, "_hold_database", lambda: w.db)
+    monkeypatch.setattr(ap, "_held_until", None)
+    if mode == "paid":
+        w.rest = w.now + timedelta(minutes=20)
+        monkeypatch.setattr(day_worker, "_look", lambda *a: pytest.fail("no paid work during a busy period"))
+        assert day_worker.step(w.db, w.sheet, w.now) == ""
+        return
+
+    def fetch(*args, **kwargs):
+        if mode == "elsewhere":
+            w.rest = w.now + timedelta(minutes=20)
+            return False
+        if mode == "busy":
+            commons_pause.refused()
+            commons_pause.refused()  # two late replies on the same attempt
+        else:
+            ap._store_hold(datetime.now(UTC) + timedelta(minutes=20))
+        raise InterruptedError("child exited before its summary")
+
+    monkeypatch.setattr(ap, "ensure_pool", fetch)
+    assert day_worker._search(w.db, w.now)
+    day = day_worker.today(w.db, w.now)
+    assert day["searches"] == 1
+    assert day.get("refusals", 0) == int(mode == "busy")
+    assert bool(day.get("over")) == (mode == "429")
+
+
 def test_background_limits_charge_every_refusal_today_and_recover_tomorrow(world):
     w = world
     start = w.now

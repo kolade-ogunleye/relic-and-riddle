@@ -743,6 +743,55 @@ def test_a_busy_topic_does_not_lose_the_supervisors_only_stop(db, state, final, 
     assert len(notes) == 1
 
 
+@pytest.mark.parametrize("commitment", ["booking", "published", "unknown", "cancelled", "expired", "none"])
+@pytest.mark.parametrize("cut", ["failed", "timed_out"])
+def test_a_stopped_topic_with_a_commitment_remains_held_after_the_stale_threshold(db, commitment, cut):
+    from src.db import PipelineDatabase, STALE_PRODUCTION_HOURS
+
+    db.create_run(NEXT, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    if commitment in ("booking", "expired", "cancelled"):
+        db.add_scheduled_post(NEXT, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [],
+                              status="pending" if commitment == "booking" else commitment)
+    if commitment in ("published", "unknown"):
+        db.record_publication(TOPIC, NEXT, "facebook", commitment, {})
+    db.update_run(NEXT, cut)
+    then = datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS + 1)
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET updated_at=? WHERE id=?", (then.isoformat(), TOPIC))
+    reopened = PipelineDatabase(db.db_path)
+    protected = commitment in ("booking", "published", "unknown")
+    assert (TOPIC in reopened.topic_holds()) == protected
+    assert (TOPIC not in {t["id"] for t in reopened.ranked_topics()}) == protected
+    if protected:
+        assert "Posting" in reopened.topic_holds(lasting=True)[TOPIC]
+
+
+def test_an_idle_manual_sweep_retries_interrupted_work_after_a_busy_restart(db, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import main
+    from src import config
+    from src.publication_lock import exclusive
+    from src.topic_engine import TopicEngine
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    db.create_run(NEXT, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    coordinator = SimpleNamespace(db=db, topic_engine=TopicEngine(db))
+    with exclusive(db.db_path, "topic-images:" + TOPIC) as held:
+        assert held and not main.reconcile_interrupted_runs(db, coordinator.topic_engine)
+    notified = []
+    bot = SimpleNamespace(notify=lambda text, **kw: notified.append(text))
+    seen = []
+    monkeypatch.setattr(main, "resume_reviews", lambda *a, **kw: seen.append(kw))
+    for _ in range(2):
+        main._manual_review_sweep(coordinator, bot, None, set())
+    assert db.get_run(NEXT)["status"] == "failed"
+    assert len(notified) == 1 and seen == [{"decided_only": True}] * 2
+
+
 @pytest.mark.parametrize("commitment", ["booking", "published", "unknown"])
 @pytest.mark.parametrize("stop", ["startup", "deadline", "stage"])
 def test_an_interrupted_run_with_a_booking_or_receipt_cannot_go_back_in_the_queue(

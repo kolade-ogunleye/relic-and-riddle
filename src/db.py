@@ -42,7 +42,9 @@ OUTAGE_HOLD_PREFIX = "outage-hold:"
 # Why production will not pick a queued topic now (PipelineDatabase.topic_holds): its review timed out, its review is
 # undecided, a provider outage stopped its run, or an editorial hold or sensitive spacing (topic_policy.topic_problem)
 HOLD_TIMEOUT, HOLD_REVIEW, HOLD_OUTAGE, HOLD_EDITORIAL = "timeout", "review", "outage", "editorial"
-HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review closed undecided · it stands under Older reviews",
+HOLD_POSTING = "posting"
+HOLD_WORDS = {HOLD_POSTING: "Held for Posting. Check the booking or upload before making another version.",
+              HOLD_TIMEOUT: "Held: its review closed undecided · it stands under Older reviews",
               HOLD_REVIEW: "Held: its review waits for your decision (Reviews)",
               HOLD_OUTAGE: "Waits for 🔁 Try again on its stopped run (Notifications)"}
 # A review decision the worker is about to act on (its decision time), and the decisions a card's Undo may reopen
@@ -507,6 +509,18 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
+        # A dead worker's topic is selectable again after six hours. A live booking or a receipt
+        # on that attempt must outlast the stale-worker timer, including after a restart.
+        for r in conn.execute(
+                "SELECT DISTINCT t.id FROM topics t JOIN runs r ON r.topic_id=t.id "
+                "WHERE t.status IN ('queued','in_production') "
+                "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
+                "AND (t.status='in_production' OR r.status IN ('timed_out','failed','publish_unknown')) "
+                "AND (EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND "
+                "p.status NOT IN ('cancelled','expired')) OR EXISTS (SELECT 1 FROM publications p "
+                "WHERE p.run_id=r.run_id AND p.status IN ('published','unknown')))"):
+            if r[0] in ids:
+                holds[r[0]] = HOLD_POSTING
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
                 "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
@@ -617,6 +631,8 @@ class PipelineDatabase:
             if kinds & {HOLD_EDITORIAL}:
                 raise QueueEmpty("Every topic left is on an editorial hold or waits for a clear day between sensitive "
                                  "topics (reconcile any unconfirmed publication).")
+            if HOLD_POSTING in kinds:
+                raise QueueEmpty("No topic can start. Check Posting for an existing booking or upload.")
             if kinds == {HOLD_OUTAGE}:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")

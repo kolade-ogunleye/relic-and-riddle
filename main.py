@@ -11791,6 +11791,17 @@ def release_unstarted_regenerations(db) -> list[str]:
     return released
 
 
+def _manual_review_sweep(coordinator, bot, follow, waiting) -> None:
+    """An idle manual bot retries a dead worker that was too young or had a busy topic at startup."""
+    try:
+        stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
+        if stale:
+            say_interrupted(coordinator.db, bot, stale)
+    except Exception as exc:  # the ordinary decisions must still be acted on
+        log.warning("Could not reconcile interrupted runs: %s", exc)
+    resume_reviews(coordinator, follow, waiting, decided_only=True)
+
+
 def _report_interrupted(coordinator, bot) -> None:
     import sqlite3
     try:   # once per database: the runs made before music_selections existed (QF-84), so their publications count
@@ -13210,8 +13221,8 @@ def main(argv=None) -> int:
                 while not services.wait(120):
                     try:
                         claude_first.announce(db, bot)   # rc102: who writes now and why (the daemon has its own job)
-                        if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
-                            resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
+                        if not run_lock.locked() and (worker_proc is None or worker_proc.poll() is not None):
+                            _manual_review_sweep(coordinator, bot, follow_review, review_waits)
                         drain_queue()   # a queue held by a pause or an install starts once that ends
                     except Exception as e:
                         log.debug("Review sweep failed: %s", e)

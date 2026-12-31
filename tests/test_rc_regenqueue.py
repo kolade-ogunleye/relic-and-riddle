@@ -230,14 +230,18 @@ def test_a_launch_that_fails_or_loses_the_slot_keeps_its_place_at_the_front(db, 
     first, second = db.list_all_topics()[0]["id"], db.list_all_topics()[1]["id"]
     _sent_back(db, tmp_path, "run_53", first)
     _sent_back(db, tmp_path, "run_54", second)
-    bot = _bot(db, monkeypatch, {"decision": "pending"})
-    bot.trigger()
-    bot.actions["rerender"]("run_53")
-    bot.actions["rerender"]("run_54")
-    monkeypatch.setattr(main.config, "worker_environment", lambda: (_ for _ in ()).throw(OSError("no env")))
-    _end_worker(bot, bot.procs[0])                                      # the launch raises
-    assert control.queued_run_ids(db) == ["run_53", "run_54"] and len(bot.launched) == 1
-    monkeypatch.undo()
+    # Undo only this poll's local patches so a restart stays inside the test sandbox.
+    from src import env_sync
+    sandbox = env_sync.ROOT
+    with monkeypatch.context() as start:
+        bot = _bot(db, start, {"decision": "pending"})
+        bot.trigger()
+        bot.actions["rerender"]("run_53")
+        bot.actions["rerender"]("run_54")
+        start.setattr(main.config, "worker_environment", lambda: (_ for _ in ()).throw(OSError("no env")))
+        _end_worker(bot, bot.procs[0])                                      # the launch raises
+        assert control.queued_run_ids(db) == ["run_53", "run_54"] and len(bot.launched) == 1
+    assert env_sync.ROOT == sandbox
     bot = _bot(db, monkeypatch, {"decision": "pending"})                # starts again: the head starts first
     assert "run_53" in bot.launched[0] and control.queued_run_ids(db) == ["run_54"]
     bot.timers.clear()
@@ -252,10 +256,15 @@ def test_paused_or_installing_the_queue_waits_and_its_item_says_why(db, tmp_path
     _sent_back(db, tmp_path, "run_53", topic)
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", topic, "--regenerate-from", "run_53"]})
     db.set_setting(control.PAUSED_KEY, "true")
-    bot = _bot(db, monkeypatch, {"decision": "pending"})
-    # Item 6 (2026-12-09): the operator's own new version starts while paused, as /render does; pause holds a
-    # batch's next episode (test_b1209_l3_batch_slot)
-    assert len(bot.launched) == 1 and control.queued_run_ids(db) == []
+    # Undo only this poll's local patches so a restart stays inside the test sandbox.
+    from src import env_sync
+    sandbox = env_sync.ROOT
+    with monkeypatch.context() as start:
+        bot = _bot(db, start, {"decision": "pending"})
+        # Item 6 (2026-12-09): the operator's own new version starts while paused, as /render does; pause holds a
+        # batch's next episode (test_b1209_l3_batch_slot)
+        assert len(bot.launched) == 1 and control.queued_run_ids(db) == []
+    assert env_sync.ROOT == sandbox
     db.set_setting(control.PAUSED_KEY, "false")
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", topic, "--regenerate-from", "run_53"]})
     receipt = tmp_path / "control" / "release.json"
@@ -264,8 +273,6 @@ def test_paused_or_installing_the_queue_waits_and_its_item_says_why(db, tmp_path
     (receipt.parent / "Pipeline.hold").write_text("v1", encoding="utf-8")
     monkeypatch.setenv("RELIC_RELEASE_RECEIPT", str(receipt))
     assert notice_conditions._queued(db)[0]["body"].endswith("Waiting: an update is being installed.")
-    monkeypatch.undo()
-    monkeypatch.setenv("RELIC_RELEASE_RECEIPT", str(receipt))
     (receipt.parent / "Pipeline.hold").unlink()                         # installed: the 3-minute check after it
     slow = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()   # a slow restart: still inside the check
     receipt.write_text(json.dumps({"outcome": "deployed", "at": slow}), encoding="utf-8")

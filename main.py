@@ -10869,6 +10869,7 @@ def render_options_words(extra: list[str] | None) -> str:
 
 BATCH_LIMIT = 14      # /produce takes 1 to BATCH_LIMIT episodes (control refuses any other number)
 _BATCH_LOCK = threading.RLock()   # a scheduled launch can finish before reserve_batch returns
+BATCH_LAUNCH_KEY = "produce_launch"   # first reservation, then the worker attempt and the run it claimed
 
 
 def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str | None]) -> str:
@@ -10895,7 +10896,7 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         reason = busy()
         if reason:
             return notifications.Outcome(reason, done=False)
-        before = {key: db.get_setting(key) for key in ("produce_remaining", BATCH_STARTED_KEY)}
+        before = {key: db.get_setting(key) for key in ("produce_remaining", BATCH_STARTED_KEY, BATCH_LAUNCH_KEY)}
         stamp = datetime.now(UTC).isoformat()
         with db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -10905,6 +10906,7 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
                 return notifications.Outcome("A batch episode is already queued. Nothing new was started.", done=False)
             db.set_setting("produce_remaining", str(n - 1), connection=conn)
             db.set_setting(BATCH_STARTED_KEY, stamp, connection=conn)
+            db.set_setting(BATCH_LAUNCH_KEY, json.dumps({"batch": stamp}), connection=conn)
         try:
             started = launch()
         except BaseException:
@@ -10962,6 +10964,27 @@ def _batch_remaining(db) -> int:
     return batch_remaining(db)
 
 
+def record_batch_launch(db, conn, stamp: str | None, attempt: str) -> bool:
+    """The dispatch lock also covers Popen. A failed spawn rolls back this attempt."""
+    if not stamp or not attempt or db.get_setting(BATCH_STARTED_KEY) != stamp:
+        return False
+    db.set_setting(BATCH_LAUNCH_KEY, json.dumps({"batch": stamp, "attempt": attempt}), connection=conn)
+    return True
+
+
+def claim_batch_launch(db, run_id: str, attempt: str) -> None:
+    """Keep the first worker's identity across a restart before its review handoff."""
+    if not attempt:
+        return
+    record = _batch_setting(db, BATCH_LAUNCH_KEY)
+    if record.get("attempt") != attempt or record.get("run_id"):
+        return
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _batch_setting(db, BATCH_LAUNCH_KEY) == record:
+            db.set_setting(BATCH_LAUNCH_KEY, json.dumps({**record, "run_id": run_id}), connection=conn)
+
+
 def note_batch_episode(db, run_id: str | None) -> None:
     """The run a batch launch made (or the new version of the batch's episode): its outcome moves the batch on."""
     if not run_id or _batch_remaining(db) <= 0:
@@ -10971,13 +10994,28 @@ def note_batch_episode(db, run_id: str | None) -> None:
                                                   "topic": (run or {}).get("topic_id"), "done": False}))
 
 
+def handoff_batch_review(db, run_id: str, batch: bool, stamp: str | None) -> None:
+    """Late handoffs cannot reopen a settled episode or attach to a different reservation."""
+    with _BATCH_LOCK:
+        if batch:
+            if stamp != db.get_setting(BATCH_STARTED_KEY):
+                return
+            record = _batch_setting(db, BATCH_EPISODE_KEY)
+            if record.get("done") and record.get("run_id") == run_id:
+                return
+        elif not batch_owns(db, run_id):
+            return
+        note_batch_episode(db, run_id)
+
+
 def batch_owns(db, run_id: str | None) -> bool:
     """Whether `run_id` is the running batch's own episode, whose decision moves the batch on (item 2, 2026-12-09: a
     restart resumed the batch episode's review, and its approval never continued the batch). The batch's episode is
     recorded when its launch ends or hands its review over (note_batch_episode); a new version of it (Regenerate,
     Make again) is a run made from it or from one of its versions (version_of), never any later run of its topic (a
-    Make again of an older run of the topic is not the batch's). With no record for this batch (a review from before
-    the record), the batch's episode is the newest run, started after the batch. Never a forgotten batch's (older
+    Make again of an older run of the topic is not the batch's). Before the first handoff only the actual worker
+    can identify its own run. Only legacy batches without a launch record infer the newest run after the start.
+    Never a forgotten batch's (older
     than BATCH_MAX_HOURS: batch_expired),
     nor a run from before the batch began: rejecting a 2-day-old Richat card started a forgotten batch's last episode
     (production, 2026-10-28)."""
@@ -10990,6 +11028,10 @@ def batch_owns(db, run_id: str | None) -> bool:
         return True
     if record:
         return descends_from(db, run_id, record.get("run_id"))
+    launch = _batch_setting(db, BATCH_LAUNCH_KEY)
+    if launch:
+        first = launch.get("run_id")
+        return bool(first and (run_id == first or descends_from(db, run_id, first)))
     try:
         with db._conn() as conn:
             def find(rid):
@@ -11755,6 +11797,10 @@ def claim_run(db, run_id: str) -> None:
         autopilot.claimed(db, run_id, config.WORKER_ATTEMPT_ID)
     except Exception as e:  # losing a Home receipt must not lose the run
         log.warning("Could not identify who started %s: %s", run_id, e)
+    try:
+        claim_batch_launch(db, run_id, config.WORKER_ATTEMPT_ID)
+    except Exception as e:  # a normal handoff or result still records the episode
+        log.warning("Could not identify the batch for %s: %s", run_id, e)
 
 
 def release_run(db, run_id: str) -> None:
@@ -13178,8 +13224,7 @@ def main(argv=None) -> int:
                     run_id = launch_run_id(db, result, started_at, batch, extra, resume)
                     if result.get("handed_off") and run_id:
                         handed_off = run_id
-                        if batch or batch_owns(db, run_id):
-                            note_batch_episode(db, run_id)
+                        handoff_batch_review(db, run_id, batch, started)
                     else:
                         try:
                             batch_step(db, status, bot.notify, run_id=run_id, launched=batch,
@@ -13220,7 +13265,9 @@ def main(argv=None) -> int:
             launched = None
             try:
                 launched = launch_if_current(db, pending if pending is not None else entry,
-                                             pending is not None, started, spawn)
+                                             pending is not None, started, spawn,
+                                             record=(lambda conn: record_batch_launch(db, conn, started, attempt))
+                                             if batch else None)
             finally:
                 if launched is None:
                     Path(result_path).unlink(missing_ok=True)
@@ -13559,7 +13606,7 @@ def main(argv=None) -> int:
             if acquired and by_itself and not manual and not second and not own and stock_full(wait_due):
                 run_lock.release()   # rc98: enough finished videos are ahead
                 return
-            attempt = uuid.uuid4().hex if not manual else ""
+            attempt = uuid.uuid4().hex if batch or not manual else ""
             daily_due = daily_wait = None
             if not manual and not second and not own and not (waited and not acquired):
                 daily_due, daily_wait = today.due_time(db, run_started), today.waiting(db)
@@ -13593,6 +13640,8 @@ def main(argv=None) -> int:
 
             def record(conn):
                 nonlocal wait_ended, lost_wait
+                if batch:
+                    return record_batch_launch(db, conn, batch_at, attempt)
                 if manual:
                     return True
                 if not second and not own:
@@ -13664,8 +13713,7 @@ def main(argv=None) -> int:
                     # slot is free; a /produce batch goes on at the decision (follow_review).
                     handed_off, daily_hand_off = True, daily_due_soon()
                     ping_healthcheck()
-                    if batch or batch_owns(coordinator.db, result["run_id"]):
-                        note_batch_episode(coordinator.db, result["run_id"])
+                    handoff_batch_review(db, result["run_id"], batch, batch_at)
                     # no drain from the daily hand-off's wait: the daily run it is for starts the queue when it ends
                     # (a late drain from this wait put a queued run ahead of it)
                     follow_review(result["run_id"], resend=False, drain=not daily_hand_off)

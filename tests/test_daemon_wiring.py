@@ -458,6 +458,74 @@ def test_a_finished_worker_never_settles_the_new_order_after_releasing_its_slot(
     assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
 
 
+@pytest.mark.parametrize("parked", [True, False])
+@pytest.mark.parametrize("status", ["scheduled", "rejected", "cancelled"])
+def test_an_unstarted_batch_never_adopts_a_different_worker(db, parked, status):
+    from src import control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    if parked:
+        assert control.keep_first_batch(db, {"batch": True, "content_format": "reel"}, stamp)
+    pending = db.get_setting(control.MANUAL_QUEUE_KEY)
+    db.create_run("other", "01_topic")
+    notices = []
+    assert not main.batch_step(db, status, lambda *a, **k: notices.append(a), run_id="other")
+    assert not notices and db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert db.get_setting(control.MANUAL_QUEUE_KEY) == pending
+    assert not main.batch_owns(db, "other")
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+    main.handoff_batch_review(db, "other", False, None)
+    main.handoff_batch_review(db, "stale", True, "prior-order")
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+    main.handoff_batch_review(db, "ours", True, stamp)
+    assert main.batch_owns(db, "ours") and not main.batch_owns(db, "other")
+
+
+def test_batch_worker_claim_survives_a_restart_before_handoff(db, monkeypatch):
+    from src import config, control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    entry = {"batch": True, "content_format": "reel"}
+
+    def record(conn):
+        return main.record_batch_launch(db, conn, stamp, "attempt-1")
+
+    with pytest.raises(OSError):
+        control.launch_if_current(db, entry, False, stamp, lambda: (_ for _ in ()).throw(OSError()), record=record)
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "attempt-1")
+    db.create_run("unrelated", "01_topic")
+    main.claim_run(db, "unrelated")
+    assert not main.batch_owns(db, "unrelated")
+    assert control.launch_if_current(db, entry, False, stamp, lambda: True, record=record)
+    db.create_run("ours", "01_topic")
+    main.claim_run(db, "ours")
+    main.release_run(db, "ours")
+    db.create_run("later", "01_topic")
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "another")
+    main.claim_run(db, "later")
+    assert main.batch_owns(db, "ours") and not main.batch_owns(db, "later")
+    assert main.batch_step(db, "rejected", lambda *a, **k: None, run_id="ours")
+    main.handoff_batch_review(db, "ours", True, stamp)
+    assert not main.batch_step(db, "rejected", lambda *a, **k: None, run_id="ours")
+
+
+def test_refusal_restores_the_previous_dispatch_and_legacy_reviews_still_work(db):
+    from datetime import UTC, datetime
+    from src import control
+
+    start = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, start)
+    db.set_setting("produce_launch", "previous")
+    assert "already in progress" in main.reserve_batch(db, 3, lambda: "already in progress", lambda: None)
+    assert db.get_setting("produce_launch") == "previous"
+    assert db.get_setting(control.BATCH_STARTED_KEY) == start
+    db.set_setting(control.BATCH_REMAINING_KEY, "2")
+    db.create_run("old_review", "01_topic")
+    assert main.batch_owns(db, "old_review")
+
+
 @pytest.mark.parametrize("size", [1, 3])
 def test_reservation_rechecks_an_episode_parked_after_the_first_queue_read(db, monkeypatch, size):
     from datetime import UTC, datetime

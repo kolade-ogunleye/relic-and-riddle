@@ -3219,8 +3219,10 @@ class PipelineCoordinator:
             return booked_version.CHANGED
         if not blocked and not held_unbooked and not future:
             return "That episode has no blocked booking."
-        if run.get("status") not in ("scheduled", "approved", "simulated") or any(
-                x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id)):
+        # For a healthy booking, offer and reserve both check the Reel's own receipts. Reserve repeats
+        # that check under the write lock. A separate Facebook photo or text post keeps its own consent.
+        if run.get("status") not in ("scheduled", "approved", "simulated") or (not future and any(
+                x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id))):
             return ("Its Reel may already be live (it was uploaded, or its outcome is unknown), so no new version is "
                     "made: check the platforms first.")
         if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later

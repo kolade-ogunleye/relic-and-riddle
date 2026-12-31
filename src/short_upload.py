@@ -972,7 +972,7 @@ class PrivateShorts:
                     _move(self.db, row, "spare", why="the video or its text changed since it was uploaded")
                 return {"state": "none"}
             if not self._choose(row, now, youtube_short_fields(current["metadata"])["first_comment"]):
-                return {"state": "none"}
+                return self._release_refused(row, now, "none")
         unread = any(r["id"] != row["id"] and r["video_id"] and r["video_id"] not in seen for r in rows)
         return self._make_public(up, row, now_seen, unread, now)
 
@@ -1060,6 +1060,24 @@ class PrivateShorts:
             owe(self.db, run_id, flow="public")   # before it is sent, so a stop leaves it said
             return None
 
+    def _release_refused(self, row: dict[str, Any], now: datetime, fallback: str) -> dict[str, Any]:
+        """A changed decision can persist. Leave the copy private and check hourly, as for the other release checks.
+
+        A competing claim or a new receipt needs normal reconciliation. Never replace it with a delayed retry.
+        """
+        run = row["run_id"]
+        if not _posted(self.db, run) or _public_records(self.db, run):
+            return {"state": fallback}
+        from .booked_version import may_send
+        with self.db._conn() as conn:
+            if may_send(conn, self.db, run, now):
+                return {"state": fallback}
+        event = "checked" if row["state"] == "private" else "wait"
+        if not _move(self.db, row, event, next_at=(now + HELD_FOR).timestamp(), quota=False,
+                     why="The booking or its approval changed. Check the Reel under Posting."):
+            return {"state": fallback}
+        return {"state": "held", "tell": ["held"]}
+
     def _choose(self, row: dict[str, Any], now: datetime, comment: str) -> bool:
         """The one step that chooses the copy to be made public: its Reel has posted, the run has no record of a
         Short, and no other copy was chosen (the unique index). `comment`: its first comment as approved now."""
@@ -1104,7 +1122,7 @@ class PrivateShorts:
         if seen != "private" and (changed or others_unread or seen == "other"):
             return self._wait(row, now, "" if row["detail"].get("said_public") else "YouTube could not be read")
         if not _move(self.db, row, "wait", changed=True, releasing_at=now):
-            return {"state": "busy"}
+            return self._release_refused(row, now, "busy")
         edit = youtube.make_public(video, target, bool(row["detail"].get("ai")), now)
         if edit["ai"] is not None:
             row["detail"]["ai_answer"] = edit["ai"]

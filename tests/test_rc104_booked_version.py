@@ -919,6 +919,110 @@ def test_a_discarded_cut_cannot_write_over_a_later_owner(booked, stage, late):
     assert TOPIC not in {t["id"] for t in b.db.ranked_topics()}
 
 
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("phase", ["choice", "visibility"])
+def test_a_changed_private_release_waits_an_hour_instead_of_polling_every_minute(
+        booked, monkeypatch, owner, phase):
+    from src import config, short_upload as shorts
+
+    b = booked
+    _current_cut(b, owner)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS_PRIVACY", "public")
+    monkeypatch.setattr(shorts, "switched_on", lambda: True)
+    shorts.ensure_schema(b.db)
+    assert shorts._insert(b.db, owner, "start", "fixture", {}, at=b.due - timedelta(minutes=30))
+    row = shorts.copies(b.db, owner)[0]
+    assert shorts._move(b.db, row, "named", video_id="fixture")
+    assert shorts._move(b.db, row, "shown_private")
+    assert b.db.claim_publication(owner, booking=b.reel, due=b.due.isoformat())
+    b.db.update_run(owner, "published")
+    shorts.owe(b.db, owner, b.due)
+    reads = []
+
+    def read(ids):
+        reads.append(ids)
+        return {"fixture": "private"}
+
+    publisher = SimpleNamespace(voice_gate=lambda *a: {"blocked": False})
+    sender = shorts.PrivateShorts(b.db, publisher, lambda _: {"metadata": {}}, lambda _: True)
+    monkeypatch.setattr(shorts, "YouTubeVideos", lambda *a: SimpleNamespace(read=read))
+    monkeypatch.setattr(sender, "_public_upload", lambda *a: False)
+    monkeypatch.setattr(shorts, "form_uploaded", lambda *a: {})
+    monkeypatch.setattr(shorts, "youtube_short_fields", lambda *a: {"first_comment": ""})
+    if phase == "visibility":
+        assert sender._choose(row, b.due, "")
+    _damage_approval(b.db, owner, "revision")
+    calls = []
+    for minute in (0, 1, 2, 59):
+        now = b.due + timedelta(minutes=minute)
+        for run in sender.releases_due(now):
+            calls.append(sender._release(None, run, now, None))
+    assert calls == [{"state": "held", "tell": ["held"]}] and reads == [["fixture"]]
+    waiting = shorts.copies(b.db, owner)[0]
+    assert "approval" in waiting["detail"]["why"] and not waiting["detail"].get("changed")
+    assert waiting["next_at"] == (b.due + timedelta(hours=1)).timestamp()
+    assert waiting["state"] == ("private" if phase == "choice" else "releasing")
+    assert sender.releases_due(b.due + timedelta(hours=1)) == [owner]
+    assert not b.db.list_publications(owner)
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("channel", ["upload-post:fb_text", "upload-post:fb_photo", "facebook",
+                                     "upload-post:fb_text_legacy", ""])
+@pytest.mark.parametrize("status", ["published", "unknown"])
+def test_booking_confirmation_checks_the_reel_receipt_through_the_real_button(booked, owner, channel, status):
+    from src import booked_version as hold, control
+
+    b = booked
+    _current_cut(b, owner)
+    before = _slots(b.db)
+    ran = []
+
+    def launch(source):
+        assert hold.paused(b.db, source)
+        ran.append(source)
+        return "Replacement queued."
+
+    def request(source, future=None):
+        return main.new_version(b.c, source, launch, expected=future)
+
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"newversion": request})
+    _, rows = handler("newversionask", str(b.db.run_key(owner)))
+    button = rows[0][0]["callback_data"]
+    assert button.startswith("newversion:")
+    b.db.record_publication(TOPIC, owner, channel, status, {})
+    handler(*button.split(":", 1))
+    safe = channel in ("upload-post:fb_photo", "upload-post:fb_text")
+    assert ran == ([owner] if safe else [])
+    assert hold.paused(b.db, owner) == safe
+    assert b.db.get_run(owner)["status"] == ("regenerate" if safe else "scheduled")
+    assert _slots(b.db) == before
+    assert b.db.list_publications(owner)[0]["status"] == status
+    handler(*button.split(":", 1))
+    assert ran == ([owner] if safe else [])
+
+
+@pytest.mark.parametrize("channel", ["upload-post:fb_photo", "upload-post:fb_text", "youtube-shorts", "facebook"])
+def test_booking_confirmation_rechecks_a_receipt_after_the_panel_and_offer(booked, monkeypatch, channel):
+    from src import booked_version as hold
+
+    b = booked
+    _current_cut(b, OLD)
+    plan, reserve = hold.offer(b.db, OLD), hold.reserve
+    assert plan
+
+    def late(db, run, accepted):
+        db.record_publication(TOPIC, run, channel, "unknown", {})
+        return reserve(db, run, accepted)
+
+    monkeypatch.setattr(hold, "reserve", late)
+    refusal = b.c.prepare_new_version(OLD, expected=plan)
+    safe = channel in ("upload-post:fb_photo", "upload-post:fb_text")
+    assert (refusal is None) == safe
+    assert hold.paused(b.db, OLD) == safe
+    assert b.db.get_run(OLD)["status"] == ("regenerate" if safe else "scheduled")
+
+
 def _current_cut(b, owner):
     _start(b)
     if owner == NEW:

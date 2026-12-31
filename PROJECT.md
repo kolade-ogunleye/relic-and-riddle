@@ -244,6 +244,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/picture_match.py` | Checks the archive description and photo review for the precise frame shown under a sentence. |
 | `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
 | `src/picture_sentence.py` | Finds the complete spoken sentences under each picture using the recorded word offsets. |
+| `src/picture_sources.py` | Verifies that a picture named in a script still has usable pixels and current rights, including reserve and search results. |
 | `src/picture_supply.py` | Checks that the script has enough usable pictures before a voice is recorded. |
 | `src/picture_set.py` | A topic's pictures and the state of each: used, off, a question, not usable (rc93). |
 | `src/platform_copy.py` | Each platform's own caption for one post, derived from the reviewed one; identical texts across platforms are not sent (release, 2026-12-05). |

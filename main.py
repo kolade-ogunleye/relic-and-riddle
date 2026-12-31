@@ -4818,7 +4818,9 @@ class PipelineCoordinator:
                         from src import picture_supply
                         folder = self.visual_engine.assets_dir / topic["id"]
                         picture_supply.confirm(topic, folder, run_dir, payload, scene_media, self._feedback(),
-                                               new_take=True)
+                                               new_take=True,
+                                               attempted=getattr(self, "_picture_attempt", None) == run_id,
+                                               turned=getattr(self, "_still_turned", None))
                     note_check.unchanged(self._feedback(), request)
                     made = self.audio_engine.generate_narration(payload["narration_script"], vo_path, licensed_only=licensed_req,
                                                                 allow_paid=allow_paid, speed=speed)
@@ -5004,10 +5006,6 @@ class PipelineCoordinator:
             sheet = fact_sheet.used_sheet(topic["id"], topic)
             note_check.before_voice(feedback, payload, sheet, checkpoints, saved_script)
             note_check.unchanged(self._feedback(), request)
-        from src import picture_supply, prevoice_lines
-        if scene_media and not kept_words and (run_dir / prevoice_lines.RECORD_FILE).is_file():
-            folder = self.visual_engine.assets_dir / topic["id"]
-            picture_supply.confirm(topic, folder, run_dir, payload, scene_media, self._feedback())
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -5637,6 +5635,11 @@ class PipelineCoordinator:
         title = topic.get("title", run_id)
         self._check_cancel(run_id)
         self._progress_note(run_id, title, 1, "Checking each line against the photos before the voice")
+        from src import picture_sources, picture_supply
+        folder = self.visual_engine.assets_dir / topic["id"]
+        orders = picture_supply.selections(topic, payload["narration_script"], self._feedback())
+        source_hashes = picture_sources.snapshot(folder, run_dir, photos)
+        self._picture_attempt = run_id
         verdicts = pl.judge(payload["narration_script"], photos, title)
         if verdicts is None:  # not stamped: asked again on the next run of this script
             return payload
@@ -5658,15 +5661,14 @@ class PipelineCoordinator:
         # is left to the render's fallback cascade (src/picture_coverage.py).
         # With the payload, protected "marvel" lines the fact check supports with a source are kept from the writer and
         # routed to the render's cascade (illustration panel, 2026-11-02).
-        missing = pl.needs_rewrite(verdicts, payload)
+        missing = picture_supply.unassigned(pl.needs_rewrite(verdicts, payload), orders)
         side_report: Dict[str, Any] = {}
         if missing:  # the picture side first: the reserve photos, then a bounded search for just these lines
             missing, verdicts, photos, side_report = self._picture_side(topic, run_id, run_dir, payload["narration_script"],
                                                                         verdicts, missing, photos)
             missing = pl.needs_rewrite(verdicts, payload) if missing else missing
-        from src import picture_supply
-        folder = self.visual_engine.assets_dir / topic["id"]
-        orders = picture_supply.selections(topic, payload["narration_script"], self._feedback())
+            added = [p for p in photos if p["file"] not in source_hashes]
+            source_hashes.update(picture_sources.snapshot(folder, run_dir, added))
         missing = picture_supply.rewrite(missing, topic, folder, verdicts, photos, orders)
         protected = pl.protected_sentences(payload)
         final, final_verdicts, rewritten, left, why_left = payload, verdicts, [], [], ""
@@ -5710,6 +5712,9 @@ class PipelineCoordinator:
                 left, missing = missing, []
                 why_left = "the kept script states a disputed fact in its opening, payoff or loop; a rewording would be refused"
                 log.info("Line-picture check: the kept script stands (%s).", why_left)
+        if missing and picture_supply.enabled() and not picture_supply.reserve_rewrite(run_dir):
+            left, missing = missing, []
+            why_left = "this run has already used its picture rewrite or could not record it"
         if missing:
             log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer once: %s",
                      len(missing), " | ".join(v["sentence"] for v in missing)[:300])
@@ -5737,6 +5742,10 @@ class PipelineCoordinator:
                 # The revision fell back to another script (the curated one): not a rewording of these lines, so
                 # the card would name sentences it never changed (review, 2026-10-28)
                 revised, why_left = None, "the rewording fell back to another script"
+            if revised is not None and orders:
+                new_lines = [" ".join(s.split()) for s in pl.sentences(revised["narration_script"])]
+                if any(new_lines.count(line) != 1 for line in orders):
+                    revised, why_left = None, "the rewording would lose a line with your chosen photo"
             if revised is not None and for_pictures:
                 changed = pl.other_lines_changed(payload["narration_script"], revised["narration_script"],
                                                  [v["sentence"] for v in missing])
@@ -5784,8 +5793,8 @@ class PipelineCoordinator:
             out.pop("picture_lines_note", None)
         try:
             record = run_dir / pl.RECORD_FILE
-            record.write_text(json.dumps({**out[pl.STAGE], "verdicts": final_verdicts, "photos": photos}, indent=1,
-                                         ensure_ascii=False), encoding="utf-8")
+            evidence = {**out[pl.STAGE], "verdicts": final_verdicts, "photos": photos, "sources": source_hashes}
+            record.write_text(json.dumps(evidence, indent=1, ensure_ascii=False), encoding="utf-8")
             checkpoints.complete(pl.STAGE, done, [record])
         except (OSError, ValueError) as e:
             log.debug("Line-picture verdict not recorded: %s", e)

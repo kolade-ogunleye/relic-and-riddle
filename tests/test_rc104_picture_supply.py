@@ -25,8 +25,11 @@ def episode(world, monkeypatch):
     monkeypatch.setattr(w.coord, "_script_progress", lambda *a: None)
     w.topic["title"] = "The harbour"
     w.files = []
+    import numpy as np
+    from PIL import Image
     for n, path in enumerate(w.media):
-        path.write_bytes(f"different photo {n}".encode())
+        data = np.random.default_rng(n).integers(0, 256, (160, 90, 3), dtype=np.uint8)
+        Image.fromarray(data).save(path, "PNG")
         row = a_row(path.name, title="An exterior panorama")
         row["vision_review"]["reason"] = "Wide exterior view of the whole site."
         w.files.append(row)
@@ -45,13 +48,20 @@ def episode(world, monkeypatch):
 
     monkeypatch.setattr(pl, "judge", judge)
 
-    def check(payload=None):
+    def prepare(payload=None):
         save_credits(w.media[0].parent, {"reviewed": True, "reviewed_by": "operator", "images": w.files})
         verified = payload if payload is not None else w.payload
         w.saved.write_text(json.dumps(verified), encoding="utf-8")
         return w.coord._script_for_voice(w.topic, "run_x", w.run_dir, False, verified, w.media,
                                          w.checkpoints, False, w.saved, lambda: {})
-    w.verify = check
+
+    def take(payload):
+        from src import picture_supply
+        picture_supply.confirm(w.topic, w.media[0].parent, w.run_dir, payload, w.media,
+                               w.coord._feedback(), new_take=True)
+        return payload
+    w.prepare, w.take = prepare, take
+    w.verify = lambda payload=None: take(prepare(payload))
     return w
 
 
@@ -160,3 +170,261 @@ def test_a_different_pool_cannot_use_the_old_verdict_to_buy_a_take(episode, monk
     w.media[1].unlink()
     with pytest.raises(MissingAssetsError, match="before the voice"):
         picture_supply.confirm(w.topic, w.media[0].parent, w.run_dir, final, w.media, {}, new_take=True)
+
+
+@pytest.mark.parametrize("fault", ["rights", "stale", "disappeared", "non-image", "unapproved", "empty", "different"])
+def test_a_shown_photo_must_be_available_even_if_nothing_needs_a_spare(episode, fault, tmp_path):
+    from src.credits import sha256_file
+
+    w = episode
+    w.payload["narration_script"] = w.payload["narration_script"].replace(MODERN, REWORDED)
+    result = w.prepare()
+    path = w.media[0]
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    if fault == "rights":
+        w.files[0]["license"] = "All rights reserved"
+    elif fault == "stale":
+        w.files[0]["source_sha256"] = "a" * 64
+    elif fault == "non-image":
+        path.write_bytes(b"not a photo")
+        w.files[0]["source_sha256"] = sha256_file(path)
+    elif fault == "disappeared":
+        path.unlink()
+    elif fault == "different":
+        other = tmp_path / path.name
+        other.write_bytes(w.media[1].read_bytes())
+        w.media[0] = other
+        w.take = lambda p: _take_at(w, p, path.parent)
+    elif fault == "unapproved":
+        data["reviewed"] = False
+    else:
+        data["images"] = []
+    save_credits(path.parent, data)
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(result)
+
+
+def _take_at(w, payload, root):
+    from src import picture_supply
+    picture_supply.confirm(w.topic, root, w.run_dir, payload, w.media, w.coord._feedback(), new_take=True)
+
+
+def test_a_re_encoded_copy_without_stored_hashes_is_not_a_spare(episode):
+    from PIL import Image
+
+    w = episode
+    with Image.open(w.media[0]) as im:
+        im.save(w.media[1], "PNG", compress_level=0)
+    assert w.media[0].read_bytes() != w.media[1].read_bytes()
+    w.coord.revise_fails = True
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.verify()
+
+
+def test_the_voice_check_never_blocks_reuse_of_a_recorded_take(episode):
+    from src.audio_engine import VOICEOVER_FILE
+
+    w = episode
+    w.files[1]["vision_review"]["reason"] = "Close-up detail of concrete."
+    w.coord.revise_fails = True
+    with pytest.raises(MissingAssetsError):
+        w.verify()
+    (w.run_dir / VOICEOVER_FILE).write_bytes(b"licensed take")
+    (w.run_dir / "words.json").write_text("[]", encoding="utf-8")
+    loaded = w.prepare(json.loads(w.saved.read_text(encoding="utf-8")))
+    assert loaded["narration_script"] == w.payload["narration_script"]
+    assert len(w.calls) == len(w.revisions) == 1
+
+
+def test_a_missing_plan_on_kept_words_is_checked_and_recorded_only_once(episode):
+    w = episode
+    save_credits(w.media[0].parent, {"reviewed": True, "reviewed_by": "operator", "images": w.files})
+    w.take(w.payload)
+    w.take(w.payload)   # another speed
+    photos = pl.pool_descriptions(w.media[0].parent, w.media)
+    assert len(w.calls) == 1 and w.checkpoints.reusable(pl.STAGE, pl.keys(w.payload["narration_script"], photos))
+
+
+def test_a_changed_pool_cannot_spend_another_rewrite_in_the_same_run(episode):
+    w = episode
+    w.coord.revise_fails = True
+    for detail in ("brick", "concrete"):
+        w.files[1]["vision_review"]["reason"] = f"Close-up detail of {detail}."
+        with pytest.raises(MissingAssetsError):
+            w.verify()
+    assert len(w.revisions) == 1
+
+
+def test_protected_lines_take_their_only_spare_before_a_flexible_line(episode):
+    from src import picture_supply
+
+    w = episode
+    folder = w.media[0].parent
+    save_credits(folder, {"reviewed": True, "reviewed_by": "operator", "images": w.files})
+    fixed = dict(sentence=REWORDED, kind="generable", visual="kind_of_thing", protected=True, sourced=True)
+    flexible = dict(sentence=MODERN, kind="generable", visual="kind_of_thing")
+    for pair in ([fixed, flexible], [flexible, fixed]):
+        rows = [{"sentence": INTRO, "kind": "shown", "photo": 1}, *pair]
+        photos = [{"file": p.name} for p in w.media]
+        assert picture_supply.rewrite([], w.topic, folder, rows, photos, {}) == [flexible]
+
+
+@pytest.mark.parametrize("method", ["note", "upload"])
+def test_a_chosen_picture_prevents_search_and_rewording_of_its_line(episode, monkeypatch, method):
+    from src import photo_directions as pd
+
+    w = episode
+    folder = w.media[0].parent
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    feedback = {}
+    if method == "upload":
+        pd.attach(data, folder, w.media[1], MODERN)
+    save_credits(folder, data)
+    if method == "note":
+        text = f"Use photo 2 for “{MODERN}”"
+        feedback = {"text": text, pd.FIELD: pd.capture(w.topic["id"], text)}
+    monkeypatch.setattr(w.coord, "_feedback", lambda: feedback)
+    judge = pl.judge
+
+    def named(*a):
+        rows = judge(*a)
+        if rows[1]["sentence"] == MODERN:
+            rows[1].update(kind="unshown", visual="named_subject")
+        return rows
+    monkeypatch.setattr(pl, "judge", named)
+    monkeypatch.setattr(w.coord, "_picture_side", lambda *a, **k: pytest.fail("searched for a selected line"))
+    w.saved.write_text(json.dumps(w.payload), encoding="utf-8")
+    script = w.coord._script_for_voice(w.topic, "run_x", w.run_dir, False, w.payload, w.media,
+                                       w.checkpoints, False, w.saved, lambda: {})
+    assert w.take(script)["narration_script"] == w.payload["narration_script"]
+    assert not w.revisions and len(w.calls) == 1
+
+
+@pytest.mark.parametrize("source", ["reserve", "search"])
+def test_a_description_without_its_source_cannot_authorize_a_take(episode, source):
+    w = episode
+    folder = w.media[0].parent
+    save_credits(folder, dict(reviewed=True, reviewed_by="operator", images=w.files))
+    name = "lost.jpg"
+    side = {"photos": [{"file": name, "text": "Complete harbour."}]}
+    if source == "search":
+        side["found"] = [dict(a_row(str(w.run_dir / "beat_images" / name)), looked="Complete harbour.")]
+    else:
+        side["reserve"] = [name]
+    (w.run_dir / pl.SIDE_FILE).write_text(json.dumps(side), encoding="utf-8")
+    photos = pl.pool_descriptions(folder, w.media) + side["photos"]
+    rows = pl.judge(w.payload["narration_script"], photos, w.topic["title"])
+    rows[1].update(kind="shown", visual="named_subject", photo=3)
+    key = pl.keys(w.payload["narration_script"], photos)
+    record = w.run_dir / pl.RECORD_FILE
+    record.write_text(json.dumps(dict(key, photos=photos, verdicts=rows)), encoding="utf-8")
+    w.checkpoints.complete(pl.STAGE, key, [record])
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(w.payload)
+
+
+def test_a_tampered_abstract_verdict_cannot_make_a_concrete_sentence_free(episode, monkeypatch):
+    w = episode
+    w.files[1]["vision_review"]["reason"] = "Close-up detail of concrete."
+    w.coord.revise_fails = True
+    with pytest.raises(MissingAssetsError):
+        w.verify()
+    path = w.run_dir / pl.RECORD_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["verdicts"][1]["visual"] = "abstract"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(pl, "judge", lambda *a: None)
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(w.payload)
+
+
+def test_a_partly_relevant_scale_model_is_a_plan_when_the_renderer_allows_it(episode):
+    from src import picture_supply
+
+    w = episode
+    folder = w.media[0].parent
+    w.files[1]["vision_review"].update(reason="Scale model of the whole site.", shows_topic="partly")
+    save_credits(folder, {"reviewed": True, "reviewed_by": "operator", "images": w.files})
+    rows = [{"sentence": INTRO, "kind": "shown", "photo": 1},
+            {"sentence": REWORDED, "kind": "unshown", "visual": "named_subject"}]
+    photos = [{"file": p.name} for p in w.media]
+    assert not picture_supply.gaps(w.topic, folder, rows, photos, {})
+
+
+def test_a_model_outage_makes_one_attempt_before_it_holds_the_new_take(episode, monkeypatch):
+    from src import picture_supply
+
+    w = episode
+    called = []
+    monkeypatch.setattr(pl, "judge", lambda *a: called.append(1))
+    payload = w.prepare()
+    attempt = getattr(w.coord, "_picture_attempt", None)
+    kwargs = {"attempted": True} if attempt == "run_x" else {}
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        picture_supply.confirm(w.topic, w.media[0].parent, w.run_dir, payload, w.media, {},
+                               new_take=True, **kwargs)
+    assert called == [1]
+
+
+
+@pytest.mark.parametrize("source", ["reserve", "search"])
+def test_a_current_side_photo_counts_only_while_the_original_evidence_holds(episode, monkeypatch, source):
+    import numpy as np
+    from PIL import Image
+
+    from src import image_review
+
+    w = episode
+    folder = w.media[0].parent
+    images = list(w.files)
+    side = {}
+
+    def write(path, seed):
+        path.parent.mkdir(exist_ok=True)
+        pixels = np.random.default_rng(seed).integers(0, 256, (160, 90, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(path, "PNG")
+
+    if source == "reserve":
+        extras = []
+        for i in range(image_review.CONTEXT_SHOTS_MAX + 1):
+            row = a_row(f"context-{i}.png", title="Quayside")
+            row["vision_review"].update(reason="A view across the harbour.", shows_topic="partly")
+            write(folder / row["file"], 10 + i)
+            extras.append(row)
+        images.extend(extras)
+        reserved, = image_review.reserve_photos(images)
+        path = folder / reserved["file"]
+        side["reserve"] = [path.name]
+    else:
+        path = w.run_dir / "beat_images" / "quay.png"
+        write(path, 20)
+        found = dict(a_row(str(path), title="Quayside"), looked="A view across the harbour.")
+        side["found"] = [found]
+    save_credits(folder, dict(reviewed=True, reviewed_by="operator", images=images))
+    side["photos"] = (pl.pool_descriptions(folder, [path]) if source == "reserve"
+                      else [pl.found_description(side["found"][0])])
+    (w.run_dir / pl.SIDE_FILE).write_text(json.dumps(side), encoding="utf-8")
+    judge = pl.judge
+
+    def harbour(*args):
+        rows = judge(*args)
+        rows[1].update(kind="shown", visual="named_subject", photo=3)
+        return rows
+
+    monkeypatch.setattr(pl, "judge", harbour)
+    w.take(w.payload)
+    w.take(w.payload)
+    assert len(w.calls) == 1
+    write(path, 61)   # Same name and caption, different picture.
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(w.payload)
+    assert len(w.calls) == 1
+
+
+def test_an_existing_pool_photo_cannot_be_substituted_under_an_old_description(episode):
+    w = episode
+    w.verify()
+    w.media[0].write_bytes(w.media[1].read_bytes())
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(w.payload)
+    assert len(w.calls) == 1

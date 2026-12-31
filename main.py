@@ -1317,7 +1317,13 @@ class PipelineCoordinator:
         fb = dict(getattr(self, "_operator_feedback", None) or {})
         if fb.get("from_run"):
             from src import improve
-            fb.update({k: v for k, v in (improve.operator_feedback(self.db, fb["from_run"]) or {}).items() if v})
+            from src.photo_directions import FIELD
+            current = improve.operator_feedback(self.db, fb["from_run"])
+            if current is not None:
+                # The latest note replaces its own fields together. Preserve the run and its earlier draft.
+                for name in ("text", "note", FIELD):
+                    fb.pop(name, None)
+                fb.update(current)
         return fb
 
     def _previous_run_dir(self) -> Optional[Path]:

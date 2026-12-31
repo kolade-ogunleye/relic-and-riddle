@@ -2200,18 +2200,19 @@ class ReviewPanel:
             self.bot._delete_soon(int(mid))
 
     # ---------------------------------------------------------- a note typed at a reason page
-    def _kept_note(self, view: dict[str, Any]) -> str:
-        """The words typed at this review's reason page, for the version in view; kept with the run, so leaving the
-        review loses nothing."""
+    def _note_record(self, view: dict[str, Any]) -> dict[str, Any]:
+        """Keep a note and its picture choices together for the revision in view."""
         try:
             note = json.loads(self.db.get_setting(NOTE + str(view.get("run"))) or "{}")
         except ValueError:
-            return ""
-        return (
-            str(note.get("text") or "")
-            if isinstance(note, dict) and note.get("revision") == view.get("revision")
-            else ""
-        )
+            return {}
+        if (isinstance(note, dict) and note.get("revision") == view.get("revision")
+                and note.get("run") == view.get("run")):
+            return note
+        return {}
+
+    def _kept_note(self, view: dict[str, Any]) -> str:
+        return str(self._note_record(view).get("text") or "")
 
     def _drop_note(self, run_id: str) -> None:
         self.db.set_setting(NOTE + run_id, "")
@@ -2234,16 +2235,15 @@ class ReviewPanel:
             view.get("video"),
         ):
             return False
-        self.db.set_setting(
-            NOTE + view["run"],
-            json.dumps(
-                {
-                    "run": view["run"],
-                    "revision": view["revision"],
-                    "text": "\n".join(t for t in (self._kept_note(view), text.strip()) if t),
-                }
-            ),
-        )
+        from .photo_directions import FIELD, extend
+        kept = self._note_record(view)
+        message = "\n".join(t for t in (str(kept.get("text") or ""), text.strip()) if t)
+        record = {"run": view["run"], "revision": view["revision"], "text": message}
+        if view.get("face") == "regen":
+            topic = (self.db.get_run(view["run"]) or {}).get("topic_id") or ""
+            if choices := extend(topic, message, kept):
+                record[FIELD] = choices
+        self.db.set_setting(NOTE + view["run"], json.dumps(record))
         view["face_until"] = self.clock() + REASON_SECONDS
         self.draw(view)
         return True
@@ -2943,7 +2943,10 @@ class ReviewPanel:
 
         regen = view.get("face") == "regen"
         wanted = "regenerate" if regen else "rejected"
-        note = self._kept_note(view)  # typed at this page, saved with the reason
+        from .photo_directions import FIELD
+        kept = self._note_record(view)
+        note = str(kept.get("text") or "")
+        choices = kept.get(FIELD) or ""
         if view.get("face") not in ("reject", "regen") or (action == "rvn" and not regen):
             return "Nothing was done. Tap Reject or New version first.", None
         if action == "rvs" and code not in reason_labels():
@@ -2958,7 +2961,7 @@ class ReviewPanel:
             return self._refused_decision(view), None
         if action == "rvn":
             if note:
-                record_reason(self.db, run_id, "other", "regenerate", note)
+                record_reason(self.db, run_id, "other", "regenerate", note, choices=choices)
             else:
                 note_done(self.db, run_id)  # no note is coming, so the new version does not wait for one
             self._after_decision(run_id, "regenerate", "other" if note else None)
@@ -2966,7 +2969,7 @@ class ReviewPanel:
             return "New version started" + (" (your note is kept)" if note else ""), wanted
         # With no note kept, the card asks for one and the new version starts on the note, Done or the window's end; a
         # note kept at the reason page is that note, so nothing is waited for
-        record_reason(self.db, run_id, code, wanted, note, note_asked=regen)
+        record_reason(self.db, run_id, code, wanted, note, note_asked=regen, choices=choices)
         self._after_decision(run_id, wanted, code)
         after = {**self.view(), "decision": wanted, "reason": code}
         if code == "other":  # the kept note is the operator's words: nothing more to ask

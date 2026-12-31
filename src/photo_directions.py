@@ -69,19 +69,43 @@ def attach(credits: Row, folder: Path, path: Path, line: str) -> None:
                      and r.get("sha256") != new["sha256"]] + [new]
 
 
-def _usable(folder: Path, data: Row) -> dict[int, Path]:
+def _usable(folder: Path, data: Row) -> dict[int, tuple[Path, str]]:
+    """Respect the existing sheet numbers. Missing legacy stamps and conflicting stamps are different cases."""
     if not picture_set.approved(data):
         return {}
-    return {p.number: p.path for p in picture_set.pictures(folder, data)
-            if p.state == "used" and not rights_gap(p.row)}
+    out = {}
+    for photo in picture_set.pictures(folder, data):
+        if photo.state != "used" or rights_gap(photo.row):
+            continue
+        digest = _digest(folder, photo.path)
+        vision = photo.row.get("vision_review") or {}
+        stamps = (photo.row.get("source_sha256"), photo.row.get("sha256"), vision.get("sha256"))
+        if all(stamp is None or stamp == digest for stamp in stamps):
+            out[photo.number] = (photo.path, digest)
+    return out
+
+
+def _orders(text: str) -> list[tuple[int, str]]:
+    return [(int(m[1]), words(m[2] or m[3])) for part in text.splitlines() if (m := _REQUEST.fullmatch(part.strip()))]
+
+
+def extend(topic_id: str, text: str, previous: Row) -> str:
+    """Adding words cannot revive an unverified old choice. A replacement is its own request."""
+    old = str(previous.get("text") or "")
+    saved = ""
+    if old and (text == old or text.startswith(old + "\n")):
+        saved = previous.get(FIELD) or ""
+        if not saved and any(_REQUEST.fullmatch(p.strip()) for p in old.splitlines()):
+            return json.dumps({"problem": STALE})
+    return capture(topic_id, text, saved)
 
 
 def capture(topic_id: str, text: str, saved: str = "") -> str:
     """Resolve the numbers at input. Retain the same bytes when more words are added later."""
-    orders = [m for part in text.splitlines() if (m := _REQUEST.fullmatch(part.strip()))]
-    if not orders:
-        return ""
     try:
+        orders = _orders(text)
+        if not orders:
+            return ""
         folder = topic_dir_of(topic_id)
         if not folder:
             raise ValueError(STALE)
@@ -90,11 +114,10 @@ def capture(topic_id: str, text: str, saved: str = "") -> str:
         if not isinstance(prev, list):
             raise ValueError(STALE)
         result: list[Row] = []
-        for m in orders:
-            n, sentence = int(m[1]), words(m[2] or m[3])
+        for n, sentence in orders:
             prior = next((r for r in prev if isinstance(r, dict) and r.get("number") == n
                           and r.get("sentence") == sentence and r.get("topic") == topic_id), None)
-            entry = prior or {**request(folder, choices[n], sentence), "number": n}
+            entry = prior or {"topic": topic_id, "sentence": sentence, "sha256": choices[n][1], "number": n}
             if entry in result:
                 continue
             if any(r["sha256"] == entry["sha256"] or r["sentence"] == sentence for r in result):
@@ -110,7 +133,8 @@ def selected(topic_id: str, sentences: list[str], feedback: Row) -> dict[str, Pa
     """Explicit directions must still name a usable photo. Do not transfer them to rewritten words."""
     folder = topic_dir_of(topic_id)
     saved = feedback.get(FIELD)
-    if not saved and any(_REQUEST.fullmatch(p.strip()) for p in str(feedback.get("text") or "").splitlines()):
+    orders = _orders(str(feedback.get("text") or ""))
+    if not saved and orders:
         # Older feedback with no snapshot must never bind a possibly reordered sheet.
         raise ValueError(STALE)
     if not folder:
@@ -123,6 +147,11 @@ def selected(topic_id: str, sentences: list[str], feedback: Row) -> dict[str, Pa
     if (not isinstance(uploads, list) or not isinstance(notes, list) or saved is not None and not notes
             or not all(isinstance(r, dict) for r in uploads + notes)):
         raise ValueError(STALE)
+    if notes and "text" in feedback:
+        if any(type(r.get("number")) is not int or not isinstance(r.get("sentence"), str) for r in notes):
+            raise ValueError(STALE)
+        if set(orders) != {(r["number"], r["sentence"]) for r in notes}:
+            raise ValueError(STALE)
     if not uploads and not notes:
         return {}
     targets = [" ".join(s.split()) for s in sentences]
@@ -131,7 +160,7 @@ def selected(topic_id: str, sentences: list[str], feedback: Row) -> dict[str, Pa
                and r["sentence"] not in overrides] + notes
     if not current:
         return {}
-    eligible = {p: _digest(folder, p) for p in _usable(folder, data).values()}
+    eligible = dict(_usable(folder, data).values())
     result: dict[str, Path] = {}
     for record in current:
         line = words(record.get("sentence"))

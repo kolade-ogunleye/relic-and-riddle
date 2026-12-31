@@ -157,3 +157,155 @@ def test_explicit_choice_overrides_an_upload_only_for_that_version(pool):
     assert directions.upload_target(f'~123 for “{OTHER}”') == ("~123", OTHER)
     with pytest.raises(ValueError):
         directions.upload_target("1 for the new subject")
+
+
+@pytest.mark.parametrize("button", ["Hook / story", "Same again, no reason", "In my words"])
+def test_choice_is_frozen_on_typing_across_reopening_and_late_taps(pool, db, tmp_path, monkeypatch, button):
+    from tests.test_rc86_a5_reason_note import _open, say
+    from tests.test_ui01e_review_panel import callback_for, make_bot, tap
+
+    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "new-shot", "New version")
+    assert db.get_run("new-shot")["topic_id"] == pool.name
+    chosen = picture_set.pictures(pool)[1].path
+    assert say(bot, NOTE) == []
+    data = load_credits(pool)
+    row = next(r for r in data["images"] if r["file"] == chosen.name)
+    data["images"].remove(row)
+    row["relevance"] = 99
+    data["images"].insert(0, row)
+    save_credits(pool, data)
+    assert picture_set.pictures(pool)[1].path != chosen
+    again, _ = make_bot(db, monkeypatch, fake)
+    assert say(again, "Please keep the other shots.", 902) == []
+    assert tap(again, callback_for(fake, mid, button), mid) == "regenerate"
+    feedback = improve.operator_feedback(db, "new-shot")
+    assert feedback["text"] == NOTE + "\nPlease keep the other shots."
+    assert directions.selected(pool.name, [LINE], feedback) == {LINE: chosen}
+
+
+def test_legacy_number_saved_without_a_digest_cannot_be_resolved_on_tap(pool, db, tmp_path, monkeypatch):
+    from src.review_panel import NOTE as field
+    from tests.test_rc86_a5_reason_note import _open
+    from tests.test_ui01e_review_panel import callback_for, tap
+
+    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "old-shot", "New version")
+    db.set_setting(field + "old-shot", json.dumps(
+        {"run": "old-shot", "revision": bot.review.view()["revision"], "text": NOTE}))
+    assert tap(bot, callback_for(fake, mid, "Same again, no reason"), mid) == "regenerate"
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, [LINE], improve.operator_feedback(db, "old-shot"))
+
+
+def test_removing_an_instruction_also_removes_its_saved_receipt(pool, db):
+    from types import SimpleNamespace
+
+    from main import PipelineCoordinator
+
+    db.create_run("reel", pool.name)
+    improve.record_reason(db, "reel", "pictures", "regenerate", NOTE)
+    prev = improve.operator_feedback(db, "reel")
+    worker = SimpleNamespace(db=db, _operator_feedback={**prev, "from_run": "reel", "previous": "preserved"})
+    improve.record_reason(db, "reel", "pictures", "regenerate", "Just keep the picture.")
+    updated = PipelineCoordinator._feedback(worker)
+    assert updated["previous"] == "preserved" and updated["text"] == "Just keep the picture."
+    assert directions.selected(pool.name, [LINE], updated) == {}
+    assert directions.FIELD not in updated
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, [LINE], {**prev, "text": NOTE.replace("2", "3")})
+
+
+def test_invalid_number_can_be_replaced_but_cannot_be_renewed_by_adding_words(pool, db):
+    db.create_run("reel", pool.name)
+    for n in (91, 1, 92, 3):
+        note = NOTE.replace("2", str(n))
+        improve.record_reason(db, "reel", "pictures", "regenerate", note)
+        if n > 3:
+            improve.record_reason(db, "reel", "pictures", "regenerate", note + "\nKeep the others.")
+            with pytest.raises(ValueError, match="chosen picture"):
+                directions.selected(pool.name, [LINE], improve.operator_feedback(db, "reel"))
+        else:
+            expect = picture_set.pictures(pool)[n - 1].path
+            assert directions.selected(pool.name, [LINE], improve.operator_feedback(db, "reel")) == {LINE: expect}
+
+
+@pytest.mark.parametrize("stamp", ["source_sha256", "sha256", "vision_review"])
+def test_an_earlier_approval_cannot_be_used_for_different_bytes(pool, stamp):
+    chosen = picture_set.pictures(pool)[1].path
+    data = load_credits(pool)
+    row = next(r for r in data["images"] if r["file"] == chosen.name)
+    if stamp == "vision_review":
+        row[stamp]["sha256"] = sha256_file(chosen)
+    else:
+        row[stamp] = sha256_file(chosen)
+    save_credits(pool, data)
+    assert directions.selected(pool.name, [LINE], {directions.FIELD: directions.capture(pool.name, NOTE)})
+    chosen.write_bytes(_picture(55))
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, [LINE], {directions.FIELD: directions.capture(pool.name, NOTE)})
+
+
+def test_retry_after_an_interrupted_author_answer_completes_one_upload(pool, db, tmp_path, monkeypatch):
+    def interrupted(*a):
+        raise InterruptedError("after credits")
+
+    wizard = ImageUpload(db, tmp_path / "staging", pool.parent)
+    state = wizard.begin(55, 11, f'1 for "{LINE}"', 42)
+    wizard.file(55, 11, _picture(82), state["id"])
+    for field in ("https://example.org/file", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"):
+        wizard.answer(55, 11, field)
+    monkeypatch.setattr(wizard, "cancel", interrupted)
+    with pytest.raises(InterruptedError):
+        wizard.answer(55, 11, "Photographer")
+    before = load_credits(pool)
+    assert len(before["images"]) == 4 and not before["reviewed"]
+    new = ImageUpload(db, tmp_path / "staging", pool.parent)
+    assert new.answer(55, 11, "Photographer")["stage"] == "complete"
+    assert load_credits(pool) == before
+    path, = pool.glob("telegram_*.png")
+    assert before[directions.SENT] == [directions.request(pool, path, LINE)]
+
+
+def test_first_render_and_resume_keep_the_photo_selected_before_the_queue_changed(pool, db):
+    from src import render_note
+
+    chosen = picture_set.pictures(pool)[1].path
+    key = render_note.stage(db, pool.name, NOTE)
+    data = load_credits(pool)
+    row = next(r for r in data["images"] if r["file"] == chosen.name)
+    data["images"].remove(row)
+    row["relevance"] = 99
+    data["images"].insert(0, row)
+    save_credits(pool, data)
+    assert picture_set.pictures(pool)[1].path != chosen
+    feedback = render_note.consume(db, pool.name, key)
+    assert feedback["text"] == NOTE
+    assert directions.selected(pool.name, [LINE], feedback) == {LINE: chosen}
+    assert render_note.consume(db, pool.name, key) is None
+    db.create_run("mine", pool.name)
+    for setting, value in render_note.settings("mine", pool.name, feedback).items():
+        db.set_setting(setting, value)
+    resumed = render_note.for_run(db, "mine")
+    assert directions.selected(pool.name, [LINE], resumed) == {LINE: chosen}
+    assert directions.selected(pool.name, [LINE], {}) == {}
+
+
+@pytest.mark.parametrize("damage", ["author", "pixels"])
+def test_a_replayed_upload_cannot_overwrite_a_changed_submission(pool, db, tmp_path, monkeypatch, damage):
+    def interrupted(*a):
+        raise InterruptedError("after credits")
+
+    wizard = ImageUpload(db, tmp_path / "staging", pool.parent)
+    state = wizard.begin(55, 11, f'1 for "{LINE}"', 42)
+    wizard.file(55, 11, _picture(44), state["id"])
+    for field in ("https://example.org/file", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"):
+        wizard.answer(55, 11, field)
+    monkeypatch.setattr(wizard, "cancel", interrupted)
+    with pytest.raises(InterruptedError):
+        wizard.answer(55, 11, "Photographer")
+    if damage == "pixels":
+        next(pool.glob("telegram_*.png")).write_bytes(_picture(45))
+    files = {p.name: p.read_bytes() for p in pool.glob("*") if p.is_file()}
+    new = ImageUpload(db, tmp_path / "staging", pool.parent)
+    with pytest.raises(ValueError):
+        new.answer(55, 11, "Photographer" if damage == "pixels" else "Another photographer")
+    assert files == {p.name: p.read_bytes() for p in pool.glob("*") if p.is_file()}

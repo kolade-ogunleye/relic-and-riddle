@@ -590,7 +590,8 @@ def reclassify_ledger(db) -> int:
 NOTE_ASKED, NOTE_DONE = "asked", "done"
 
 
-def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", note_asked: bool = False) -> None:
+def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", note_asked: bool = False,
+                  *, choices: str | None = None) -> None:
     """A reason chip after Reject/Regenerate (and any words you add). Kept for the regenerated run. `note_asked`: the
     card now asks for a note (the review panel's "Add a note for the new version"): the new version waits for it."""
     run = db.get_run(run_id) or {}
@@ -598,9 +599,10 @@ def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", n
            run_id=run_id, topic_id=run.get("topic_id"))
     value = {"reason": reason, "text": text, "decision": decision}
     if decision == "regenerate" and text:
-        from .photo_directions import FIELD, capture
-        previous = operator_feedback(db, run_id) or {}
-        if choices := capture(run.get("topic_id") or "", text, previous.get(FIELD) or ""):
+        from .photo_directions import FIELD, extend
+        if choices is None:
+            choices = extend(run.get("topic_id") or "", text, operator_feedback(db, run_id) or {})
+        if choices:
             value[FIELD] = choices
     if note_asked and not text:
         value["note"] = NOTE_ASKED

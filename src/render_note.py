@@ -39,7 +39,11 @@ def stage(db: Any, topic_id: str, text: str) -> str:
         raise ValueError(USAGE)
     telegram_state.initialize(db)
     key = secrets.token_hex(16)
-    telegram_state.put(db, PENDING, key, {"topic": topic_id, "text": text, "expires": time.time() + HOURS * 3600})
+    from .photo_directions import FIELD, capture
+    held: dict[str, Any] = {"topic": topic_id, "text": text, "expires": time.time() + HOURS * 3600}
+    if choices := capture(topic_id, text):
+        held[FIELD] = choices
+    telegram_state.put(db, PENDING, key, held)
     return key
 
 
@@ -63,7 +67,14 @@ def consume(db: Any, topic_id: str, key: str) -> dict[str, Any] | None:
     # A picture-only request should not invalidate the take. Any spoken direction in a mixed note is also
     # checked by note_check.concerns_words, whatever heading the note has.
     reason = "pictures" if _VISUAL.search(text) else "facts"
-    return {"first_topic": topic_id, "reason": reason, "text": text}
+    from .photo_directions import FIELD
+    return {"first_topic": topic_id, "reason": reason, "text": text,
+            **({FIELD: held[FIELD]} if FIELD in held else {})}
+
+
+def _saved(note: dict[str, Any]) -> dict[str, Any]:
+    from .photo_directions import FIELD
+    return {k: note[k] for k in ("first_topic", "reason", "text", FIELD) if k in note}
 
 
 def settings(run_id: str, topic_id: str, feedback: dict[str, Any] | None) -> dict[str, str]:
@@ -72,7 +83,7 @@ def settings(run_id: str, topic_id: str, feedback: dict[str, Any] | None) -> dic
         return {}
     if feedback["first_topic"] != topic_id or feedback.get("from_run"):
         raise ValueError("This render note is for a different topic.")
-    return {SAVED + run_id: json.dumps({k: feedback[k] for k in ("first_topic", "reason", "text")})}
+    return {SAVED + run_id: json.dumps(_saved(feedback))}
 
 
 def for_run(db: Any, run_id: str) -> dict[str, Any] | None:
@@ -87,4 +98,4 @@ def for_run(db: Any, run_id: str) -> dict[str, Any] | None:
             or not isinstance(held.get("text"), str) or not held["text"].strip() or not held.get("first_topic")
             or held["first_topic"] != (db.get_run(run_id) or {}).get("topic_id")):
         raise ValueError("Cannot verify the original render note. Check this run before resuming.")
-    return {k: held[k] for k in ("first_topic", "reason", "text")}
+    return _saved(held)

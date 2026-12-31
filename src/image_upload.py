@@ -192,7 +192,7 @@ class ImageUpload:
             self.save(chat, user, state)
             return state
         content = (self.root / (state["id"] + ".image")).read_bytes()
-        options = {"for_line": state["for_line"]} if state.get("for_line") else {}
+        options = {"for_line": state["for_line"], "upload_id": state["id"]} if state.get("for_line") else {}
         topic_id = add_image(self.db, self.assets, topic_ref(state["topic"]), state["rights"], content, user, **options)
         self.cancel(chat, user)
         return {"stage": "complete", "topic": topic_id, "message_id": state["message_id"]}

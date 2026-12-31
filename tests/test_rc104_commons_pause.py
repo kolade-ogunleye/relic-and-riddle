@@ -264,8 +264,55 @@ def test_a_manual_pause_during_child_startup_is_not_an_empty_search(isolated, mo
     assert ap.search_interrupted() and not isolated.asked
 
 
+@pytest.mark.parametrize("fault", ["manual", "429", "timeout", "api"])
+def test_a_standalone_beat_can_widen_after_a_refused_category_without_waiting_an_hour(
+        isolated, monkeypatch, fault):
+    from src import commons_pause
+
+    w = isolated
+    monkeypatch.setattr(commons, "_ANCHORS", {})
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    topic = {"id": "harbour", "title": "Harbour"}
+    query = "Harbour arch near quay"
+
+    def answer(url, **kw):
+        params = kw.get("params") or {}
+        w.asked.append(params)
+        if params.get("generator") == "search":
+            if not w.seconds and fault == "manual":
+                commons_pause.switch(w.db, True)
+            return Answer({"query": {"pages": {}}})
+        if not w.seconds:
+            if fault == "timeout":
+                raise requests.Timeout("test timeout")
+            if fault == "429":
+                resp = Answer({})
+                resp.status_code, resp.ok, resp.headers = 429, False, {"Retry-After": "601"}
+                return resp
+            return Answer({"error": {"code": "query-failed"}})
+        if params.get("srnamespace") == 14:
+            return Answer({"query": {"search": [{"title": "Category:Harbour"}]}})
+        return Answer({"query": {"pages": {"17": {"title": "Category:Harbour", "categoryinfo": {"files": 20}}}}})
+
+    monkeypatch.setattr(commons.requests, "get", answer)
+    _, tried = commons.search_widened(query, lambda: commons.topic_anchor(topic))
+    assert tried == [(query, 0)]
+    assert commons_pause.SKIPPED.get() is None
+    w.move(610)
+    commons_pause.switch(w.db, False)
+    w.db.set_setting(ap.RATE_LIMIT_SETTING, "")
+    ap._held_until = None
+    _, tried = commons.search_widened(query, lambda: commons.topic_anchor(topic))
+    assert len(tried) >= 2 and all("category:" in phrase for phrase, _ in tried[1:])
+    assert commons_pause.SKIPPED.get() is None
+
+
 @pytest.mark.parametrize("entry", ["cli", "telegram", "direct"])
-@pytest.mark.parametrize("mode", ["manual", "429", "busy", "late", "empty"])
+@pytest.mark.parametrize("mode", ["manual", "429", "busy", "late", "empty", "counts_timeout", "counts_lag",
+                                  "counts_503", "counts_error", "counts_errors", "title_error", "title_errors",
+                                  "query_error", "query_errors"])
 def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         isolated, monkeypatch, tmp_path, capsys, mode, entry):
     import sys
@@ -299,6 +346,27 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         w.answer.status_code, w.answer.ok, w.answer.headers = 429, False, {"Retry-After": "601"}
     elif mode == "empty":
         w.answer = Answer({"query": {"search": []}})
+    elif mode.startswith(("counts_", "title_", "query_")):
+        topic = {"id": tid, "title": "Harbour"}
+        monkeypatch.setattr(w.db, "get_topic_by_id", lambda *a: topic)
+        monkeypatch.setattr(tg, "topic_for", lambda *a: topic)
+
+        def answer(url, **kw):
+            params = kw.get("params") or {}
+            w.asked.append((url, params))
+            if mode.startswith("counts_") and params.get("srnamespace") == 14:
+                return Answer({"query": {"search": [{"title": "Category:Harbour"}]}})
+            if mode == "counts_timeout":
+                raise requests.Timeout("test timeout")
+            if mode == "counts_lag":
+                raise commons.ServerLag("test server lag")
+            if mode == "counts_503":
+                raise requests.HTTPError("test unavailable")
+            if mode.endswith("_errors"):
+                return Answer({"errors": [{"code": "query-failed"}]})
+            return Answer({"error": {"code": "query-failed"}})
+
+        monkeypatch.setattr(commons.requests, "get", answer)
 
     def ordinary(*a, **kw):
         if mode == "manual":
@@ -311,7 +379,7 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         return []
 
     monkeypatch.setattr(child, "search_graded", lambda *a, **kw: [])
-    monkeypatch.setattr(child, "search", ordinary)
+    monkeypatch.setattr(child, "search", commons.search if mode.startswith("query_") else ordinary)
     monkeypatch.setattr(museum_sources, "search_all", museum)
     if entry == "telegram":
         if mode == "empty":
@@ -319,6 +387,9 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         else:
             with pytest.raises(NotNow, match="busy|paused|interrupted|429"):
                 tg.fetch_images(w.db, tmp_path, tg.topic_ref(tid))
+    elif entry == "direct" and mode.startswith("query_"):
+        with pytest.raises(requests.RequestException):
+            child.fetch_topic(topic, spec, assets_dir=tmp_path)
     elif entry == "direct":
         assert child.fetch_topic(topic, spec, assets_dir=tmp_path) == 0
     else:
@@ -335,8 +406,14 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         assert w.asked
     else:
         assert (tid, "") not in commons._ANCHORS
-        assert len(w.asked) == int(mode != "manual")
-    assert all(params.get("srnamespace") == 14 for _, params in w.asked)
+        if mode.startswith("counts_"):
+            assert any(params.get("prop") == "categoryinfo" for _, params in w.asked)
+        else:
+            assert len(w.asked) == int(mode != "manual")
+    if mode.startswith("query_"):
+        assert all(params.get("generator") == "search" for _, params in w.asked)
+    elif not mode.startswith("counts_"):
+        assert all(params.get("srnamespace") == 14 for _, params in w.asked)
     if mode == "late":
         assert w.seconds >= 610 and not commons.search_rest_seconds()
 

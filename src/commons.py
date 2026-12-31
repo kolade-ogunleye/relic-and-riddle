@@ -261,6 +261,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
             commons_pause.interrupted()
         raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     if commons_pause.SKIPPED.get() and is_wikimedia(host):
+        if search_rest_seconds():
+            raise requests.RequestException("Commons is too busy. Wait for the next picture search.")
         raise requests.RequestException("This picture search was interrupted. Wait for the next pass.")
     pictures = commons_pause.picture_request(host, urlparse(str(url or "")).path)
     if not pictures and _searches(params) and search_rest_seconds(host):
@@ -545,7 +547,7 @@ def _listed(category: str, kind: str, **params) -> dict:
     data = _get(API, params={"action": "query", "format": "json", "generator": "categorymembers", "gcmtype": kind,
                              "gcmtitle": "Category:" + category.removeprefix("Category:").strip(),
                              "gcmlimit": LIST_BATCH, **params}, timeout=30).json()
-    if error := data.get("error"):   # never read as an empty category
+    if error := data.get("error") or data.get("errors"):   # never read as an empty category
         raise requests.RequestException(f"Commons did not list {category}: {str(error)[:200]}")
     return data
 
@@ -573,7 +575,7 @@ def category_names(category: str) -> tuple[list[str], list[str]]:
     data = _get(API, params={"action": "query", "format": "json", "list": "categorymembers", "cmprop": "title|type",
                              "cmtype": "file|subcat", "cmlimit": NAMES_BATCH,
                              "cmtitle": "Category:" + category.removeprefix("Category:").strip()}, timeout=30).json()
-    if error := data.get("error"):   # never read as an empty category
+    if error := data.get("error") or data.get("errors"):   # never read as an empty category
         raise requests.RequestException(f"Commons did not name what {category} holds: {str(error)[:200]}")
     members = (data.get("query") or {}).get("categorymembers") or []
     return ([m["title"] for m in members if m.get("type") == "file"],
@@ -596,7 +598,7 @@ def described(titles: list[str]) -> list:
     data = _get(API, params={"action": "query", "format": "json", "titles": "|".join(titles),
                              **FILE_PROPS, "prop": FILE_PROPS["prop"] + "|entityterms", "wbetterms": "label"},
                 timeout=30).json()
-    if error := data.get("error"):
+    if error := data.get("error") or data.get("errors"):
         raise requests.RequestException(f"Commons did not describe {len(titles)} files: {str(error)[:200]}")
     place = {title: n for n, title in enumerate(titles)}
     pages = [page | {"caption": " ".join((page.get("entityterms") or {}).get("label") or [])}
@@ -654,13 +656,27 @@ def varied(cands: list[dict]) -> list[dict]:
     return [cand for _, cand in sorted(zip(turns, cands, strict=True), key=lambda row: row[0])]
 
 
+def _picture_data(response: requests.Response) -> dict:
+    """A successful HTTP exchange can still contain a failed MediaWiki query."""
+    from . import commons_pause
+
+    try:
+        data = response.json()
+        if not isinstance(data, dict) or "error" in data or "errors" in data:
+            raise ValueError("no usable search result")
+        return data
+    except (TypeError, ValueError) as exc:
+        commons_pause.interrupted()
+        raise requests.RequestException("Commons did not return a complete picture search.") from exc
+
+
 def search(query: str, limit: int = 50, max_wait: int = 60) -> list:
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit, **FILE_PROPS,
     }
     resp = _get(API, params=params, timeout=30, max_wait=max_wait)
-    data = resp.json()
+    data = _picture_data(resp)
     # A deepcategory: over a large tree is applied to only some of it ("Deep category query returned too many
     # categories. Only a subset of categories has been applied."): said, so a widened search is not taken as whole.
     warning = str((data.get("warnings") or {}).get("search") or "")
@@ -727,7 +743,7 @@ def _files(categories: List[str], max_wait: int) -> dict:
     resp = _get(API, params={"action": "query", "format": "json", "prop": "categoryinfo",
                              "titles": "|".join(categories)}, timeout=20, max_wait=max_wait)
     out = {}
-    for page in (resp.json().get("query") or {}).get("pages", {}).values():
+    for page in (_picture_data(resp).get("query") or {}).get("pages", {}).values():
         info = page.get("categoryinfo") or {}
         out[page.get("title")] = (int(info.get("files") or 0), int(info.get("subcats") or 0))
     return out
@@ -818,6 +834,9 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
     texts = [_words(" ".join([str(im.get("title") or ""), str(im.get("description") or "")]
                              + [str(c) for c in im.get("categories") or []])) for im in photos or []]
     filed = [{normalize(str(c)) for c in im.get("categories") or []} for im in photos or []]
+    from . import commons_pause
+    # Beat lookups also need to distinguish a failed request from a confirmed empty category.
+    token = commons_pause.SKIPPED.set(False) if commons_pause.SKIPPED.get() is None else None
     scored = {}
     try:
         order = 0
@@ -860,14 +879,18 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
             found = {"kind": "category", "name": cat.split(":", 1)[-1], "deep": named}
             break
     except Exception as e:  # the anchor only widens a search: never a reason for the beat's search to fail
+        commons_pause.interrupted()
         log.info("Commons category of %s not looked up (%s).", topic.get("id"), e)
         return None   # not cached: asked again next time
+    finally:
+        skipped = commons_pause.SKIPPED.get()
+        if token is not None:
+            commons_pause.SKIPPED.reset(token)
     if found is None and not place:
         lat, lon = _float(loc.get("latitude")), _float(loc.get("longitude"))
         if lat is not None and lon is not None and (lat, lon) != (0.0, 0.0):
             found = {"kind": "near", "lat": lat, "lon": lon}
-    from . import commons_pause
-    if commons_pause.SKIPPED.get() or (found is None and search_rest_seconds()):
+    if skipped or (found is None and search_rest_seconds()):
         return None   # an interrupted search says nothing about the topic's categories
     _ANCHORS[key] = (time.monotonic(), found)
     return found
@@ -1002,7 +1025,7 @@ def find_categories(topic_text: str, limit: int = 5, max_wait: int = 30) -> List
     }
     try:
         resp = _get(API, params=params, timeout=20, max_wait=max_wait)
-        results = resp.json().get("query", {}).get("search", [])
+        results = _picture_data(resp).get("query", {}).get("search", [])
         return [r["title"] for r in results if r.get("title")]
     except Exception:
         from . import commons_pause

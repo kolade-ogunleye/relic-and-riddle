@@ -412,6 +412,7 @@ def prover(world):
     w.found = 9
 
     def ensure_pool(topic, assets_dir=None, beats=None, refresh=False, documentary=False):
+        ap._fetch_rate_limited.set(False)   # the real entry point starts a new search, even on the same thread
         w.paid.append("pictures")
         _photo_set(w.assets / topic["id"], w.found)
         return w.found >= 9

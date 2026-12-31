@@ -1052,7 +1052,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     from . import operator_photos
     pinned = pinned or {}
     if pinned:
-        operator_photos.initial(report, out, pinned, pool)
+        operator_photos.initial(report, out, pinned, pool, beats)
     if not config.PICTURE_VISION_CHECK or not getattr(config, "PRE_RENDER_PICTURE_FIT", True):
         report["stopped"] = "off"
         return out, report

@@ -349,3 +349,41 @@ def test_joining_other_shots_preserves_complete_timing_for_certification(tmp_pat
     assert merged["words"] == beats[2]["words"] + beats[3]["words"]
     assert merged["after"] == beats[3]["after"]
     assert op.certify(choices, tmp_path, cut, pictures, fit) == {1: choices[0]}
+
+
+@pytest.mark.parametrize("method", ["note", "upload"])
+def test_joining_the_rest_of_a_sentence_never_reassigns_the_selected_photo(tmp_path, pool, monkeypatch, method):
+    line = ("When the survey team reached the quarry, they saw a massive stone block, "
+            "still attached to the bedrock.")
+    photos, feedback = _order(pool, method=method, line=line)
+    beats = script(tmp_path, line, cuts=[7, 13])
+    chosen, pins = _plan(tmp_path, pool, beats, feedback, photos)
+    assert pins == {0: photos[1]}
+    _answers(monkeypatch)
+    shots, fit = plan(tmp_path, beats, [photos[0], photos[2], photos[0]], extras=[photos[1]], pinned=pins)
+    joined = script(tmp_path, line, cuts=[7])
+    assert op.locked(op.place(chosen, tmp_path, joined)) == {1: photos[1]}
+    report = scene_planner.remap_beats(fit, [0, 1, 1], shots[:2])
+    assert op.certify(chosen, tmp_path, joined, shots[:2], report) == {0: chosen[0]}
+
+
+@pytest.mark.parametrize("damage", ["moved", "shortened", "missing tier"])
+def test_the_original_request_has_to_survive_even_when_a_new_assignment_would_fit(
+        tmp_path, pool, monkeypatch, damage):
+    line = "When they came back, the chamber was gone."
+    photos, feedback = _order(pool, line=line)
+    beats = script(tmp_path, line, cuts=[5])
+    choices, pins = _plan(tmp_path, pool, beats, feedback, photos)
+    assert pins == {0: photos[1]}
+    _answers(monkeypatch)
+    shots, fit = plan(tmp_path, beats, [photos[0], photos[2]], extras=[photos[1]], pinned=pins)
+    if damage == "missing tier":
+        fit["tiers"] = []
+    elif damage == "shortened":
+        beats = script(tmp_path, line, cuts=[4])
+    else:
+        beats = script(tmp_path, line, cuts=[3])
+        shots.reverse()
+        fit["tiers"][0]["beat"] = 2
+    with pytest.raises(MissingAssetsError):
+        op.certify(choices, tmp_path, beats, shots, fit)

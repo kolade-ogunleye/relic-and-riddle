@@ -77,14 +77,8 @@ def prepare(orders: dict[str, Path], media: list[Path]) -> list[Choice]:
     return result
 
 
-def place(choices: list[Choice], folder: Path, beats: list[Row]) -> dict[int, Choice]:
-    """Keep requests in spoken order with the most requested words and fewest unrelated words.
-
-    A sentence may span multiple shots. Keep the best assignment ending at each shot, preferring
-    earlier shots on equal coverage. Never place a picture outside its verified words.
-    """
-    if not choices:
-        return {}
+def _requests(choices: list[Choice], folder: Path, beats: list[Row]
+              ) -> tuple[dict[int, Choice], list[tuple[int, ...]]]:
     rows, _ = picture_sentence.read_plan(folder)
     lines = [" ".join(row["sentence"].split()) for row in rows]
     voice = picture_sentence._voice_words(folder) or []
@@ -96,6 +90,18 @@ def place(choices: list[Choice], folder: Path, beats: list[Row]) -> dict[int, Ch
         if lines.count(choice.line) != 1 or lines.index(choice.line) in targets:
             raise MissingAssetsError(photo_directions.STALE)
         targets[lines.index(choice.line)] = choice
+    return targets, spans
+
+
+def place(choices: list[Choice], folder: Path, beats: list[Row]) -> dict[int, Choice]:
+    """Keep requests in spoken order with the most requested words and fewest unrelated words.
+
+    A sentence may span multiple shots. Keep the best assignment ending at each shot, preferring
+    earlier shots on equal coverage. Never place a picture outside its verified words.
+    """
+    if not choices:
+        return {}
+    targets, spans = _requests(choices, folder, beats)
     # (words from requested lines, negative other words, negative shot indices) in priority order.
     paths: dict[int, tuple[int, int, tuple[int, ...]]] = {-1: (0, 0, ())}
     for target in sorted(targets):
@@ -116,7 +122,12 @@ def locked(choices: dict[int, Choice]) -> dict[int, Path]:
     return {k: c.photo for k, c in choices.items()}
 
 
-def initial(report: Row, shots: list[Path], pins: dict[int, Path], pool: list[Path]) -> None:
+def _window(beat: Row, photo: Path) -> str:
+    return fingerprint([beat.get("word_span"), beat.get("text"), photo.name])
+
+
+def initial(report: Row, shots: list[Path], pins: dict[int, Path], pool: list[Path],
+            beats: list[Row] | None = None) -> None:
     """Keep this separate from machine matches. No match cache entry or crop evidence is invented."""
     from .picture_checks import still_kind
 
@@ -125,6 +136,8 @@ def initial(report: Row, shots: list[Path], pins: dict[int, Path], pool: list[Pa
             raise MissingAssetsError(MOVED)
         shots[k] = photo
         report["tiers"].append({"beat": k + 1, "tier": TIER, "to": photo.name, "cascade": False})
+    if beats is not None:
+        report["operator_windows"] = [_window(beats[k], pins[k]) for k in sorted(pins)]
 
 
 def indices(report: Row) -> set[int]:
@@ -134,12 +147,25 @@ def indices(report: Row) -> set[int]:
 
 def certify(choices: list[Choice], folder: Path, beats: list[Row], scenes: list[Path], report: Row
             ) -> dict[int, Choice]:
-    """Recompute ownership for the actual cut, including merges, splits and repair passes."""
-    pins = place(choices, folder, beats)
-    if not pins:
+    """Check the actual selected windows. Edits elsewhere can change the ranking of other shots."""
+    if not choices:
         return {}
     if len(beats) != len(scenes):
         raise MissingAssetsError(MOVED)
+    if "operator_windows" in report:
+        targets, spans = _requests(choices, folder, beats)
+        placed = sorted(indices(report))
+        if len(placed) != len(targets) or any(not 0 <= k < len(beats) for k in placed):
+            raise MissingAssetsError(MOVED)
+        pins = {}
+        for target, k in zip(sorted(targets), placed, strict=True):
+            if target not in spans[k]:
+                raise MissingAssetsError(MOVED)
+            pins[k] = targets[target]
+        if report["operator_windows"] != [_window(beats[k], pins[k].photo) for k in placed]:
+            raise MissingAssetsError(MOVED)
+    else:
+        pins = place(choices, folder, beats)
     receipts = []
     for k, c in pins.items():
         if (scenes[k] != c.photo or not c.source_hash or not c.photo_hash

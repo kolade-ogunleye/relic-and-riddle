@@ -4814,6 +4814,11 @@ class PipelineCoordinator:
                 vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
 
                 def voice_at(speed):
+                    if allow_paid:
+                        from src import picture_supply
+                        folder = self.visual_engine.assets_dir / topic["id"]
+                        picture_supply.confirm(topic, folder, run_dir, payload, scene_media, self._feedback(),
+                                               new_take=True)
                     note_check.unchanged(self._feedback(), request)
                     made = self.audio_engine.generate_narration(payload["narration_script"], vo_path, licensed_only=licensed_req,
                                                                 allow_paid=allow_paid, speed=speed)
@@ -4999,6 +5004,10 @@ class PipelineCoordinator:
             sheet = fact_sheet.used_sheet(topic["id"], topic)
             note_check.before_voice(feedback, payload, sheet, checkpoints, saved_script)
             note_check.unchanged(self._feedback(), request)
+        from src import picture_supply, prevoice_lines
+        if scene_media and not kept_words and (run_dir / prevoice_lines.RECORD_FILE).is_file():
+            folder = self.visual_engine.assets_dir / topic["id"]
+            picture_supply.confirm(topic, folder, run_dir, payload, scene_media, self._feedback())
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -5655,6 +5664,10 @@ class PipelineCoordinator:
             missing, verdicts, photos, side_report = self._picture_side(topic, run_id, run_dir, payload["narration_script"],
                                                                         verdicts, missing, photos)
             missing = pl.needs_rewrite(verdicts, payload) if missing else missing
+        from src import picture_supply
+        folder = self.visual_engine.assets_dir / topic["id"]
+        orders = picture_supply.selections(topic, payload["narration_script"], self._feedback())
+        missing = picture_supply.rewrite(missing, topic, folder, verdicts, photos, orders)
         protected = pl.protected_sentences(payload)
         final, final_verdicts, rewritten, left, why_left = payload, verdicts, [], [], ""
         if missing and for_pictures:
@@ -5737,6 +5750,8 @@ class PipelineCoordinator:
                 again = pl.judge(revised["narration_script"], photos, title)
                 now = pl.sentences(revised["narration_script"])
                 still = pl.needs_rewrite(again, revised) if again is not None else [v for v in missing if v["sentence"] in now]
+                if again is not None:
+                    still = picture_supply.rewrite(still, topic, folder, again, photos, orders)
                 if still:
                     revised, why_left = None, "the rewording still names something no photo shows"
                 else:

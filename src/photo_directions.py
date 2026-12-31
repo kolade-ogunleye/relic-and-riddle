@@ -20,12 +20,14 @@ FIELD = "photo_directions"
 SENT = "sent_for"
 HELP = 'To choose a photo, put Use photo 3 for “the complete sentence” on its own line.'
 STALE = "Your chosen picture or sentence changed. Check Pictures and send the choice again."
+# Only a single quotation can label a photo. The next quoted clause can be a wording veto.
+_LABEL = r'(?:“((?:[^“”\r\n]|“[^“”\r\n]*”)+)”|"([^"\r\n]+)")'
 _REQUEST = re.compile(
     r"(?:please\s+)?(?:(?:use|put|show|choose|place|pin)\s+)?(?:photo(?:graph)?|picture|image)\s*#?(\d{1,4})"
     r"\s+(?:for|on|with|during)\s+(?:the\s+)?(?:(?:line|sentence)\s+)?"
-    r'(?:“(.+)”|"(.+)")\s*[.!]?', re.I,
+    + _LABEL + r"\s*[.!]?", re.I,
 )
-_UPLOAD = re.compile(r'(\S+)\s+for\s+(?:“(.+)”|"(.+)")', re.I)
+_UPLOAD = re.compile(r"(\S+)\s+for\s+" + _LABEL, re.I)
 
 
 def words(value: Any) -> str:

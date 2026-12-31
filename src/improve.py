@@ -601,7 +601,8 @@ def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", n
     if decision == "regenerate" and text:
         from .photo_directions import FIELD, extend
         if choices is None:
-            choices = extend(run.get("topic_id") or "", text, operator_feedback(db, run_id) or {})
+            earlier = operator_feedback(db, run_id) or {}
+            choices = extend(run.get("topic_id") or "", text, earlier if earlier.get("decision") == decision else {})
         if choices:
             value[FIELD] = choices
     if note_asked and not text:

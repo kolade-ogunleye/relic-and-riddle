@@ -289,7 +289,7 @@ def test_first_render_and_resume_keep_the_photo_selected_before_the_queue_change
     assert directions.selected(pool.name, [LINE], {}) == {}
 
 
-@pytest.mark.parametrize("damage", ["author", "pixels"])
+@pytest.mark.parametrize("damage", ["author", "pixels", "lost id", "changed id", "owner", "own work"])
 def test_a_replayed_upload_cannot_overwrite_a_changed_submission(pool, db, tmp_path, monkeypatch, damage):
     def interrupted(*a):
         raise InterruptedError("after credits")
@@ -304,10 +304,22 @@ def test_a_replayed_upload_cannot_overwrite_a_changed_submission(pool, db, tmp_p
         wizard.answer(55, 11, "Photographer")
     if damage == "pixels":
         next(pool.glob("telegram_*.png")).write_bytes(_picture(45))
+    if damage not in ("author", "pixels"):
+        data = load_credits(pool)
+        row = next(r for r in data["images"] if r.get("wizard_id"))
+        if damage == "lost id":
+            del row["wizard_id"]
+        elif damage == "changed id":
+            row["wizard_id"] = "b" * 32
+        elif damage == "owner":
+            row["uploaded_by"] = "23"
+        elif damage == "own work":
+            row["own_work"] = True
+        save_credits(pool, data)
     files = {p.name: p.read_bytes() for p in pool.glob("*") if p.is_file()}
     new = ImageUpload(db, tmp_path / "staging", pool.parent)
     with pytest.raises(ValueError):
-        new.answer(55, 11, "Photographer" if damage == "pixels" else "Another photographer")
+        new.answer(55, 11, "Another photographer" if damage == "author" else "Photographer")
     assert files == {p.name: p.read_bytes() for p in pool.glob("*") if p.is_file()}
 
 
@@ -418,3 +430,58 @@ def test_restarting_a_completed_upload_cannot_revive_an_excluded_picture(pool, d
         if interruption == "lost staged file":
             assert new.begin(55, 11, "1", 43)["stage"] == "file"
     assert before == load_credits(pool) and list(pool.glob("telegram_*.png")) == [path]
+
+
+@pytest.mark.parametrize(("left", "right"), [("“", "”"), ('"', '"')])
+@pytest.mark.parametrize("between", [" and ", " then ", ". ", "; "])
+def test_a_second_quoted_instruction_cannot_be_swallowed_by_the_photo_label(pool, db, left, right, between):
+    from src import note_check, render_note
+
+    veto = f"Do not say {left}Corona satellite{right}."
+    phrase = f"{left}{LINE}{right}{between}{veto}"
+    mixed = f"Use photo 2 for {phrase}"
+    kept = render_note.consume(db, pool.name, render_note.stage(db, pool.name, mixed))
+    assert note_check.concerns_words(kept)
+    with note_check.writing(kept):
+        assert veto in note_check.wording()
+    assert not directions.capture(pool.name, mixed)
+    with pytest.raises(ValueError):
+        directions.upload_target(f"1 for {phrase}")
+
+
+def test_a_new_photo_number_does_not_change_the_spoken_part_of_a_mixed_note(pool, db):
+    from src import note_check, render_note
+
+    def with_photo(n):
+        text = NOTE.replace("photo 2", f"photo {n}") + '\nDo not say “Corona satellite”.'
+        return render_note.consume(db, pool.name, render_note.stage(db, pool.name, text))
+
+    first, other = with_photo(2), with_photo(1)
+    assert note_check.identity(first) and note_check.identity(first) == note_check.identity(other)
+    assert directions.selected(pool.name, [LINE], first) != directions.selected(pool.name, [LINE], other)
+    note_check.unchanged(other, note_check.identity(first))
+    with pytest.raises(note_check.NoteConflict):
+        note_check.unchanged({**first, "text": first["text"].replace("satellite", "photo")}, note_check.identity(first))
+
+
+@pytest.mark.parametrize("label", ['He said “Stop.”', 'He said "Go now."'])
+def test_a_quotation_inside_one_photo_label_survives(pool, label):
+    text = f'Use photo 2 for “{label}”'
+    feedback = {"text": text, directions.FIELD: directions.capture(pool.name, text)}
+    expected = picture_set.pictures(pool)[1].path
+    assert directions.selected(pool.name, [label], feedback) == {label: expected}
+    assert directions.upload_target(f'1 for “{label}”') == ("1", label)
+
+
+@pytest.mark.parametrize("more", ["", "\nKeep the other pictures."])
+def test_a_fresh_typed_choice_after_undo_does_not_extend_the_old_rejection(pool, db, tmp_path, monkeypatch, more):
+    from tests.test_rc86_a5_reason_note import _open, say
+    from tests.test_ui01e_review_panel import callback_for, tap
+
+    bot, fake, mid, _ = _open(db, tmp_path, monkeypatch, "new-shot", "New version")
+    improve.record_reason(db, "new-shot", "pictures", "rejected", NOTE)
+    tap(bot, callback_for(fake, mid, "In my words"), mid)
+    say(bot, NOTE + more)
+    new = improve.operator_feedback(db, "new-shot")
+    assert new["decision"] == "regenerate" and new["text"] == NOTE + more
+    assert directions.selected(pool.name, [LINE], new) == {LINE: picture_set.pictures(pool)[1].path}

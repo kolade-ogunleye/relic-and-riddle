@@ -2048,7 +2048,10 @@ class ReviewPanel:
                 view.update(face=None, input=None, notice="This review is no longer waiting for a decision.")
                 self.draw(view)
                 return True
-            record_reason(self.db, run_id, "other", decision, text)
+            from .photo_directions import capture
+            topic = (self.db.get_run(run_id) or {}).get("topic_id") or ""
+            choices = capture(topic, text) if decision == "regenerate" else ""
+            record_reason(self.db, run_id, "other", decision, text, choices=choices)
             self._after_decision(run_id, decision, "other")
             self.draw({**self.view(), "face": None, "input": None, "notice": None})
             return True

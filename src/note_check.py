@@ -88,7 +88,10 @@ def identity(fb: dict[str, Any]) -> str:
     if not concerns_words(fb):
         return ""
     from .checkpoints import fingerprint
-    return fingerprint({k: str(fb.get(k) or "").strip() for k in ("from_run", "reason", "text")})
+    from .photo_directions import without_orders
+    request = {k: str(fb.get(k) or "").strip() for k in ("from_run", "reason", "text")}
+    request["text"] = without_orders(request["text"])
+    return fingerprint(request)
 
 
 def unchanged(fb: dict[str, Any], expected: str) -> None:

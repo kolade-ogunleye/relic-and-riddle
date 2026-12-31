@@ -63,8 +63,13 @@ def _committed(conn: sqlite3.Connection, source: str) -> bool:
                         (source, source)).fetchone() is not None
 
 
+POSTING = "This video or its earlier version has a booking or an upload. Check Posting before trying again."
+
+
 def posting(conn: sqlite3.Connection, run: str) -> bool:
-    """Check the failed attempt and newer work on its topic, even during the interval before a status update."""
+    """A retry cannot displace its restored original or later work, even before the run status has caught up."""
+    if (source := _original(conn, run)) and _committed(conn, source):
+        return True
     return conn.execute(
         "SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
         "WHERE start.run_id=? AND (EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
@@ -87,10 +92,10 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
     previous = conn.execute(
         "SELECT r.run_id FROM runs r JOIN runs fresh ON fresh.topic_id=r.topic_id AND fresh.rowid>r.rowid "
         "JOIN settings s ON s.key=? || r.run_id AND s.value=? "
-        "WHERE fresh.run_id=? AND r.status IN ('failed','timed_out') ORDER BY r.rowid DESC LIMIT 1",
+        "WHERE fresh.run_id=? ORDER BY r.rowid LIMIT 1",
         (VERSION, source, run)).fetchone()
     if previous and posting(conn, previous[0]):
-        raise ValueError("That version has a booking or an upload. Check Posting before trying again.")
+        raise ValueError(POSTING)
     ticket = _ticket(conn, source)
     if ticket is None:
         return

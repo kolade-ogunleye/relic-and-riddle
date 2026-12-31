@@ -114,11 +114,10 @@ def test_a_re_render_waits_for_a_new_decision(db, tmp_path, monkeypatch):
     run_id = _failed(db, tmp_path, monkeypatch)
     db.record_approval(run_id, db.get_run(run_id)["topic_id"], 891)
     db.update_approval_decision(run_id, "approved", decided_by="telegram:555")
-    db.reset_approval(run_id)
+    assert not db.begin_resume(run_id)
     approval = db.get_approval(run_id)
     assert approval["decision"] == "pending" and approval["decided_by"] is None
-    import inspect
-    assert "reset_approval(run_id)" in inspect.getsource(main.PipelineCoordinator.resume_run)
+    assert db.get_run(run_id)["status"] == "producing"
 
 
 def test_dashboard_still_offers_re_render_after_a_newer_run_was_cancelled(db, tmp_path, monkeypatch):

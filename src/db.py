@@ -2033,14 +2033,34 @@ class PipelineDatabase:
         """A run made again needs a new decision: the earlier one was for the version it replaces
         (2026-10-24: a re-render read the earlier Approve 8 ms after its new card was sent)."""
         with self._conn() as conn:
-            reset = conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
-                                 "revision=revision+1, telegram_message_id=NULL, expires_at=NULL WHERE run_id=?",
-                                 (run_id,))
-            if reset.rowcount:
-                conn.execute("DELETE FROM settings WHERE key IN (?,?)",
-                             (REVIEW_STALE_PREFIX + run_id, REVIEW_CLAIM_PREFIX + run_id))
-                conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                             (REVIEW_RESET_PREFIX + run_id, "waiting", _now()))
+            self._reset_approval(conn, run_id)
+
+    def _reset_approval(self, conn: sqlite3.Connection, run_id: str) -> None:
+        reset = conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
+                             "revision=revision+1, telegram_message_id=NULL, expires_at=NULL WHERE run_id=?",
+                             (run_id,))
+        if reset.rowcount:
+            conn.execute("DELETE FROM settings WHERE key IN (?,?)",
+                         (REVIEW_STALE_PREFIX + run_id, REVIEW_CLAIM_PREFIX + run_id))
+            conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         (REVIEW_RESET_PREFIX + run_id, "waiting", _now()))
+
+    def begin_resume(self, run_id: str) -> str:
+        """Recheck under the write lock before clearing a decision. Return a reason if the worker lost the race."""
+        from . import version_review
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if version_review.posting(conn, run_id):
+                return version_review.POSTING
+            claimed = conn.execute(
+                "UPDATE runs SET status='producing', updated_at=?, error=NULL WHERE run_id=? "
+                "AND status IN ('failed','timed_out','producing') AND NOT EXISTS ("
+                "SELECT 1 FROM runs n WHERE n.topic_id=runs.topic_id AND n.rowid>runs.rowid "
+                "AND n.status<>'waiting_research')", (_now(), run_id))
+            if not claimed.rowcount:
+                return "This run changed before it could resume. Open the current video."
+            self._reset_approval(conn, run_id)
+            return ""
 
     def get_approval(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

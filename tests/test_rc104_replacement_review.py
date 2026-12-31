@@ -622,7 +622,68 @@ def test_a_retry_note_cannot_displace_a_booking_on_the_failed_attempt(db, cut, s
         assert not recovery.direct(db, now + timedelta(days=1))
 
 
-@pytest.mark.parametrize("kind", ["pending", "unknown", "cancelled"])
+@pytest.mark.parametrize("owner", [SOURCE, NEXT])
+@pytest.mark.parametrize("kind", ["pending", "waiting", "published", "unknown", "expired", "cancelled", "review"])
+@pytest.mark.parametrize("late", [True, False])
+def test_resume_rechecks_the_replacement_and_original_before_any_writes(
+        db, tmp_path, monkeypatch, original, owner, kind, late):
+    from types import SimpleNamespace
+
+    import main
+    from src import resume_points
+
+    _version(db, NEXT, SOURCE)
+    db.record_approval(NEXT, TOPIC, 701)
+    assert db.update_approval_decision(NEXT, "approved", "tester")
+    db.update_run(NEXT, "failed", error="stopped")
+    (tmp_path / NEXT).mkdir()
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(resume_points, "worth_resuming", lambda *a: True)
+    monkeypatch.setattr(main, "resume_mode", lambda *a: False)
+    monkeypatch.setattr(main.notifications, "outage_of", lambda *a: None)
+    before = db.get_approval(NEXT)
+    calls = []
+    monkeypatch.setattr(main, "claim_run", lambda *a: calls.append(NEXT))
+
+    class AtRender(Exception):
+        pass
+
+    def record(*args, **kwargs):
+        raise AtRender
+
+    def evidence():
+        if kind in ("published", "unknown"):
+            db.record_publication(TOPIC, owner, "facebook", kind, {})
+        elif kind != "review":
+            db.add_scheduled_post(owner, "reel", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [], status=kind)
+
+    def read(tid):
+        if late:
+            evidence()
+        return db.get_topic_by_id(tid)
+
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    monkeypatch.setattr(coord, "topic_engine", SimpleNamespace(get_topic_by_id=read, record_status=record),
+                        raising=False)
+    if not late:
+        evidence()
+    held = kind not in ("expired", "cancelled", "review")
+    assert bool(coord.rerender_refusal(NEXT)) == (held and not late)
+    if held:
+        with pytest.raises(main.ResumeRefused, match="Posting"):
+            coord.resume_run(NEXT)
+        assert not calls and db.get_run(NEXT)["status"] == "failed"
+        assert db.get_approval(NEXT) == before
+        assert "Posting" in str(coord.rerender_refusal(NEXT))
+    else:
+        with pytest.raises(AtRender):
+            coord.resume_run(NEXT)
+        assert calls == [NEXT] and db.get_run(NEXT)["status"] == "producing"
+        assert db.get_approval(NEXT)["decision"] == "pending"
+
+
+@pytest.mark.parametrize("kind", ["pending", "unknown", "cancelled", "scheduled", "published"])
 def test_a_booking_arriving_after_retry_selection_blocks_the_late_version_claim(db, kind):
     db.create_run(SOURCE, TOPIC)
     db.update_run(SOURCE, "regenerate")
@@ -633,10 +694,14 @@ def test_a_booking_arriving_after_retry_selection_blocks_the_late_version_claim(
     recovery._keep(db, TOPIC, {"run": NEXT, "state": recovery.AGAIN, "cause": recovery.CRASH,
                                "due": now.isoformat(), "version": SOURCE})
     assert recovery.direct(db, now) == {"topic": TOPIC, "version": SOURCE}
-    if kind == "unknown":
+    if kind in ("unknown", "published"):
         db.record_publication(TOPIC, NEXT, "facebook", kind, {})
     else:
-        db.add_scheduled_post(NEXT, "reel", (now + timedelta(days=2)).isoformat(), [], status=kind)
+        db.add_scheduled_post(NEXT, "reel", (now + timedelta(days=2)).isoformat(), [],
+                              status="pending" if kind == "scheduled" else kind)
+    if kind in ("scheduled", "published"):
+        db.update_run(NEXT, kind)
+        db.record_topic_status(TOPIC, kind, NEXT)
     if kind == "cancelled":
         _version(db, "third", SOURCE)
         assert db.get_run("third")["status"] == "producing"

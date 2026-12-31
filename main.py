@@ -2924,9 +2924,9 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
+            if problem := self.db.begin_resume(run_id):
+                raise ResumeRefused(problem)
             claim_run(self.db, run_id)
-            self.db.reset_approval(run_id)  # retire every button before exposing the new producer
-            self.db.update_run(run_id, "producing")
             self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
@@ -3080,6 +3080,11 @@ class PipelineCoordinator:
             return "That run is no longer recorded."
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
+        if run["status"] in ("failed", "timed_out", "producing"):
+            from src import version_review
+            with self.db._conn() as conn:
+                if version_review.posting(conn, run_id):
+                    return version_review.POSTING
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
             # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
             return regeneration_limit_refusal(self.db, run_id)

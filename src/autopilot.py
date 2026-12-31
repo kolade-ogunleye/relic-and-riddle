@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 SWITCH = "autopilot"          # "off": not by itself; anything else: on
 LIVE = "autopilot-live"       # "1" while a daemon that posts for real runs on this database
 WHY_NOT = "autopilot-why-not"   # {"day", "why"}: why no run started by itself at the last look (rc103)
+PREVIEW = "preview-day"
 LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "until", "why", "full"}
 CLEARED = "autopilot-cleared"   # when you let the runs start again after a stop
 STOP_KEY = "autopilot-stopped"
@@ -85,44 +86,92 @@ def day(db: Any, now: datetime) -> dict[str, Any]:
     return kept if kept.get("day") == today else {"day": today, "starts": []}
 
 
-def started(db: Any, now: datetime, what: str = "run", run: str = "") -> str:
-    """Count before launching. Only the worker that actually claims a run can give this start its name."""
+def _record(db: Any, now: datetime, *, key: str = LOG, entry: dict[str, Any] | None = None,
+            ending: str = "", **fields: Any) -> None:
+    """The launcher, an earlier worker's completion and a new claim must not overwrite each other."""
+    date = _midnight(now).date().isoformat()
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        saved = json.loads(row[0]) if row and row[0] else {}
+        if saved.get("day", "") > date:
+            return  # a late completion from yesterday
+        if saved.get("day") != date:
+            saved = {"day": date, "starts": []}
+        if entry is not None:
+            saved = {"day": date, "starts": [*saved["starts"], entry]}
+        elif ending and (not saved["starts"] or saved["starts"][-1].get("attempt") != ending):
+            return  # the new attempt owns the day's outcome
+        saved.update(fields)
+        conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (key, json.dumps(saved), datetime.now(UTC).isoformat()))
+
+
+def started(db: Any, now: datetime, what: str = "run", run: str = "", *, preview: bool = False) -> str:
+    """Count launches before starting. Keep the development schedule separate from the automatic spending log."""
     attempt = uuid.uuid4().hex
-    today = day(db, now)
     entry = {"at": now.isoformat(), "what": what, "run": run, "attempt": attempt}
-    db.set_setting(LOG, json.dumps({"day": today["day"], "starts": [*today["starts"], entry]}))
+    _record(db, now, key=PREVIEW if preview else LOG, entry=entry)
     return attempt
 
 
 def claimed(db: Any, run: str, attempt: str) -> None:
-    """Record the actual run, even if the worker crashes before returning. A manual retry takes it back."""
+    """Bind the actual Reel even after a crash. A documentary child never displaces its Reel or unlocks spend."""
     with db._conn() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (LOG,)).fetchone()
-        if not row:
+        conn.execute("BEGIN IMMEDIATE")
+        kind = conn.execute("SELECT content_format FROM runs WHERE run_id=?", (run,)).fetchone()
+        if not kind or kind[0] == config.LONG_RUN:
             return
-        record = json.loads(row[0])
-        changed = False
-        for entry in record.get("starts", []):
-            if attempt and entry.get("attempt") == attempt:
-                entry["run"] = run
-            elif entry.get("run") == run:
-                entry["run"] = ""
-            else:
+        for key in (LOG, PREVIEW):
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            if not row or not row[0]:
                 continue
-            changed = True
-        if changed:
-            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=? AND value=?",
-                         (json.dumps(record), datetime.now(UTC).isoformat(), LOG, row[0]))
+            record = json.loads(row[0])
+            changed = False
+            for entry in record.get("starts", []):
+                if attempt and entry.get("attempt") == attempt:
+                    entry["run"] = run
+                elif entry.get("run") == run:
+                    entry["run"] = ""  # the same run resumed independently
+                else:
+                    continue
+                changed = True
+            if changed:
+                conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=?",
+                             (json.dumps(record), datetime.now(UTC).isoformat(), key))
 
 
-def latest_run(db: Any, now: datetime) -> dict[str, Any]:
-    """The most recent run started by this bot today, including an older run it resumed."""
-    for entry in reversed(day(db, now)["starts"]):
-        if isinstance(entry, dict) and entry.get("run"):
-            run = db.get_run(entry["run"]) or {}
-            if run.get("content_format") != config.LONG_RUN:
-                return run
-    return {}
+def attempts_since(db: Any, since: float, *, previews: bool = False) -> list[dict[str, Any]]:
+    """Existing creation dates stay intact. The date of a resumed Reel's new attempt belongs to this launch."""
+    if not hasattr(db, "get_setting"):
+        return []
+    runs = []
+    for key in ((LOG, PREVIEW) if previews else (LOG,)):
+        log = recovery._load(db, key)
+        # A frozen clock or two fast launches can have the same timestamp. Last receipt wins a tie.
+        for entry in reversed(log.get("starts", [])):
+            if not isinstance(entry, dict) or not entry.get("run"):
+                continue
+            try:
+                launch = datetime.fromisoformat(entry["at"])
+                if launch.tzinfo is None or _midnight(launch).date().isoformat() != log.get("day"):
+                    continue
+                at = launch.timestamp()
+            except (TypeError, KeyError, ValueError, OverflowError, OSError):
+                continue
+            if at < since:
+                continue
+            run = db.get_run(entry["run"])
+            if run and run.get("content_format") != config.LONG_RUN:
+                runs.append({**run, "attempt_at": at})
+    return sorted(runs, key=lambda r: r["attempt_at"], reverse=True)
+
+
+def latest_run(db: Any, now: datetime, *, previews: bool = False) -> dict[str, Any]:
+    """The latest automatic Reel from the same day. A following day's start is never yesterday's outcome."""
+    first = _midnight(now)
+    return next((r for r in attempts_since(db, first.timestamp(), previews=previews)
+                 if _midnight(datetime.fromtimestamp(r["attempt_at"], UTC)) == first), {})
 
 
 AS_USUAL = ("it is switched off", "everything is paused", "the daily run comes first", "today has its video",
@@ -145,8 +194,8 @@ def holds_back(db: Any, now: datetime) -> str:
     return str(kept.get("why") or "")
 
 
-def ended(db: Any, now: datetime, status: str | None, start: dict[str, Any] | None = None, until: datetime | None = None
-          ) -> None:
+def ended(db: Any, now: datetime, status: str | None, start: dict[str, Any] | None = None,
+          until: datetime | None = None, *, attempt: str = "") -> None:
     """How that start ended when no run speaks for it: the next one waits for `until`, or for a topic to be ready."""
     if start and status == "refused":
         recovery.give_up(db, start["topic"])
@@ -159,16 +208,14 @@ def ended(db: Any, now: datetime, status: str | None, start: dict[str, Any] | No
     elif status in ("preflight_failed", "refused"):
         fields = {"until": (now + AGAIN_IN).isoformat(), "why": "a check before the start failed"}
     if fields:
-        db.set_setting(LOG, json.dumps({**day(db, now), **fields}))
+        _record(db, now, ending=attempt, **fields)
 
 
 def made(db: Any, now: datetime) -> bool:
     """Whether the day has its video: a run of today that reached your review, or an earlier one that went on today."""
     from . import today
     start = _midnight(now).timestamp()
-    if any(r["status"] in FINISHED for r in today.runs_since(db, start)):
-        return True
-    return any((db.get_run(s["run"]) or {}).get("status") in FINISHED for s in day(db, now)["starts"] if s.get("run"))
+    return any(r["status"] in FINISHED for r in today.runs_since(db, start))
 
 
 # ------------------------------------------------------------------ money
@@ -389,7 +436,7 @@ def rests(db: Any, now: datetime) -> bool:
     from . import stock
     if not active(db) or not stock.full(db):
         return False
-    db.set_setting(LOG, json.dumps({**day(db, now), "full": stock.count(db)}))
+    _record(db, now, full=stock.count(db))
     return True
 
 

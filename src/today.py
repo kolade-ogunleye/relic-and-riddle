@@ -145,7 +145,7 @@ def made_on(db, due: datetime) -> bool:
     day = local(due.timestamp()).date()
     start = local(due.timestamp()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     return any(r["status"] == "pending_approval" or r["status"] in MADE for r in runs_since(db, start)
-               if local(datetime.fromisoformat(str(r["created_at"])).timestamp()).date() == day)
+               if local(_began(r)).date() == day)
 
 
 def missed_start(db, since: float, until: float) -> datetime | None:
@@ -165,17 +165,25 @@ def missed_start(db, since: float, until: float) -> datetime | None:
     return due
 
 
-def runs_since(db, day_start: float) -> list[dict[str, Any]]:
-    """The runs made since, the newest first; a documentary is not the day's video."""
-    out = []
+def _began(run: dict[str, Any]) -> float:
+    if "attempt_at" in run:
+        return run["attempt_at"]
+    return datetime.fromisoformat(str(run["created_at"])).timestamp()
+
+
+def runs_since(db, day_start: float, *, previews: bool = False) -> list[dict[str, Any]]:
+    """Reels made or resumed since, newest first. One entry per run."""
+    from .autopilot import attempts_since
+    out = attempts_since(db, day_start, previews=previews)
+    seen = {r["run_id"] for r in out}
     for run in db.list_recent_runs(limit=20):   # newest first
         try:
             made = datetime.fromisoformat(str(run["created_at"])).timestamp()
         except (TypeError, ValueError):
             continue
-        if made >= day_start and run.get("content_format") != config.LONG_RUN:
+        if made >= day_start and run.get("content_format") != config.LONG_RUN and run.get("run_id") not in seen:
             out.append(run)
-    return out
+    return sorted(out, key=_began, reverse=True)
 
 
 def refused_since(db, day_start: float, due: datetime | None = None) -> str:
@@ -229,7 +237,7 @@ def video(db, now: float | None = None) -> Today:
     from .local_time import local, show
     now = time.time() if now is None else now
     day_start = local(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    runs = runs_since(db, day_start)
+    runs = runs_since(db, day_start, previews=True)
 
     def name(run: dict[str, Any]) -> str:
         return html.escape(db.run_name(run["run_id"]))
@@ -255,7 +263,7 @@ def video(db, now: float | None = None) -> Today:
     due = due_time(db, now)
     from .autopilot import holds_back, latest_run
     at = datetime.fromtimestamp(now, UTC)
-    automatic = latest_run(db, at)
+    automatic = latest_run(db, at, previews=True)
     stopped = automatic if automatic.get("status") in STOPPED else None
     if _enough(db, now) and not is_paused(db) and not stopped:   # a run that failed since is the day's news
         return Today(True, rested(db), "📦")
@@ -269,7 +277,7 @@ def video(db, now: float | None = None) -> Today:
     else:
         why = refused_since(db, day_start)
         why = WAS_PAUSED if why.startswith(PAUSED_THEN) else why
-    if due and now < (due + START_GRACE).timestamp():
+    if not stopped and due and now < (due + START_GRACE).timestamp():
         return Today(True, f"Today's video starts at {html.escape(show(due.timestamp(), '%H:%M %Z'))}", "🗓")
     waiting_for = holds_back(db, at)
     if not why and waiting_for:

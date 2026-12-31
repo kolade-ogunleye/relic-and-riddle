@@ -234,7 +234,7 @@ def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):
     return calls, notes, cleared
 
 
-@pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual"])
+@pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual", "preview"])
 def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env, db, monkeypatch, kind):
     import json
 
@@ -265,7 +265,8 @@ def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env,
         return {"status": "simulated", "run_id": run}
 
     monkeypatch.setattr(main, "run_in_worker", worker)
-    assert main.main(["daemon", "--time", "07:00"]) == 0
+    options = ["--dry-run"] if kind == "preview" else []
+    assert main.main(["daemon", "--time", "07:00", *options]) == 0
     daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
                  if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     if kind == "resume":
@@ -280,6 +281,14 @@ def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env,
     starts = json.loads(db.get_setting(autopilot.LOG) or "{}").get("starts", [])
     if kind == "manual":
         assert attempts == [""] and not starts
+    elif kind == "preview":
+        from datetime import UTC, datetime
+        assert attempts[0] and not starts
+        db.update_run(run, "failed")
+        now = datetime.now(UTC)
+        assert autopilot.latest_run(db, now, previews=True)["run_id"] == run
+        assert not autopilot.latest_run(db, now)
+        assert db.run_name(run) in today.video(db, now.timestamp()).line
     else:
         assert attempts[0] and len(starts) == 1
         assert (starts[0]["what"], starts[0]["run"], starts[0]["attempt"]) == (kind, run, attempts[0])

@@ -13463,9 +13463,10 @@ def main(argv=None) -> int:
                     extra = ["--topic-id", second["topic"], "--offered"]   # chosen by the bot, not asked for by you
                 if own:
                     extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
-                if by_itself and not manual and not own:
+                if not manual and not own:
                     try:
-                        attempt = autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily")
+                        attempt = autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily",
+                                                    preview=not by_itself)
                     except Exception as e:  # noqa: BLE001 - never in the way of the daily run
                         log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
@@ -13554,7 +13555,7 @@ def main(argv=None) -> int:
                             died = status == "crashed" and not resume and not run_made_since(
                                 coordinator.db, run_started)
                             autopilot.ended(coordinator.db, datetime.now(UTC), "died" if died else status, own,
-                                            waits_until(result))
+                                            waits_until(result), attempt=attempt)
                         scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
                     except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
                         log.warning("What comes after this run was not looked up: %s", e)

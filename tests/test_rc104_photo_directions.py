@@ -309,3 +309,112 @@ def test_a_replayed_upload_cannot_overwrite_a_changed_submission(pool, db, tmp_p
     with pytest.raises(ValueError):
         new.answer(55, 11, "Photographer" if damage == "pixels" else "Another photographer")
     assert files == {p.name: p.read_bytes() for p in pool.glob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("damage", ["topic", "number", "sentence", "empty", "missing", "duplicate"])
+def test_appending_to_a_damaged_photo_note_never_selects_the_new_occupant(pool, damage):
+    first = json.loads(directions.capture(pool.name, NOTE))
+    old_path = picture_set.pictures(pool)[1].path
+    data = load_credits(pool)
+    chosen = next(r for r in data["images"] if r["file"] == old_path.name)
+    data["images"].remove(chosen)
+    chosen["relevance"] = 99
+    data["images"].insert(0, chosen)
+    save_credits(pool, data)
+    assert picture_set.pictures(pool)[1].path != old_path
+    if damage == "empty":
+        first = []
+    elif damage == "missing":
+        first = [{}]
+    elif damage == "duplicate":
+        first *= 2
+    else:
+        first[0][damage] = {"topic": "elsewhere", "number": 3, "sentence": OTHER}[damage]
+    revised = NOTE + "\nKeep the opening."
+    bad = directions.extend(pool.name, revised, {"text": NOTE, directions.FIELD: json.dumps(first)})
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, [LINE], {"text": revised, directions.FIELD: bad})
+
+
+@pytest.mark.parametrize("conflict", ["vision", "hash"])
+def test_conflicting_rows_cannot_approve_each_others_picture(pool, conflict):
+    data = load_credits(pool)
+    name = picture_set.pictures(pool)[1].path.name
+    row = next(r for r in data["images"] if r["file"] == name)
+    data["images"].append(json.loads(json.dumps(row)))
+    if conflict == "vision":
+        row["vision_review"]["usable"] = False
+    else:
+        row["source_sha256"] = "0" * 64
+    save_credits(pool, data)
+    numbers = [p.number for p in picture_set.pictures(pool) if p.path.name == name]
+    assert len(numbers) == 2
+    for n in numbers:
+        note = NOTE.replace("photo 2", f"photo {n}")
+        with pytest.raises(ValueError, match="chosen picture"):
+            held = {"text": note, directions.FIELD: directions.capture(pool.name, note)}
+            directions.selected(pool.name, [LINE], held)
+
+
+@pytest.mark.parametrize("start", ["Pin photo 2", "Photo #2", "Please place image 2"])
+def test_photo_only_orders_including_quotes_are_not_an_instruction_to_rewrite(pool, db, start):
+    from src import note_check, render_note
+
+    text = f'{start} for “Say the word twice.”'
+    for more in ("", "\nChange the opening sentence to start with Cuba."):
+        ticket = render_note.stage(db, pool.name, text + more)
+        kept = render_note.consume(db, pool.name, ticket)
+        assert kept["reason"] == "pictures"
+        assert note_check.concerns_words(kept) == bool(more)
+        with note_check.writing(kept):
+            assert note_check.wording() == more.strip()
+        assert directions.selected(pool.name, ["Say the word twice."], kept)
+
+
+def test_starting_fresh_after_undo_does_not_reuse_the_rejection_note(pool, db, tmp_path, monkeypatch):
+    from tests.test_rc86_a5_reason_note import _open
+    from tests.test_ui01e_review_panel import callback_for, tap
+
+    bot, fake, mid, _ = _open(db, tmp_path, monkeypatch, "new-shot", "New version")
+    improve.record_reason(db, "new-shot", "pictures", "rejected", NOTE)
+    assert tap(bot, callback_for(fake, mid, "Same again, no reason"), mid) == "regenerate"
+    fresh = improve.operator_feedback(db, "new-shot")
+    assert fresh["decision"] == "regenerate" and not fresh.get("text")
+    assert not improve.waiting_for_words(fresh)
+    assert directions.selected(pool.name, [LINE], fresh) == {}
+
+
+@pytest.mark.parametrize("interruption", ["off", "before state cleared", "lost staged file", "edited rights"])
+def test_restarting_a_completed_upload_cannot_revive_an_excluded_picture(pool, db, tmp_path, monkeypatch, interruption):
+    wizard = ImageUpload(db, tmp_path / "staging", pool.parent)
+    state = wizard.begin(55, 11, f'1 for "{LINE}"', 42)
+    wizard.file(55, 11, _picture(101), state["id"])
+    for field in ("https://example.org/file", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"):
+        wizard.answer(55, 11, field)
+
+    def interrupted(*a):
+        raise InterruptedError("immediately before clearing the upload")
+
+    method = "save" if interruption == "before state cleared" else "cancel"
+    monkeypatch.setattr(wizard, method, interrupted)
+    with pytest.raises(InterruptedError):
+        wizard.answer(55, 11, "Photographer")
+    path, = pool.glob("telegram_*.png")
+    new = ImageUpload(db, tmp_path / "staging", pool.parent)
+    if interruption == "off":
+        picture_set.switch(pool, next(pic.token for pic in picture_set.pictures(pool) if pic.path == path), False)
+    elif interruption == "lost staged file":
+        (tmp_path / "staging" / (state["id"] + ".image")).unlink()
+    elif interruption == "edited rights":
+        changed = load_credits(pool)
+        next(r for r in changed["images"] if r["file"] == path.name)["artist"] = "Another photographer"
+        save_credits(pool, changed)
+    before = load_credits(pool)
+    if interruption == "before state cleared":
+        assert new.answer(55, 11, "Photographer")["stage"] == "complete"
+    else:
+        with pytest.raises(ValueError):
+            new.answer(55, 11, "Photographer")
+        if interruption == "lost staged file":
+            assert new.begin(55, 11, "1", 43)["stage"] == "file"
+    assert before == load_credits(pool) and list(pool.glob("telegram_*.png")) == [path]

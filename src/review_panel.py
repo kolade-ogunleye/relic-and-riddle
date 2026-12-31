@@ -2963,7 +2963,7 @@ class ReviewPanel:
             if note:
                 record_reason(self.db, run_id, "other", "regenerate", note, choices=choices)
             else:
-                note_done(self.db, run_id)  # no note is coming, so the new version does not wait for one
+                note_done(self.db, run_id, fresh=True)  # a new decision with no reason or note
             self._after_decision(run_id, "regenerate", "other" if note else None)
             self.draw({**self.view(), "face": None})
             return "New version started" + (" (your note is kept)" if note else ""), wanted

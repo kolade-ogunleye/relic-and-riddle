@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -74,8 +75,10 @@ def _usable(folder: Path, data: Row) -> dict[int, tuple[Path, str]]:
     if not picture_set.approved(data):
         return {}
     out = {}
-    for photo in picture_set.pictures(folder, data):
-        if photo.state != "used" or rights_gap(photo.row):
+    photos = picture_set.pictures(folder, data)
+    names = Counter(photo.path.name.casefold() for photo in photos)
+    for photo in photos:
+        if names[photo.path.name.casefold()] != 1 or photo.state != "used" or rights_gap(photo.row):
             continue
         digest = _digest(folder, photo.path)
         vision = photo.row.get("vision_review") or {}
@@ -89,19 +92,23 @@ def _orders(text: str) -> list[tuple[int, str]]:
     return [(int(m[1]), words(m[2] or m[3])) for part in text.splitlines() if (m := _REQUEST.fullmatch(part.strip()))]
 
 
+def without_orders(text: str) -> str:
+    """The sentence a photo accompanies is a label, even when it quotes an instruction."""
+    if not any(_REQUEST.fullmatch(s.strip()) for s in text.splitlines()):
+        return text
+    return "\n".join(s for s in text.splitlines() if not _REQUEST.fullmatch(s.strip())).strip()
+
+
 def extend(topic_id: str, text: str, previous: Row) -> str:
     """Adding words cannot revive an unverified old choice. A replacement is its own request."""
     old = str(previous.get("text") or "")
-    saved = ""
     if old and (text == old or text.startswith(old + "\n")):
-        saved = previous.get(FIELD) or ""
-        if not saved and any(_REQUEST.fullmatch(p.strip()) for p in old.splitlines()):
-            return json.dumps({"problem": STALE})
-    return capture(topic_id, text, saved)
+        return capture(topic_id, text, previous)
+    return capture(topic_id, text)
 
 
-def capture(topic_id: str, text: str, saved: str = "") -> str:
-    """Resolve the numbers at input. Retain the same bytes when more words are added later."""
+def capture(topic_id: str, text: str, previous: Row | None = None) -> str:
+    """Resolve only new numbers. All previous orders must have a unique, matching receipt."""
     try:
         orders = _orders(text)
         if not orders:
@@ -110,9 +117,17 @@ def capture(topic_id: str, text: str, saved: str = "") -> str:
         if not folder:
             raise ValueError(STALE)
         choices = _usable(folder, load_credits(folder))
+        previous = previous or {}
+        saved = previous.get(FIELD)
+        old = list(dict.fromkeys(_orders(str(previous.get("text") or ""))))
         prev = json.loads(saved) if saved else []
-        if not isinstance(prev, list):
+        if not isinstance(prev, list) or len(prev) != len(old):
             raise ValueError(STALE)
+        for (number, line), row in zip(old, prev, strict=True):
+            if (not isinstance(row, dict) or row.get("topic") != topic_id or row.get("sentence") != line
+                    or type(row.get("number")) is not int or row["number"] != number
+                    or not re.fullmatch("[0-9a-f]{64}", str(row.get("sha256") or ""))):
+                raise ValueError(STALE)
         result: list[Row] = []
         for n, sentence in orders:
             prior = next((r for r in prev if isinstance(r, dict) and r.get("number") == n

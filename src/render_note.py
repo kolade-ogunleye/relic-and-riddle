@@ -66,8 +66,8 @@ def consume(db: Any, topic_id: str, key: str) -> dict[str, Any] | None:
         return None
     # A picture-only request should not invalidate the take. Any spoken direction in a mixed note is also
     # checked by note_check.concerns_words, whatever heading the note has.
-    reason = "pictures" if _VISUAL.search(text) else "facts"
     from .photo_directions import FIELD
+    reason = "pictures" if FIELD in held or _VISUAL.search(text) else "facts"
     return {"first_topic": topic_id, "reason": reason, "text": text,
             **({FIELD: held[FIELD]} if FIELD in held else {})}
 

@@ -115,8 +115,11 @@ class ImageUpload:
             # no upload open (B was cancelled or completed since), or another one: a replayed tap does nothing
             raise ValueError("This upload button is stale; use the current prompt")
         else:
-            (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
+            old = self.root / (state["id"] + ".image")
             state = self._new(chat, user, topic, message_id)
+            self.save(chat, user, state)
+            old.unlink(missing_ok=True)
+            return state
         self.save(chat, user, state)
         return state
 
@@ -191,7 +194,11 @@ class ImageUpload:
             state["stage"] = STEPS[index + 1]
             self.save(chat, user, state)
             return state
-        content = (self.root / (state["id"] + ".image")).read_bytes()
+        try:
+            content = (self.root / (state["id"] + ".image")).read_bytes()
+        except FileNotFoundError:
+            self.save(chat, user, None)
+            raise ValueError("The staged photo is missing. Check Pictures before opening a new upload.") from None
         options = {"for_line": state["for_line"], "upload_id": state["id"]} if state.get("for_line") else {}
         topic_id = add_image(self.db, self.assets, topic_ref(state["topic"]), state["rights"], content, user, **options)
         self.cancel(chat, user)
@@ -202,6 +209,7 @@ class ImageUpload:
         state = self.load(chat, user)
         if expected_id and (not state or state["id"] != expected_id):
             raise ValueError("This upload button is stale; use the current prompt")
+        # If closing fails, an author retry still needs the bytes to identify the saved upload.
+        self.save(chat, user, None)
         if state:
             (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
-        self.save(chat, user, None)

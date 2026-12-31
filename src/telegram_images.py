@@ -113,15 +113,21 @@ def opened_image(content: bytes):
         raise ValueError("The image could not be read; try another image.") from e
 
 
-def _already_added(folder, upload_id, receipt, for_line):
+def _already_added(folder, upload_id, receipt, for_line, rights):
     """A restart after saving credits must finish the original wizard exactly once."""
     from . import photo_directions
 
     credits = load_credits(folder, include_missing=True)
+    if any(row.get("wizard_id") == upload_id for key in ("rejected_by_review", "diversity_reserve")
+           for row in credits.get(key, [])):
+        raise ValueError("This upload has since been set aside. Check Pictures before trying again.")
     found = [r for r in credits["images"] if r.get("wizard_id") == upload_id]
     if not found:
         return False
-    if len(found) == 1 and found[0].get("upload_receipt") == receipt:
+    expected = {"artist": rights["author"], "license": rights["licence"], "license_url": rights["licence_url"],
+                "source_url": rights["source"], "upload_receipt": receipt}
+    if (len(found) == 1 and not found[0].get("operator_off")
+            and all(found[0].get(k) == v for k, v in expected.items())):
         path = folder / found[0]["file"]
         direction = photo_directions.request(folder, path, for_line)
         if direction in credits.get(photo_directions.SENT, []):
@@ -162,7 +168,7 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by, *, for_line="",
                 from .checkpoints import fingerprint
                 receipt = fingerprint([topic["id"], for_line, str(uploaded_by), rights,
                                        hashlib.sha256(content).hexdigest()])
-                if _already_added(directory, upload_id, receipt, for_line):
+                if _already_added(directory, upload_id, receipt, for_line, rights):
                     return topic["id"]
                 submitted = {"wizard_id": upload_id, "upload_receipt": receipt}
             if kept is not None:

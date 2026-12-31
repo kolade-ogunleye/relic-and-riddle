@@ -609,10 +609,9 @@ def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", n
     db.set_setting(f"decision_reason:{run_id}", json.dumps(value))
 
 
-def note_done(db, run_id: str, decision: str = "regenerate") -> None:
-    """Done on the note prompt, or Redo without a note: no note is coming, the new version starts now. Keeps the
-    reason and words already recorded."""
-    current = operator_feedback(db, run_id) or {"decision": decision}
+def note_done(db, run_id: str, decision: str = "regenerate", *, fresh: bool = False) -> None:
+    """Done keeps this reason. A fresh version without a reason discards any earlier revision's answer."""
+    current = (None if fresh else operator_feedback(db, run_id)) or {"decision": decision}
     db.set_setting(f"decision_reason:{run_id}", json.dumps({**current, "note": NOTE_DONE}))
 
 

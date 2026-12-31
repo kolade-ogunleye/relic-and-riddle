@@ -312,7 +312,8 @@ def test_a_standalone_beat_can_widen_after_a_refused_category_without_waiting_an
 @pytest.mark.parametrize("entry", ["cli", "telegram", "direct"])
 @pytest.mark.parametrize("mode", ["manual", "429", "busy", "late", "empty", "counts_timeout", "counts_lag",
                                   "counts_503", "counts_error", "counts_errors", "title_error", "title_errors",
-                                  "query_error", "query_errors"])
+                                  "query_error", "query_errors", "query_timeout", "query_lag", "query_503",
+                                  "listing_error", "listing_errors", "listing_timeout"])
 def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         isolated, monkeypatch, tmp_path, capsys, mode, entry):
     import sys
@@ -326,6 +327,8 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
     w, tid = isolated, "01_topic"
     topic = w.db.get_topic_by_id(tid)
     spec = {"queries": ["Harbour"], "keywords": ["Harbour"]}
+    if mode.startswith("listing_"):
+        spec["commons_categories"] = ["Harbour"]
     monkeypatch.setattr(commons, "_ANCHORS", {})
     monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
     monkeypatch.setattr(ap, "_held_until", None)
@@ -346,7 +349,7 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         w.answer.status_code, w.answer.ok, w.answer.headers = 429, False, {"Retry-After": "601"}
     elif mode == "empty":
         w.answer = Answer({"query": {"search": []}})
-    elif mode.startswith(("counts_", "title_", "query_")):
+    elif mode.startswith(("counts_", "title_", "query_", "listing_")):
         topic = {"id": tid, "title": "Harbour"}
         monkeypatch.setattr(w.db, "get_topic_by_id", lambda *a: topic)
         monkeypatch.setattr(tg, "topic_for", lambda *a: topic)
@@ -354,13 +357,15 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
         def answer(url, **kw):
             params = kw.get("params") or {}
             w.asked.append((url, params))
+            if mode.startswith("listing_") and params.get("generator") != "categorymembers":
+                return Answer({"query": {"search": [], "pages": {}}})
             if mode.startswith("counts_") and params.get("srnamespace") == 14:
                 return Answer({"query": {"search": [{"title": "Category:Harbour"}]}})
-            if mode == "counts_timeout":
+            if mode.endswith("_timeout"):
                 raise requests.Timeout("test timeout")
-            if mode == "counts_lag":
+            if mode.endswith("_lag"):
                 raise commons.ServerLag("test server lag")
-            if mode == "counts_503":
+            if mode.endswith("_503"):
                 raise requests.HTTPError("test unavailable")
             if mode.endswith("_errors"):
                 return Answer({"errors": [{"code": "query-failed"}]})
@@ -404,6 +409,10 @@ def test_an_interrupted_category_lookup_never_counts_as_a_complete_search(
     assert retry and (retry > datetime.now(UTC) + timedelta(days=29)) == (mode == "empty")
     if mode == "empty":
         assert w.asked
+    elif mode.startswith("listing_"):
+        assert any(params.get("generator") == "categorymembers" for _, params in w.asked)
+        assert topic_intake.SEARCH_COMPLETE not in credits
+        return
     else:
         assert (tid, "") not in commons._ANCHORS
         if mode.startswith("counts_"):

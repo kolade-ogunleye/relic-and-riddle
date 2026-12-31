@@ -211,7 +211,10 @@ def test_an_answer_continued_with_more_about_the_same_files_is_merged(monkeypatc
 
 def test_an_error_is_never_an_empty_category_and_a_429_stops_everything(net):
     net.fails = Answer({"error": {"code": "internal_api_error"}})
-    assert net.fetch() == 0
+    # This fixture fails every request, including the ordinary fallback search.
+    # Neither the listing nor the fallback is evidence that the topic has no pictures.
+    with pytest.raises(requests.RequestException, match="complete picture search"):
+        net.fetch()
     assert ap.LISTED_AT not in net.credits() and not net.credits().get(ti.SEARCH_COMPLETE) and net.searches()
     net.fails = Answer({})
     net.fails.status_code, net.fails.headers = 429, {"Retry-After": "900"}

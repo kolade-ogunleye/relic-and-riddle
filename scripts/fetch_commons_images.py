@@ -176,6 +176,11 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, target_images, assets_dir, **mode)
+        # A missing category must not stop a healthy alternative. Only after all fallbacks have
+        # run do we tell Telegram and the worker that an empty result is inconclusive.
+        if any(reason in cuts for reason in ("a category was not listed", "a picture was not answered for",
+                                             "a Commons request failed")):
+            commons_pause.interrupted()
         if commons.search_rest_seconds():
             cuts.append("Commons' search was too busy")
         elif commons_pause.SKIPPED.get():
@@ -186,6 +191,9 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
             print(f"  {topic['id']}: the search was cut short ({'; '.join(dict.fromkeys(cuts))})")
         else:
             _note_complete(topic, assets_dir)
+    except requests.RequestException:
+        commons_pause.interrupted()
+        raise
     finally:
         if token is not None:
             commons_pause.SKIPPED.reset(token)

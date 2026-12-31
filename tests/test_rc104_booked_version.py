@@ -51,6 +51,77 @@ def _slots(db):
     return [(p["id"], p["kind"], p["due_at"]) for p in db.list_scheduled_posts()]
 
 
+@pytest.mark.parametrize("at", ["old_button", "before_tap", "dispatch", "cancel", "changed_problem",
+                                "moved", "declined", "replay", "rollback"])
+def test_a_blocked_appointment_cannot_turn_into_a_different_order(booked, monkeypatch, at):
+    import json
+    from src import booked_version, control
+
+    b = booked
+    monkeypatch.setattr(rehearsal, "would_not_post",
+                        lambda db, pid: rehearsal._found(db, pid).get("problem", ""))
+    key = str(b.db.run_key(OLD))
+    record = rehearsal.FOUND + str(b.reel)
+    b.db.set_setting(record, json.dumps({"problem": "Fact check failed"}))
+    before = _slots(b.db)
+    starts = []
+    actions = []
+
+    def request(source, accepted=None):
+        actions.append(accepted)
+        if at == "dispatch":
+            b.db.set_setting(record, "")
+        return main.new_version(b.c, source, lambda run: starts.append(run) or "Started", expected=accepted)
+
+    handle = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"newversion": request})
+    question, buttons = handle("newversion" if at == "old_button" else "newversionask", key)
+    assert "bookings are cancelled" in question and not starts and not actions
+    yes = buttons[0][0]["callback_data"]
+    if at == "old_button":
+        assert yes.startswith(f"newversion:{key}:")
+    elif at == "before_tap":
+        b.db.set_setting(record, "")
+    elif at == "changed_problem":
+        b.db.set_setting(record, json.dumps({"problem": "Different rehearsal"}))
+    elif at == "moved":
+        with b.db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET due_at=? WHERE id=?",
+                         ((b.due + timedelta(hours=1)).isoformat(), b.reel))
+        before = _slots(b.db)
+    elif at == "cancel":
+        cancel = b.db.cancel_reel_bookings
+
+        def corrected(*args, **kwargs):
+            b.db.set_setting(record, "")
+            return cancel(*args, **kwargs)
+
+        monkeypatch.setattr(b.db, "cancel_reel_bookings", corrected)
+    elif at == "declined":
+        no = next(btn["callback_data"] for row in buttons for btn in row if "Not now" in btn["text"])
+        handle(*no.split(":", 1))
+    elif at == "rollback":
+        def stop(*args):
+            raise RuntimeError("interrupted")
+        monkeypatch.setattr(booked_version, "send_back", stop)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            handle(*yes.split(":", 1))
+
+    if at not in ("old_button", "rollback"):
+        handle(*yes.split(":", 1))
+        handle(*yes.split(":", 1))
+    if at == "replay":
+        assert starts == [OLD] and len(actions) == 1 and actions[0] is not None
+        assert len(b.db.list_scheduled_posts(("cancelled",))) == 2
+        assert b.db.get_run(OLD)["status"] == "regenerate"
+        assert json.loads(b.db.get_setting(f"decision_reason:{OLD}"))["reason"] == "facts"
+    else:
+        assert not starts and _slots(b.db) == before
+        assert not b.db.list_scheduled_posts(("cancelled",))
+        assert b.db.get_run(OLD)["status"] == "scheduled"
+        assert not b.db.get_setting(f"decision_reason:{OLD}")
+    assert not booked_version.paused(b.db, OLD)
+
+
 def test_a_healthy_booking_can_request_a_replacement_and_failure_keeps_both_slots(booked):
     b = booked
     before = _slots(b.db)

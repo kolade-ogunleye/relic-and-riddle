@@ -287,6 +287,73 @@ def offer(db: Any, run: str) -> Row | None:
     return None
 
 
+def remedy(db: Any, run: str, *, conn: sqlite3.Connection | None = None) -> Row | None:
+    """Bind a cancellation to exactly one blocked Reel or to an unbooked legacy approval."""
+    from .posting_view import legacy_new_version
+    from .rehearsal import FOUND
+    from .short_upload import MARK_PREFIX, has_upload_record
+
+    if not hasattr(db, "_conn"):
+        return None
+    if conn is None:
+        with db._conn() as reader:
+            reader.execute("BEGIN")
+            return remedy(db, run, conn=reader)
+    if held(conn, run) or has_upload_record(conn, run) or _get(conn, MARK_PREFIX + run):
+        return None
+    old = conn.execute("SELECT r.status, r.updated_at, r.topic_id, r.master_video_path, "
+                       "a.decision, a.decision_timestamp, a.revision, a.telegram_message_id "
+                       "FROM runs r LEFT JOIN approvals a ON r.run_id=a.run_id "
+                       "WHERE r.run_id=?", (run,)).fetchone()
+    if not old or old["status"] not in ("scheduled", "simulated", "approved"):
+        return None
+    posts = _posts(conn, run)
+    if any(post["status"] in ("published", "posting", "unknown") for post in posts):
+        return None
+    reels = [p for p in posts if p["kind"] == "reel" and p["status"] in ("blocked", "pending", "waiting")]
+    check = ""
+    if reels:
+        if len(reels) != 1:
+            return None
+        reel = reels[0]
+        check = _get(conn, FOUND + str(reel["id"]))
+        try:
+            problem = json.loads(check or "{}").get("problem")
+        except (ValueError, AttributeError):
+            return None
+        if reel["status"] != "blocked" and not (reel["status"] == "pending" and problem):
+            return None
+    elif not legacy_new_version(db, run):
+        return None
+    return {"remedy": "blocked" if reels else "unbooked", "state": dict(old), "appointments": posts,
+            "rehearsal": check, "master_hash": _proof(old["master_video_path"])}
+
+
+def replacement(db: Any, run: str) -> Row | None:
+    """The same confirmation cannot switch between keeping and cancelling the appointment."""
+    return offer(db, run) or remedy(db, run)
+
+
+def send_back(conn: sqlite3.Connection, run: str, plan: Row) -> None:
+    """Record the reason and send the run back in the transaction cancelling its verified appointments."""
+    blocked = plan["remedy"] == "blocked"
+    if blocked:
+        post = next(p for p in plan["appointments"] if p["kind"] == "reel"
+                    and p["status"] in ("pending", "blocked"))
+        problem = json.loads(plan["rehearsal"] or "{}").get("problem")
+        reasons = json.loads(post["detail_json"] or "{}").get("reasons") or ([problem] if problem else [])
+    else:
+        reasons = ["Approved before the review proof existed; made again for a fresh review"]
+    facts = any(str(r).startswith("Fact check") for r in reasons)
+    prefix = "Blocked at its posting slot: " if blocked else "Held before posting: "
+    note = prefix + "; ".join(map(str, reasons))[:500]
+    now = datetime.now(UTC).isoformat()
+    _set(conn, "promoted:" + run, "", now)
+    _set(conn, "decision_reason:" + run, json.dumps({
+        "reason": "facts" if facts else "other", "decision": "regenerate", "text": "" if facts else note}), now)
+    conn.execute("UPDATE runs SET status='regenerate', updated_at=?, error=NULL WHERE run_id=?", (now, run))
+
+
 def reserve(db: Any, run: str, plan: Row) -> str | None:
     from .publication_lock import exclusive
     from .short_upload import UPLOAD_LOCK
@@ -536,7 +603,7 @@ def keep(db: Any, command: str, args: str) -> tuple[str, list[list[Row]]]:
     back = [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if command == "v2.keepbookno":
         # Dismiss only this invitation. A more recent screen keeps its own token.
-        warning = take_consent(db, CONSENT, run, token, lambda: offer(db, run))
+        warning = take_consent(db, CONSENT, run, token, lambda: replacement(db, run))
         return warning or "The original booking stays as it is.", back
     key = db.run_key(run)
     plan = _current_choice(db, run)

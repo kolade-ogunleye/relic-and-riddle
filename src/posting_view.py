@@ -2276,19 +2276,25 @@ def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]
     from . import booked_version
     if plan := booked_version.offer(db, run_id):
         return booked_version.confirmation(db, run_id, plan)
+    from .control import issue_consent
+    from .fb_text_post import stays
+    text_post, cancels = stays(db, run_id)
+    plan = booked_version.remedy(db, run_id)
+    token = issue_consent(db, booked_version.CONSENT, run_id, plan, exclusive=True)
+    if not plan or not token:
+        text = booked_version.CHANGED + (f"\n\n{html.escape(text_post)}" if text_post else "")
+        return text, [*[[c] for c in cancels], [{"text": "← Posting", "callback_data": "cposts:"}]]
     label = html.escape(db.run_label(run_id))
-    booked = bool(db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id))
+    booked = plan["remedy"] == "blocked"
     text = (f"♻️ <b>Make a new version?</b>\n{label}\n\n"
             + ("Its bookings are cancelled and a new version is made from " if booked else
                "A new version is made from ")   # a run held before its booking (TG G1 round 3c)
             + "this one, reusing what it can; it comes to you for review"
             + (", and is booked again only once you approve it." if booked else "."))
-    from .fb_text_post import stays
-    text_post, cancels = stays(db, run_id)
     return (text + (f"\n\n{html.escape(text_post)}" if text_post else ""),
-            [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}"}],
+            [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}:{token}"}],
              *[[c] for c in cancels],
-             [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]])
+             [{"text": "✖ Not now", "callback_data": f"v2.keepbookno:{db.run_key(run_id)}:{token}"}]])
 
 
 def _reel_cancel_words(db, run_id: str) -> str:

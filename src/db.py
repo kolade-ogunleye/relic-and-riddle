@@ -2223,12 +2223,14 @@ class PipelineDatabase:
     POSTING_RUN_STATUSES = ("publishing", "published", "publish_unknown")   # an upload has begun, or has ended
 
     def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator",
-                             follower_reason: str | None = None) -> int | None:
+                             follower_reason: str | None = None, *,
+                             replacement: dict[str, Any] | None = None) -> int | None:
         """Cancels a Reel's open bookings (its carousel and TikTok cross-post with it) in one transaction,
         only while nothing of it has begun to post: the run is not publishing, published or of unknown outcome, and
         no publication of it is recorded as published or unknown (QF-69). A run waiting in its slot ("scheduled") is
-        a post candidate again ("simulated"). Returns how many bookings it cancelled, or None when it refused because
-        posting began. `follower_reason`: the reason written on its carousel and TikTok (default `reason`),
+        a post candidate again ("simulated"). For a replacement, verify the accepted cancellation and send the
+        episode back for regeneration atomically. Return None if the plan changed or posting began, else the count.
+        `follower_reason`: the reason written on its carousel and TikTok (default `reason`),
         so a follower cancelled with its Reel is told apart from one cancelled alone (cand14 review S1: Cancel Reel
         wrote "cancelled by the operator" on the TikTok too, and Post for real never booked the approved TikTok).
         A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
@@ -2239,6 +2241,8 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             from . import booked_version
             if booked_version.held(conn, run_id):
+                return None
+            if replacement is not None and replacement != booked_version.remedy(self, run_id, conn=conn):
                 return None
             run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
@@ -2264,7 +2268,9 @@ class PipelineDatabase:
                 (kind = 'carousel' AND status = 'failed' AND detail_json LIKE '%"correcting": {{%'))""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
                                 _now(), run_id, *self._OPEN_KEPT))
-            if run is not None and run["status"] == "scheduled":
+            if replacement is not None:
+                booked_version.send_back(conn, run_id, replacement)
+            elif run is not None and run["status"] == "scheduled":
                 conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
             return cur.rowcount

@@ -5365,13 +5365,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             future = None
             if command == "newversion":
                 from . import booked_version
-                future = booked_version.offer(db, run_id)
-                if future and not token:
+                if not token:   # a question on an older release never chose which appointments to cancel
                     return handle("newversionask", ref)
-                if token:
-                    stale = take_consent(db, booked_version.CONSENT, run_id, token, lambda: future)
-                    if stale or not future:
-                        return str(stale or booked_version.CHANGED), [[HOME]]
+                future = booked_version.replacement(db, run_id)
+                stale = take_consent(db, booked_version.CONSENT, run_id, token, lambda: future)
+                if stale or not future:
+                    return str(stale or booked_version.CHANGED), [[HOME]]
             if command == "rerender" and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:
                 from .notifications import Outcome   # QF-166 ruling: its own choice, never a paid re-production
                 return Outcome("Not re-rendered: this run did not post and waits for your choice, Retry Reel or Back "

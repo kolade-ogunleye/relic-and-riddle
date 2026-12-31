@@ -3215,7 +3215,8 @@ class PipelineCoordinator:
         held_unbooked = not blocked and legacy_new_version(self.db, run_id)   # TG G1 round 3c
         from src import booked_version
         future = booked_version.offer(self.db, run_id) if not blocked and not held_unbooked else None
-        if expected is not None and expected != (future or {}):
+        remedy = booked_version.remedy(self.db, run_id) if blocked or held_unbooked else None
+        if expected is not None and expected != (future or remedy):
             return booked_version.CHANGED
         if not blocked and not held_unbooked and not future:
             return "That episode has no blocked booking."
@@ -3235,20 +3236,14 @@ class PipelineCoordinator:
             return waits
         if future:
             return booked_version.reserve(self.db, run_id, future)
-        if self._cancel_bookings(run_id, "replaced by a new version") is None:   # QF-69: began to post meanwhile
-            return ("Its Reel may already be live (it was uploaded, or its outcome is unknown), so no new version is "
-                    "made: check the platforms first.")
-        self.db.set_setting(PROMOTED_PREFIX + run_id, "")
-        # The reason the regeneration acts on, recorded now, so it never waits for a reason chip that is not coming
-        reasons = ((blocked[0].get("detail") or {}).get("reasons")
-                   or [r for r in [would_not_post(self.db, blocked[0]["id"])] if r] if blocked
-                   else ["Approved before the review proof existed; made again for a fresh review"])
-        facts = any(str(r).startswith("Fact check") for r in reasons)
-        self.db.set_setting(f"decision_reason:{run_id}", json.dumps({
-            "reason": "facts" if facts else "other", "decision": "regenerate",
-            "text": "" if facts else ("Blocked at its posting slot: " if blocked else "Held before posting: ")
-            + "; ".join(map(str, reasons))[:500]}))
-        self.db.update_run(run_id, "regenerate")
+        if not remedy:
+            return booked_version.CHANGED
+        cancelled = self.db.cancel_reel_bookings(run_id, "replaced by a new version", replacement=remedy)
+        if cancelled is None:
+            return booked_version.CHANGED
+        if cancelled:
+            from src import notifications
+            notifications.resolve(self.db, f"slide-fix:{run_id}")
         return None
 
     def _cancel_bookings(self, run_id: str, reason: str, follower_reason: str | None = None) -> int | None:

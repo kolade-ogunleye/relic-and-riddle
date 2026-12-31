@@ -714,6 +714,119 @@ def test_supervisor_cleanup_is_complete_before_a_new_worker_can_take_over(db, or
     assert db.get_setting(wd.NOTICE_PREFIX + NEXT) == "later notice"
 
 
+@pytest.mark.parametrize("state, final", [("producing", "timed_out"), ("publishing", "publish_unknown")])
+def test_a_busy_topic_does_not_lose_the_supervisors_only_stop(db, state, final, tmp_path, monkeypatch):
+    import json
+
+    from src import config, worker_deadline as wd
+    from src.publication_lock import exclusive
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    db.create_run(NEXT, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    db.update_run(NEXT, state)
+    db.set_setting(wd.OWNER_PREFIX + NEXT, json.dumps({"attempt": "stopped", "pid": 720}))
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "message_id": 42, "owner_pid": 720}))
+    db.set_setting(wd.STARTED_PREFIX + NEXT, "old clock")
+    notes, cards = [], []
+    with exclusive(db.db_path, "topic-images:" + TOPIC) as held:
+        assert held
+        changed = wd.finalize_stopped_worker(db, "stopped", lambda *a, **kw: notes.append(kw), 60, 3,
+                                             lambda *a, **kw: cards.append(a))
+        assert changed == [NEXT]
+        assert db.get_run(NEXT)["status"] == final
+        assert len(notes) == 1
+    assert not cards  # finishing the card may clear the next worker's progress
+    assert not db.get_setting("active_progress") and not db.get_setting(wd.STARTED_PREFIX + NEXT)
+    assert (db.get_topic_by_id(TOPIC) or {})["status"] == ("queued" if state == "producing" else final)
+    assert not wd.finalize_stopped_worker(db, "stopped", lambda *a, **kw: notes.append(kw), 60, 3)
+    assert len(notes) == 1
+
+
+@pytest.mark.parametrize("commitment", ["booking", "published", "unknown"])
+@pytest.mark.parametrize("stop", ["startup", "deadline", "stage"])
+def test_an_interrupted_run_with_a_booking_or_receipt_cannot_go_back_in_the_queue(
+        db, tmp_path, monkeypatch, commitment, stop):
+    import json
+
+    import main
+    from src import config, worker_deadline as wd
+    from src.topic_engine import TopicEngine
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    db.create_run(NEXT, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    if commitment == "booking":
+        db.add_scheduled_post(NEXT, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [])
+    else:
+        db.record_publication(TOPIC, NEXT, "facebook", commitment, {})
+    if stop == "startup":
+        monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+        assert main.reconcile_interrupted_runs(db, TopicEngine(db)) == [NEXT]
+    elif stop == "deadline":
+        db.set_setting(wd.OWNER_PREFIX + NEXT, json.dumps({"attempt": "old"}))
+        assert wd.finalize_stopped_worker(db, "old", lambda *a, **kw: None, 60, 3) == [NEXT]
+    else:
+        db.update_run(NEXT, "timed_out")
+        assert not wd.requeue_topic(db, db.get_run(NEXT))
+    assert (db.get_topic_by_id(TOPIC) or {})["status"] != "queued"
+
+
+@pytest.mark.parametrize("state", ["producing", "publishing"])
+def test_a_fresh_claim_retires_only_the_previous_attempts_progress_and_notice(
+        db, tmp_path, monkeypatch, state):
+    import json
+    import os
+
+    import main
+    from src import config, worker_deadline as wd
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, state)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    db.set_setting(wd.OWNER_PREFIX + NEXT, json.dumps({"attempt": "old", "pid": os.getpid() + 1}))
+    db.set_setting(wd.NOTICE_PREFIX + NEXT, "a prior run already sent its notice")
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "owner_pid": os.getpid() + 1,
+                                                 "owner_identity": "previous", "message_id": 73}))
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "fresh")
+    main.claim_run(db, NEXT)
+    assert not db.get_setting("active_progress")
+    if state == "producing":
+        db.set_active_progress(NEXT, "Testing", 1, 5, "Starting")
+        assert (db.get_active_progress() or {})["owner_pid"] == os.getpid()
+    else:
+        # An upload no longer has a render progress card. Its owner still needs a posting decision.
+        assert db.get_active_progress() is None
+    records = []
+    assert wd.finalize_stopped_worker(db, "fresh", lambda *a, **kw: records.append(kw), 60, 3) == [NEXT]
+    assert len(records) == 1
+    if state == "publishing":
+        assert "pubok:" in str(records) and "pubno:" in str(records)
+    assert not wd.finalize_stopped_worker(db, "fresh", lambda *a, **kw: records.append(kw), 60, 3)
+    assert len(records) == 1
+
+
+def test_the_current_attempt_keeps_its_notice_and_ignores_a_late_release(db, monkeypatch):
+    import json
+
+    import main
+    from src import config, worker_deadline as wd
+
+    db.create_run(NEXT, TOPIC)
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "fresh")
+    main.claim_run(db, NEXT)
+    db.set_setting(wd.NOTICE_PREFIX + NEXT, "sent")
+    main.claim_run(db, NEXT)
+    assert db.get_setting(wd.NOTICE_PREFIX + NEXT) == "sent"
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "earlier")
+    main.release_run(db, NEXT)
+    assert json.loads(db.get_setting(wd.OWNER_PREFIX + NEXT))["attempt"] == "fresh"
+    assert db.get_setting(wd.STARTED_PREFIX + NEXT)
+    assert db.get_setting(wd.NOTICE_PREFIX + NEXT) == "sent"
+
+
 def test_new_progress_and_deadline_after_interruption_cannot_be_removed_by_old_cleanup(
         db, original, monkeypatch):
     import json

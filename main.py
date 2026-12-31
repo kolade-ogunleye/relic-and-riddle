@@ -11650,9 +11650,7 @@ def claim_run(db, run_id: str) -> None:
     now = datetime.now(timezone.utc).isoformat()
     try:
         # attempt: the supervisor that launched this worker finds its runs by it (worker_deadline.owned_runs)
-        db.set_setting(RUN_OWNER_PREFIX + run_id, json.dumps({"pid": os.getpid(), "identity": identity(os.getpid()),
-                                                              "attempt": config.WORKER_ATTEMPT_ID, "at": now}))
-        db.set_setting(worker_deadline.STARTED_PREFIX + run_id, now)  # the slot it was made for (missed_slot_notice)
+        worker_deadline.claim(db, run_id, identity(os.getpid()), now)
     except Exception as e:  # never fails the run; the review lock still guards the act itself
         log.warning("Could not record the owner of %s: %s", run_id, e)
 
@@ -11660,10 +11658,7 @@ def claim_run(db, run_id: str) -> None:
 def release_run(db, run_id: str) -> None:
     """Clears the owner record, only when it is this process's."""
     try:
-        record = json.loads(db.get_setting(RUN_OWNER_PREFIX + run_id) or "{}")
-        if record.get("pid") == os.getpid():
-            db.set_setting(RUN_OWNER_PREFIX + run_id, "")
-            worker_deadline.release(db, run_id)  # its deadline bookkeeping ends with the run (QF-74)
+        worker_deadline.release_owned(db, run_id)
     except Exception as e:
         log.debug("Could not release the owner of %s: %s", run_id, e)
 

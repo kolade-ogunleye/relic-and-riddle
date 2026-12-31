@@ -81,10 +81,10 @@ def requeue_topic(db, run: dict[str, Any]) -> bool:
     run the Reel may already be scheduled or posted when its documentary stops, and that topic stays as it is."""
     if not run.get("topic_id"):
         return False
+    from . import version_review
     with db._conn() as conn:
-        return bool(conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND "
-                                 "status = 'in_production' AND last_run_id = ?",
-                                 (datetime.now(UTC).isoformat(), run["topic_id"], run["run_id"])).rowcount)
+        conn.execute("BEGIN IMMEDIATE")
+        return version_review.return_topic(conn, run["topic_id"], run["run_id"], datetime.now(UTC).isoformat())
 
 
 def forget(db, run_id: str, keep_start: bool = False) -> None:
@@ -233,6 +233,43 @@ def supervise(proc, limit: float, db, attempt: str) -> tuple[Any, Any, bool]:
             return stdout, stderr, True
 
 
+def _record(conn, key: str) -> dict:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    try:
+        value = json.loads(row[0]) if row else {}
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def claim(db, run_id: str, identity: str | None, now: str) -> None:
+    """Do not inherit another worker's progress record, clock or already-sent notice on the same run."""
+    owner = {"pid": os.getpid(), "identity": identity, "attempt": config.WORKER_ATTEMPT_ID}
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        previous = _record(conn, OWNER_PREFIX + run_id)
+        if any(previous.get(k) != v for k, v in owner.items()):
+            if _record(conn, "active_progress").get("run_id") == run_id:
+                conn.execute("DELETE FROM settings WHERE key='active_progress'")
+            conn.execute("DELETE FROM settings WHERE key=?", (NOTICE_PREFIX + run_id,))
+        conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         [(OWNER_PREFIX + run_id, json.dumps({**owner, "at": now}), now),
+                          (STARTED_PREFIX + run_id, now, now)])
+
+
+def release_owned(db, run_id: str) -> None:
+    """A late release must not clear the claim or deadline of a successor."""
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owner = _record(conn, OWNER_PREFIX + run_id)
+        if owner.get("pid") != os.getpid() or owner.get("attempt", "") != config.WORKER_ATTEMPT_ID:
+            return
+        conn.execute("DELETE FROM settings WHERE key IN (?,?)", (OWNER_PREFIX + run_id, NOTICE_PREFIX + run_id))
+        row = conn.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if not row or row[0] not in WAITING:
+            conn.execute("DELETE FROM settings WHERE key=?", (STARTED_PREFIX + run_id,))
+
+
 def _stop_if_owned(db, run: dict[str, Any], attempt: str, minutes: float) -> tuple[dict, bool, bool] | None:
     """Retire one attempt, its progress and its deadline in the same write that checks the worker."""
     from . import version_review
@@ -245,18 +282,10 @@ def _stop_if_owned(db, run: dict[str, Any], attempt: str, minutes: float) -> tup
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
 
-        def details(key: str) -> dict:
-            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-            try:
-                value = json.loads(row[0]) if row else {}
-            except (TypeError, ValueError):
-                return {}
-            return value if isinstance(value, dict) else {}
-
-        owner = details(OWNER_PREFIX + run_id)
+        owner = _record(conn, OWNER_PREFIX + run_id)
         if not attempt or owner.get("attempt") != attempt:
             return None
-        progress = details("active_progress")
+        progress = _record(conn, "active_progress")
         if progress.get("run_id") != run_id:
             progress = {}
         elif (progress.get("owner_pid") and owner.get("pid") != progress.get("owner_pid")
@@ -268,11 +297,7 @@ def _stop_if_owned(db, run: dict[str, Any], attempt: str, minutes: float) -> tup
         requeued = False
         if new == "timed_out":
             version_review.stopped(conn, run_id, now)
-            requeued = bool(conn.execute(
-                "UPDATE topics SET status='queued', updated_at=? WHERE id=? AND status='in_production' "
-                "AND last_run_id=? AND ?=(SELECT run_id FROM runs WHERE topic_id=topics.id "
-                "ORDER BY rowid DESC LIMIT 1)",
-                (now, run["topic_id"], run_id, run_id)).rowcount)
+            requeued = version_review.return_topic(conn, run["topic_id"], run_id, now)
         else:
             conn.execute("UPDATE topics SET status='publish_unknown', last_run_id=?, updated_at=? WHERE id=? "
                          "AND (last_run_id=? OR last_run_id IS NULL)", (run_id, now, run["topic_id"], run_id))
@@ -295,21 +320,22 @@ def finalize_stopped_worker(db, attempt: str, notify: Callable[..., Any], minute
         if old not in ("producing", "publishing"):
             continue
         with exclusive(db.db_path, "topic-images:" + str(run["topic_id"])) as acquired:
-            if not acquired:
-                continue
+            # The supervisor may get only this one call. Its transaction checks the attempt and owns all
+            # cleanup. Only finishing a card or writing files needs to exclude a concurrent retry.
             stopped = _stop_if_owned(db, run, attempt, minutes)
             if stopped is None:
                 continue
             progress, requeued, first = stopped
             if old == "publishing":
                 db._end_version_waits(run["topic_id"])
-            if finish_card and progress.get("message_id"):
+            if acquired and finish_card and progress.get("message_id"):
                 try:
                     finish_card(progress["message_id"], progress.get("topic_title") or run_id, run_id,
                                 success=False, error=stop_reason(minutes))
                 except (OSError, RuntimeError, ValueError, TypeError) as e:
                     log.debug("Could not finish the progress card of %s: %s", run_id, e)
-            file_findings(db, run_id, config.OUTPUT_DIR / run_id)
+            if acquired:
+                file_findings(db, run_id, config.OUTPUT_DIR / run_id)
             if first:
                 label = db.run_label(run_id) if hasattr(db, "run_label") else run_id
                 text = deadline_notice(label, minutes, kept_line(run_id, run, db), grace=grace,

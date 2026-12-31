@@ -45,6 +45,18 @@ def _sent_back(conn: sqlite3.Connection, source: str) -> sqlite3.Row | None:
                         "WHERE r.run_id=? AND r.status='regenerate' AND a.decision='regenerate'", (source,)).fetchone()
 
 
+def return_topic(conn: sqlite3.Connection, topic: str, run: str, now: str, *, unclaimed: bool = False) -> bool:
+    """Only the latest worker can give its topic back, and no live booking or receipt can be discarded."""
+    if not topic or _committed(conn, run):
+        return False
+    return bool(conn.execute(
+        "UPDATE topics SET status='queued', last_run_id=?, updated_at=? WHERE id=? "
+        "AND (status='in_production' OR (? AND status='queued')) "
+        "AND (last_run_id=? OR (? AND COALESCE(last_run_id, '')='')) "
+        "AND ?=(SELECT run_id FROM runs WHERE topic_id=topics.id ORDER BY rowid DESC LIMIT 1)",
+        (run, now, topic, unclaimed, run, unclaimed, run)).rowcount)
+
+
 def _committed(conn: sqlite3.Connection, source: str) -> bool:
     return conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id=? AND status NOT IN ('cancelled','expired') "
                         "UNION ALL SELECT 1 FROM publications WHERE run_id=? AND status IN ('published','unknown')",
@@ -260,11 +272,7 @@ def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: boo
         conn.execute("DELETE FROM settings WHERE key IN (?,?)",
                      (worker_deadline.STARTED_PREFIX + run, worker_deadline.NOTICE_PREFIX + run))
         # A dead worker can give back only the topic it still owns. Check this in the same write as the failure.
-        queued = requeue and row["topic_id"] and conn.execute(
-            "UPDATE topics SET status='queued', last_run_id=?, updated_at=? WHERE id=? "
-            "AND status IN ('in_production','queued') AND (last_run_id IS NULL OR last_run_id='' OR last_run_id=?) "
-            "AND ?=(SELECT run_id FROM runs WHERE topic_id=topics.id ORDER BY rowid DESC LIMIT 1)",
-            (run, now, row["topic_id"], run, run)).rowcount
+        queued = requeue and return_topic(conn, row["topic_id"], run, now, unclaimed=True)
     if queued:
         db._end_version_waits(row["topic_id"])
     return True

@@ -106,7 +106,7 @@ def test_telegram_reviews_saved_fallbacks_after_an_incomplete_search(isolated, m
     assert commons_pause.SKIPPED.get() is None
 
 
-@pytest.mark.parametrize("failure", [requests.Timeout, requests.ConnectionError])
+@pytest.mark.parametrize("failure", [requests.Timeout, requests.ConnectionError, commons.RateLimited])
 @pytest.mark.parametrize("saved, missing", [(3, False), (9, False), (20, False), (20, True)])
 def test_fetch_screens_the_saved_museum_set_when_a_short_search_raises(
         isolated, monkeypatch, tmp_path, failure, saved, missing):
@@ -144,7 +144,7 @@ def test_fetch_screens_the_saved_museum_set_when_a_short_search_raises(
     assert commons_pause.SKIPPED.get() is None
 
 
-@pytest.mark.parametrize("event", ["retired", "pause", "limited", "usable"])
+@pytest.mark.parametrize("event", ["retired", "pause", "limited", "usable", "paused_busy"])
 def test_an_interrupted_fetch_counts_only_current_rows_and_obeys_late_holds(
         isolated, monkeypatch, tmp_path, event):
     from scripts import fetch_commons_images as child
@@ -162,6 +162,9 @@ def test_an_interrupted_fetch_counts_only_current_rows_and_obeys_late_holds(
 
     def fetch(*a, **kw):
         commons_pause.interrupted()
+        if event == "paused_busy":
+            commons_pause.switch(db, True)
+            monkeypatch.setattr(commons, "search_rest_seconds", lambda: 600)
         raise requests.Timeout("offline test")
 
     def read(folder):
@@ -181,7 +184,8 @@ def test_an_interrupted_fetch_counts_only_current_rows_and_obeys_late_holds(
         assert isinstance(found, telegram_images.PartialFetch) and found.count == 1
         assert screened == [True]
     else:
-        with pytest.raises(NotNow, match={"retired": "interrupted", "pause": "paused", "limited": "429"}[event]):
+        with pytest.raises(NotNow, match={"retired": "interrupted", "pause": "paused", "paused_busy": "paused",
+                                          "limited": "429"}[event]):
             telegram_images.fetch_images(db, tmp_path, "t")
         assert not screened
     assert commons_pause.SKIPPED.get() is None
@@ -190,6 +194,63 @@ def test_an_interrupted_fetch_counts_only_current_rows_and_obeys_late_holds(
 def _busy():
     with pytest.raises(requests.RequestException, match="too busy"):
         commons._get(API, SEARCH)
+
+
+@pytest.mark.parametrize("other", [None, {"code": "bad-query"}, "malformed"])
+def test_an_array_of_errors_still_records_and_honours_a_busy_answer(isolated, monkeypatch, other):
+    from src import commons_pause
+
+    w = isolated
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    w.answer = Answer({"error": other, "errors": [None, {"code": "bad-query"}, BUSY["error"]]})
+    _busy()
+    assert len(w.asked) == 1 and commons.search_rest_seconds() == 600
+    _busy()
+    assert len(w.asked) == 1
+
+
+@pytest.mark.parametrize("reason", ["general", "category", "subject", "clean"])
+def test_a_timeout_during_a_fallback_already_has_the_interruption_marker(
+        isolated, monkeypatch, capsys, tmp_path, reason):
+    from scripts import fetch_commons_images as child
+    from tests.test_rc97_asked import SPEC, TOWER
+    from src import commons_pause, museum_sources, photo_queries, storyboard
+
+    class Stopped(BaseException):
+        pass
+
+    asked = []
+    monkeypatch.setattr(commons, "_ANCHORS", {})
+    monkeypatch.setattr(photo_queries, "query_plan", lambda spec: (spec["queries"], spec["keywords"], {}))
+    monkeypatch.setattr(photo_queries, "require_identity", lambda *a: None)
+    monkeypatch.setattr(photo_queries, "with_categories", lambda spec, topic: spec)
+    monkeypatch.setattr(storyboard, "generate_storyboard", lambda *a: None)
+    monkeypatch.setattr(child, "search_graded", lambda *a, **kw: [])
+
+    def answer(url, **kw):
+        params = kw.get("params") or {}
+        query = params.get("gsrsearch", "")
+        if reason == "category" and params.get("generator") == "categorymembers":
+            asked.append("category")
+            raise requests.Timeout("listing")
+        if query:
+            which = "subject" if "tones" in query else "general"
+            asked.append(which)
+            if which == reason:
+                raise requests.Timeout("query")
+        return Answer({"query": {"pages": {}, "categorymembers": [], "search": []}})
+
+    def stopped(*args, **kwargs):
+        raise Stopped
+
+    monkeypatch.setattr(commons.requests, "get", answer)
+    monkeypatch.setattr(museum_sources, "search_all", stopped)
+    spec = {**SPEC, "museums": True, "commons_categories": ["Nemi Tower"]}
+    with pytest.raises(Stopped):
+        child.fetch_topic(TOWER, spec, assets_dir=tmp_path)
+    assert "general" in asked and (reason == "clean" or reason in asked)
+    assert capsys.readouterr().out.count(commons_pause.PAUSE_LINE) == int(reason != "clean")
+    assert commons_pause.SKIPPED.get() is None
 
 
 def test_a_five_hour_stream_of_refusals_goes_ten_thirty_then_two_hours(isolated, monkeypatch):

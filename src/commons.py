@@ -124,10 +124,12 @@ def busy_error(resp: requests.Response) -> dict | None:
     if "json" not in resp.headers.get("Content-Type", ""):
         return None
     try:
-        error = resp.json().get("error")
+        data = resp.json()
+        errors = data.get("errors")
+        candidates = [data.get("error"), *(errors if isinstance(errors, list) else [])]
     except (ValueError, AttributeError):
         return None
-    return error if isinstance(error, dict) and "too-busy" in str(error.get("code")) else None
+    return next((e for e in candidates if isinstance(e, dict) and "too-busy" in str(e.get("code"))), None)
 
 
 def _log_refusal(url: str, error: dict) -> None:

@@ -24,11 +24,23 @@ PAUSED = "Picture searches are paused. Resume them under Work by itself. Your sa
 HOST = "commons.wikimedia.org"
 
 
-def interrupted() -> None:
-    """Report the first interruption immediately, including when a timeout prevents the final summary."""
-    if SKIPPED.get() is False:
-        SKIPPED.set(True)
+# A missing individual category or image leaves alternatives available on this pass.
+REPORTED: ContextVar[bool | None] = ContextVar("picture_search_reported", default=None)
+
+
+def incomplete() -> None:
+    """Flush evidence before more work so a killed child cannot look like a completed empty search."""
+    if SKIPPED.get() is False and not REPORTED.get():
+        if REPORTED.get() is not None:
+            REPORTED.set(True)
         print(PAUSE_LINE, flush=True)
+
+
+def interrupted() -> None:
+    """A server or operator hold also stops further Commons requests in this pass."""
+    if SKIPPED.get() is False:
+        incomplete()
+        SKIPPED.set(True)
 
 
 def picture_request(host: str, path: str) -> bool:

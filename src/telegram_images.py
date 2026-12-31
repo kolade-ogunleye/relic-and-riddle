@@ -281,13 +281,11 @@ def fetch_images(db, assets_dir, ref):
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
             if commons_pause.SKIPPED.get():
                 raise commons.requests.RequestException("Commons interrupted the picture search.")
-        except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
+        except commons.requests.RequestException as e:   # including a 429 that expired during the museum fallback
             if held := held_words():
                 raise NotNow(held + standing()) from e
-            raise
-        except commons.requests.RequestException as e:
-            if held := held_words():
-                raise NotNow(held + standing()) from e
+            if commons_pause.paused(db):
+                raise NotNow(commons_pause.PAUSED + standing()) from e
             if seconds := commons.search_rest_seconds():
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise NotNow(busy_words(seconds) + standing()) from e

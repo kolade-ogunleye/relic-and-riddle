@@ -173,13 +173,13 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     museums = None
     # The CLI or Telegram may already be tracking the entire request, including licence checks.
     token = commons_pause.SKIPPED.set(False) if commons_pause.SKIPPED.get() is None else None
+    reported = commons_pause.REPORTED.set(False)
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, target_images, assets_dir, **mode)
         # A missing category must not stop a healthy alternative. Only after all fallbacks have
         # run do we tell Telegram and the worker that an empty result is inconclusive.
-        if any(reason in cuts for reason in ("a category was not listed", "a picture was not answered for",
-                                             "a Commons request failed")):
+        if commons_pause.REPORTED.get():
             commons_pause.interrupted()
         if commons.search_rest_seconds():
             cuts.append("Commons' search was too busy")
@@ -195,6 +195,7 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
         commons_pause.interrupted()
         raise
     finally:
+        commons_pause.REPORTED.reset(reported)
         if token is not None:
             commons_pause.SKIPPED.reset(token)
         if museums and museums.counts:
@@ -221,6 +222,7 @@ def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
 
 def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
+    from src import commons_pause
     from src.image_review import HELD_MAX, full, not_again, portraits_full, says_portrait, taking_place
     credits = load_credits(topic_dir)
     images = credits["images"]
@@ -447,6 +449,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     continue
             except Exception as e:
                 if no_answer(e, cand["download_url"]):
+                    commons_pause.incomplete()
                     cuts.append("a picture was not answered for")
                 print(f"    skip {cand['title']}: {e}")
                 continue
@@ -492,6 +495,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 raise
             except requests.RequestException as e:
                 print(f"    a category was not listed: {e}")
+                commons_pause.incomplete()
                 cuts.append("a category was not listed")
                 return None
 
@@ -525,6 +529,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             except (commons.RateLimited, commons.ServerLag):
                 raise
             except requests.RequestException as e:
+                commons_pause.incomplete()
+                cuts.append("the subject search was not answered")
                 print(f"    the search for what the topic asks to see was not answered: {e}")
                 return
             print(f"    searched for what the topic asks to see: {query}: {len(hits)} candidates")
@@ -634,6 +640,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 raise
             except Exception as e:  # noqa: BLE001 - this step only chooses better: the categories are read as before it
                 print(f"    what the topic asks to see was not looked for: {type(e).__name__}: {e}")
+                commons_pause.incomplete()
                 cuts.append("what the topic asks to see was not looked for")
                 found.clear()
                 readers.update({name: commons.category_files(name) for name in names})
@@ -703,6 +710,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                             continue
                     except Exception as e:
                         if no_answer(e, cand["download_url"]):
+                            commons_pause.incomplete()
                             cuts.append("a picture was not answered for")
                         continue
                     cand["file"] = dest.name
@@ -715,6 +723,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     break
     except requests.RequestException as e:   # a 429 or no answer: raised again below, once The Met was asked and the set
         commons_error = e                    # saved. Commons is asked nothing more here (commons._get keeps its hold)
+        commons_pause.interrupted()
 
     # 3. The Met, for what Commons left short: the hand-written
     # searches, not the Wikidata identity ones, inside the topic's fetch session (once it fails it is not asked again).

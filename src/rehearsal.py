@@ -390,6 +390,7 @@ def asked(coordinator: Any, run_id: str, kinds: tuple[str, ...]) -> dict[str, Re
                     raise ValueError("The rehearsal needs its own copy of the schedule.")
                 with db._conn() as conn:
                     conn.execute("BEGIN IMMEDIATE")
+                    booked_version.bind_decision(conn, source, run_id, datetime.now(UTC).isoformat())
                     conn.execute("DELETE FROM settings WHERE key=?", (booked_version.HOLD + source,))
                     conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE run_id=? "
                                  "AND kind IN ('reel','carousel','tiktok')", (source,))

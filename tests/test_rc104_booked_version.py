@@ -418,6 +418,63 @@ def test_replacement_cannot_drop_a_separate_consent(booked):
     assert {p["run_id"] for p in posts if p["id"] != text_post} == {NEW}
 
 
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+@pytest.mark.parametrize("status", ["published", "unknown"])
+@pytest.mark.parametrize("outcome", ["restore", "transfer"])
+def test_an_independent_booking_can_finish_while_a_replacement_is_being_made(booked, kind, status, outcome):
+    from src import booked_version as hold
+
+    b = booked
+    due = (b.due + timedelta(days=1)).isoformat()
+    separate = b.db.add_scheduled_post(OLD, kind, due, [])
+    _start(b)
+    post = next(p for p in b.db.list_scheduled_posts() if p["id"] == separate)
+    with b.c._photo_claim(post) as claimed:
+        assert claimed
+        b.db.record_publication(TOPIC, OLD, f"upload-post:{kind}", status, {"id": "fixture"})
+        assert b.db.update_scheduled_post(separate, status, expect="posting")
+    if outcome == "restore":
+        b.db.update_run(NEW, "failed")
+        owner = OLD
+    else:
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+        owner = NEW
+    assert not hold.paused(b.db, OLD)
+    assert b.db.get_run(owner)["status"] == "scheduled"
+    assert b.db.booking_open(b.reel, owner=owner)
+    separate_post = next(p for p in b.db.list_scheduled_posts((status,)) if p["id"] == separate)
+    assert separate_post["run_id"] == OLD and separate_post["due_at"] == due
+    assert b.db.list_publications(OLD)[0]["status"] == status
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+def test_a_separate_future_post_does_not_block_the_replacement_of_a_replacement(booked, kind):
+    from src import booked_version as hold
+
+    b = booked
+    due = (b.due + timedelta(days=1)).isoformat()
+    separate = b.db.add_scheduled_post(OLD, kind, due, [])
+    _current_cut(b, NEW)
+    assert hold.offer(b.db, NEW)
+    assert b.c.prepare_new_version(NEW) is None
+    assert hold.paused(b.db, NEW)
+    post = next(p for p in b.db.list_scheduled_posts() if p["id"] == separate)
+    assert post["run_id"] == OLD and post["due_at"] == due and post["status"] == "pending"
+
+
+@pytest.mark.parametrize("channel", ["upload-post", "upload-post:carousel", "upload-post:fb_text_legacy", ""])
+@pytest.mark.parametrize("status", ["published", "unknown"])
+def test_a_reel_or_unknown_channel_receipt_still_blocks_restoration(booked, channel, status):
+    from src import booked_version as hold
+
+    b = booked
+    _start(b)
+    b.db.record_publication(TOPIC, OLD, channel, status, {})
+    b.db.update_run(NEW, "failed")
+    assert hold.paused(b.db, OLD) and not b.db.booking_open(b.reel)
+
+
 def test_a_second_requested_replacement_owns_the_appointment_only_after_its_review(booked):
     from src import booked_version as hold
 
@@ -1096,6 +1153,140 @@ def test_the_actual_rehearsal_reaches_a_post_for_each_linked_slot_without_changi
     assert seen == [("reel", NEW), ("carousel", NEW)]
     assert not b.db.booking_open(b.reel)
     assert b.db.get_approval(NEW)["decision"] == "pending"
+
+
+@pytest.mark.parametrize("decision", [None, "approved"])
+def test_prospective_carousel_reaches_its_payload_check_with_the_hold_only_in_the_original(
+        booked, monkeypatch, decision):
+    from src import booked_version as hold, publishable
+    from src.publisher import MetaPublisher
+
+    b = booked
+    _start(b)
+    folder = _new_cut(b, decision)
+    slides = sorted(map(str, (folder / "carousel").glob("*.jpg")))
+    before = b.db.get_approval(NEW)
+    slots = _slots(b.db)
+    auth = [hold.DECISION + NEW, hold.BOUND + NEW, hold.HOLD + OLD, hold.SOURCE + NEW]
+    markers = [b.db.get_setting(k) for k in auth]
+    publisher = MetaPublisher.__new__(MetaPublisher)
+    publisher.publishers = []
+    monkeypatch.setattr(b.c, "publisher", publisher, raising=False)
+    monkeypatch.setattr(publishable, "card_record", lambda *a, **kw: {"posting": "slot"})
+    monkeypatch.setattr(publishable, "save_record", lambda *a, **kw: None)
+    seen = []
+
+    def drawn(twin, post, run):
+        assert twin.db.db_path != b.db.db_path and run["run_id"] == NEW
+        assert post["kind"] == "carousel"
+        post["files"] = slides
+
+    def validate(self, run, topic, kind, photos, caption, **kwargs):
+        seen.append((run, topic, kind, photos, caption))
+        raise ValueError("The trial request failed validation.")
+
+    monkeypatch.setattr(main.PipelineCoordinator, "_carousel_refused", drawn)
+    monkeypatch.setattr(main.PipelineCoordinator, "_carousel_repeat", lambda *a: "")
+    monkeypatch.setattr(main.PipelineCoordinator, "_spacing_holds", lambda *a: False)
+    monkeypatch.setattr(main.PipelineCoordinator, "_carousel_request", lambda *a: ("Example caption", ""))
+    monkeypatch.setattr(MetaPublisher, "publish_photos", validate)
+    verdict = rehearsal.before_review(b.c, NEW, ("carousel",))
+    assert seen == [(NEW, TOPIC, "carousel", slides, "Example caption")] and len(slides) == 7
+    assert "failed validation" in verdict["carousel"].problem
+    assert _slots(b.db) == slots and b.db.get_approval(NEW) == before
+    assert [b.db.get_setting(k) for k in auth] == markers
+    assert hold.paused(b.db, OLD) and not b.db.booking_open(b.reel)
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("damage", ["none", "revision", "other_flow", "no_mark", "unknown_short", "unpublished"])
+def test_after_a_reel_posts_only_its_marked_approved_version_can_catch_up_on_the_short(
+        booked, monkeypatch, owner, damage):
+    from contextlib import nullcontext
+
+    from src import short_upload as shorts
+    from src.publisher import MetaPublisher
+
+    b = booked
+    _current_cut(b, owner)
+    monkeypatch.setattr(shorts, "switched_on", lambda: True)
+    assert b.db.claim_publication(owner, booking=b.reel, due=b.due.isoformat())
+    b.db.update_run(owner, "published")
+    shorts.owe(b.db, owner, b.due)
+    next_day = b.due + timedelta(days=1)
+    pub = MetaPublisher.__new__(MetaPublisher)
+    monkeypatch.setattr(pub, "publishers", [], raising=False)
+    monkeypatch.setattr(pub, "short_action", lambda *a: nullcontext(True))
+    monkeypatch.setattr(pub, "voice_gate", lambda *a: {"blocked": False})
+    sent = []
+
+    def prepare(run):
+        if damage == "revision":
+            _damage_approval(b.db, run, damage)
+        elif damage == "other_flow":
+            shorts.owe(b.db, run, b.due, flow="public")
+        elif damage == "no_mark":
+            b.db.set_setting(shorts.MARK_PREFIX + run, "")
+        elif damage == "unknown_short":
+            b.db.record_publication(TOPIC, run, shorts.SHORT_CHANNEL, "unknown", {})
+        elif damage == "unpublished":
+            b.db.update_run(owner, "publish_unknown")
+        return {"run_id": run}
+
+    private = shorts.PrivateShorts(b.db, pub, prepare, lambda run: True)
+    monkeypatch.setattr(private, "simulate", lambda env: sent.append(env["run_id"]))
+    private.upload(owner, next_day)
+    assert sent == ([owner] if damage == "none" else [])
+    assert bool(shorts._insert(b.db, owner, "start", "test-catch-up", {}, at=next_day)) == (damage == "none")
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("change", ["before_choice", "before_visibility", "approval_lost", "new_receipt", "valid"])
+def test_a_changed_booking_cannot_release_a_private_copy_without_the_same_approval(
+        booked, monkeypatch, owner, change):
+    from src import config, short_upload as shorts
+
+    b = booked
+    _current_cut(b, owner)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS_PRIVACY", "public")
+    monkeypatch.setattr(shorts, "switched_on", lambda: True)
+    shorts.ensure_schema(b.db)
+    assert shorts._insert(b.db, owner, "start", "trial-copy", {}, at=b.due - timedelta(minutes=30))
+    row = shorts.copies(b.db, owner)[0]
+    assert shorts._move(b.db, row, "named", video_id="fixture")
+    assert shorts._move(b.db, row, "shown_private")
+    assert b.db.claim_publication(owner, booking=b.reel, due=b.due.isoformat())
+    b.db.update_run(owner, "published")
+    shorts.owe(b.db, owner, b.due)
+    sender = shorts.PrivateShorts(b.db, SimpleNamespace(), lambda _: {}, lambda _: True)
+    if change == "before_choice":
+        _damage_approval(b.db, owner, "revision")
+        assert not sender._choose(row, b.due, "")
+        assert shorts.copies(b.db, owner)[0]["state"] == "private"
+        return
+    assert sender._choose(row, b.due, "")
+    if change == "before_visibility":
+        _damage_approval(b.db, owner, "revision")
+    elif change == "approval_lost":
+        _damage_approval(b.db, owner, "missing")
+    elif change == "new_receipt":
+        b.db.record_publication(TOPIC, owner, shorts.SHORT_CHANNEL, "unknown", {})
+    asked = []
+
+    class AtVisibility(Exception):
+        pass
+
+    def edit(video, target, *args):
+        asked.append((video, target))
+        raise AtVisibility
+
+    monkeypatch.setattr(shorts, "YouTubeVideos", lambda *a: SimpleNamespace(make_public=edit))
+    try:
+        sender._make_public(None, row, "private", False, b.due)
+    except AtVisibility:
+        pass
+    assert asked == ([("fixture", "public")] if change == "valid" else [])
+    assert bool(shorts.copies(b.db, owner)[0]["detail"]["changed"]) == (change == "valid")
 
 
 def test_an_old_rehearsal_that_finishes_after_the_transfer_cannot_stain_the_new_booking(booked, monkeypatch):

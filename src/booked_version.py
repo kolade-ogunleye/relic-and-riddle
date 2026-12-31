@@ -65,14 +65,21 @@ def _ticket(conn: sqlite3.Connection, run: str) -> Row:
 
 
 def may_send(conn: sqlite3.Connection, db: Any, run: str, now: datetime) -> bool:
-    """A private upload for a replacement still needs its pending Reel at the moment the request is recorded."""
+    """Recheck the pending Reel or a posted Reel that still owes its private-first Short."""
     if blocked(conn, run) or not approved(conn, db, run):
         return False
     if not _get(conn, DECISION + run):
         return True
     from . import post_schedule
-    from .short_upload import AHEAD
+    from .short_upload import AHEAD, SHORT_CHANNEL, _mark
 
+    if conn.execute("SELECT 1 FROM publications WHERE run_id=? AND channel=? AND status!='simulated'",
+                    (run, SHORT_CHANNEL)).fetchone():
+        return False
+    if conn.execute("SELECT 1 FROM runs WHERE run_id=? AND status='published'", (run,)).fetchone():
+        # A limit can postpone the private upload past the Reel's own slot. Only its designated flow may retry.
+        flow, since = _mark(db, run)
+        return flow == "private" and since is not None
     slots = conn.execute("SELECT p.due_at FROM scheduled_posts p JOIN runs r ON p.run_id=r.run_id "
                          "WHERE p.run_id=? AND p.kind='reel' AND p.status='pending' AND r.status='scheduled'",
                          (run,)).fetchall()
@@ -183,7 +190,10 @@ def _run(conn: sqlite3.Connection, run: str) -> Row:
 def _unsafe(conn: sqlite3.Connection, run: str) -> bool:
     if _get(conn, "run_mode:" + run) == "dry_run" or _get(conn, "promoted:" + run):
         return True
-    if conn.execute("SELECT 1 FROM publications WHERE run_id=? AND status IN ('unknown','published')",
+    # An independently approved Facebook text post or photo card can finish on the same run during the
+    # hold. Ignore only those two receipts. A legacy or unidentified channel still blocks the Reel.
+    if conn.execute("SELECT 1 FROM publications WHERE run_id=? AND status IN ('unknown','published') "
+                    "AND COALESCE(channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo')",
                     (run,)).fetchone():
         return True
     from .short_upload import MARK_PREFIX, has_upload_record
@@ -229,7 +239,8 @@ def _owns_topic(conn: sqlite3.Connection, old: Row, child: str = "") -> bool:
     return not conn.execute(
         "SELECT 1 FROM runs r WHERE r.topic_id=? AND r.run_id NOT IN (?,?) AND ("
         "r.status IN ('publishing','scheduled','publish_unknown','producing','pending_approval','approved') "
-        "OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND p.status IN "
+        "OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
+        "AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo') AND p.status IN "
         "('pending','waiting','posting','unknown','blocked')) OR (r.status='published' AND "
         "r.rowid>(SELECT rowid FROM runs WHERE run_id=?)))", (topic, root, child, root)).fetchone()
 
@@ -385,15 +396,20 @@ def _unchanged(conn: sqlite3.Connection, root: str, ticket: Row) -> bool:
             and _posts(conn, root) == ticket["posts"] and _owns_topic(conn, old, ticket["child"]))
 
 
-def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None:
-    old = ticket["old"]
-    root = old["run_id"]
-    conn.execute("DELETE FROM settings WHERE key=?", (HOLD + root,))
+def bind_decision(conn: sqlite3.Connection, root: str, owner: str, now: str) -> None:
+    """Bind a booking to its exact approval, including a trial approval in the disposable rehearsal copy."""
     proof = _approval(conn, owner)
     if not proof:
         raise ValueError(CHANGED)
     _set(conn, BOUND + owner, root, now)
     _set(conn, DECISION + owner, proof, now)
+
+
+def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None:
+    old = ticket["old"]
+    root = old["run_id"]
+    conn.execute("DELETE FROM settings WHERE key=?", (HOLD + root,))
+    bind_decision(conn, root, owner, now)
     _set(conn, "decision_reason:" + root, ticket["reason"], now)
     conn.execute("UPDATE runs SET status='scheduled', updated_at=? WHERE run_id=?", (now, owner))
     conn.execute("UPDATE topics SET status='scheduled', last_run_id=?, updated_at=? WHERE id=?",

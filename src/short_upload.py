@@ -239,8 +239,18 @@ def _insert(db: Any, run_id: str, event: str, request_id: str | None, detail: di
              now)).lastrowid
 
 
+def _approved_release(conn: Any, db: Any, run_id: str, now: datetime) -> bool:
+    """At choice and just before changing visibility, the same posted Reel must still own the Short."""
+    from .booked_version import may_send
+
+    return bool(conn.execute(
+        "SELECT 1 FROM runs r WHERE r.run_id=? AND r.status='published' AND NOT EXISTS "
+        "(SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.channel=? AND p.status!='simulated')",
+        (run_id, SHORT_CHANNEL)).fetchone()) and may_send(conn, db, run_id, now)
+
+
 def _move(db: Any, row: dict[str, Any], event: str, *, next_at: float | None = None, video_id: str | None = None,
-          **detail: Any) -> bool:
+          releasing_at: datetime | None = None, **detail: Any) -> bool:
     """`event` happens to `row` (MOVES), with `detail` merged into its own, only while it still has the state it was
     read in: two passes, a tap and the slot never both act on one copy. Updates `row` when it applied."""
     state, kept = after(row["state"], event), {**row["detail"], **detail}
@@ -248,6 +258,10 @@ def _move(db: Any, row: dict[str, Any], event: str, *, next_at: float | None = N
     due = float(row["next_at"] if next_at is None else next_at)
     try:
         with db._conn() as conn:
+            if releasing_at is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                if not _approved_release(conn, db, row["run_id"], releasing_at):
+                    return False
             done = conn.execute("UPDATE short_uploads SET state = ?, next_at = ?, video_id = ?, detail_json = ?, "
                                 "updated_at = ? WHERE id = ? AND state = ?",
                                 (state, due, video, json.dumps(kept, default=str), datetime.now(UTC).isoformat(),
@@ -1053,9 +1067,7 @@ class PrivateShorts:
         state = after(row["state"], "chosen")
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if conn.execute("SELECT 1 FROM runs WHERE run_id = ? AND status = 'published' AND NOT EXISTS (SELECT 1 "
-                            "FROM publications p WHERE p.run_id = runs.run_id AND p.channel = ? AND p.status != "
-                            "'simulated')", (row["run_id"], SHORT_CHANNEL)).fetchone() is None:
+            if not _approved_release(conn, self.db, row["run_id"], now):
                 return False
             try:
                 done = conn.execute("UPDATE short_uploads SET state = ?, next_at = 0, detail_json = ?, updated_at = ? "
@@ -1091,7 +1103,8 @@ class PrivateShorts:
             return self._wait(row, now, "YouTube does not show it", gone=gone)
         if seen != "private" and (changed or others_unread or seen == "other"):
             return self._wait(row, now, "" if row["detail"].get("said_public") else "YouTube could not be read")
-        _move(self.db, row, "wait", changed=True)   # before it is sent: a stop here leaves "may be public"
+        if not _move(self.db, row, "wait", changed=True, releasing_at=now):
+            return {"state": "busy"}
         edit = youtube.make_public(video, target, bool(row["detail"].get("ai")), now)
         if edit["ai"] is not None:
             row["detail"]["ai_answer"] = edit["ai"]

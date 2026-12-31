@@ -428,3 +428,128 @@ def test_an_existing_pool_photo_cannot_be_substituted_under_an_old_description(e
     with pytest.raises(MissingAssetsError, match="before the voice"):
         w.take(w.payload)
     assert len(w.calls) == 1
+
+
+@pytest.mark.parametrize("fault", ["delete", "replace", "withdraw"])
+def test_kept_words_recheck_the_photos_after_judging_a_missing_plan(episode, monkeypatch, fault):
+    from src.credits import sha256_file
+
+    w = episode
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    folder = w.media[0].parent
+    save_credits(folder, data)
+    judge = pl.judge
+
+    def change(*args):
+        result = judge(*args)
+        result[1].update(kind="shown", photo=2)
+        if fault == "delete":
+            w.media[0].unlink()
+        elif fault == "replace":
+            w.media[0].write_bytes(w.media[1].read_bytes())
+            w.files[0]["source_sha256"] = sha256_file(w.media[0])
+        else:
+            w.files[0]["license"] = "All rights reserved"
+        save_credits(folder, data)
+        return result
+
+    monkeypatch.setattr(pl, "judge", change)
+    with pytest.raises(MissingAssetsError, match="before the voice"):
+        w.take(w.payload)
+    assert len(w.calls) == 1
+
+
+@pytest.mark.parametrize("version", [4, 5])
+def test_refreshing_an_older_reconstruction_records_its_current_pictures_once(episode, version):
+    w = episode
+    folder = w.media[0].parent
+    save_credits(folder, dict(reviewed=True, reviewed_by="operator", images=w.files))
+    photos = pl.pool_descriptions(folder, w.media)
+    payload = dict(w.payload, narration_script=w.payload["narration_script"].replace(MODERN, REWORDED))
+    key = dict(pl.keys(payload["narration_script"], photos), v=version)
+    payload[pl.STAGE] = key
+    verdicts = pl.judge(payload["narration_script"], photos, w.topic["title"])
+    verdicts[0]["reconstruction"] = True
+    w.calls.clear()
+    record = w.run_dir / pl.RECORD_FILE
+    record.write_text(json.dumps(dict(key, photos=photos, verdicts=verdicts)), encoding="utf-8")
+    w.checkpoints.complete(pl.STAGE, key, [record])
+    current = w.prepare(payload)
+    assert "sources" not in current[pl.STAGE]
+    assert set(json.loads(record.read_text(encoding="utf-8"))["sources"]) == {p.name for p in w.media}
+    w.take(current)
+    w.take(current)
+    assert len(w.calls) == 1
+
+
+@pytest.mark.parametrize("source, fault", [
+    ("reserve", "swap"), ("search", "swap"), ("reserve", "screened out"),
+    ("search", "screened crop"), ("search", "broken lineage"),
+])
+def test_the_side_that_found_a_picture_must_still_be_able_to_show_it(episode, monkeypatch, source, fault):
+    import numpy as np
+    from PIL import Image
+
+    from src import beat_images, image_review, lineage, picture_supply
+    from src.credits import sha256_file
+
+    w = episode
+    folder = w.media[0].parent
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", w.run_dir / "crops")
+    monkeypatch.setattr(beat_images, "picture_look", lambda *a, **kw: pytest.fail("unexpected paid look"))
+    monkeypatch.setattr(w.coord, "_progress_note", lambda *a: None)
+
+    def photo(path, seed):
+        path.parent.mkdir(exist_ok=True)
+        pixels = np.random.default_rng(seed).integers(0, 256, (240, 170, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(path, "PNG")
+
+    if source == "reserve":
+        for i in range(image_review.CONTEXT_SHOTS_MAX + 1):
+            row = a_row(f"port-{i}.png", title="Quayside")
+            row["vision_review"].update(reason="A view across the harbour.", shows_topic="partly")
+            photo(folder / row["file"], 10 + i)
+            w.files.append(row)
+        extra, = image_review.reserve_photos(w.files)
+        path = folder / extra["file"]
+        w.coord.visual_engine.reserve_sequence = lambda topic: [path]
+        if fault == "screened out":
+            bad = dict(text=True, edge="middle", reason="A sign in the middle.", answer_check=True,
+                       screen=beat_images.TEXT_SCREEN_VERSION)
+            (folder / beat_images.TEXT_SCREEN_FILE).write_text(json.dumps({sha256_file(path): bad}), encoding="utf-8")
+    else:
+        original = w.run_dir / "beat_images" / "quayside.png"
+        photo(original, 52)
+        path = original
+        if fault in ("screened crop", "broken lineage"):
+            with Image.open(original) as im:
+                path = beat_images._cropped_copy(original, im, (0, 0, 170, 224), "text_crop", {}, ("bottom", "16"))
+            assert path and lineage.made_from(path, original)
+        found = dict(a_row(str(path), title="Quayside"), looked="A view of the harbour.", beat=2)
+        if path != original:
+            found.update(cropped_from=str(original))
+        monkeypatch.setattr(beat_images, "source_gaps", lambda *a, **kw: ([], [found]))
+    judge = pl.judge
+
+    def answer(narration, photos, title):
+        if narration != MODERN:
+            result = judge(narration, photos, title)
+            result[1].update(kind="unshown", visual="named_subject")
+            return result
+        assert photos[-1]["file"] == path.name
+        if fault == "swap":
+            photo(path, 77)
+        return [dict(sentence=MODERN, kind="shown", photo=len(photos), visual="named_subject")]
+
+    monkeypatch.setattr(pl, "judge", answer)
+    current = w.prepare()
+    side = pl.load_side(w.run_dir)
+    assert side["photos"][0]["file"] == path.name
+    if fault == "broken lineage":
+        photo(original, 79)
+    if fault == "screened crop":
+        picture_supply.confirm(w.topic, folder, w.run_dir, current, w.media, {}, new_take=True, attempted=True)
+    else:
+        with pytest.raises(MissingAssetsError, match="before the voice"):
+            picture_supply.confirm(w.topic, folder, w.run_dir, current, w.media, {}, new_take=True, attempted=True)

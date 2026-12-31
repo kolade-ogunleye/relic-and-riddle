@@ -6,6 +6,7 @@ renderer can check the exact image, the cut and the final frames.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,7 @@ def _read(run_dir: Path, narration: str, photos: list[Row], ready: dict[str, Row
 
 
 def _checked(topic: Row, run_dir: Path, narration: str, photos: list[Row], ready: dict[str, Row],
-             attempted: bool) -> list[Row]:
+             attempted: bool, unchanged: Callable[[], bool]) -> list[Row]:
     from .checkpoints import Checkpoints
 
     rows = _read(run_dir, narration, photos, ready)
@@ -163,7 +164,7 @@ def _checked(topic: Row, run_dir: Path, narration: str, photos: list[Row], ready
         raise MissingAssetsError(UNVERIFIED)
     # A saved script without its local evidence needs one verdict. Preserve it for speed retries and restarts.
     rows = pl.judge(narration, photos, topic.get("title") or "")
-    if not rows:
+    if not rows or not unchanged():
         raise MissingAssetsError(UNVERIFIED)
     key = pl.keys(narration, photos)
     record = run_dir / pl.RECORD_FILE
@@ -183,17 +184,21 @@ def confirm(topic: Row, folder: Path, run_dir: Path, payload: Row, media: list[P
         return
     try:
         narration = payload["narration_script"]
-        photos = pl.pool_descriptions(folder, media)
-        if not photos:
-            raise MissingAssetsError(UNVERIFIED)
-        known = {p["file"] for p in photos}
-        side = pl.load_side(run_dir)
-        photos.extend(p for p in side.get("photos") or [] if isinstance(p, dict) and p.get("file") not in known)
-        ready = picture_sources.for_take(folder, run_dir, media, photos, side, turned or set())
-        if not ready:
-            raise MissingAssetsError(UNVERIFIED)
-        orders = selections(topic, narration, feedback)
-        rows = _checked(topic, run_dir, narration, photos, ready, attempted)
+        def inventory():
+            photos = pl.pool_descriptions(folder, media)
+            known = {p["file"] for p in photos}
+            if not photos:
+                raise MissingAssetsError(UNVERIFIED)
+            side = pl.load_side(run_dir)
+            photos.extend(p for p in side.get("photos") or [] if isinstance(p, dict) and p.get("file") not in known)
+            ready = picture_sources.for_take(folder, run_dir, media, photos, side, turned or set(), topic)
+            if not ready:
+                raise MissingAssetsError(UNVERIFIED)
+            return photos, ready, selections(topic, narration, feedback)
+
+        photos, ready, orders = inventory()
+        rows = _checked(topic, run_dir, narration, photos, ready, attempted,
+                        lambda: inventory() == (photos, ready, orders))
         missing = gaps(topic, folder, rows, photos, orders, ready=ready)
     except MissingAssetsError:
         raise

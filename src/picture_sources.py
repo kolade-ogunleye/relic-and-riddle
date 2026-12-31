@@ -1,6 +1,7 @@
 """Reopen the pictures a Reel can actually use before a new voice request."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -65,15 +66,55 @@ def _available_in_cut(folder: Path, media: list[Path], turned: set[str]) -> set[
     return seen
 
 
+def _search_root(run_dir: Path, hit: Row) -> Path:
+    """A searched image comes from this run, or from its checked edge or plate crop in the renderer cache."""
+    from . import beat_images
+
+    root = run_dir / "beat_images"
+    if not hit.get("cropped_from"):
+        return root
+    original, picture = Path(hit["cropped_from"]), Path(hit["file"])
+    photo_directions._digest(root, original)
+    cache = beat_images.TEXT_CROP_DIR.resolve()
+    if (picture.is_symlink() or picture.parent.is_symlink() or picture.resolve().parent.parent != cache
+            or original.stem != picture.stem or picture.suffix.lower() != ".png"):
+        raise ValueError("Not a screened copy of the searched photo.")
+    chain = lineage.source_chain(picture)
+    allowed = {"text_crop", beat_images.CAPTION_STRIP_CROP, beat_images.PLATE_FRAME_CROP,
+               beat_images.EDGE_OBJECT_CROP}
+    files = [Path(item["path"]).resolve() for item in chain if item.get("kind") != "lineage"]
+    if not files or files[-1] != original.resolve():
+        raise ValueError("The screened crop has a different source.")
+    for file in [picture, *files[:-1]]:
+        if file.resolve().parent.parent != cache:
+            raise ValueError("The screened crop left its cache.")
+        proof = json.loads(lineage.sidecar(file.resolve()).read_text(encoding="utf-8"))
+        if proof.get("operation") not in allowed or len(proof["sources"]) != 1:
+            raise ValueError("The screened crop is not a copy of one photo.")
+    return picture.parent
+
+
+def _screened(topic: Row, folder: Path, names: set[str]) -> set[str]:
+    """Apply the render's local exclusions without asking for another look or buying a search."""
+    from . import beat_images, own_lettering
+
+    if not names:
+        return set()
+    files = [folder / name for name in sorted(names)]
+    current = beat_images.without_burned_in_text(files, topic.get("title", ""), 0,
+                                                about=own_lettering.about(topic), cached_only=True)
+    return _available_in_cut(folder, current, set())
+
+
 def for_take(folder: Path, run_dir: Path, media: list[Path], photos: list[Row],
-             side: Row, turned: set[str]) -> dict[str, Row]:
+             side: Row, turned: set[str], topic: Row) -> dict[str, Row]:
     """Only a saved reserve entry or a current search result can supply a picture outside the active pool."""
     base = _available_in_cut(folder, media, turned)
     reserve = {name for name in side.get("reserve") or [] if isinstance(name, str) and name not in turned}
     requested = {p["file"]: p["text"] for p in photos}
     ready = own(folder, (base | reserve).intersection(requested), reserve)
     description = {}
-    for name in reserve & ready.keys():
+    for name in _screened(topic, folder, reserve & ready.keys()):
         row = prevoice_lines.pool_descriptions(folder, [folder / name])
         if row:
             description[name] = row[0]["text"]
@@ -85,25 +126,32 @@ def for_take(folder: Path, run_dir: Path, media: list[Path], photos: list[Row],
                 or not hit.get("looked") or not hit.get("title")
                 or prevoice_lines.found_description(hit)["text"] != requested[path.name]):
             continue
-        if current := _measured(run_dir / "beat_images", path, hit):
+        try:
+            root = _search_root(run_dir, hit)
+        except ERRORS:
+            continue
+        if current := _measured(root, path, hit):
             available[path.name] = current
     return available
 
 
-def snapshot(folder: Path, run_dir: Path, photos: list[Row]) -> dict[str, str]:
-    """Record the source bytes for the descriptions which went to the checker."""
-    side = prevoice_lines.load_side(run_dir)
-    found = {Path(r["file"]).name: Path(r["file"]) for r in side.get("found") or []
-             if isinstance(r, dict) and isinstance(r.get("file"), str)}
+def snapshot(folder: Path, run_dir: Path, photos: list[Row], *,
+             found: dict[str, Row] | None = None) -> dict[str, str]:
+    """Bind the files before each check, including reserve photos and search hits not yet saved to disk."""
+    if found is None:
+        side = prevoice_lines.load_side(run_dir)
+        found = {Path(r["file"]).name: r for r in side.get("found") or []
+                 if isinstance(r, dict) and isinstance(r.get("file"), str)}
     result = {}
     for photo in photos:
         name = photo["file"]
         if name != Path(name).name:
             continue
         try:
-            source = found[name] if name in found else folder / name
-            root = (run_dir / "beat_images") if name in found else folder
+            hit = found.get(name)
+            root = _search_root(run_dir, hit) if hit else folder
+            source = Path(hit["file"]) if hit else folder / name
             result[name] = photo_directions._digest(root, source)
         except ERRORS:
-            continue
+            result[name] = ""  # a file which appeared later is not the one reviewed
     return result

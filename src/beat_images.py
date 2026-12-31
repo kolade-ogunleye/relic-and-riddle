@@ -1417,7 +1417,8 @@ def without_caption_strips(photos: list[Path]) -> list[Path]:
     return out
 
 
-def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about: str = "") -> list[Path]:
+def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about: str = "",
+                           *, cached_only: bool = False) -> list[Path]:
     """The topic's reviewed photos without those that carry text printed into the picture (a museum placard,
     a caption strip, a scale bar): cropped on screen, the text shows cut off or under the captions (the
     Tunguska development run, 2026-10-25). Text in a band along one edge is cropped away instead (the copy is
@@ -1427,7 +1428,8 @@ def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about
     runs pay nothing. Videos are kept. Never leaves fewer than `minimum` items: when it would, the photos stay and
     the run log says which carry text or an intrusion. `about` (own_lettering.about; else `subject`): what the topic is
     about. A picture of an object that is itself that subject (an old map of a topic about maps) keeps its own
-    lettering; a verdict that found text in one before that rule is asked again, once."""
+    lettering. An older text verdict is renewed once. Before a recording, cached_only applies the same
+    screen without making or renewing any model request."""
     from . import own_lettering
     from .credits import sha256_file
     import json as _json
@@ -1443,7 +1445,7 @@ def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about
         cache = _json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
     except (OSError, ValueError):
         cache = {}
-    changed, down = False, False
+    changed, down = False, cached_only
 
     def _logged(verdict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         # A cached reason is said without a model's stray notes or a run-on (llm.verdict_reason); the cache is as it was

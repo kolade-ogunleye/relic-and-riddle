@@ -5651,12 +5651,14 @@ class PipelineCoordinator:
                 saved = json.loads(record.read_text(encoding="utf-8"))
                 saved.update(key)
                 saved["verdicts"] = pl.refresh_reconstruction(old_verdicts, verdicts)
+                saved["sources"] = {**source_hashes, **(saved.get("sources") or {})}
                 record.write_text(json.dumps(saved, indent=1, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete(pl.STAGE, key, [record])
             except (OSError, ValueError, AttributeError) as e:
                 log.debug("Line-picture reconstruction answers not refreshed: %s", e)
                 return payload
-            return dict(payload, **{pl.STAGE: {k: v for k, v in saved.items() if k not in ("verdicts", "photos")}})
+            return dict(payload, **{pl.STAGE: {k: v for k, v in saved.items()
+                                             if k not in ("verdicts", "photos", "sources")}})
         # Only a line naming a particular thing goes back (prevoice_lines.needs_rewrite); an unshown kind-of-thing line
         # is left to the render's fallback cascade (src/picture_coverage.py).
         # With the payload, protected "marvel" lines the fact check supports with a source are kept from the writer and
@@ -5664,11 +5666,9 @@ class PipelineCoordinator:
         missing = picture_supply.unassigned(pl.needs_rewrite(verdicts, payload), orders)
         side_report: Dict[str, Any] = {}
         if missing:  # the picture side first: the reserve photos, then a bounded search for just these lines
-            missing, verdicts, photos, side_report = self._picture_side(topic, run_id, run_dir, payload["narration_script"],
-                                                                        verdicts, missing, photos)
+            missing, verdicts, photos, side_report = self._picture_side(
+                topic, run_id, run_dir, payload["narration_script"], verdicts, missing, photos, source_hashes)
             missing = pl.needs_rewrite(verdicts, payload) if missing else missing
-            added = [p for p in photos if p["file"] not in source_hashes]
-            source_hashes.update(picture_sources.snapshot(folder, run_dir, added))
         missing = picture_supply.rewrite(missing, topic, folder, verdicts, photos, orders)
         protected = pl.protected_sentences(payload)
         final, final_verdicts, rewritten, left, why_left = payload, verdicts, [], [], ""
@@ -5800,7 +5800,7 @@ class PipelineCoordinator:
             log.debug("Line-picture verdict not recorded: %s", e)
         return out
 
-    def _picture_side(self, topic, run_id, run_dir, narration, verdicts, missing, photos):
+    def _picture_side(self, topic, run_id, run_dir, narration, verdicts, missing, photos, source_hashes=None):
         """Before a line no photo shows goes back to the writer (production Derinkuyu, 2026-10-29: four such lines
         cost a writer call, both fact checks again and a length edit, 20 minutes, and the rewording was refused),
         the pictures are looked for: the pool's reserve context shots (their descriptions; no call), then a Commons
@@ -5817,6 +5817,10 @@ class PipelineCoordinator:
         pool, reserve_files, found = list(photos), set(), {}
 
         def judged_again(lines):
+            if source_hashes is not None:
+                from src import picture_sources
+                added = [p for p in pool[first:] if p["file"] not in source_hashes]
+                source_hashes.update(picture_sources.snapshot(topic_dir, run_dir, added, found=found))
             again = pl.judge(" ".join(v["sentence"] for v in lines), pool, title)
             if again is None:
                 return lines, None

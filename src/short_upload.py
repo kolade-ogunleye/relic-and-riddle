@@ -195,6 +195,14 @@ def _query(db: Any, where: str, args: tuple = ()) -> list[dict[str, Any]]:
     return rows
 
 
+def has_upload_record(conn: sqlite3.Connection, run_id: str) -> bool:
+    """A preflight hold has no upload. Protect all requests, copies and uncertain states."""
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='short_uploads'").fetchone()
+    return bool(exists and conn.execute(
+        "SELECT 1 FROM short_uploads WHERE run_id=? AND (state IS NOT 'held' OR request_id IS NOT NULL "
+        "OR video_id IS NOT NULL OR content IS NOT NULL)", (run_id,)).fetchone())
+
+
 def copies(db: Any, run_id: str) -> list[dict[str, Any]]:
     """The run's copies, oldest first, each with its "detail" read."""
     return _query(db, "run_id = ?", (run_id,))
@@ -221,6 +229,11 @@ def _insert(db: Any, run_id: str, event: str, request_id: str | None, detail: di
             content: str | None = None, next_at: float = 0.0, at: datetime | None = None) -> int:
     now = (at or datetime.now(UTC)).isoformat()
     with db._conn() as conn:
+        if event == "start":
+            from .booked_version import may_send
+            conn.execute("BEGIN IMMEDIATE")
+            if not may_send(conn, db, run_id, at or datetime.now(UTC)):
+                return 0
         return conn.execute(
             "INSERT INTO short_uploads (run_id, request_id, state, content, next_at, detail_json, created_at, "
             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -228,8 +241,18 @@ def _insert(db: Any, run_id: str, event: str, request_id: str | None, detail: di
              now)).lastrowid
 
 
+def _approved_release(conn: Any, db: Any, run_id: str, now: datetime) -> bool:
+    """At choice and just before changing visibility, the same posted Reel must still own the Short."""
+    from .booked_version import may_send
+
+    return bool(conn.execute(
+        "SELECT 1 FROM runs r WHERE r.run_id=? AND r.status='published' AND NOT EXISTS "
+        "(SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.channel=? AND p.status!='simulated')",
+        (run_id, SHORT_CHANNEL)).fetchone()) and may_send(conn, db, run_id, now)
+
+
 def _move(db: Any, row: dict[str, Any], event: str, *, next_at: float | None = None, video_id: str | None = None,
-          **detail: Any) -> bool:
+          releasing_at: datetime | None = None, **detail: Any) -> bool:
     """`event` happens to `row` (MOVES), with `detail` merged into its own, only while it still has the state it was
     read in: two passes, a tap and the slot never both act on one copy. Updates `row` when it applied."""
     state, kept = after(row["state"], event), {**row["detail"], **detail}
@@ -237,6 +260,10 @@ def _move(db: Any, row: dict[str, Any], event: str, *, next_at: float | None = N
     due = float(row["next_at"] if next_at is None else next_at)
     try:
         with db._conn() as conn:
+            if releasing_at is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                if not _approved_release(conn, db, row["run_id"], releasing_at):
+                    return False
             done = conn.execute("UPDATE short_uploads SET state = ?, next_at = ?, video_id = ?, detail_json = ?, "
                                 "updated_at = ? WHERE id = ? AND state = ?",
                                 (state, due, video, json.dumps(kept, default=str), datetime.now(UTC).isoformat(),
@@ -569,9 +596,10 @@ class PrivateShorts:
     # -- which Shorts to upload now
     def _booked(self, now: datetime) -> list[tuple[datetime, str]]:
         """(its slot, its run) of each Reel booked within AHEAD, the soonest first."""
+        from .booked_version import posting_blocked
         found = []
         for post in self.db.list_scheduled_posts(("pending",)):
-            if post["kind"] != "reel":
+            if post["kind"] != "reel" or posting_blocked(self.db, post["run_id"], now):
                 continue
             try:
                 at = post_schedule.booking_time(post["due_at"])
@@ -633,6 +661,9 @@ class PrivateShorts:
                 return self._upload(run_id, now)
 
     def _upload(self, run_id: str, now: datetime) -> dict[str, Any]:
+        from .booked_version import posting_blocked
+        if posting_blocked(self.db, run_id, now):
+            return {"state": "busy"}
         rows = copies(self.db, run_id)
         if not owns(self.db, run_id) or any(r["state"] in OPEN and not _given_up(r, now) for r in rows):
             return {"state": "settled"}
@@ -651,6 +682,8 @@ class PrivateShorts:
                 raise ValueError(gate["error"])
         except ValueError as e:   # the slot runs the same checks and says so to you
             return self._held(run_id, rows, str(e), now)
+        if posting_blocked(self.db, run_id, now):
+            return {"state": "busy"}
         n = 1 + max((int(str(r["request_id"]).rsplit(":", 1)[1]) for r in rows if r["request_id"]), default=0)
         key = f"{run_id}:youtube-short:early:{n}"   # never a key of the public flow (publisher.short_request_id)
         envelope = dict(envelope, short_private=True, short_request_id=key)
@@ -665,6 +698,8 @@ class PrivateShorts:
             row_id = _insert(self.db, run_id, "start", key, {
                 "ai": bool(envelope["metadata"]["is_ai_generated"]), "caption": fields["description"],
                 **short_sender()}, content=content_of(envelope), at=now)
+            if not row_id:
+                return {"state": "busy"}
             row = next(r for r in copies(self.db, run_id) if r["id"] == row_id)
             log.info("Uploading the YouTube Short of %s as private (%s).", run_id, key)
             self._outcome(row, self._send(lambda: up.publish_short(envelope), now), now)
@@ -939,7 +974,7 @@ class PrivateShorts:
                     _move(self.db, row, "spare", why="the video or its text changed since it was uploaded")
                 return {"state": "none"}
             if not self._choose(row, now, youtube_short_fields(current["metadata"])["first_comment"]):
-                return {"state": "none"}
+                return self._release_refused(row, now, "none")
         unread = any(r["id"] != row["id"] and r["video_id"] and r["video_id"] not in seen for r in rows)
         return self._make_public(up, row, now_seen, unread, now)
 
@@ -1027,6 +1062,24 @@ class PrivateShorts:
             owe(self.db, run_id, flow="public")   # before it is sent, so a stop leaves it said
             return None
 
+    def _release_refused(self, row: dict[str, Any], now: datetime, fallback: str) -> dict[str, Any]:
+        """A changed decision can persist. Leave the copy private and check hourly, as for the other release checks.
+
+        A competing claim or a new receipt needs normal reconciliation. Never replace it with a delayed retry.
+        """
+        run = row["run_id"]
+        if not _posted(self.db, run) or _public_records(self.db, run):
+            return {"state": fallback}
+        from .booked_version import may_send
+        with self.db._conn() as conn:
+            if may_send(conn, self.db, run, now):
+                return {"state": fallback}
+        event = "checked" if row["state"] == "private" else "wait"
+        if not _move(self.db, row, event, next_at=(now + HELD_FOR).timestamp(), quota=False,
+                     why="The booking or its approval changed. Check the Reel under Posting."):
+            return {"state": fallback}
+        return {"state": "held", "tell": ["held"]}
+
     def _choose(self, row: dict[str, Any], now: datetime, comment: str) -> bool:
         """The one step that chooses the copy to be made public: its Reel has posted, the run has no record of a
         Short, and no other copy was chosen (the unique index). `comment`: its first comment as approved now."""
@@ -1034,9 +1087,7 @@ class PrivateShorts:
         state = after(row["state"], "chosen")
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if conn.execute("SELECT 1 FROM runs WHERE run_id = ? AND status = 'published' AND NOT EXISTS (SELECT 1 "
-                            "FROM publications p WHERE p.run_id = runs.run_id AND p.channel = ? AND p.status != "
-                            "'simulated')", (row["run_id"], SHORT_CHANNEL)).fetchone() is None:
+            if not _approved_release(conn, self.db, row["run_id"], now):
                 return False
             try:
                 done = conn.execute("UPDATE short_uploads SET state = ?, next_at = 0, detail_json = ?, updated_at = ? "
@@ -1072,7 +1123,8 @@ class PrivateShorts:
             return self._wait(row, now, "YouTube does not show it", gone=gone)
         if seen != "private" and (changed or others_unread or seen == "other"):
             return self._wait(row, now, "" if row["detail"].get("said_public") else "YouTube could not be read")
-        _move(self.db, row, "wait", changed=True)   # before it is sent: a stop here leaves "may be public"
+        if not _move(self.db, row, "wait", changed=True, releasing_at=now):
+            return self._release_refused(row, now, "busy")
         edit = youtube.make_public(video, target, bool(row["detail"].get("ai")), now)
         if edit["ai"] is not None:
             row["detail"]["ai_answer"] = edit["ai"]

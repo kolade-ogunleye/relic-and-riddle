@@ -565,7 +565,9 @@ FOUND, LATER, ELSE = "found", "not known before", "not at a slot"
 # function: (how many holds it holds, whether a rehearsal finds them, why). A hold added to main.py changes the count.
 HOLDS = {
     "_private_short_envelope": (1, FOUND, "the approval's binding, asked for the Reel with the same reader"),
-    "_schedule_run": (1, ELSE, "asked at Approve, and again at the slot (_publish_run_locked)"),
+    "_after_approval": (1, ELSE, "the replacement cannot bypass booking for an immediate post"),
+    "_keep_slots": (1, ELSE, "a transfer error stops approval before the booking changes owner"),
+    "_schedule_run": (2, ELSE, "approval checks the script and refuses to move a replacement to a new time"),
     "_book_followers": (1, ELSE, "held when it is booked"),
     "_post_one_due": (3, ELSE, "an unreadable time is said at the next pass, a minute later"),
     "_post_fb_text": (2, LATER, "its slot passed, or another post took its day since"),

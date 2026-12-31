@@ -488,7 +488,7 @@ def test_f2r_a_held_dry_run_is_not_offered_post_for_real_and_its_screen_has_a_wo
         rerendered.append(run_id)
         return "♻️ Re-render started"
     handler = control.make_command_handler(chat.db, lambda: None, lambda: "", run_actions={
-        "newversion": lambda run_id: main.new_version(co, run_id, rerender)})
+        "newversion": lambda run_id, expected=None: main.new_version(co, run_id, rerender, expected=expected)})
     text, rows = handler("postreal", key)                                                  # a typed /post or old button
     assert "Not offered for posting" in text and "approved before this check existed" in text
     assert not any(b["callback_data"].startswith(("promote:", "postnow:")) for row in rows for b in row)

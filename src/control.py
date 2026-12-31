@@ -936,6 +936,7 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     offered, and an older one sent back to Regenerate was in no list)."""
     from datetime import datetime, timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(hours=RERENDER_HOURS)).isoformat()
+    from .booked_version import returned
     queued = queued_run_ids(db)
     made_since: set = set()
     tried_since: set = set()  # topics with any later run at all
@@ -945,6 +946,9 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
         if r.get("status") == WAITED:
             continue
         # rc103: an older one is not offered, but it still stands in for the runs of its topic before it
+        if returned(db, r["run_id"]):
+            tried_since.add(r.get("topic_id"))
+            continue
         if _stamp(r) >= since and r.get("topic_id") not in made_since and r.get("run_id") not in queued and (
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)
@@ -1250,6 +1254,8 @@ def unqueue_run(db, run_id: str) -> bool:
         if len(kept) == len(queued):
             return False
         db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        from . import booked_version
+        booked_version.unqueued(db, run_id)
         return True
 
 
@@ -4049,6 +4055,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"⏹ {label} has already started; use Cancel run on its progress panel (it asks first).",
                         [[{"text": "⏳ Progress", "callback_data": "cprog:"}], [HOME]])
             run = db.get_run(run_id) or {}
+            if run.get("status") == "scheduled":
+                return f"⏹ The replacement was cancelled. Check {label} in Posting for its original slots.", [[HOME]]
+            from .booked_version import returned
+            if returned(db, run_id):
+                return (f"⏹ The queued replacement for {label} was cancelled. Check the current video in Posting.",
+                        [[HOME]])
             if run.get("topic_id") in stale_topics(db):   # nothing else holds its topic now
                 db.requeue_topic(run["topic_id"], stale=True)
             return (f"⏹ Not started: the queued new version of {label} was cancelled. Its run keeps Make again.",
@@ -5224,6 +5236,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))
             return text, buttons + [[HOME]]
+        if command in ("v2.keepbookno", "v2.keepbookask", "v2.keepbook", "v2.holdbook"):
+            from . import booked_version
+            return booked_version.keep(db, command, args.strip())
         if command == "newversionask":  # a blocked booking's new version replaces it: it asks first (QF-110)
             from .posting_view import confirm_new_version
             text, buttons = confirm_new_version(db, db.resolve_run(args.strip()))
@@ -5300,7 +5315,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command == "movepost" and any(p["id"] == post_id for p in db.list_scheduled_posts(("pending",))):
                 return handle("v2.time", f"b{post_id}")   # an older page's Next free slot: the page that has it now
             try:
-                if command == "movepost":
+                if command == "cancelpost" and run_of:
+                    from . import booked_version
+                    stamp = booked_version.cancel_stamp(db, {"id": post_id, "run_id": run_of})
+                    if stamp != revision:
+                        result = booked_version.CHANGED
+                    else:
+                        result = action(post_id, expected_owner=run_of) if stamp else action(post_id)
+                elif command == "movepost":
                     # QF-197: only from the time its button showed; an older button without it moves nothing
                     result = (action(post_id, revision=revision) if revision else
                               "⏭ That button is from an older screen; nothing was moved.")
@@ -5355,8 +5377,18 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: an item offering it stays open (UI-01a)
                 from .notifications import Outcome
                 return Outcome("That button only works while the bot is running.", done=False)
-            ref, _, token = args.partition(":") if command in ("promote", "postnow", "ytshort") else (args, "", "")
+            ref, _, token = (args.partition(":") if command in ("promote", "postnow", "ytshort", "newversion")
+                             else (args, "", ""))
             run_id = db.resolve_run(ref)
+            future = None
+            if command == "newversion":
+                from . import booked_version
+                if not token:   # a question on an older release never chose which appointments to cancel
+                    return handle("newversionask", ref)
+                future = booked_version.replacement(db, run_id)
+                stale = take_consent(db, booked_version.CONSENT, run_id, token, lambda: future)
+                if stale or not future:
+                    return str(stale or booked_version.CHANGED), [[HOME]]
             if command == "rerender" and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:
                 from .notifications import Outcome   # QF-166 ruling: its own choice, never a paid re-production
                 return Outcome("Not re-rendered: this run did not post and waits for your choice, Retry Reel or Back "
@@ -5393,7 +5425,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                                         if again else ""),
                             ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]
                              if again else []) + [[HOME]])
-            result = action(run_id)
+            result = action(run_id, future) if future else action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))
             if (command in EPISODE_ANSWERS or blocked) and isinstance(result, str):

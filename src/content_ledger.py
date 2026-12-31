@@ -213,14 +213,20 @@ def _live_rows(db: Any, item: str, *, since: str | None = None, topic_id: str | 
     """The ledger's live rows of `item`: published, or booked with the booking still holding (open or posted)."""
     released = ",".join("?" * len(RELEASED_BOOKINGS))
     gone = ",".join("?" * len(SUPERSEDED_RUNS))
-    q = (f"SELECT l.* FROM content_ledger l LEFT JOIN scheduled_posts s ON s.id = l.booking_id "
+    from .booked_version import HOLD
+    q = (f"SELECT l.*, CASE WHEN l.state='booked' AND json_valid(h.value) "
+         f"THEN json_extract(h.value, '$.child') END AS replacement "
+         f"FROM content_ledger l LEFT JOIN scheduled_posts s ON s.id = l.booking_id "
          f"LEFT JOIN runs r ON r.run_id = l.run_id "
+         f"LEFT JOIN settings h ON h.key = ? || l.run_id AND l.kind IN ('reel', 'carousel') "
          f"WHERE l.item = ? AND (l.state = 'published' OR (l.state = 'booked' "
          # a booked Facebook text post or photo card holds while its own booking does, whatever became of its run
          # (QF-151 C2, P1)
-         f"AND (r.status IS NULL OR r.status NOT IN ({gone}) OR l.kind IN ('fb_text', 'fb_photo')) "
-         f"AND (l.booking_id IS NULL OR (s.id IS NOT NULL AND s.status NOT IN ({released})))))")
-    args: list[Any] = [item, *SUPERSEDED_RUNS, *RELEASED_BOOKINGS]
+         f"AND (r.status IS NULL OR r.status NOT IN ({gone}) OR h.key IS NOT NULL "
+         f"OR l.kind IN ('fb_text', 'fb_photo')) "
+         f"AND (l.booking_id IS NULL OR (s.id IS NOT NULL AND s.status NOT IN ({released}) "
+         f"AND (l.run_id IS NULL OR l.run_id = s.run_id)))))")
+    args: list[Any] = [HOLD, item, *SUPERSEDED_RUNS, *RELEASED_BOOKINGS]
     if since:
         q += " AND l.posted_at >= ?"
         args.append(since)
@@ -250,12 +256,13 @@ def _itself(row: dict[str, Any], plan: PostPlan) -> bool:
     """The row is this post's own: its booking re-checked at its slot, a retry, or another of its platforms. One
     request may carry one caption to several platforms (the Reel's Facebook and Instagram text, reel_fields); a
     separate request (a TikTok cross-post of the Reel) passes its own post_key, so it is held to its own caption."""
-    return row["post_key"] == plan.post_key
+    return row["post_key"] == plan.post_key or bool(
+        plan.run_id and row.get("replacement") == plan.run_id and row["kind"] == plan.kind)
 
 
 def _family(row: dict[str, Any], plan: PostPlan) -> bool:
-    return bool(plan.run_id) and row.get("run_id") == plan.run_id and row["kind"] in FAMILY_KINDS \
-        and plan.kind in FAMILY_KINDS
+    return (bool(plan.run_id) and plan.run_id in (row.get("run_id"), row.get("replacement"))
+            and row["kind"] in FAMILY_KINDS and plan.kind in FAMILY_KINDS)
 
 
 _KIND_WORDS = {"reel": "Reel", "story": "Story", "carousel": "carousel", "fb_text": "Facebook text post",
@@ -402,6 +409,14 @@ def record(db: Any, plan: PostPlan, state: str = "booked", booking_id: int | Non
     """Records what `plan` says and shows, one row per platform and item. `state`: "booked" (with its booking's
     id: the row holds while the booking does) or "published" (always holds). Recording a published post over its
     booked rows promotes them; recording again is idempotent. Returns the rows written or promoted."""
+    rows = prepare_entries(plan, state, booking_id, at, source, platforms)
+    with db._conn() as conn:
+        return write_entries(conn, rows)
+
+
+def prepare_entries(plan: PostPlan, state: str, booking_id: int | None, at: datetime | str | None = None,
+                    source: str = "live", platforms: Iterable[str] | None = None) -> list[tuple]:
+    """Read and fingerprint the media before taking the database write lock."""
     if state not in ("booked", "published"):
         raise ValueError(f"unknown ledger state {state!r}")
     posted_at = at.isoformat() if isinstance(at, datetime) else (at or _now().isoformat())
@@ -418,23 +433,28 @@ def record(db: Any, plan: PostPlan, state: str = "booked", booking_id: int | Non
         for path, sig in sigs:
             if sig:
                 items.append((platform, "photo", sig["source_sha256"], dict(sig, file=root_photo(path).name)))
+    return [(plan.post_key, plan.run_id or None, plan.topic_id, plan.kind, platform, item, h,
+             json.dumps(detail, ensure_ascii=False), state, booking_id, posted_at, now, source)
+            for platform, item, h, detail in items]
+
+
+def write_entries(conn: Any, rows: list[tuple]) -> int:
+    """Record items in the same transaction as the booking they describe."""
     written = 0
-    with db._conn() as conn:
-        for platform, item, h, detail in items:
-            cur = conn.execute(
-                """INSERT INTO content_ledger (post_key, run_id, topic_id, kind, platform, item, item_hash, detail,
-                       state, booking_id, posted_at, recorded_at, source)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(post_key, platform, item, item_hash) DO UPDATE SET
-                       state = excluded.state, posted_at = excluded.posted_at,
-                       booking_id = COALESCE(excluded.booking_id, content_ledger.booking_id),
-                       recorded_at = excluded.recorded_at
-                   WHERE excluded.state = 'published' AND content_ledger.state != 'published'
-                      OR excluded.state = 'booked' AND content_ledger.state = 'booked'
-                         AND excluded.booking_id IS NOT content_ledger.booking_id""",
-                (plan.post_key, plan.run_id or None, plan.topic_id, plan.kind, platform, item, h,
-                 json.dumps(detail, ensure_ascii=False), state, booking_id, posted_at, now, source))
-            written += cur.rowcount
+    for row in rows:
+        cur = conn.execute(
+            """INSERT INTO content_ledger (post_key, run_id, topic_id, kind, platform, item, item_hash, detail,
+                   state, booking_id, posted_at, recorded_at, source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(post_key, platform, item, item_hash) DO UPDATE SET
+                   state = excluded.state, posted_at = excluded.posted_at,
+                   booking_id = COALESCE(excluded.booking_id, content_ledger.booking_id),
+                   recorded_at = excluded.recorded_at
+               WHERE excluded.state = 'published' AND content_ledger.state != 'published'
+                  OR excluded.state = 'booked' AND content_ledger.state = 'booked'
+                     AND excluded.booking_id IS NOT content_ledger.booking_id""",
+            row)
+        written += cur.rowcount
     return written
 
 

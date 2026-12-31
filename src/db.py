@@ -509,9 +509,14 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
+        # A booking held for a replacement survives the Older reviews expiry.
+        from . import booked_version, version_review
+        for r in conn.execute("SELECT r.topic_id FROM settings s JOIN runs r ON s.key=? || r.run_id "
+                              "WHERE s.value<>''", (booked_version.HOLD,)):
+            if r[0] in ids:
+                holds[r[0]] = HOLD_REVIEW
         # A decision on a fresh or restored panel can precede the worker settling the
         # queued run. Keep it reserved through settlement and any new version request.
-        from . import version_review
         for r in conn.execute(
                 "SELECT r.topic_id FROM runs r LEFT JOIN settings x ON x.key=? || r.run_id "
                 "JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
@@ -771,6 +776,11 @@ class PipelineDatabase:
 
     def record_topic_status(self, topic_id: str, status: str, run_id: Optional[str] = None):
         with self._conn() as conn:
+            if run_id:
+                from . import booked_version
+                conn.execute("BEGIN IMMEDIATE")
+                if booked_version.discarded(conn, run_id):
+                    return
             cur = conn.execute("""
             UPDATE topics
             SET status = ?,
@@ -1007,10 +1017,14 @@ class PipelineDatabase:
             if settings:
                 conn.executemany("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, meta_tokens(value), now) for key, value in settings.items()])
-                from . import version_review
+                from . import booked_version, version_review
                 if source := settings.get(version_review.VERSION + run_id):
-                    version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision,
-                                           rejected_after=rejected_after)
+                    if booked_version.started(conn, source, run_id, now):
+                        if rejected_revision is not None or rejected_after:
+                            raise ValueError(booked_version.CHANGED)
+                    else:
+                        version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision,
+                                               rejected_after=rejected_after)
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""
@@ -1038,11 +1052,15 @@ class PipelineDatabase:
             cur = conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE run_id = ?", values)
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
-            from . import version_review
+            from . import booked_version, version_review
+            if status == "producing" and booked_version.discarded(conn, run_id):
+                raise booked_version.DiscardedCut(booked_version.DISCARDED)
             if status == "regenerate":
                 version_review.remember(conn, run_id, _now())
             elif status in version_review.STOPPED:
                 version_review.stopped(conn, run_id, _now())
+            elif status == "rejected":
+                booked_version.stopped(conn, run_id, _now())
 
     def claim_publication(self, run_id: str, booking: int | None = None,
                           settings: dict[str, str] | None = None, due: str | None = None) -> bool:
@@ -1057,14 +1075,15 @@ class PipelineDatabase:
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
-            from . import version_review
-            if version_review.refuses_claim(conn, run_id, at_slot=booking is not None):
+            from . import booked_version, version_review
+            if (booked_version.blocked(conn, run_id) or not booked_version.approved(conn, self, run_id)
+                    or version_review.refuses_claim(conn, run_id, at_slot=booking is not None)):
                 return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))
-                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
+                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND run_id = ? AND status IN ({marks}) "
                                 "AND due_at = COALESCE(?, due_at)",
-                                (int(booking), *self._OPEN_KEPT, due)).fetchone() is None:
+                                (int(booking), run_id, *self._OPEN_KEPT, due)).fetchone() is None:
                     return False
             from .topic_policy import topic_problem
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -2233,6 +2252,9 @@ class PipelineDatabase:
         now = _now()
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            from . import booked_version
+            if kind in booked_version.KINDS and booked_version.blocked(conn, run_id):
+                raise ValueError(booked_version.PAUSED)
             self._check_topic_booking(conn, run_id, kind, due_at, status)
             cur = conn.execute("""
             INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
@@ -2247,7 +2269,8 @@ class PipelineDatabase:
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
                               expect: str | None = None, expect_due: str | None = None,
                               settings: dict[str, str] | None = None,
-                              when: Callable[[sqlite3.Connection], bool] | None = None) -> bool | None:
+                              when: Callable[[sqlite3.Connection], bool] | None = None,
+                              owner: str | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
@@ -2256,15 +2279,32 @@ class PipelineDatabase:
         asked inside the transaction; the write applies only when it says so."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+            row = conn.execute("SELECT run_id, kind, due_at, status, detail_json FROM scheduled_posts "
+                               "WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and self._as_read(row["status"]) != expect):
                 return False if expect is not None else None
+            from . import booked_version
+            if (booked_version.mismatched(conn, post_id, row["run_id"], owner)
+                    or (row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]))):
+                return False
+            expired = row["kind"] in booked_version.KINDS and booked_version.missed(row)
+            if expired and not booked_version.rebooking(row, status, due_at):
+                return False
             if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
                 return False
             if when is not None and not when(conn):
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
+            if status == "posting" and row["kind"] in booked_version.KINDS:
+                run = row["run_id"]
+                if booked_version.blocked(conn, run) or not booked_version.approved(conn, self, run):
+                    return False
+            if row["kind"] == "reel" and row["status"] == "blocked" and status == "pending":
+                if not booked_version.approved(conn, self, row["run_id"]):
+                    return False
+                if expired and not booked_version.rebooking(row, status, due_at):
+                    return False
             cur = conn.execute("""
             UPDATE scheduled_posts SET status = ?, due_at = COALESCE(?, due_at),
                    detail_json = COALESCE(?, detail_json), files_json = COALESCE(?, files_json),
@@ -2275,6 +2315,8 @@ class PipelineDatabase:
             if cur.rowcount == 1 and row["kind"] == "reel" and status == "failed":
                 from . import version_review
                 version_review.later_failure(conn, row["run_id"])
+            if expired and cur.rowcount == 1 and status == "pending" and due_at:
+                booked_version.rebook_followers(conn, self, row["run_id"], due_at, _now())
             if settings and cur.rowcount == 1:
                 conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, value, _now()) for key, value in settings.items()])
@@ -2298,12 +2340,14 @@ class PipelineDatabase:
     POSTING_RUN_STATUSES = ("publishing", "published", "publish_unknown")   # an upload has begun, or has ended
 
     def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator",
-                             follower_reason: str | None = None) -> int | None:
+                             follower_reason: str | None = None, *,
+                             replacement: dict[str, Any] | None = None) -> int | None:
         """Cancels a Reel's open bookings (its carousel and TikTok cross-post with it) in one transaction,
         only while nothing of it has begun to post: the run is not publishing, published or of unknown outcome, and
         no publication of it is recorded as published or unknown (QF-69). A run waiting in its slot ("scheduled") is
-        a post candidate again ("simulated"). Returns how many bookings it cancelled, or None when it refused because
-        posting began. `follower_reason`: the reason written on its carousel and TikTok (default `reason`),
+        a post candidate again ("simulated"). For a replacement, verify the accepted cancellation and send the
+        episode back for regeneration atomically. Return None if the plan changed or posting began, else the count.
+        `follower_reason`: the reason written on its carousel and TikTok (default `reason`),
         so a follower cancelled with its Reel is told apart from one cancelled alone (cand14 review S1: Cancel Reel
         wrote "cancelled by the operator" on the TikTok too, and Post for real never booked the approved TikTok).
         A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
@@ -2312,16 +2356,23 @@ class PipelineDatabase:
         posting_marks = ",".join("?" * len(self.POSTING_RUN_STATUSES))
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            from . import booked_version
+            if booked_version.held(conn, run_id):
+                return None
+            if replacement is not None and replacement != booked_version.remedy(self, run_id, conn=conn):
+                return None
             run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
                 return None
             # a Short found public before its Reel ("early": short_upload) does not make the Reel posted, nor does work
             # on that Short: its cover, set while the Reel still waits
             from .topic_policy import UPKEEP_CHANNELS
+            independent = (*UPKEEP_CHANNELS, "upload-post:fb_text", "upload-post:fb_photo")
             if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown') "
-                            f"AND channel NOT IN ({','.join('?' * len(UPKEEP_CHANNELS))}) "
-                            "AND NOT (channel = 'youtube-shorts' AND COALESCE(response_payload_json, '') LIKE "
-                            "'%\"early\": true%')", (run_id, *UPKEEP_CHANNELS)).fetchone():
+                            f"AND COALESCE(channel, '') NOT IN ({','.join('?' * len(independent))}) "
+                            "AND NOT (COALESCE(channel, '') = 'youtube-shorts' AND "
+                            "COALESCE(response_payload_json, '') LIKE "
+                            "'%\"early\": true%')", (run_id, *independent)).fetchone():
                 return None
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():
@@ -2334,14 +2385,17 @@ class PipelineDatabase:
                 (kind = 'carousel' AND status = 'failed' AND detail_json LIKE '%"correcting": {{%'))""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
                                 _now(), run_id, *self._OPEN_KEPT))
-            if run is not None and run["status"] == "scheduled":
+            if replacement is not None:
+                booked_version.send_back(conn, run_id, replacement)
+            elif run is not None and run["status"] == "scheduled":
                 conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
             return cur.rowcount
 
     POSTING_BOOKING = "posting"   # a carousel or card booking whose upload has begun (QF-69b): never cancelled
 
-    def cancel_photo_booking(self, post_id: int, reason: str = "cancelled by the operator") -> bool | None:
+    def cancel_photo_booking(self, post_id: int, reason: str = "cancelled by the operator",
+                             *, owner: str | None = None) -> bool | None:
         """Cancels one booking other than a Reel's in one statement, only while it is still open (QF-69b). True when
         it cancelled; None when it refused because its upload has begun ("posting") or ended (published or of
         unknown outcome); False when it was already settled otherwise (cancelled, failed, expired, gone). The poster
@@ -2352,24 +2406,33 @@ class PipelineDatabase:
         open_marks = ",".join("?" * len(self._OPEN_KEPT))
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (int(post_id),)).fetchone()
-            if row is None:
+            row = conn.execute("SELECT status, run_id, kind FROM scheduled_posts WHERE id = ?",
+                               (int(post_id),)).fetchone()
+            from . import booked_version
+            if row is None or booked_version.mismatched(conn, post_id, row["run_id"], owner):
                 return False
             if row["status"] in (self.POSTING_BOOKING, "published", "unknown"):
+                return None
+            if row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]):
                 return None
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
                 WHERE id = ? AND status IN ({open_marks})""",
                                (json.dumps({"reason": reason}), _now(), int(post_id), *self._OPEN_KEPT))
             return cur.rowcount == 1
 
-    def booking_open(self, post_id: int, due: str | None = None) -> bool:
+    def booking_open(self, post_id: int, due: str | None = None, owner: str | None = None) -> bool:
         """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
         run's upload lock, so a booking cancelled after the pass read it is never posted), nor moved from `due`."""
         marks = ",".join("?" * len(self._OPEN_KEPT))
         with self._conn() as conn:
-            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
-                                "AND (? IS NULL OR due_at = ?)",
-                                (int(post_id), *self._OPEN_KEPT, due, due)).fetchone() is not None
+            from . import booked_version
+            row = conn.execute(f"SELECT run_id, kind, status, detail_json FROM scheduled_posts "
+                               f"WHERE id = ? AND status IN ({marks}) "
+                               "AND (? IS NULL OR due_at = ?)",
+                               (int(post_id), *self._OPEN_KEPT, due, due)).fetchone()
+            return bool(row and (not owner or owner == row["run_id"])
+                        and (row["kind"] not in booked_version.KINDS or
+                             not (booked_version.held(conn, row["run_id"]) or booked_version.missed(row))))
 
     def list_scheduled_posts(self, statuses: tuple = ("pending", "waiting"), run_id: Optional[str] = None) -> List[Dict[str, Any]]:
         args: List[Any] = [*statuses, *([self.GALLERY_BOOKED] if "pending" in statuses else [])]

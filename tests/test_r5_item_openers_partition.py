@@ -29,6 +29,7 @@ def clean_chat(monkeypatch):
 # The buttons that act: tapping one decides, records or starts something, so its item closes once it is done (or
 # says why not). Named one by one: a key in neither set fails test_every_item_button_opens_or_acts.
 ACTS = {
+    "v2.keepbook", "v2.holdbook", "v2.keepbookno",
     # a reason on an earlier release's card
     "rsn", "whytext",
     # posting: post, book, retry, cancel and move a booking, the platform fixes, a new version
@@ -61,8 +62,8 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.slidedeck", "v2.slidetype",
-           "v2.timeat", "v2.timetype", "v2.weekask"]
+           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.keepbookask",
+           "v2.slidedeck", "v2.slidetype", "v2.timeat", "v2.timetype", "v2.weekask"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
@@ -97,7 +98,8 @@ def test_every_item_button_opens_or_acts():
     assert not opens & ACTS and not asks & ACTS and not opens & asks   # one kind each
     unsorted = sorted(found - opens - asks - ACTS)
     assert unsorted == [], f"decide whether each opens (telegram_ui.OPENS_ONLY) or acts (ACTS here): {unsorted}"
-    assert not (ACTS | opens | asks) - found, "a sorted key no button or dispatch uses any more"
+    unused = sorted((ACTS | opens | asks) - found)
+    assert not unused, f"sorted keys no button or dispatch uses any more: {unused}"
 
 
 @pytest.mark.parametrize("callback", OPENERS)

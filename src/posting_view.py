@@ -818,6 +818,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     from .slide_fix import is_held
     e = html.escape
     posts = dict(_episode_bookings(db)).get(run_id, [])
+    from . import booked_version
+    if booked_version.paused(db, run_id):
+        return booked_version.status(db, run_id)
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
     plan = outlook["plan"]
     lines = [f"<b>{e(db.run_name(run_id))}</b>", e(_made(db, run_id))]
@@ -937,6 +940,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         if p["kind"] == "reel" and p["status"] == "pending":
             change, *undo = own_time.buttons(db, p, run_id)
             buttons += [[*change, {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}], *undo]
+            if booked_version.offer(db, run_id):
+                buttons.append([new_version_button(db, run_id)])
         if p["kind"] in ("fb_text", "fb_photo") and p["status"] in ("pending", "unknown"):   # QF-151: its own card
             from .fb_text_post import lane_of
             lane = lane_of(p["kind"])
@@ -2267,20 +2272,29 @@ def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
 
 
 def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
-    """♻️ Make a new version of an episode whose booking was blocked: it asks first (QF-110)."""
+    """Ask separately for a held appointment and for a blocked appointment that must be cancelled."""
+    from . import booked_version
+    if plan := booked_version.offer(db, run_id):
+        return booked_version.confirmation(db, run_id, plan)
+    from .control import issue_consent
+    from .fb_text_post import stays
+    text_post, cancels = stays(db, run_id)
+    plan = booked_version.remedy(db, run_id)
+    token = issue_consent(db, booked_version.CONSENT, run_id, plan, exclusive=True)
+    if not plan or not token:
+        text = booked_version.CHANGED + (f"\n\n{html.escape(text_post)}" if text_post else "")
+        return text, [*[[c] for c in cancels], [{"text": "← Posting", "callback_data": "cposts:"}]]
     label = html.escape(db.run_label(run_id))
-    booked = bool(db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id))
+    booked = plan["remedy"] == "blocked"
     text = (f"♻️ <b>Make a new version?</b>\n{label}\n\n"
             + ("Its bookings are cancelled and a new version is made from " if booked else
                "A new version is made from ")   # a run held before its booking (TG G1 round 3c)
             + "this one, reusing what it can; it comes to you for review"
             + (", and is booked again only once you approve it." if booked else "."))
-    from .fb_text_post import stays
-    text_post, cancels = stays(db, run_id)
     return (text + (f"\n\n{html.escape(text_post)}" if text_post else ""),
-            [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}"}],
+            [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}:{token}"}],
              *[[c] for c in cancels],
-             [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]])
+             [{"text": "✖ Not now", "callback_data": f"v2.keepbookno:{db.run_key(run_id)}:{token}"}]])
 
 
 def _reel_cancel_words(db, run_id: str) -> str:
@@ -2313,11 +2327,14 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     if post["kind"] == "carousel":
         what += (
             f". Its Reel is not touched. {carousel_again(db, post['run_id']).rstrip('.')}")
+    from . import booked_version
+    stamp = booked_version.cancel_stamp(db, post)
+    suffix = f":{stamp}" if stamp else ""
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
-            [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}"}], *[[c] for c in cancels],
+            [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}{suffix}"}], *[[c] for c in cancels],
              [{"text": "✖ Keep it", "callback_data": (
                  f"cpost:{db.run_key(post['run_id'])}" if db.get_run(post["run_id"]) else "v2.week:")}]])
 
@@ -2547,7 +2564,8 @@ def carousel_settle(db, post: dict[str, Any], platform: str, posted: bool) -> st
             detail["last_retry"] = {**detail["last_retry"], "status": "failed" if missing else "published"}
         if not missing:
             detail.pop("error", None)
-    if not db.update_scheduled_post(post["id"], status, detail=detail, expect="unknown", expect_due=post.get("due_at")):
+    if not db.update_scheduled_post(post["id"], status, detail=detail, expect="unknown",
+                                    expect_due=post.get("due_at"), owner=post["run_id"]):
         return "Nothing changed: it was settled meanwhile."
     if posted:
         record_published(db, post["run_id"], "carousel", [platform])
@@ -2623,7 +2641,8 @@ def tiktok_settle(db, post_id: int, posted: bool, platform: str = "") -> tuple[s
         text, rows = posting_episode(db, post["run_id"])
         return f"Nothing changed: this TikTok is {STATUS.get(post['status'], post['status'])}.\n\n" + text, rows
     detail = dict(post.get("detail") or {}, confirmed_by="operator", confirmed_at=datetime.now(UTC).isoformat())
-    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail, expect="unknown"):
+    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail,
+                                    expect="unknown", owner=post["run_id"]):
         text, rows = posting_episode(db, post["run_id"])
         return "Nothing changed: it was settled meanwhile.\n\n" + text, rows
     if posted:

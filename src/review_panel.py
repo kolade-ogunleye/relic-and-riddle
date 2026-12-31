@@ -3137,23 +3137,23 @@ class ReviewPanel:
             booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]
             until = self.undo_until(run_id)
             if booked and until and self.clock() < until and command_handler is not None:
+                from .booked_version import cancel_stamp
                 booking = str(booked[0]["id"])
+                if stamp := cancel_stamp(self.db, booked[0]):
+                    booking += ":" + stamp
 
                 def cancel() -> str:
                     reply = command_handler("cancelpost", booking)
                     reply = reply[0] if isinstance(reply, tuple) else reply
-                    # A cancel refused because the Reel began to post (QF-69) keeps the item: it is not undone.
-                    # Decided by the cancel's own answer, not the run's state read afterwards.
-                    from .posting_view import NOT_CANCELLED
-
-                    if NOT_CANCELLED not in str(reply):
+                    # Only Posting's affirmative receipt can close this item. A stale owner or a late tap keeps it.
+                    if str(reply).startswith("⏹ Booking cancelled"):
                         notes.close_key(self.db, f"posted:{run_id}", notes.HANDLED)
                         self._taken_back(run_id)
                     else:
                         self.redraw_decided(run_id)
                     self._redraw_notes()
                     # its first words: Posting's page follows them
-                    return notes.clip(notes.plain(str(reply or "Booking cancelled.").split("\n\n", 1)[0]), 190)
+                    return notes.clip(notes.plain(str(reply or "Check Posting.").split("\n\n", 1)[0]), 190)
 
                 return cancel
             if booked and until and self.clock() >= until:

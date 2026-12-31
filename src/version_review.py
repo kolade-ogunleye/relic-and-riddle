@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import booked_version
 from .db import REVIEW_CLAIM_PREFIX, REVIEW_RESET_PREFIX, REVIEW_STALE_PREFIX, REVIEW_WINDOW_MOST
 
 log = logging.getLogger(__name__)
@@ -258,6 +259,8 @@ def other_commitment(conn: sqlite3.Connection, run: str, *, at_slot: bool) -> st
 
 def resume_problem(conn: sqlite3.Connection, run: str) -> str:
     """Recheck the same decision at selection and under the write lock before resetting the worker."""
+    if booked_version.discarded(conn, run):
+        return booked_version.DISCARDED
     if posting(conn, run, retry=True):
         return POSTING
     try:
@@ -269,6 +272,8 @@ def resume_problem(conn: sqlite3.Connection, run: str) -> str:
 
 def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
     """A new request owns the next attempt. Nothing historical is reopened at install."""
+    if booked_version.replacing(conn, source):
+        return
     prior = _ticket(conn, source)
     if prior and prior.startswith("making:"):
         return
@@ -389,6 +394,8 @@ def _earlier_request(conn: sqlite3.Connection, run: str, now: str) -> bool:
 
 
 def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
+    if booked_version.replacing(conn, run):
+        return booked_version.stopped(conn, run, now)
     source = _original(conn, run)
     if not source:
         return _earlier_request(conn, run, now)

@@ -526,11 +526,13 @@ def _choosing(db: Any) -> Iterator[None]:
         yield
 
 
-def _still(conn: Any, db: Any, pid: int, status: str, due: str | None) -> bool:
+def _still(conn: Any, db: Any, pid: int, status: str, due: str | None, owner: str) -> bool:
     """Whether the booking is as it was read, and no upload of its Reel has begun."""
-    row = conn.execute("SELECT p.status, p.due_at, p.kind, r.status AS run FROM scheduled_posts p "
+    from . import booked_version
+    row = conn.execute("SELECT p.run_id, p.status, p.due_at, p.kind, r.status AS run FROM scheduled_posts p "
                        "JOIN runs r ON r.run_id = p.run_id WHERE p.id = ?", (pid,)).fetchone()
-    return bool(row and (row["status"], row["due_at"]) == (status, due)
+    return bool(row and row["run_id"] == owner and (row["status"], row["due_at"]) == (status, due)
+                and not (row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]))
                 and not (row["kind"] == "reel" and row["run"] in db.POSTING_RUN_STATUSES))
 
 
@@ -556,7 +558,7 @@ def _move(db: Any, target: dict[str, Any], at: datetime) -> bool:
     post, moved = target["post"], _moved(db, target, at)
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if not _still(conn, db, post["id"], post["status"], post["due_at"]):
+        if not _still(conn, db, post["id"], post["status"], post["due_at"], post["run_id"]):
             return False
         kinds = tuple(post_schedule.TIMED_FOLLOWERS) if post["kind"] == "reel" else ()
         found = conn.execute("SELECT id, status, due_at, detail_json, kind FROM scheduled_posts WHERE id = ? OR ("
@@ -601,7 +603,7 @@ def undo(db: Any, target: dict[str, Any], cancel: Callable[[int], str] | None, n
         with db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             for old, new in zip(record["before"], record["after"], strict=True):
-                if _still(conn, db, *new[:3]):
+                if _still(conn, db, *new[:3], owner=post["run_id"]):
                     _write(conn, db, *old)
                 elif new[0] == pid:   # its TikTok, cancelled since, stays cancelled; the post itself must stand
                     return f"↩️ {CHANGED}"

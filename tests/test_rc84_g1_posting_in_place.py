@@ -42,9 +42,15 @@ def _rows(markup):
                                             ("rebook", "📱 Carousel booked again.")])
 def test_run_actions_answer_on_the_episode_card(db, monkeypatch, command, answer):
     key = _run(db)
-    monkeypatch.setattr(control, "take_consent", lambda *a, **k: "")   # its question was answered Yes
-    h = make_command_handler(db, lambda: None, lambda: "", run_actions={command: lambda run_id: answer})
-    reply = h(command, f"{key}:tok" if command in control.ASKED_ACTIONS else key)
+    h = make_command_handler(db, lambda: None, lambda: "",
+                             run_actions={command: lambda run_id, expected=None: answer})
+    if command == "newversion":
+        db.add_scheduled_post("run_p", "reel", None, [], status="blocked")
+        _, rows = h("newversionask", key)
+        reply = h(*rows[0][0]["callback_data"].split(":", 1))
+    else:
+        monkeypatch.setattr(control, "take_consent", lambda *a, **k: "")   # its question was answered Yes
+        reply = h(command, f"{key}:tok" if command in control.ASKED_ACTIONS else key)
     assert isinstance(reply, tuple), reply
     text, buttons = reply
     assert text.startswith(answer + "\n\n") and buttons[-1] == [control.HOME]

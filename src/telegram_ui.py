@@ -67,6 +67,8 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.slideuse": ("🗓", "Episode", "cposts:"), "v2.slidekeep": ("🗓", "Episode", "cposts:"),
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
+    "v2.keepbookask": ("🗓", "Keep the original?", "cposts:"), "v2.keepbook": ("🗓", "Episode", "cposts:"),
+    "v2.keepbookno": ("🗓", "Episode", "cposts:"), "v2.holdbook": ("🗓", "Episode", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
     "ytshortask": ("▶️", "Post Short now", "cposts:"), "retryreelask": ("🔁", "Retry Reel", "cposts:"),
     "retrypostask": ("🔁", "Retry", "cposts:"), "rebookask": ("📱", "Book again", "cposts:"),
@@ -189,6 +191,7 @@ STARTS = frozenset({
 # what it switches and stays where it is (a picture's switch), or has its Undo on the pinned card (Dismiss, Later):
 # tests/test_rc102_chatbugs.py sorts every code.
 DECIDES = frozenset({
+    "v2.keepbook", "v2.keepbookno", "v2.holdbook",
     "pubok", "pubno", "rpok", "rpno", "ttok", "ttno", "fbtok", "fbtno", "fbpok", "fbpno", "shlive", "shundo",
     "npqueue", "cancelpost", "carexpire", "requeue", "unqueue", "resend", "rsn", "upd", "v2.timeundo",
     "fbtskip", "fbtundo", "fbpskip", "fbpundo", "v2.weekskip", "v2.weekswap", "v2.feedplan", "v2.reelset",
@@ -222,6 +225,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "v2.srcset", "v2.srccheck", "v2.factsok", "v2.factsundo",
                   "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
                   "v2.weekswap",
+                  "v2.keepbookask", "v2.keepbook", "v2.keepbookno", "v2.holdbook",
                   "v2.slidetype", "v2.slideset", "v2.slidedraw", "v2.slidedeck", "v2.slideuse", "v2.slidekeep",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.selfpics",
@@ -239,7 +243,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
               "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask",
-              "v2.slidetype", "v2.slidedeck"}
+              "v2.slidetype", "v2.slidedeck", "v2.keepbookask"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
 # open until the question is answered.

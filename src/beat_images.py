@@ -1197,6 +1197,16 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
                              (edge, str(k), *(() if operation == "text_crop" else (operation,))))
 
 
+def _crop_exif(image: Image.Image) -> bytes | None:
+    """Compare the complete TIFF payload. WebP can omit the wrapper that Pillow adds to a PNG."""
+    value = image.info.get("exif")
+    if value is not None and not isinstance(value, bytes):
+        raise ValueError("Unreadable photo metadata")
+    if value and value.startswith((b"Exif\x00\x00II*\x00", b"Exif\x00\x00MM\x00*")):
+        return value[6:]
+    return value
+
+
 def exact_crop(source: Path, output: Path, pixels: Any) -> bool:
     """Verify the stored pixels against the current source, including when the source changed during a write."""
     if (not isinstance(pixels, (list, tuple)) or len(pixels) != 4 or
@@ -1208,7 +1218,8 @@ def exact_crop(source: Path, output: Path, pixels: Any) -> bool:
             if not (0 <= left < right <= original.width and 0 <= top < bottom <= original.height):
                 return False
             if (crop.format != "PNG" or crop.size != (right - left, bottom - top) or crop.mode != "RGB"
-                    or any(original.info.get(key) != crop.info.get(key) for key in ("exif", "icc_profile"))):
+                    or _crop_exif(original) != _crop_exif(crop)
+                    or original.info.get("icc_profile") != crop.info.get("icc_profile")):
                 return False
             return original.crop(tuple(pixels)).convert("RGB").tobytes() == crop.tobytes()
     except (OSError, ValueError, Image.DecompressionBombError):

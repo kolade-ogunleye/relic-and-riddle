@@ -611,6 +611,39 @@ def test_a_crop_must_show_the_rectangle_it_claims(tmp_path, monkeypatch, damage)
     assert saved[inner.name] == (sha256_file(inner) if damage == "real chain" else "")
 
 
+@pytest.mark.parametrize("orientation", [None, 1, 6])
+def test_a_credited_webp_survives_a_lossless_crop_without_losing_its_tags(tmp_path, monkeypatch, orientation):
+    from PIL import Image
+
+    from src import beat_images
+
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", tmp_path / "copies")
+    source = tmp_path / "original.webp"
+    tags = Image.Exif()
+    tags[315] = "Original photographer"
+    if orientation:
+        tags[274] = orientation
+    Image.new("RGB", (120, 90), "red").save(source, exif=tags.tobytes(), lossless=True)
+    area = (0, 5, 120, 90)
+    with Image.open(source) as original:
+        cropped = beat_images._cropped_copy(source, original, area, "text_crop", {"pixels": area}, ("top", "5"))
+    assert cropped and beat_images.exact_crop(source, cropped, area)
+    with Image.open(cropped) as rendered:
+        assert dict(rendered.getexif()) == dict(tags)
+        for key, wrong in ((315, "Another artist"), (274, 3)):
+            changed = rendered.getexif()
+            changed[key] = wrong
+            other = tmp_path / f"changed-{key}.png"
+            rendered.save(other, exif=changed.tobytes())
+            assert not beat_images.exact_crop(source, other, area)
+            if key in tags:
+                changed[key] = tags[key]
+            else:
+                del changed[key]
+        rendered.save(tmp_path / "changed-color.png", icc_profile=b"unrelated profile")
+        assert not beat_images.exact_crop(source, tmp_path / "changed-color.png", area)
+
+
 def test_swapping_the_source_as_the_crop_is_saved_does_not_return_a_picture(tmp_path, monkeypatch):
     from PIL import Image
 

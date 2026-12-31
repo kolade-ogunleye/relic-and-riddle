@@ -27,9 +27,12 @@ def test_a_run_whose_process_ended_is_cleared_at_startup_and_a_live_one_is_kept(
         conn.execute("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00' WHERE run_id IN ('dead', 'live')")
     db.set_setting("active_progress", json.dumps({"run_id": "live", "owner_pid": 4242, "owner_identity": "id-4242"}))
     monkeypatch.setattr(process_state, "identity", lambda pid: "id-4242" if pid == 4242 else None)
-    statuses = []
-    engine = type("T", (), {"record_status": lambda self, tid, status, run_id=None: statuses.append((tid, status))})()
-    assert main.reconcile_interrupted_runs(db, engine) == ["dead"]
+    from src.topic_engine import TopicEngine
+    db.record_topic_status("01_topic", "in_production", "dead")
+    db.record_topic_status("02_topic", "in_production", "live")
+    assert main.reconcile_interrupted_runs(db, TopicEngine(db)) == ["dead"]
     assert db.get_run("dead")["status"] == "failed" and "Interrupted" in db.get_run("dead")["error"]
     assert db.get_run("live")["status"] == "producing" and db.get_run("young")["status"] == "producing"
-    assert statuses == [("01_topic", "queued")]
+    dead = db.get_topic_by_id("01_topic") or {}
+    assert dead["status"] == "queued" and dead["last_run_id"] == "dead"
+    assert (db.get_topic_by_id("02_topic") or {})["status"] == "in_production"

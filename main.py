@@ -11628,14 +11628,12 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
         # Starting a retry takes this same topic lock. It cannot claim a new attempt halfway through cleanup.
         with exclusive(db.db_path, "topic-images:" + str(row["topic_id"])) as acquired:
             clear = record.get("run_id") == run_id
-            if not acquired or not version_review.interrupted(db, row, INTERRUPTED_ERROR, progress, clear):
+            if not acquired or not version_review.interrupted(
+                    db, row, INTERRUPTED_ERROR, progress, clear, requeue=topic_engine is not None):
                 continue
             if clear:
                 progress, record = "", {}
-            if (topic_engine is not None and row["topic_id"]
-                    and (db.get_run(run_id) or {}).get("status") == "failed"):
-                topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
-        log.warning("Run %s was interrupted (its process ended); marked failed, topic back in the queue.", run_id)
+        log.warning("Run %s was interrupted (its process ended) and was marked failed.", run_id)
         done.append(run_id)
     version_review.reconcile(db)
     return done
@@ -14359,7 +14357,9 @@ def main(argv=None) -> int:
                 print(f"Refusing: {args.run_id} is blocked at the release gate, so it is not approved:\n  - "
                       + "\n  - ".join(blocked) + "\nThe review stays open: edit, regenerate or reject it.")
                 return 1
-            if db.update_approval_decision(args.run_id, decision, decided_by="cli"):
+            revision = appr.get("revision")
+            if (appr.get("decision") == "pending" and isinstance(revision, int)
+                    and db.update_approval_decision(args.run_id, decision, decided_by="cli", revision=revision)):
                 if decision != "approved":
                     from src import improve
                     improve.record_reason(db, args.run_id, args.reason, decision, args.note)

@@ -111,9 +111,12 @@ def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
             return False
     except (OSError, ValueError):
         return False
-    newer = conn.execute("SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid "
-                         "WHERE r.topic_id=? AND r.status NOT IN ('failed','cancelled','timed_out','waiting_research')",
-                         (run or source, row["topic_id"])).fetchone()
+    newer = conn.execute(
+        "SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid WHERE r.topic_id=? AND ("
+        "r.status NOT IN ('failed','cancelled','timed_out','waiting_research') OR "
+        "EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND p.status NOT IN ('cancelled','expired')) "
+        "OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.status IN ('unknown','published')))",
+        (run or source, row["topic_id"])).fetchone()
     if newer or (run and _committed(conn, run)):
         return False
     expires = datetime.fromisoformat(now).timestamp() + _window(row)
@@ -129,10 +132,22 @@ def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
     return True
 
 
+def _earlier_request(conn: sqlite3.Connection, run: str, now: str) -> bool:
+    """The last outstanding sibling ended. A previous pass may have deferred the original while it was live."""
+    pair = conn.execute(
+        "SELECT b.run_id, x.value AS source FROM runs d JOIN runs b ON b.topic_id=d.topic_id AND b.rowid<d.rowid "
+        "JOIN settings x ON x.key=? || b.run_id JOIN settings t ON t.key=? || x.value AND t.value='retry:' || b.run_id "
+        "WHERE d.run_id=? AND d.status IN ('failed','timed_out','cancelled','waiting_research') "
+        "AND b.status IN ('failed','timed_out','cancelled','waiting_research') ORDER BY b.rowid DESC LIMIT 1",
+        (UNDELIVERED, PREFIX, run)).fetchone()
+    return bool(pair and _original(conn, pair["run_id"]) == pair["source"]
+                and _restore(conn, pair["source"], pair["run_id"], now))
+
+
 def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
     source = _original(conn, run)
     if not source:
-        return False
+        return _earlier_request(conn, run, now)
     if _restore(conn, source, run, now):
         return True
     # A missing original cannot be reopened. Keep only this run eligible for a retry until the next request.
@@ -215,7 +230,7 @@ def review_button(db: Any, run: str) -> dict[str, str] | None:
     return None
 
 
-def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: bool) -> bool:
+def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: bool, *, requeue: bool = False) -> bool:
     """Compare both worker records and retire only the interrupted attempt's bookkeeping in the same write."""
     from . import worker_deadline
 
@@ -244,7 +259,15 @@ def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: boo
             conn.execute("DELETE FROM settings WHERE key='active_progress' AND value=?", (progress,))
         conn.execute("DELETE FROM settings WHERE key IN (?,?)",
                      (worker_deadline.STARTED_PREFIX + run, worker_deadline.NOTICE_PREFIX + run))
-        return True
+        # A dead worker can give back only the topic it still owns. Check this in the same write as the failure.
+        queued = requeue and row["topic_id"] and conn.execute(
+            "UPDATE topics SET status='queued', last_run_id=?, updated_at=? WHERE id=? "
+            "AND status IN ('in_production','queued') AND (last_run_id IS NULL OR last_run_id='' OR last_run_id=?) "
+            "AND ?=(SELECT run_id FROM runs WHERE topic_id=topics.id ORDER BY rowid DESC LIMIT 1)",
+            (run, now, row["topic_id"], run, run)).rowcount
+    if queued:
+        db._end_version_waits(row["topic_id"])
+    return True
 
 
 def reconcile(db: Any) -> list[str]:

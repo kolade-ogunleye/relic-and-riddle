@@ -1526,7 +1526,8 @@ class PipelineDatabase:
                                 "kind = 'reel' AND scheduled_posts.status = 'cancelled' AND runs.status = 'simulated'",
                                 (run_id,)).fetchone() is not None
 
-    def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
+    def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None, *,
+                                 revision: int | None = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""
         with self._conn() as conn:
             if decision == "approved":
@@ -1539,7 +1540,8 @@ class PipelineDatabase:
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'
               AND NOT EXISTS (SELECT 1 FROM settings WHERE key=?)
-            """, (decision, _now(), decided_by, run_id, REVIEW_RESET_PREFIX + run_id))
+              AND (? IS NULL OR revision=?)
+            """, (decision, _now(), decided_by, run_id, REVIEW_RESET_PREFIX + run_id, revision, revision))
             # Explicit CLI decisions can precede a panel. The normal review sweep must see every one.
             if cur.rowcount and (decision == "approved" or (
                     decided_by == "cli" and decision in ("rejected", "regenerate"))):

@@ -542,6 +542,178 @@ def test_a_later_abandoned_attempt_is_reconciled_before_the_previous_review(
         _restored(db, before)
 
 
+@pytest.mark.parametrize("state", ["live", "unknown", "young", "published", "review", "gone"])
+def test_cleanup_cannot_reassign_a_more_recent_run_and_revisits_a_deferred_review(
+        db, original, tmp_path, monkeypatch, state):
+    import json
+
+    import main
+    from src import process_state
+    from src.topic_engine import TopicEngine
+
+    engine = TopicEngine(db)
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    for run in ("intervening", "last"):
+        db.create_run(run, TOPIC)
+        engine.record_status(TOPIC, "in_production", run)
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at='2001-01-01T00:00:00+00:00' WHERE run_id<>?", ("last",))
+    if state == "published":
+        db.update_run("last", "published")
+        engine.record_status(TOPIC, state, "last")
+    elif state == "review":
+        _master(db, tmp_path, "last")
+        db.record_approval("last", TOPIC, 903)
+    if state in ("live", "unknown"):
+        db.set_setting(main.RUN_OWNER_PREFIX + "last", json.dumps({"pid": 714, "identity": "live"}))
+        monkeypatch.setattr(process_state, "identity", lambda pid: state if pid == 714 else None)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 120 if state == "young" else 0)
+    stopped = main.reconcile_interrupted_runs(db, engine)
+    assert set(stopped) == ({NEXT, "intervening", "last"} if state == "gone" else {NEXT, "intervening"})
+    row = db.get_topic_by_id(TOPIC) or {}
+    assert row["last_run_id"] == "last"
+    if state != "gone":
+        assert row["status"] == ("published" if state == "published" else "in_production")
+        assert db.get_approval(SOURCE)["decision"] == "regenerate"
+        if state in ("published", "review"):
+            assert not main.reconcile_interrupted_runs(db, engine)
+            assert db.get_approval(SOURCE)["decision"] == "regenerate"
+            return
+        monkeypatch.setattr(process_state, "identity", lambda pid: None)
+        monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+        assert main.reconcile_interrupted_runs(db, engine) == ["last"]
+    _restored(db, before)
+    assert not main.reconcile_interrupted_runs(db, engine)
+    latest = db.get_topic_by_id(TOPIC) or {}
+    assert (latest["status"], latest["last_run_id"]) == ("queued", "last")
+
+
+def test_a_later_booking_still_blocks_restoration_if_its_run_is_marked_failed(db, original):
+    _version(db, NEXT, SOURCE)
+    db.create_run("sibling", TOPIC)
+    db.add_scheduled_post("sibling", "reel", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [])
+    db.update_run(NEXT, "failed")
+    db.update_run("sibling", "failed")
+    db.update_run(NEXT, "failed")
+    assert not db.waiting_reviews()
+
+
+@pytest.mark.parametrize("action", ["approve", "reject", "regenerate"])
+@pytest.mark.parametrize("seen", ["earlier", "reset", "none"])
+def test_a_command_cannot_decide_a_new_cut_arriving_after_the_read(db, monkeypatch, action, seen):
+    from types import SimpleNamespace
+
+    import main
+    from src import telegram_bot
+
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, "pending_approval")
+    if seen != "none":
+        db.record_approval(NEXT, TOPIC, 667)
+    if seen == "reset":
+        db.reset_approval(NEXT)
+    monkeypatch.setattr(main, "PipelineDatabase", lambda *a, **kw: db)
+    monkeypatch.setattr(main, "gate_problems", lambda *a: [])
+    monkeypatch.setattr(main, "cli_review_problem", lambda *a: None)
+    monkeypatch.setattr(main, "new_version_short", lambda *a: "")
+    monkeypatch.setattr(main, "regeneration_limit_reached", lambda *a: False)
+    closed = []
+    monkeypatch.setattr(telegram_bot, "TelegramApprovalBot",
+                        lambda **kw: SimpleNamespace(dismiss_approval_buttons=closed.append))
+    read = db.get_approval
+    history = []
+
+    def fresh(run):
+        observed = read(run)
+        if not history:
+            history.append(observed)
+            db.record_approval(NEXT, TOPIC, 668)
+        return observed
+
+    monkeypatch.setattr(db, "get_approval", fresh)
+    main.main(["review", action, NEXT])
+    latest = read(NEXT) or {}
+    assert history and latest["telegram_message_id"] == 668
+    assert latest["decision"] == "pending" and not latest["decided_by"]
+    assert not closed
+
+
+@pytest.mark.parametrize("state", ["producing", "publishing"])
+@pytest.mark.parametrize("takeover", ["worker", "same attempt newer state", "claim released", "new progress"])
+def test_a_supervisor_snapshot_cannot_stop_another_attempt(db, original, monkeypatch, tmp_path, state, takeover):
+    import json
+
+    from src import config, worker_deadline as wd
+
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, state)
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    owner = wd.OWNER_PREFIX + NEXT
+    db.set_setting(owner, json.dumps({"attempt": "old", "pid": 771}))
+    original_scan = wd.owned_runs
+    progress = json.dumps({"run_id": NEXT, "owner_pid": 842})
+
+    def during_scan(database, attempt):
+        known = original_scan(database, attempt)
+        assert len(known) == 1
+        if takeover == "worker":
+            database.set_setting(owner, json.dumps({"attempt": "new", "pid": 842}))
+        elif takeover == "claim released":
+            database.set_setting(owner, "")
+        elif takeover == "same attempt newer state":
+            with database._conn() as conn:
+                conn.execute("UPDATE runs SET updated_at='2024-01-02T00:00:00Z' WHERE run_id=?", (NEXT,))
+        if takeover != "same attempt newer state":
+            database.set_setting("active_progress", progress)
+        database.set_setting(wd.STARTED_PREFIX + NEXT, "new clock")
+        return known
+
+    monkeypatch.setattr(wd, "owned_runs", during_scan)
+    notes = []
+    assert not wd.finalize_stopped_worker(db, "old", lambda *a, **kw: notes.append(a), 90, 5)
+    assert not notes and db.get_run(NEXT)["status"] == state
+    assert (db.get_topic_by_id(TOPIC) or {})["status"] == "in_production"
+    if takeover != "same attempt newer state":
+        assert db.get_setting("active_progress") == progress
+    assert db.get_setting(wd.STARTED_PREFIX + NEXT) == "new clock"
+    assert db.get_approval(SOURCE)["decision"] == "regenerate"
+
+
+def test_supervisor_cleanup_is_complete_before_a_new_worker_can_take_over(db, original, monkeypatch, tmp_path):
+    import json
+
+    from src import config, worker_deadline as wd
+    from src.publication_lock import exclusive
+
+    _version(db, NEXT, SOURCE)
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    owner = wd.OWNER_PREFIX + NEXT
+    db.set_setting(owner, json.dumps({"attempt": "old", "pid": 771}))
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "message_id": 75}))
+    db.set_setting(wd.STARTED_PREFIX + NEXT, "prior")
+    newer = json.dumps({"run_id": NEXT, "owner_pid": 832})
+    events = []
+
+    def finish(*args, **kwargs):
+        with exclusive(db.db_path, "topic-images:" + TOPIC) as free:
+            events.append((free, db.get_setting("active_progress"), db.get_setting(wd.STARTED_PREFIX + NEXT)))
+        db.update_run(NEXT, "producing")
+        db.set_setting(owner, json.dumps({"attempt": "new", "pid": 832}))
+        db.set_setting("active_progress", newer)
+        db.record_topic_status(TOPIC, "in_production", NEXT)
+        db.set_setting(wd.STARTED_PREFIX + NEXT, "after")
+        db.set_setting(wd.NOTICE_PREFIX + NEXT, "later notice")
+
+    assert wd.finalize_stopped_worker(db, "old", lambda *a, **kw: None, 90, 5, finish) == [NEXT]
+    assert events == [(False, None, None)]
+    assert db.get_run(NEXT)["status"] == "producing"
+    assert (db.get_topic_by_id(TOPIC) or {})["status"] == "in_production"
+    assert db.get_setting("active_progress") == newer
+    assert db.get_setting(wd.STARTED_PREFIX + NEXT) == "after"
+    assert db.get_setting(wd.NOTICE_PREFIX + NEXT) == "later notice"
+
+
 def test_new_progress_and_deadline_after_interruption_cannot_be_removed_by_old_cleanup(
         db, original, monkeypatch):
     import json

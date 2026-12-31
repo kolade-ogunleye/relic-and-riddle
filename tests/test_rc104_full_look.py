@@ -4,9 +4,11 @@ import pytest
 from PIL import Image
 
 from src import beat_images as bi
-from src import config, lineage, prevoice_lines, scene_planner
+from src import config, prevoice_lines, scene_planner
 from src import picture_coverage as pc
-from tests.test_rc104_picture_match import EVENT, MASK, MEETING, MINE, OCTOBER, _answers, _photo, _record, _write
+from tests.test_rc104_picture_match import (
+    EVENT, MASK, MEETING, MINE, OCTOBER, _answers, _detail, _photo, _record, _write,
+)
 
 SUBJECT = "The giant stones"
 
@@ -73,7 +75,7 @@ def test_replace_a_wrong_opening_only_with_a_checked_unused_strong_photo(tmp_pat
 
     def look(path, query, **kwargs):
         calls.append((path, query))
-        return {"checked": True, "shows": True, "line": "against" if path == old else "fits",
+        return {"checked": True, "shows": True, "intruder": "none", "line": "against" if path == old else "fits",
                 "reason": "a different stone" if path == old else "the named stone", "burned_in_text": False}
 
     monkeypatch.setattr(bi, "picture_look", look)
@@ -158,8 +160,7 @@ def test_an_old_fit_number_and_a_new_filename_never_earn_exact_on_their_own(tmp_
 def test_a_detail_needs_its_own_check_even_under_the_same_words(tmp_path, monkeypatch):
     beats = script(tmp_path, EVENT, cuts=[5])
     parent = _photo(tmp_path / "block")
-    crop = _photo(tmp_path / "detail", "red")
-    lineage.record_derived(crop, [parent], pc.DETAIL_OPERATION)
+    crop = _detail(tmp_path, parent)
     _record(parent, "A different stone")
     calls = _answers(monkeypatch)
     shown, report = plan(tmp_path, beats, [parent, crop], storyboard=True)
@@ -283,8 +284,7 @@ def test_the_question_needs_the_name_from_the_following_sentence_but_not_its_own
     _record(photo, "Second Baalbeck large stone, photographed 2009")
     pic = photo
     if detail:
-        pic = _photo(tmp_path / "detail", "red")
-        lineage.record_derived(pic, [photo], pc.DETAIL_OPERATION)
+        pic = _detail(tmp_path, photo)
     calls = _answers(monkeypatch)
     shown, report = plan(tmp_path, beats[:1], [pic], storyboard=True)
     assert len(calls) == 1
@@ -345,8 +345,7 @@ def test_two_timed_identical_questions_get_different_neighbours_for_the_same_fra
     beats = script(tmp_path, line, west, line, east)
     pic = _photo(tmp_path / "photos")
     if detail:
-        source, pic = pic, _photo(tmp_path / "crop", "red")
-        lineage.record_derived(pic, [source], pc.DETAIL_OPERATION)
+        pic = _detail(tmp_path, pic)
     calls = _answers(monkeypatch)
     _, first = plan(tmp_path, beats[:1], [pic], storyboard=True)
     assert len(calls) == 1 and west in calls[0][2]["ask"] and east not in calls[0][2]["ask"]
@@ -379,7 +378,7 @@ def test_a_blocked_or_incomplete_frame_cannot_reuse_a_positive_cache_entry(tmp_p
 @pytest.mark.parametrize("field", ["shows_subject", "burned_in_text", "cut_off", "something_to_see"])
 def test_require_explicit_boolean_answers_before_pydantic_can_coerce_them(schema, field):
     from pydantic import ValidationError
-    data = dict(shows_subject=True, burned_in_text=False, reason="The right photo.", line="fits")
+    data = dict(shows_subject=True, burned_in_text=False, reason="The right photo.", intruder="none", line="fits")
     if schema is bi.DetailVerdict:
         data.update(cut_off=False, something_to_see=True)
     if field not in data:

@@ -401,6 +401,7 @@ def world(tmp_path, monkeypatch):
     scene_planner._folder_credits.cache_clear()
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r",
+        "intruder": "none",
         "line": "against" if "unseen" in query.lower() else "fits", "something_to_see": True, "cut_off": False})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     yield tmp_path
@@ -497,7 +498,7 @@ def test_a_reference_fit_to_show_is_shown_as_the_exact_photo_never_illustrated(w
         looked.append(Path(path).name)
         shows = Path(path).name == "met.jpg" or "unseen" not in query.lower()
         return {"checked": True, "shows": shows, "burned_in_text": False, "reason": "r",
-                "line": "fits" if shows else "against"}
+                "intruder": "none", "line": "fits" if shows else "against"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     monkeypatch.setattr(image_gen, "illustrate_beat", lambda *a, **k: pytest.fail("never illustrated"))
     lines = ["The aqueduct strides across the valley.", SHOWN_LINE] + FILL[:10]
@@ -531,9 +532,9 @@ def test_a_named_subject_is_illustrated_only_for_a_reconstruction_or_unfit_refer
     def look(path, query, size=512, ask=None, **_k):
         if Path(path).name == "met.jpg":
             return {"checked": True, "shows": unfit_ref != "line", "burned_in_text": unfit_ref == "text",
-                    "reason": "r", "line": "against" if unfit_ref == "line" else "fits"}
+                    "reason": "r", "intruder": "none", "line": "against" if unfit_ref == "line" else "fits"}
         return {"checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r",
-                "line": "against" if "unseen" in query.lower() else "fits"}
+                "intruder": "none", "line": "against" if "unseen" in query.lower() else "fits"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     got = {}
 

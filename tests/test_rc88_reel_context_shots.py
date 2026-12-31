@@ -83,7 +83,7 @@ def unmatched(monkeypatch):
     def look(path, query, size=512, ask=None, **_k):
         ok = SOLDIERS not in str(query) and BOMBING not in str(query)
         return {"checked": True, "shows": ok, "burned_in_text": False,
-                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "reason": "it" if ok else "not that", "intruder": "none", "line": "fits" if ok else "against",
                 "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
@@ -275,7 +275,7 @@ def test_an_event_or_an_army_named_by_the_line_leaves_the_room_its_stand_in(tmp_
     def look(path, query, size=512, ask=None, **_k):
         ok = line not in str(query) and BOMBING not in str(query)
         return {"checked": True, "shows": ok, "burned_in_text": False,
-                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "reason": "it" if ok else "not that", "intruder": "none", "line": "fits" if ok else "against",
                 "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM])

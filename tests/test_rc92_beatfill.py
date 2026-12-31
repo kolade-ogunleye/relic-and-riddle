@@ -152,7 +152,7 @@ def _looks(monkeypatch, calls: list, crop=None, fail=()):
         else:
             ok = is_crop if query.strip() in UNSHOWN else True   # no whole photo shows it (rc96 asks all of them)
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that",
-                "something_to_see": ok, "line": "fits" if ok else "against", "cut_off": False}
+                "something_to_see": ok, "intruder": "none", "line": "fits" if ok else "against", "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
 
@@ -202,7 +202,8 @@ def test_a_crop_with_words_in_the_photo_itself_does_not_pass(tmp_path, monkeypat
     crop = tmp_path / "crop.png"
     Image.new("RGB", (60, 80)).save(crop)
     monkeypatch.setattr(beat_images, "picture_look", lambda *a, **k: {
-        "checked": True, "shows": True, "burned_in_text": True, "reason": "a caption", "line": "fits",
+        "checked": True, "shows": True, "burned_in_text": True, "reason": "a caption", "intruder": "none",
+        "line": "fits",
         "cut_off": False, "something_to_see": True})
     cache: dict = {}
     assert pc.crop_look(crop, "The crater", cache, tmp_path)["fits"] is False
@@ -490,7 +491,7 @@ def test_an_ordinary_named_subject_locates_its_crop_outside_the_cap(tmp_path, mo
     monkeypatch.setattr(pc, "locate_feature", lambda photo, subject, line="": asked.append(subject) or None)
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": "Osiris" not in query, "burned_in_text": False, "reason": "r",
-        "line": "against" if "Osiris" in query else "fits"})
+        "intruder": "none", "line": "against" if "Osiris" in query else "fits"})
     scene_planner.fit_to_lines(beats, list(plan), pool, "Karnak", work_dir=run)
     assert len(asked) == scene_planner.LOCATE_TRIES and pc._crop_looks(run) == 6   # as in base, never counted
 

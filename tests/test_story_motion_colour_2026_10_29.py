@@ -171,7 +171,7 @@ def judged(monkeypatch):
         words = set(Path(path).stem.lower().split("_"))
         shown = "hook" in words or any(w in query.lower() for w in words if len(w) > 3)
         return {"checked": True, "shows": shown, "burned_in_text": False,
-                "line": "fits" if shown else "against", "reason": "judged"}
+                "intruder": "none", "line": "fits" if shown else "against", "reason": "judged"}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
 

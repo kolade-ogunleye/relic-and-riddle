@@ -2805,15 +2805,20 @@ def crop_repeats(beats: list[dict[str, Any]], scenes: list[Path], title: str, wo
         if kind != "detail":
             continue
         source = picture_id(Path(p))
-        first = next((j for j, q in enumerate(scenes) if kinds[j] == "photo" and picture_id(Path(q)) == source), None)
-        if first is None:
+        photos = [j for j, q in enumerate(scenes) if kinds[j] == "photo" and picture_id(Path(q)) == source]
+        if not photos:
             continue
-        try:
-            taken = _shown_of(Path(p), k, [Path(q) for q in scenes], beats, title, work_dir, held)
-            over = pc.overlap(Path(p), str(beats[k].get("text") or ""), title, taken)
-        except (OSError, ValueError) as e:
-            log.info("Beat %d: its crop could not be compared with its photo (%s).", k + 1, e)
-            continue
+        from . import foreground
+        first = photos[0]
+        if foreground.prepared(p) or any(foreground.prepared(scenes[j]) for j in photos):
+            over, first = max((pc.final_overlap(scenes, beats, j, k, title, work_dir, held), j) for j in photos)
+        else:
+            try:
+                taken = _shown_of(Path(p), k, [Path(q) for q in scenes], beats, title, work_dir, held)
+                over = pc.overlap(Path(p), str(beats[k].get("text") or ""), title, taken)
+            except (OSError, ValueError) as e:
+                log.info("Beat %d: its crop could not be compared with its photo (%s).", k + 1, e)
+                continue
         if over > pc.DETAIL_MAX_IOU + 1e-6:
             rows.append({"beat": k + 1, "first": first + 1, "overlap": round(over, 2)})
     return rows
@@ -3222,9 +3227,11 @@ def _shot_kind(path: Path) -> str | None:
     """"photo", "detail" (a punch-in made by src/picture_coverage.detail_crop) or None (a graphic, a film clip or a
     labelled illustration: not a photo)."""
     path = Path(path)
+    from .picture_coverage import generated_detail, is_detail_crop
+    if generated_detail(path):
+        return "detail"
     if is_video(path) or is_illustration(path) or path.stem.startswith("graphic_"):
         return None
-    from .picture_coverage import is_detail_crop
     return "detail" if is_detail_crop(path) else "photo"
 
 

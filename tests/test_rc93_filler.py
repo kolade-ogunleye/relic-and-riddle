@@ -55,7 +55,7 @@ class Looks:
             return {"checked": False, "shows": False, "burned_in_text": False, "reason": "unavailable"}
         ok = source(path) not in self.bad if crop else str(query).strip() not in self.unshown
         return {"checked": True, "shows": ok, "burned_in_text": False, "something_to_see": True,
-                "line": "fits" if ok else "against", "cut_off": False,
+                "intruder": "none", "line": "fits" if ok else "against", "cut_off": False,
                 "reason": "it" if ok else "a crowd with umbrellas on a wet modern street"}
 
 
@@ -616,7 +616,7 @@ def test_nothing_found_or_used_ends_the_run_as_before_after_one_search(db, monke
     renders, _payload, run, searches = loop(db, monkeypatch, tmp_path, [new] if found else [], placed=False)
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, **kw: {
         "checked": True, "burned_in_text": False, "reason": "r", "shows": "bare line" not in q,
-        "line": "against" if "bare line" in q else "fits"})
+        "intruder": "none", "line": "against" if "bare line" in q else "fits"})
     with pytest.raises(MissingAssetsError, match="a photo shown again: beat 3 repeats beat 1.*What to do: "):
         run()
     assert renders == [] and len(searches) == 1

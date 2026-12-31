@@ -42,7 +42,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import picture_sentence
+from . import foreground, picture_sentence
 from .picture_sentence import WORDS_FILE as WORDS_FILE
 from .picture_sentence import _norm as _norm
 from .picture_sentence import _voice_to_script as _voice_to_script
@@ -200,6 +200,48 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
     return None
 
 
+def _final_windows(path: Path, line: str, title: str, strip: Path, index: int, total: int, macro: bool
+                   ) -> list[tuple[Box, float]]:
+    """Ordinary motion and its flat fallback can be chosen independently on each shot."""
+    from . import config, parallax, photo_focus, still_camera
+
+    normal = parallax.shown_windows(path, line, title, strip, held=macro)
+    if not normal:
+        raise ValueError("The final photograph and detail need measurable camera windows.")
+    size = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    flat = still_camera.flat_windows(path, index, total, macro, size)
+    extent, *views = photo_focus.in_original(path, [(0, 0, 1, 1), *normal, *(box for box, _ in flat)])
+    area = (extent[2] - extent[0]) * (extent[3] - extent[1])
+    if not flat or area <= 0:
+        raise ValueError("Missing flat camera or source window.")
+    result = [(v, (v[2] - v[0]) * (v[3] - v[1])) for v in views[:len(normal)]]
+    result.extend((v, area * least) for v, (_, least) in zip(views[len(normal):], flat, strict=True))
+    return result
+
+
+def final_overlap(scenes: list[Path], beats: list[dict[str, Any]], photo: int, detail: int, title: str,
+                  work_dir: Path | None, held: Any) -> float:
+    """An upper bound on intersection over union, including moves shorter than the camera preset."""
+    def windows(i: int):
+        path = Path(scenes[i])
+        strip = Path(work_dir or path.parent) / "parallax" / f"scene_{i + 1:02d}.choices.jpg"
+        return _final_windows(path, str(beats[i].get("text") or ""), title, strip, i, len(scenes), i in held)
+
+    full, crop = windows(photo), windows(detail)
+    peak = 0.
+    for a, least_a in full:
+        for b, least_b in crop:
+            width = max(0., min(a[2], b[2]) - max(a[0], b[0]))
+            height = max(0., min(a[3], b[3]) - max(a[1], b[1]))
+            # The real intersection can only be smaller, and each real frame is at least its minimum area.
+            common = width * height
+            union = max(least_a, least_b, least_a + least_b - common)
+            if union <= 0:
+                raise ValueError("Empty camera window.")
+            peak = max(peak, min(1., common / union))
+    return peak
+
+
 def overlap(crop: Path, line: str, title: str, taken: Sequence[Box]) -> float:
     """The most any window the camera shows of `crop` overlaps one of `taken` (both read as fractions of the photograph
     the crop's lineage starts from)."""
@@ -284,7 +326,9 @@ def _save_crop(photo: Path, im, box: Box, out_dir: Path, settings: dict[str, Any
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         im.crop(px).save(out, "PNG")
-        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box], **settings})
+        # Use the exact pixels cut, including rounding on large photographs.
+        extent = [v / im.size[i % 2] for i, v in enumerate(px)]
+        record_derived(out, [photo], DETAIL_OPERATION, {"box": extent, **settings})
     except (OSError, ValueError) as e:
         log.debug("Crop of %s not saved (%s).", Path(photo).name, e)
         return None
@@ -441,11 +485,15 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
     if (isinstance(hit, dict) and hit.get("v") == beat_images.FIT_VERSION and hit.get("key") == key
             and isinstance(hit.get("look"), dict) and isinstance(hit.get("reason"), str)
             and type(hit.get("fits")) is bool and type(hit.get("topic")) is bool):
-        saved = _detail_answer({**hit["look"], "checked": True})
-        if all(hit.get(k) == saved.get(k) for k in ("fits", "grade", "topic", "reason")) and not saved.get("failed"):
+        saved = _detail_answer(crop, {**hit["look"], "checked": True})
+        if (not saved.get("failed") and all(hit.get(k) == saved.get(k) for k in (
+                "fits", "grade", "topic", "reason", "foreground"))):
             return {**saved, "key": key, "cached": True}
     if known_only or not crop_looks_left(run_dir, extra=extra):
         return None
+    # Lost or altered source records can change the cache key. A new answer cannot repair them.
+    if is_detail_crop(crop) and not foreground.projection(Path(crop), True):
+        return {"failed": True, "reason": "cannot verify the source of this detail"}
     count_crop_look(run_dir)
     mark = prompt_fence.new_token()
     try:
@@ -454,26 +502,31 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
                                         own=own, schema=beat_images.DetailVerdict, mark=mark)
     except (OSError, ValueError):
         return {"failed": True}
-    answer = _detail_answer(look)
+    answer = _detail_answer(crop, look)
     if answer.get("failed"):
         return answer
     cache[key] = {**answer, "key": key, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
     return {**answer, "key": key, "cached": False}
 
 
-def _detail_answer(look: dict[str, Any]) -> dict[str, Any]:
+def _detail_answer(crop: Path, look: dict[str, Any]) -> dict[str, Any]:
     from .picture_match import decision
     words = decision(look, detail=True)
     fields = {k: "missing" if look.get(k) is None else look[k] for k in (
         "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off")}
-    if words is None:
+    frame = foreground.assess(crop, look)
+    fields.update({k: look[k] for k in ("intruder", "intruder_box", "needed_box") if k in look})
+    if words is None or frame is None:
         return {"failed": True, "fits": False, "grade": "", "topic": False, "look": fields}
     wrong = [said for bad, said in (
         (not look["shows"], "no part of the topic"), (look["burned_in_text"], "text in the photo"),
         (not look["something_to_see"], "nothing clear to see"), (words == "neutral", "only the topic"),
         (words == "against", "it goes against its line"), (look["cut_off"], "cut off")) if bad]
+    if not foreground.clear(frame):
+        wrong.append("foreground obstruction")
     grade = (DULL if wrong == ["nothing clear to see"] else "") if wrong else GOOD
-    return {"fits": not wrong, "grade": grade, "topic": look["shows"] and not look["burned_in_text"],
+    return {"fits": not wrong, "grade": grade, "foreground": frame,
+            "topic": look["shows"] and not look["burned_in_text"] and foreground.clear(frame),
             "reason": "; ".join([*wrong, str(look.get("reason") or "")]), "look": fields}
 
 
@@ -493,12 +546,26 @@ def discard_crop(crop: Path) -> None:
     sidecar(Path(crop)).unlink(missing_ok=True)
 
 
+def generated_detail(p: Path) -> bool:
+    """The run owns this output tree. A lost record cannot turn its contents into ordinary photos."""
+    folder = Path(p).parent
+    return folder.parent.name.casefold() == DETAIL_DIR and folder.name.isdecimal()
+
+
 def is_detail_crop(p: Path) -> bool:
-    """Whether a scene file is a detail crop this module made (by its lineage record's operation)."""
+    """Recognize the run's own details and copies carrying an explicit source record."""
     from .lineage import sidecar
+    if generated_detail(p):
+        return True
     try:
-        return json.loads(sidecar(Path(p)).read_text(encoding="utf-8")).get("operation") == DETAIL_OPERATION
-    except (OSError, ValueError, AttributeError):
+        rec = json.loads(sidecar(Path(p)).read_text(encoding="utf-8"))
+        if rec.get("operation") == "foreground_crop":
+            parent = Path(rec["sources"][0]["path"])
+            if generated_detail(parent):
+                return True
+            rec = json.loads(sidecar(parent).read_text(encoding="utf-8"))
+        return rec.get("operation") == DETAIL_OPERATION
+    except (OSError, ValueError, AttributeError, KeyError, IndexError, TypeError):
         return False
 
 
@@ -738,9 +805,9 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def sentence_problems(record: dict[str, Any]) -> list[int]:
+def sentence_problems(record: dict[str, Any], *, before_windows: bool = False) -> list[int]:
     """Unproven photos and details, including the opening. A topic view suffices only for an abstract line."""
-    from .picture_checks import context
+    from .picture_checks import context, view_key
     problems = []
     for n, row in enumerate(record.get("beats") or [], 1):
         if not isinstance(row, dict):
@@ -751,13 +818,18 @@ def sentence_problems(record: dict[str, Any]) -> list[int]:
         valid = (row.get("beat") == n and row.get("image") in ("photo", "detail")
                  and row.get("planned_visual") in VISUAL_CLASSES
                  and isinstance(row.get("sentence"), str) and row["sentence"].strip()
+                 and row.get("projection", row["image"] != "detail")
                  and all(isinstance(row.get(field), str) and len(row[field]) == 64 for field in ("sha256", "match_key"))
-                 and row.get("topic") is True)
+                 and row.get("topic") is True and foreground.clear(row.get("foreground")))
         grade = row.get("tier")
         if not (valid and (row.get("match") == "fits" or (context(row) and grade != EXACT))
                 and grade in (EXACT, STAND_IN, HELD, DETAIL_CROP, SAME_KIND)
                 and (grade == DETAIL_CROP) == (row.get("image") == "detail")):
             problems.append(n)
+    if not problems and not before_windows and (key := view_key(record.get("beats") or [])):
+        if (any(not r.get("projection") for r in record["beats"] if r.get("image"))
+                or record.get("checked_views") != key):
+            return [i for i, r in enumerate(record["beats"], 1) if r.get("image") == "detail"]
     return problems
 
 
@@ -767,7 +839,9 @@ def assessed(run_dir: Path, beats: list[dict[str, Any]], scenes: list[Path],
     from . import beat_images, picture_checks
     rows = coverage(beats, scenes, fit, planned_visuals(run_dir, beats, subject))
     picture_checks.record(run_dir, beats, scenes, fit or {}, subject, rows)
-    return {"tiers": list(TIERS), "beats": rows, "summary": summary(rows), "match_version": beat_images.FIT_VERSION}
+    checked = (fit or {}).get("checked_views")
+    return {"tiers": list(TIERS), "beats": rows, "summary": summary(rows), "match_version": beat_images.FIT_VERSION,
+            **({"checked_views": checked} if checked else {})}
 
 
 def write(run_dir: Path, beats: list[dict[str, Any]], scenes: list[Path],

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from . import beat_images, config, picture_coverage as pc
+from . import beat_images, config, foreground, picture_coverage as pc
 from .credits import sha256_file
 from .picture_sentence import identify
 
@@ -135,9 +135,11 @@ def record(folder: Path, beats: list[Row], scenes: list[Path], report: Row, subj
         if not hit or k >= len(keys) or not keys[k] or keys[k] != hit.get("key"):
             hit = {}
         match = hit.get("line", pc.UNJUDGED)
-        if match == "fits" and not hit.get("fits"):
+        if hit and not foreground.clear(hit.get("foreground")):
+            match = "obstructed"
+        elif match == "fits" and not hit.get("fits"):
             match = "against"
-        row.update(sentence=line, planned_visual=visual, image=kind,
+        row.update(sentence=line, planned_visual=visual, image=kind, foreground=hit.get("foreground"),
                    sha256=sha256_file(Path(scene)) if hit else "", match_key=hit.get("key", ""),
                    match=match, topic=hit.get("topic", False), match_reason=hit.get("reason", ""))
         if kind == "detail":
@@ -146,11 +148,52 @@ def record(folder: Path, beats: list[Row], scenes: list[Path], report: Row, subj
             row.update(tier=pc.EXACT, cascade=False)
         elif match != "fits" and row["tier"] in (pc.EXACT, pc.UNJUDGED):
             row.update(tier=pc.STAND_IN if context(row) else pc.UNJUDGED, cascade=False)
+    comparing = bool(view_key(rows))
+    for row, scene in zip(rows, scenes, strict=True):
+        if row.get("image") and (comparing or row["image"] == "detail"):
+            row["projection"] = foreground.projection(Path(scene), row["image"] == "detail")
 
 
 def context(row: Row) -> bool:
     return (row.get("match") == "neutral" and row.get("topic") is True
             and row.get("planned_visual") == pc.ABSTRACT and row.get("image") == "photo")
+
+
+def view_key(rows: list[Row]) -> str:
+    """Bind the final comparison to both pictures and the decisions that placed their windows."""
+    from .checkpoints import fingerprint
+
+    if not (any(r.get("image") == "photo" for r in rows) and any(r.get("image") == "detail" for r in rows)
+            and any(isinstance(f := r.get("foreground"), dict) and f.get("pixels") for r in rows)):
+        return ""
+    fields = ("projection", "picture", "sha256", "sentence", "match_key", "foreground", "image")
+    return fingerprint([[r.get(k) for k in fields] for r in rows])
+
+
+def _check_views(folder: Path, beats: list[Row], scenes: list[Path], subject: str,
+                 report: Row, record: Row, gate: Row) -> Row:
+    """The crop comparison uses the very same files, sentence and move that will reach the composer."""
+    from .scene_planner import crop_repeats
+
+    rows = record["beats"]
+    key = view_key(rows)
+    if not key and "crop_repeats" not in gate:
+        return gate
+    lines = [{**beat, "text": row.get("sentence") or beat.get("text") or ""}
+             for beat, row in zip(beats, rows, strict=True)]
+    try:
+        views = foreground.render_frames(folder, scenes, record) if key else scenes
+        same = crop_repeats(lines, views, subject, folder, report.get("macro_drifts") or ())
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return {**gate, "ok": False, "problems": [*gate.get("problems", []),
+                "the final picture windows could not be compared"]}
+    if same:
+        reason = "a photo shown again in its own crop: " + ", ".join(
+            f"beat {r['beat']} looks like beat {r['first']}" for r in same)
+        return {**gate, "ok": False, "crop_repeats": same, "problems": [*gate.get("problems", []), reason]}
+    if key:
+        report["checked_views"] = key
+    return gate
 
 
 def check_plan(folder: Path, beats: list[Row], scenes: list[Path], report: Row, subject: str,
@@ -159,16 +202,20 @@ def check_plan(folder: Path, beats: list[Row], scenes: list[Path], report: Row, 
     if not beats or len(beats) != len(scenes):
         return {**gate, "ok": False, "problems": [*gate.get("problems", []), "the shots and narration disagree"],
                 "picture_lines": [], "missing_plan": True}
+    report.pop("checked_views", None)
     final_check(folder, beats, scenes, report, subject, cancel)
     record = pc.assessed(folder, beats, scenes, report, subject)
-    failed = pc.sentence_problems(record)
+    failed = pc.sentence_problems(record, before_windows=True)
     if not failed:
-        return gate
+        return _check_views(folder, beats, scenes, subject, report, record, gate)
     rows = [record["beats"][i - 1] for i in failed]
-    reasons = {"neutral": "shows only the topic", "against": "does not show the named detail or event"}
+    reasons = {"neutral": "shows only the topic", "against": "does not show the named detail or event",
+               "obstructed": "a foreground obstruction cannot be removed safely"}
     problems = [*gate.get("problems", [])]
     for row in rows:
         reason = reasons.get(row["match"], "has no confirmed match to the full sentence")
+        if "projection" in row and not row["projection"]:
+            reason = "its source picture or crop coordinates could not be verified"
         problems.append(f"beat {row['beat']}, {row['picture']}: {reason}")
     return {**gate, "ok": False, "problems": problems, "picture_lines": rows}
 

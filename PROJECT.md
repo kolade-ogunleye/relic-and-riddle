@@ -163,6 +163,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/font_engine.py` | OpenType inspection and one shaped glyph run for measured, tracked and featured text (QF-21). |
 | `src/font_evidence.py` | Read licensing metadata from bundled TrueType files and verify local notices. |
 | `src/footage.py` | Real footage as supporting cuts, from clips an operator supplies (Telegram: send the video file with the caption "/footage <topic>"). |
+| `src/foreground.py` | Checks that a shot can exclude a visitor, shadow or vehicle while retaining the subject and its original credit. |
 | `src/free_evidence.py` | Evidence for fact sheets at no cost: the topic's Wikipedia article (free MediaWiki API, plain-text extract) plus a few of the external pages that article... |
 | `src/free_llm.py` | Zero-cost text model for script research, writing and fact checks: Gemini on the free tier. |
 | `src/gemini.py` | Minimal client for Google's Gemini Interactions API (v1beta/interactions), used as the free, independent fallback for the second fact check. |

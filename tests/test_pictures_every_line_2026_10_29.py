@@ -297,7 +297,8 @@ def fit(tmp_path, monkeypatch):
         name = Path(path).name
         looks.append((name, query))
         shows = (name == "shaft.jpg" and "shafts" in query) or (name == "hook.jpg" and query == HOOK)
-        return {"checked": True, "shows": shows, "burned_in_text": False, "line": "fits" if shows else "against",
+        return {"checked": True, "shows": shows, "burned_in_text": False, "intruder": "none",
+                "line": "fits" if shows else "against",
                 "reason": f"{name} does not show it"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     yield SimpleNamespace(p=lambda n: folder / n, looks=looks)

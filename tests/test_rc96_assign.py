@@ -52,7 +52,7 @@ class World:
             self.asked.append((int(name[:2]), beat))
             ok = beat in shows.get(int(name[:2]), ())
             return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that",
-                    "line": "fits" if ok else "against", "something_to_see": True, "cut_off": False}
+                    "intruder": "none", "line": "fits" if ok else "against", "something_to_see": True, "cut_off": False}
         monkeypatch.setattr(beat_images, "picture_look", look)
 
     def plan(self, **more):

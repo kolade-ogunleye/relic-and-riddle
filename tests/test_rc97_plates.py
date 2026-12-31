@@ -298,7 +298,7 @@ def opening(tmp_path, monkeypatch, shows, depictions, scenes=(0, 1, 2), **more):
         asked.append((int(Path(path).name[:2]) - 1, lines.index(query.strip())))
         ok = asked[-1][1] > 0 or asked[-1][0] in shows
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "the nose is whole",
-                "line": "fits" if ok else "against"}
+                "intruder": "none", "line": "fits" if ok else "against"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     beats = [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
     out, fit = scene_planner.fit_to_lines(beats, [pool[i] for i in scenes], pool, "The monument",

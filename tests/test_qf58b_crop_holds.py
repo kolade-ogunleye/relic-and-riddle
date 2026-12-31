@@ -111,7 +111,7 @@ def test_the_planner_fills_a_beat_after_the_opening_without_a_long_hold(tmp_path
     def look(path, query, size=512, ask=None, **_k):
         bad = "modern" in query.lower()
         return {"checked": True, "shows": not bad, "burned_in_text": False,
-                "reason": "not that" if bad else "it", "line": "against" if bad else "fits",
+                "reason": "not that" if bad else "it", "intruder": "none", "line": "against" if bad else "fits",
                 "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     pool = approved_pool(tmp_path / "topic", 3)
@@ -141,7 +141,7 @@ def unshown_look(monkeypatch):
     def look(path, query, size=512, ask=None, **_k):
         bad = UNSHOWN in str(query)
         return {"checked": True, "shows": not bad, "burned_in_text": False,
-                "reason": "not that" if bad else "it", "line": "against" if bad else "fits",
+                "reason": "not that" if bad else "it", "intruder": "none", "line": "against" if bad else "fits",
                 "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 

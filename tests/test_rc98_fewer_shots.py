@@ -141,6 +141,7 @@ def test_the_run_goes_on_and_the_card_says_what_the_line_shows(tmp_path, monkeyp
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
         "checked": True, "shows": pc.DETAIL_DIR not in Path(p).parts, "burned_in_text": False, "reason": "stub",
+        "intruder": "none",
         "line": "against" if pc.DETAIL_DIR in Path(p).parts else "fits", "something_to_see": True, "cut_off": False})
     beats, scenes, durations, words = plan(tmp_path, "island_of_california", ISLAND)
     beats[9]["visual"] = pc.NAMED_SUBJECT
@@ -180,7 +181,7 @@ def test_the_photos_beside_it_come_before_a_detail_and_a_detail_where_they_have_
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
-        "checked": True, "shows": True, "burned_in_text": False, "reason": "stub", "line": "fits",
+        "checked": True, "shows": True, "burned_in_text": False, "reason": "stub", "intruder": "none", "line": "fits",
         "something_to_see": True, "cut_off": False})
     for topic, shown, gone in (("toxic_rivers_first_emperor", RIVERS, 5),
                                ("borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6], 3)):

@@ -239,7 +239,7 @@ def world(tmp_path, monkeypatch):
     def look(path, query, size=512, ask=None, **_k):
         bad = "unseen" in query.lower() or "bronze" in query.lower() or "marble" in query.lower()
         return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it",
-                "line": "against" if bad else "fits"}
+                "intruder": "none", "line": "against" if bad else "fits"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     made = []

@@ -55,7 +55,8 @@ def _judge(monkeypatch, wrong=lambda name, line: "modern infrastructure" in line
         looks.append((Path(path).name, query))
         assert ask and query in ask  # asked about the line itself, not a search
         bad = wrong(Path(path).name, query)
-        return {"checked": True, "shows": not bad, "burned_in_text": False, "line": "against" if bad else "fits",
+        return {"checked": True, "shows": not bad, "burned_in_text": False, "intruder": "none",
+                "line": "against" if bad else "fits",
                 "reason": "the interior of the ancient Roman Pantheon" if bad else "shows it"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     return looks
@@ -200,12 +201,14 @@ def test_line_fit_asks_about_the_line_and_keeps_the_photo_hash(tmp_path, monkeyp
 
     def look(path, query, size=512, ask=None, **_k):
         asked.append(ask)
-        return {"checked": True, "shows": False, "burned_in_text": False, "line": "against", "reason": "a Roman temple"}
+        return {"checked": True, "shows": False, "burned_in_text": False, "intruder": "none",
+                "line": "against", "reason": "a Roman temple"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     p = _photo(tmp_path, "pantheon.jpg", 60)
     cache = {}
     v = beat_images.line_fit(p, MODERN, "Roman concrete", cache)
     assert v == {"fits": False, "reason": "a Roman temple", "cached": False, "topic": False,
+                 "foreground": {"intruder": "none"},
                  "line": "against", "screen_blocked": False, "key": next(iter(cache))}
     assert MODERN in asked[0] and "Roman concrete" in asked[0]
     assert "a picture of the documentary's subject is not enough" in asked[0]

@@ -118,7 +118,7 @@ def screen(monkeypatch, text, why, edge="inside", box=(100, 100, 900, 900)):
     def look(path, query, size=512, ask=None, own="", **_k):
         seen.append((Path(path).name, own))
         return {"checked": True, "shows": True, "burned_in_text": text, "reason": "the map", "text_reason": why,
-                "line": "fits" if own else "against", "cut_off": False, "something_to_see": True,
+                "intruder": "none", "line": "fits" if own else "against", "cut_off": False, "something_to_see": True,
                 "text_edge": edge if text else "none", "text_box": list(box) if text else []}
     monkeypatch.setattr(beat_images.config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", look)

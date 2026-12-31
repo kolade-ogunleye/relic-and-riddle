@@ -243,6 +243,7 @@ def planner(tmp_path, monkeypatch):
     scene_planner._folder_credits.cache_clear()
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r",
+        "intruder": "none",
         "line": "against" if "unseen" in query.lower() else "fits", "something_to_see": True, "cut_off": False})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([], "no reference"))

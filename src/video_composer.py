@@ -365,7 +365,7 @@ def _camera_kind(item: Any, i: int, n: int, macro_indices: set[int], width: int,
         return "hook" if i == 0 and width < height and is_ai_motion_clip(item) else None
     if full_image(item):
         return None
-    return preset_for(i, n, i in macro_indices)
+    return preset_for(i, n, i in macro_indices, source=item)
 
 
 def loop_motion(scene_images: List[Any], durations: List[float], vo_dur: float, macro_indices: Set[int],
@@ -8971,7 +8971,7 @@ class VideoComposer:
                     pass
             clip = camera_dir / f"{i}.mkv"
             cameras.append((i, item, clip, clip_dur, {
-                "preset": preset_for(i, n, i in macro_indices), "focal": self.compute_focal_point(item),
+                "preset": preset_for(i, n, i in macro_indices, source=item), "focal": self.compute_focal_point(item),
                 "tilt": tilt, "grade": None if still_grade == "null" else still_grade}))
             input_args += ["-t", f"{clip_dur:.3f}", "-i", str(clip)]
             filter_parts.append(f"[{i}:v]fps={VIDEO_FPS},setsar=1,{BT709_TAGS}[v{i}]")

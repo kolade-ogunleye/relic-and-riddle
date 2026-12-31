@@ -17,7 +17,7 @@ LINE = "New calcium carbonate crystals reseal each crack."
 
 def answering(monkeypatch, calls=None, **more):
     said = {"checked": True, "shows": True, "burned_in_text": False, "reason": "r", "something_to_see": True,
-            "line": "fits", "cut_off": False, **more}
+            "intruder": "none", "line": "fits", "cut_off": False, **more}
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, **k: (calls if calls is not None else []).append(
         k) or dict(said))
 
@@ -59,7 +59,7 @@ def test_the_look_asks_for_every_answer_in_the_one_call(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: sent.append(schema) or schema(
-        shows_subject=True, reason="A wall of stone.", burned_in_text=False,
+        shows_subject=True, burned_in_text=False, intruder="none", reason="A wall of stone.",
         something_to_see=True, line="neutral", cut_off=False))
     got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
     assert not got["fits"] and got["grade"] == "" and sent == [beat_images.DetailVerdict]
@@ -77,7 +77,7 @@ def planned(tmp_path, monkeypatch, line_answer, seen="Shows the mortar."):
     def look(p, q, **k):
         crop = pc.DETAIL_DIR in p.parts
         return {"checked": True, "shows": crop or str(q).strip() != lines[2], "burned_in_text": False, "reason": "r",
-                "something_to_see": True, "line": line_answer if crop else (
+                "something_to_see": True, "intruder": "none", "line": line_answer if crop else (
                     "against" if str(q).strip() == lines[2] else "fits"), "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
@@ -128,7 +128,8 @@ def test_the_run_s_record_has_every_answer(tmp_path, monkeypatch):
     out, report = planned(tmp_path, monkeypatch, "neutral")
     row = next(r for r in report["crop_check"] if r["beat"] == 3)
     assert row["grade"] == "" and row["answer"] == "no" and set(row["look"]) == {
-        "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off"}
+        "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off", "intruder"}
+    assert row["look"]["intruder"] == "none"
     assert (row["look"]["line"], row["look"]["something_to_see"], row["look"]["cut_off"]) == ("neutral", True, False)
 
 
@@ -208,7 +209,7 @@ def test_what_the_model_left_out_or_said_in_other_words(tmp_path, monkeypatch, g
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: schema(
-        shows_subject=True, reason="A wall of stone.", burned_in_text=False, **given))
+        shows_subject=True, burned_in_text=False, intruder="none", reason="A wall of stone.", **given))
     got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
     assert (got["fits"], got["grade"]) == (fits, grade)
     assert tuple(got["look"][k] for k in ("something_to_see", "line", "cut_off")) == recorded

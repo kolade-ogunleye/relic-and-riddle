@@ -27,4 +27,5 @@ def checked_photos(monkeypatch, folder, lines, words=None):
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", folder / "test_picture_cache.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", lambda *args, **kwargs: {
-        "checked": True, "shows": True, "burned_in_text": False, "line": "fits", "reason": "fixture photo"})
+        "checked": True, "shows": True, "burned_in_text": False, "intruder": "none",
+        "line": "fits", "reason": "fixture photo"})

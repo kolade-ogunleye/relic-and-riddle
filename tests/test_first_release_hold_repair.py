@@ -329,7 +329,8 @@ def looks(monkeypatch, fits):
 
     def picture_look(path, line, **kwargs):
         asked.append((Path(path).name, line))
-        return {"checked": True, "shows": True, "line": "fits" if fits(Path(path).name) else "against",
+        return {"checked": True, "shows": True, "intruder": "none",
+                "line": "fits" if fits(Path(path).name) else "against",
                 "burned_in_text": False, "reason": "r"}
     monkeypatch.setattr(main.beat_images, "picture_look", picture_look)
     return asked

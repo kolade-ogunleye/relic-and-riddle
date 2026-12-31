@@ -786,9 +786,11 @@ def can_move(photo: Path) -> Optional[bool]:
 
 def animatable(photo: Path) -> bool:
     """A photo AI motion may be made from: a Topic or Kept photo, or one you supplied (src/scene_planner.strong_shot)."""
+    from . import foreground
     from .scene_planner import strong_shot
     try:
-        return strong_shot(Path(photo))
+        # A generated camera move is not constrained to the approved subject.
+        return not foreground.prepared(photo) and strong_shot(Path(photo))
     except (OSError, ValueError) as e:  # an unreadable record: not animated
         log.info("Motion: %s not animated (its record could not be read: %s).", Path(photo).name, e)
         return False

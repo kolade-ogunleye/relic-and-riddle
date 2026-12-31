@@ -226,7 +226,9 @@ def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, be
     chosen for the line (`chosen()`: chosen_box), moved onto the telling part when that part is in it. The render and
     the plan's check of a crop against its photograph (shown_windows) both read this. `last`: the view of the shot
     before when it shows the same picture."""
-    from . import photo_focus as pf, subject_region
+    from . import foreground, photo_focus as pf, subject_region
+    if foreground.prepared(p):
+        return None, foreground.camera_view(p)
     box = None
     try:
         rec = subject_region.region(p)
@@ -514,7 +516,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
     from .image_presentation import full_image
     from concurrent.futures import ThreadPoolExecutor
 
-    from . import photo_focus as pf
+    from . import foreground, photo_focus as pf
     from .checkpoints import Checkpoints, file_inputs
     from .lineage import sidecar
 
@@ -550,7 +552,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
         for i, (scene, dur) in enumerate(zip(scenes, durations)):
             p = Path(scene)
             is_reconstruction = p.stem.startswith(("gap_gen_", "gen_"))
-            is_macro = i in exempt_set
+            is_macro = i in exempt_set and not foreground.prepared(p)
             last, before = (before[1] if before[0] == str(p) else None), ("", None)
             if not is_video(p) and not is_reconstruction and not is_macro and not full_image(p):
                 # A photo shown again gets another frame and a move it has not had, never the same shot twice

@@ -6695,11 +6695,11 @@ class PipelineCoordinator:
             origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
             holds_repaired: list[dict[str, Any]] = []
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
-                from src.scene_planner import crop_repeats, fit_holds, reel_photo_coverage, split_numbers
+                from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
 
-                def judged_plan(beats, scenes, durations, fit_report):   # a crop like its own photo is a repeat (rc97)
-                    return reel_photo_coverage(scenes, durations, crop_repeats(
-                        beats, scenes, topic.get("title", run_id), run_dir, fit_report.get("macro_drifts") or ()))
+                def judged_plan(beats, scenes, durations, fit_report):
+                    # Compare a crop with its photo once the final camera windows are known (check_plan).
+                    return reel_photo_coverage(scenes, durations, ())
                 from src.visual_engine import MissingAssetsError
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
@@ -6758,7 +6758,7 @@ class PipelineCoordinator:
                                         for r in coverage_gate.get(shown_twice) or []}
                                        | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")}
                                        | {u["beat"] for u in coverage_gate.get("picture_lines") or []
-                                          if u.get("match") in ("against", "neutral")})
+                                          if u.get("match") in ("against", "neutral", "obstructed")})
                 missing_check = any(u.get("match") == picture_coverage.UNJUDGED
                                     for u in coverage_gate.get("picture_lines") or [])
                 if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
@@ -6894,6 +6894,12 @@ class PipelineCoordinator:
                         f"⚠️ {len(left_out)} photo(s) found for single lines were left out: their picture check could not run "
                         "(the lines use the topic's screened photos). Re-render to try them again.")
             note_beat_images(used)
+            if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
+                from src import foreground
+                try:
+                    scenes = foreground.render_frames(run_dir, scenes, coverage)
+                except (OSError, ValueError, TypeError, KeyError) as e:
+                    raise MissingAssetsError("The checked photo window could not be prepared for this cut.") from e
             # AI motion for the opening photo (only with a media budget; real footage and our graphics come first).
             self._check_cancel(run_id)
             paid_motion = (not dry_run) or self.paid_motion_in_dry_run or config.MOTION_IN_DRY_RUNS

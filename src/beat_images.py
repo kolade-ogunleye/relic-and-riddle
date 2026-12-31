@@ -18,13 +18,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat
 
 from . import commons
 from . import config
 from . import museum_sources
 from . import photo_pool
-from . import picture_match, prompt_fence
+from . import foreground, picture_match, prompt_fence
 from .llm import LLMError, degenerate_reason, structured_call, task as llm_task, verdict_reason
 from .models import BeatQueries
 
@@ -86,6 +86,9 @@ class LineVerdict(PictureVerdict):
     shows_subject: bool = Field(strict=True)
     burned_in_text: bool = Field(strict=True)
     line: str = Field(json_schema_extra={"enum": list(picture_match.DECISIONS)})
+    intruder: str = Field(json_schema_extra={"enum": list(foreground.KINDS)})
+    intruder_box: list[StrictFloat] = Field(default_factory=list)
+    needed_box: list[StrictFloat] = Field(default_factory=list)
 
 
 class DetailVerdict(LineVerdict):
@@ -323,7 +326,7 @@ OBJECT_PREFIX = "foreign object along an edge: "
 # repair after the render picked the Pantheon again. The same light-model look as above, asked about the line.
 # Each verdict is kept by the photo's hash and the line's words, so a resume, a re-render or a regeneration
 # that keeps the script pays nothing again. FIT_VERSION changes when the question does.
-FIT_VERSION = 4
+FIT_VERSION = 5
 FIT_CACHE_FILE = config.BASE_DIR / "cache" / "picture_fit.json"
 _fit_lock = threading.Lock()
 
@@ -352,6 +355,7 @@ def fit_question(line: str, subject: str, evidence: str = "", mark: str = "", co
         "against if it is unrelated, another object or contradicts the words. For a purely abstract line "
         "with nothing visible to identify, a clear view of the subject is neutral. "
         "Never report fits for a different object, even another part of the same site.",
+        foreground.QUESTION,
     ))
 
 
@@ -364,7 +368,7 @@ def fit_key(digest: str, line: str, subject: str = "", evidence: str = "", view:
     return picture_match.key(FIT_VERSION, digest, line, subject, evidence, view, context)
 
 
-def fit_record(cache: dict[str, Any], key: str) -> dict[str, Any] | None:
+def fit_record(cache: dict[str, Any], key: str, path: Path) -> dict[str, Any] | None:
     """An incomplete, incompatible or contradictory cache row is a miss, even under a current key."""
     row = cache.get(key)
     if (not isinstance(row, dict) or row.get("v") != FIT_VERSION or row.get("key") != key
@@ -372,12 +376,16 @@ def fit_record(cache: dict[str, Any], key: str) -> dict[str, Any] | None:
             or type(row.get("screen_blocked")) is not bool
             or type(row.get("fits")) is not bool or not isinstance(row.get("reason"), str)):
         return None
+    frame = row.get("foreground")
+    if not foreground.valid_for(path, frame) or row["topic"] and not foreground.clear(frame):
+        return None
     if row["screen_blocked"] and (row["topic"] or row["line_fit"] != "fits"):
         return None
     if row["fits"] != (row["topic"] and row["line_fit"] == "fits"):
         return None
     return {"fits": row["fits"], "line": row["line_fit"], "reason": row["reason"], "topic": row["topic"],
-            "key": key, "cached": True, "screen_blocked": row.get("screen_blocked") is True}
+            "key": key, "cached": True, "foreground": frame,
+            "screen_blocked": row.get("screen_blocked") is True}
 
 
 def cached_fit(cache: dict[str, Any], path: Path, digest: str, line: str, subject: str,
@@ -385,7 +393,7 @@ def cached_fit(cache: dict[str, Any], path: Path, digest: str, line: str, subjec
     evidence = picture_match.record(path)
     if not digest or evidence is None:
         return None
-    return fit_record(cache, fit_key(digest, line, subject, evidence, context=context))
+    return fit_record(cache, fit_key(digest, line, subject, evidence, context=context), path)
 
 
 def load_fit_cache() -> Dict[str, Any]:
@@ -417,7 +425,7 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
     if not digest or not line.strip() or evidence is None:
         return None
     key = fit_key(digest, line, subject, evidence, context=context)
-    hit = fit_record(cache, key)
+    hit = fit_record(cache, key, path)
     if hit:
         return hit
     mark = prompt_fence.new_token()
@@ -428,16 +436,19 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
         log.info("Picture %s could not be looked at against its line (%s).", Path(path).name, e)
         return None
     answer = picture_match.decision(look)
-    if answer is None:
+    frame = foreground.assess(Path(path), look)
+    if answer is None or frame is None:
         return None
-    topic = look["shows"] and not look["burned_in_text"]
+    topic = look["shows"] and not look["burned_in_text"] and foreground.clear(frame)
     reason = verdict_reason(str(look.get("reason") or ""))
+    if not foreground.clear(frame):
+        reason = "Foreground obstruction: " + frame["intruder"]
     fit = topic and answer == "fits"
-    blocked = bool(look["shows"] and look["burned_in_text"] and answer == "fits")
+    blocked = bool(look["shows"] and not topic and answer == "fits")
     cache[key] = {"fits": fit, "topic": topic, "line_fit": answer, "reason": reason, "file": Path(path).name,
-                  "screen_blocked": blocked,
+                  "screen_blocked": blocked, "foreground": frame,
                   "line": _line_words(line)[:160], "v": FIT_VERSION, "key": key}
-    return {"fits": fit, "line": answer, "reason": reason, "topic": topic,
+    return {"foreground": frame, "fits": fit, "line": answer, "reason": reason, "topic": topic,
             "key": key, "cached": False, "screen_blocked": blocked}
 
 

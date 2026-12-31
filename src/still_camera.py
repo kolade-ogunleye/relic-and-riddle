@@ -24,7 +24,7 @@ from threading import Timer
 
 from PIL import Image, ImageOps
 
-from . import camera_motion
+from . import camera_motion, foreground
 from .encoding import RGB_TO_BT709, source_matrix
 
 # Reading a YUV clip into RGB: swscale's default conversion truncates (a hook clip came back 0.77 Y levels darker,
@@ -51,6 +51,7 @@ class Preset:
 PRESETS = {
     "push": Preset(1.0, 0.0016, 1.24, True),
     "macro": Preset(1.0, 0.0025, 1.35, False),
+    "reframed": Preset(1.0, 0.0016, foreground.CAMERA_ZOOM, False),
     "pull": Preset(1.2, -0.0014, 1.0, False, (16.0, 0.0)),
     "drift": Preset(1.0, 0.0013, 1.18, True, (-14.0, 8.0)),
     "splice": Preset(1.0, 0.0014, 1.20, True),
@@ -113,7 +114,9 @@ def sweep_stale(directory: Path, now: float | None = None) -> list[Path]:
     return removed
 
 
-def preset_for(index: int, total: int, macro: bool = False) -> str:
+def preset_for(index: int, total: int, macro: bool = False, source: Path | None = None) -> str:
+    if source is not None and foreground.prepared(source):
+        return "reframed"
     if macro:
         return "macro"
     if index == 0 or index == total - 1:
@@ -257,6 +260,40 @@ class Camera:
         dx = max(0.0, -left) - max(0.0, right - width)
         dy = max(0.0, -top) - max(0.0, bottom - height)
         return left + dx, top + dy, right + dx, bottom + dy
+
+
+def flat_windows(path: Path, index: int, total: int, macro: bool, size: tuple[int, int]
+                 ) -> list[tuple[tuple[float, float, float, float], float]]:
+    """Bounds of every possible fallback window and its least area (fractions of the source).
+
+    Durations can still change before export. The zoom stays between the start and cap, and the sway
+    has a fixed direction and never exceeds its preset. Split that full travel into small intervals
+    so a different number of rendered frames cannot hide a repeat between two sample times.
+    """
+    from .image_presentation import full_image
+    from .video_composer import VideoComposer
+
+    if full_image(path):
+        return [((0., 0., 1., 1.), 1.)]
+    with Image.open(path) as source:
+        w, h = ImageOps.exif_transpose(source).size
+    kind = preset_for(index, total, macro, source=path)
+    move = preset_of(kind)
+    camera = Camera((w, h), size, kind, focal=VideoComposer.compute_focal_point(path))
+    a, b, c, d = camera.box
+    cx, cy = (a + c) / (2 * w), (b + d) / (2 * h)
+    bw, bh = (c - a) / w, (d - b) / h
+    narrow, wide = sorted((1 / move.start, 1 / move.cap))
+    out = []
+    for step in range(24):
+        low = narrow + (wide - narrow) * step / 24
+        high = narrow + (wide - narrow) * (step + 1) / 24
+        dx = move.sway[0] * bw * high / size[0]
+        dy = move.sway[1] * bh * high / size[1]
+        box = (max(0., cx - bw * high / 2 + min(0., dx)), max(0., cy - bh * high / 2 + min(0., dy)),
+               min(1., cx + bw * high / 2 + max(0., dx)), min(1., cy + bh * high / 2 + max(0., dy)))
+        out.append((box, bw * bh * low * low))
+    return out
 
 
 def working_copy(image: Image.Image, size) -> tuple[Image.Image, float]:

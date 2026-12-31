@@ -145,7 +145,7 @@ def _judge(monkeypatch, wrong=lambda name, line: "modern" in line.lower()):
     def look(path, query, size=512, ask=None, **_k):
         bad = wrong(Path(path).name, query)
         return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it",
-                "something_to_see": True, "line": "against" if bad else "fits", "cut_off": False}
+                "something_to_see": True, "intruder": "none", "line": "against" if bad else "fits", "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
 

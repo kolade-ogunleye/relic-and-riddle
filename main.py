@@ -2924,9 +2924,9 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
-            self.db.update_run(run_id, "producing")
             claim_run(self.db, run_id)
-            self.db.reset_approval(run_id)  # the new version waits for its own decision
+            self.db.reset_approval(run_id)  # retire every button before exposing the new producer
+            self.db.update_run(run_id, "producing")
             self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
@@ -11591,6 +11591,9 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
     production it would also have kept a dead run's progress on the dashboard. A run whose process is
     alive or can't be checked, or one too young to have a progress record, is left alone."""
     from src.process_state import identity
+    from src.publication_lock import exclusive
+    from src import version_review
+
     progress = db.get_setting("active_progress") or ""
     try:
         record = json.loads(progress or "{}")
@@ -11598,9 +11601,12 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
         record = {}
     with db._conn() as conn:
         rows = conn.execute(
-            "SELECT run_id, topic_id, updated_at, status FROM runs WHERE status='producing' OR "
+            "SELECT run_id, topic_id, updated_at, status, "
+            "(SELECT value FROM settings WHERE key='run_owner:' || runs.run_id) AS owner "
+            "FROM runs WHERE status='producing' OR "
             "(status='pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
-            "s.key='replacement-awaiting-panel:' || runs.run_id))").fetchall()
+            "s.key IN ('replacement-awaiting-panel:' || runs.run_id, 'awaiting-new-cut:' || runs.run_id))) "
+            "ORDER BY rowid DESC").fetchall()
     done = []
     for row in rows:
         run_id = row["run_id"]
@@ -11617,19 +11623,20 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
             if (datetime.now(timezone.utc) - started).total_seconds() < INTERRUPTED_GRACE_SECONDS:
                 continue
         from src.telegram_bot import INTERRUPTED_ERROR
-        from src import version_review
-        if run_owned_elsewhere(db, run_id) or not version_review.interrupted(
-                db, run_id, row["updated_at"], INTERRUPTED_ERROR, row["status"], progress):
+        if run_owned_elsewhere(db, run_id):
             continue
-        db.clear_active_progress(run_id)
-        if record.get("run_id") == run_id:
-            progress, record = "", {}
-        if topic_engine is not None and row["topic_id"]:
-            topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
-        worker_deadline.forget(db, run_id)  # its process cannot release it any more (QF-74)
+        # Starting a retry takes this same topic lock. It cannot claim a new attempt halfway through cleanup.
+        with exclusive(db.db_path, "topic-images:" + str(row["topic_id"])) as acquired:
+            clear = record.get("run_id") == run_id
+            if not acquired or not version_review.interrupted(db, row, INTERRUPTED_ERROR, progress, clear):
+                continue
+            if clear:
+                progress, record = "", {}
+            if (topic_engine is not None and row["topic_id"]
+                    and (db.get_run(run_id) or {}).get("status") == "failed"):
+                topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
         log.warning("Run %s was interrupted (its process ended); marked failed, topic back in the queue.", run_id)
         done.append(run_id)
-    from src import version_review
     version_review.reconcile(db)
     return done
 
@@ -11731,7 +11738,8 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         except Exception as e:  # noqa: BLE001 - never stops startup; an unstamped approval stays held, with its reason
             log.warning("Could not check posting copies recorded before their digest: %s", e)
     query = ("SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.status = 'pending_approval'"
-             " AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='replacement-awaiting-panel:' || r.run_id)"
+             " AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key IN "
+             "('replacement-awaiting-panel:' || r.run_id, 'awaiting-new-cut:' || r.run_id))"
              + (" AND a.decision NOT IN ('pending', 'timeout')" if decided_only else ""))
     try:
         with coordinator.db._conn() as conn:

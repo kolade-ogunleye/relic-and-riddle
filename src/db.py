@@ -54,6 +54,7 @@ UNDONE_BY = "undone"   # decided_by of a review an Undo reopened: the worker's w
 # decision or a new delivery of its card; the setting holds when it went stale.
 AGENT_SESSION = "agent_session"   # rc92: until when an agent works in the operator's chat (epoch seconds; "" none)
 REVIEW_STALE_PREFIX = "review-stale:"
+REVIEW_RESET_PREFIX = "awaiting-new-cut:"
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +148,7 @@ def calculate_vps(topic: Dict[str, Any]) -> float:
 # approval that is not stale (one parameter, REVIEW_STALE_PREFIX; a stale one is timed out) ...
 _PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WHERE a.decision = 'pending' "
                     "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'replacement-awaiting-panel:' || a.run_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'awaiting-new-cut:' || a.run_id) "
                     "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)")
 # ... and one that closed undecided (Older reviews): a stale one (QF-70), or one recorded "timeout" before that, within
 # TIMEOUT_HOLD_DAYS (parameters: _timed_out_params()).
@@ -1475,6 +1477,7 @@ class PipelineDatabase:
                 version_review.current(conn, run_id)
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
+            conn.execute("DELETE FROM settings WHERE key=?", (REVIEW_RESET_PREFIX + run_id,))
             return row[0]
 
     def bind_review_message(self, run_id: str, revision: int, message_id: int | None, *, conn) -> bool:
@@ -1535,7 +1538,8 @@ class PipelineDatabase:
             cur = conn.execute("""
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'
-            """, (decision, _now(), decided_by, run_id))
+              AND NOT EXISTS (SELECT 1 FROM settings WHERE key=?)
+            """, (decision, _now(), decided_by, run_id, REVIEW_RESET_PREFIX + run_id))
             # Explicit CLI decisions can precede a panel. The normal review sweep must see every one.
             if cur.rowcount and (decision == "approved" or (
                     decided_by == "cli" and decision in ("rejected", "regenerate"))):
@@ -2011,8 +2015,14 @@ class PipelineDatabase:
         """A run made again needs a new decision: the earlier one was for the version it replaces
         (2026-10-24: a re-render read the earlier Approve 8 ms after its new card was sent)."""
         with self._conn() as conn:
-            conn.execute("UPDATE approvals SET decision = 'pending', decision_timestamp = NULL, decided_by = NULL "
-                         "WHERE run_id = ?", (run_id,))
+            reset = conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
+                                 "revision=revision+1, telegram_message_id=NULL, expires_at=NULL WHERE run_id=?",
+                                 (run_id,))
+            if reset.rowcount:
+                conn.execute("DELETE FROM settings WHERE key IN (?,?)",
+                             (REVIEW_STALE_PREFIX + run_id, REVIEW_CLAIM_PREFIX + run_id))
+                conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                             (REVIEW_RESET_PREFIX + run_id, "waiting", _now()))
 
     def get_approval(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

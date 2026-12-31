@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .db import REVIEW_CLAIM_PREFIX, REVIEW_STALE_PREFIX, REVIEW_WINDOW_MOST
+from .db import REVIEW_CLAIM_PREFIX, REVIEW_RESET_PREFIX, REVIEW_STALE_PREFIX, REVIEW_WINDOW_MOST
 
 log = logging.getLogger(__name__)
 PREFIX = "replacement-review:"
@@ -188,6 +188,8 @@ def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
 
 def refuses_claim(conn: sqlite3.Connection, run: str) -> bool:
     """Reopening is never approval."""
+    if conn.execute("SELECT 1 FROM settings WHERE key=?", (REVIEW_RESET_PREFIX + run,)).fetchone():
+        return True
     return _ticket(conn, run) is not None and not conn.execute(
         "SELECT 1 FROM approvals WHERE run_id=? AND decision='approved'", (run,)).fetchone()
 
@@ -213,15 +215,21 @@ def review_button(db: Any, run: str) -> dict[str, str] | None:
     return None
 
 
-def interrupted(db: Any, run: str, updated: str, error: str, expected: str, progress: str) -> bool:
-    """Both the render and panel may finish while the process identity is being checked."""
+def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: bool) -> bool:
+    """Compare both worker records and retire only the interrupted attempt's bookkeeping in the same write."""
+    from . import worker_deadline
+
+    run, expected = row["run_id"], row["status"]
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
         seen = conn.execute("SELECT value FROM settings WHERE key='active_progress'").fetchone()
-        if (seen[0] if seen else "") != progress:
+        owner = conn.execute("SELECT value FROM settings WHERE key=?",
+                             (worker_deadline.OWNER_PREFIX + run,)).fetchone()
+        if (seen[0] if seen else "") != progress or (owner[0] if owner else None) != row["owner"]:
             return False
         if expected == "pending_approval" and not conn.execute(
-                "SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
+                "SELECT 1 FROM settings WHERE key IN (?,?)",
+                (UNDELIVERED + run, REVIEW_RESET_PREFIX + run)).fetchone():
             return False
         now = datetime.now(UTC).isoformat()
         if not conn.execute("UPDATE runs SET status='failed', error=?, updated_at=? "
@@ -229,9 +237,13 @@ def interrupted(db: Any, run: str, updated: str, error: str, expected: str, prog
                             "(SELECT 1 FROM approvals WHERE run_id=? AND "
                             "(decision NOT IN ('pending','timeout') OR "
                             "(decision='pending' AND telegram_message_id IS NOT NULL)))",
-                            (error, now, run, updated, expected, run)).rowcount:
+                            (error, now, run, row["updated_at"], expected, run)).rowcount:
             return False
         stopped(conn, run, now)
+        if clear:
+            conn.execute("DELETE FROM settings WHERE key='active_progress' AND value=?", (progress,))
+        conn.execute("DELETE FROM settings WHERE key IN (?,?)",
+                     (worker_deadline.STARTED_PREFIX + run, worker_deadline.NOTICE_PREFIX + run))
         return True
 
 

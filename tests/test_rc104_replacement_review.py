@@ -460,3 +460,136 @@ def test_a_new_progress_owner_during_the_check_keeps_the_producer(db, monkeypatc
     assert not main.reconcile_interrupted_runs(db)
     assert db.get_run(SOURCE)["status"] == "producing"
     assert json.loads(db.get_setting("active_progress"))["owner_pid"] == 48
+
+
+@pytest.mark.parametrize("state", ["failed", "timed_out", "timeout", "waiting"])
+def test_starting_over_invalidates_every_button_from_the_earlier_cut(db, tmp_path, monkeypatch, state):
+    import main
+
+    db.create_run(NEXT, TOPIC)
+    _master(db, tmp_path, NEXT)
+    revision = db.record_approval(NEXT, TOPIC, 777)
+    if state == "timeout":
+        assert db.update_approval_decision(NEXT, "timeout", "system")
+    elif state != "waiting":
+        assert db.update_approval_decision(NEXT, "approved", "cli")
+    db.update_run(NEXT, "timed_out" if state == "timed_out" else "failed")
+    db.reset_approval(NEXT)
+    db.update_run(NEXT, "producing")
+    binding = db.get_approval(NEXT)
+    assert binding["telegram_message_id"] is None and binding["expires_at"] is None
+    assert binding["revision"] > revision and binding["decision"] == "pending"
+    assert not db.decide_telegram_review(NEXT, 777, "rejected", "tap", revision=revision)
+    assert not db.decide_telegram_review(NEXT, 777, "approved", "tap")
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    assert main.reconcile_interrupted_runs(db) == [NEXT]
+    assert db.get_run(NEXT)["status"] == "failed"
+    _master(db, tmp_path, NEXT)
+    current = db.record_approval(NEXT, TOPIC, 777, only_pending=True)
+    assert current > binding["revision"]
+    assert not db.decide_telegram_review(NEXT, 777, "approved", "tap", revision=revision)
+    assert db.decide_telegram_review(NEXT, 777, "rejected", "tap", revision=current)
+
+
+def test_the_owner_record_alone_protects_a_concurrent_retry(db, original, monkeypatch):
+    import json
+
+    import main
+    from src import process_state, worker_deadline
+
+    _version(db, NEXT, SOURCE)
+    owner = main.RUN_OWNER_PREFIX + NEXT
+    start = worker_deadline.STARTED_PREFIX + NEXT
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "owner_pid": 66}))
+    db.set_setting(owner, json.dumps({"pid": 101, "identity": "old"}))
+
+    def changed(pid):
+        if pid == 101:
+            db.set_setting(owner, json.dumps({"pid": 303, "identity": "new"}))
+            db.set_setting(start, "new deadline")
+        return None
+
+    monkeypatch.setattr(process_state, "identity", changed)
+    assert not main.reconcile_interrupted_runs(db)
+    assert db.get_run(NEXT)["status"] == "producing"
+    assert db.get_approval(SOURCE)["decision"] == "regenerate"
+    assert json.loads(db.get_setting(owner))["pid"] == 303
+    assert db.get_setting(start) == "new deadline"
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_a_later_abandoned_attempt_is_reconciled_before_the_previous_review(
+        db, original, monkeypatch, current):
+    import json
+
+    import main
+    from src import process_state
+
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    for run in ("another", "last"):
+        db.create_run(run, TOPIC)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    if current:
+        db.set_setting(main.RUN_OWNER_PREFIX + "last", json.dumps({"pid": 714, "identity": "live"}))
+    monkeypatch.setattr(process_state, "identity", lambda pid: "live" if pid == 714 else None)
+    stopped = main.reconcile_interrupted_runs(db)
+    if current:
+        assert db.get_run("last")["status"] == "producing"
+        assert not db.waiting_reviews() and sorted(stopped) == sorted([NEXT, "another"])
+    else:
+        assert sorted(stopped) == sorted([NEXT, "another", "last"])
+        _restored(db, before)
+
+
+def test_new_progress_and_deadline_after_interruption_cannot_be_removed_by_old_cleanup(
+        db, original, monkeypatch):
+    import json
+
+    import main
+    from src import process_state, version_review, worker_deadline
+
+    _version(db, NEXT, SOURCE)
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "owner_pid": 41}))
+    monkeypatch.setattr(process_state, "identity", lambda *args: None)
+    original_check = version_review.interrupted
+    deadline = worker_deadline.STARTED_PREFIX + NEXT
+    statuses = []
+
+    def start_again(*args, **kwargs):
+        result = original_check(*args, **kwargs)
+        assert result
+        db.update_run(NEXT, "producing")
+        db.set_setting(main.RUN_OWNER_PREFIX + NEXT, json.dumps({"pid": 724}))
+        db.set_setting("active_progress", json.dumps({"run_id": NEXT, "owner_pid": 724}))
+        db.set_setting(deadline, "started again")
+        return result
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(version_review, "interrupted", start_again)
+    engine = SimpleNamespace(record_status=lambda *a, **kw: statuses.append(a))
+    main.reconcile_interrupted_runs(db, engine)
+    assert not statuses and db.get_run(NEXT)["status"] == "producing"
+    assert db.get_setting(deadline) == "started again"
+    assert json.loads(db.get_setting("active_progress"))["owner_pid"] == 724
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected", "regenerate"])
+def test_a_previous_approval_cannot_be_reused_between_attempts(db, tmp_path, decision):
+    db.create_run(NEXT, TOPIC)
+    _master(db, tmp_path, NEXT)
+    revision = db.record_approval(NEXT, TOPIC, 111)
+    assert db.update_approval_decision(NEXT, "approved", "cli")
+    db.update_run(NEXT, "failed")
+    db.reset_approval(NEXT)
+    db.update_run(NEXT, "producing")
+    assert not db.list_pending_approvals() and not db.waiting_reviews()
+    assert not db.update_approval_decision(NEXT, decision, "cli")
+    _master(db, tmp_path, NEXT, b"new master")
+    assert not db.update_approval_decision(NEXT, decision, "cli")
+    assert not db.claim_publication(NEXT)
+    current = db.record_approval(NEXT, TOPIC, 112, only_pending=True)
+    assert current > revision and db.get_approval(NEXT)["decision"] == "pending"
+    assert db.update_approval_decision(NEXT, decision, "cli")
+    assert db.get_approval(NEXT)["decision"] == decision

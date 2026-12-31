@@ -511,6 +511,73 @@ def test_batch_worker_claim_survives_a_restart_before_handoff(db, monkeypatch):
     assert not main.batch_step(db, "rejected", lambda *a, **k: None, run_id="ours")
 
 
+@pytest.mark.parametrize("second,skip", [(True, False), (False, True), (True, True)])
+def test_restart_follows_the_current_claim_even_before_handoff(db, monkeypatch, second, skip):
+    from src import config, control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    entry = {"batch": True, "content_format": "reel"}
+    notices = []
+
+    def launch(attempt, queued, fail=False):
+        def spawn():
+            if fail:
+                raise OSError("no worker")
+            return True
+
+        assert control.launch_if_current(
+            db, entry, queued, stamp, spawn,
+            record=lambda conn: main.record_batch_launch(db, conn, stamp, attempt),
+        )
+        monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", attempt)
+
+    def claim(run, topic):
+        db.create_run(run, topic)
+        main.claim_run(db, run)
+        main.release_run(db, run)
+
+    def reject(run):
+        return main.batch_step(db, "rejected", lambda *args, **kwargs: notices.append(args), run_id=run)
+
+    launch("first", False)
+    if second:
+        claim("previous", "01_topic")
+        main.handoff_batch_review(db, "previous", True, stamp)
+        assert reject("previous")
+        settled = db.get_setting(main.BATCH_EPISODE_KEY)
+        with pytest.raises(OSError, match="no worker"):
+            launch("failed", True, fail=True)
+        assert db.get_setting(main.BATCH_EPISODE_KEY) == settled
+        assert not reject("previous")
+        launch("second", True)
+        assert not reject("previous")
+    if skip:
+        claim("skipped", "01_topic")
+        db.update_run("skipped", "failed", error="too few sources")
+    claim("current", "02_topic")
+    main.claim_batch_launch(db, "stray", "unrelated")
+    assert main.batch_owns(db, "current")
+    if skip:
+        assert not reject("skipped")
+    if second:
+        main.handoff_batch_review(db, "previous", True, stamp)
+        main.handoff_batch_review(db, "previous", True, stamp, attempt="first")
+        assert not main.batch_step(db, "cancelled", pytest.fail, run_id="previous", launched=True,
+                                   batch_at=stamp, attempt="first")
+        assert not reject("previous")
+    assert reject("current")
+    assert not main.batch_step(db, "cancelled", pytest.fail, run_id="current", launched=True,
+                               batch_at=stamp, attempt="second" if second else "first")
+    main.handoff_batch_review(db, "current", True, stamp)
+    assert not reject("current")
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == ("0" if second else "1")
+    assert len(notices) == (2 if second else 1)
+    assert control.startable_manual_run(db) == {**entry, "extra": None, "resume": None}
+    assert control.remove_manual_run(db, entry)
+    assert not control.startable_manual_run(db)
+
+
 def test_refusal_restores_the_previous_dispatch_and_legacy_reviews_still_work(db):
     from datetime import UTC, datetime
     from src import control

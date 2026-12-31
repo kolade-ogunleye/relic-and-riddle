@@ -10968,16 +10968,20 @@ def record_batch_launch(db, conn, stamp: str | None, attempt: str) -> bool:
     """The dispatch lock also covers Popen. A failed spawn rolls back this attempt."""
     if not stamp or not attempt or db.get_setting(BATCH_STARTED_KEY) != stamp:
         return False
+    # A completed review belongs to the previous dispatch. Retire it atomically
+    # with dequeue and launch so a failed spawn keeps the previous outcome.
+    if _batch_setting(db, BATCH_EPISODE_KEY).get("done"):
+        db.set_setting(BATCH_EPISODE_KEY, "", connection=conn)
     db.set_setting(BATCH_LAUNCH_KEY, json.dumps({"batch": stamp, "attempt": attempt}), connection=conn)
     return True
 
 
 def claim_batch_launch(db, run_id: str, attempt: str) -> None:
-    """Keep the first worker's identity across a restart before its review handoff."""
+    """Track the current run, including a new topic after this worker skips one."""
     if not attempt:
         return
     record = _batch_setting(db, BATCH_LAUNCH_KEY)
-    if record.get("attempt") != attempt or record.get("run_id"):
+    if record.get("attempt") != attempt or record.get("run_id") == run_id:
         return
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -10994,14 +10998,18 @@ def note_batch_episode(db, run_id: str | None) -> None:
                                                   "topic": (run or {}).get("topic_id"), "done": False}))
 
 
-def handoff_batch_review(db, run_id: str, batch: bool, stamp: str | None) -> None:
+def handoff_batch_review(db, run_id: str, batch: bool, stamp: str | None, *, attempt: str = "") -> None:
     """Late handoffs cannot reopen a settled episode or attach to a different reservation."""
     with _BATCH_LOCK:
         if batch:
             if stamp != db.get_setting(BATCH_STARTED_KEY):
                 return
-            record = _batch_setting(db, BATCH_EPISODE_KEY)
-            if record.get("done") and record.get("run_id") == run_id:
+            launch = _batch_setting(db, BATCH_LAUNCH_KEY)
+            if attempt and launch.get("attempt") != attempt:
+                return
+            if not attempt and launch.get("attempt") and launch.get("run_id") != run_id:
+                return
+            if _batch_setting(db, BATCH_EPISODE_KEY).get("done"):
                 return
         elif not batch_owns(db, run_id):
             return
@@ -11137,10 +11145,13 @@ def run_made_since(db, since: float) -> str | None:
 
 
 def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str | None = None, launched: bool = False,
-               error: str | None = None, *, batch_at: str | None = None) -> bool:
+               error: str | None = None, *, batch_at: str | None = None, attempt: str = "") -> bool:
     """A worker may finish after its slot passed to another batch, even for a one-episode order."""
     with _BATCH_LOCK:
         if batch_at is not None and batch_at != db.get_setting(BATCH_STARTED_KEY):
+            return False
+        if launched and attempt and (_batch_setting(db, BATCH_LAUNCH_KEY).get("attempt") != attempt
+                                     or _batch_setting(db, BATCH_EPISODE_KEY).get("done")):
             return False
         return _settle_batch(db, status, notify, run_id, launched, error)
 
@@ -13224,11 +13235,11 @@ def main(argv=None) -> int:
                     run_id = launch_run_id(db, result, started_at, batch, extra, resume)
                     if result.get("handed_off") and run_id:
                         handed_off = run_id
-                        handoff_batch_review(db, run_id, batch, started)
+                        handoff_batch_review(db, run_id, batch, started, attempt=attempt)
                     else:
                         try:
                             batch_step(db, status, bot.notify, run_id=run_id, launched=batch,
-                                       error=result.get("error"), batch_at=started)
+                                       error=result.get("error"), batch_at=started, attempt=attempt)
                         except Exception as e:  # noqa: BLE001 - the worker's end is handled either way
                             log.warning("Batch continuation failed: %s", e)
                 if handed_off:
@@ -13461,13 +13472,14 @@ def main(argv=None) -> int:
         rehearsing = threading.Event()   # the run lock is held by a rehearsal of the booked posts, not by a run (rc98)
 
         def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
-                           error: str | None = None, drain: bool = False, batch_at: str | None = None) -> None:
+                           error: str | None = None, drain: bool = False, batch_at: str | None = None,
+                           attempt: str = "") -> None:
             """/produce N in the daemon (operator, 2026-10-25: "bot says I don't know /produce"; production runs the
             daemon, where the batch was never wired): the batch's own episode moves it on (batch_step: `batch`, its
             launch; else the run must be the batch's, never the daily run's or a forgotten batch's). `drain`: the
             queued next episode starts now (a decision on a review the daemon follows; a run's end drains anyway)."""
             if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch,
-                          error=error, batch_at=batch_at) and drain:
+                          error=error, batch_at=batch_at, attempt=attempt) and drain:
                 drain_manual_queue()
 
         def daily_due_soon() -> bool:
@@ -13713,7 +13725,7 @@ def main(argv=None) -> int:
                     # slot is free; a /produce batch goes on at the decision (follow_review).
                     handed_off, daily_hand_off = True, daily_due_soon()
                     ping_healthcheck()
-                    handoff_batch_review(db, result["run_id"], batch, batch_at)
+                    handoff_batch_review(db, result["run_id"], batch, batch_at, attempt=attempt)
                     # no drain from the daily hand-off's wait: the daily run it is for starts the queue when it ends
                     # (a late drain from this wait put a queued run ahead of it)
                     follow_review(result["run_id"], resend=False, drain=not daily_hand_off)
@@ -13785,7 +13797,8 @@ def main(argv=None) -> int:
                     # handles work that is still queued, without a tight launch loop.
                     if not failed_launch and not handed_off and status != "deferred":
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
-                        continue_batch(status, run_id=made, batch=batch, error=result.get("error"), batch_at=batch_at)
+                        continue_batch(status, run_id=made, batch=batch, error=result.get("error"),
+                                       batch_at=batch_at, attempt=attempt)
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
                 if by_itself and not failed_launch and status != "deferred":

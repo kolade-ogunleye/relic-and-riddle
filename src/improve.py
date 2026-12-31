@@ -590,22 +590,29 @@ def reclassify_ledger(db) -> int:
 NOTE_ASKED, NOTE_DONE = "asked", "done"
 
 
-def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", note_asked: bool = False) -> None:
+def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", note_asked: bool = False,
+                  *, choices: str | None = None) -> None:
     """A reason chip after Reject/Regenerate (and any words you add). Kept for the regenerated run. `note_asked`: the
     card now asks for a note (the review panel's "Add a note for the new version"): the new version waits for it."""
     run = db.get_run(run_id) or {}
     record(db, f"review.{reason}", text or REASONS.get(reason, reason), f"decision:{decision}",
            run_id=run_id, topic_id=run.get("topic_id"))
     value = {"reason": reason, "text": text, "decision": decision}
+    if decision == "regenerate" and text:
+        from .photo_directions import FIELD, extend
+        if choices is None:
+            earlier = operator_feedback(db, run_id) or {}
+            choices = extend(run.get("topic_id") or "", text, earlier if earlier.get("decision") == decision else {})
+        if choices:
+            value[FIELD] = choices
     if note_asked and not text:
         value["note"] = NOTE_ASKED
     db.set_setting(f"decision_reason:{run_id}", json.dumps(value))
 
 
-def note_done(db, run_id: str, decision: str = "regenerate") -> None:
-    """Done on the note prompt, or Redo without a note: no note is coming, the new version starts now. Keeps the
-    reason and words already recorded."""
-    current = operator_feedback(db, run_id) or {"decision": decision}
+def note_done(db, run_id: str, decision: str = "regenerate", *, fresh: bool = False) -> None:
+    """Done keeps this reason. A fresh version without a reason discards any earlier revision's answer."""
+    current = (None if fresh else operator_feedback(db, run_id)) or {"decision": decision}
     db.set_setting(f"decision_reason:{run_id}", json.dumps({**current, "note": NOTE_DONE}))
 
 

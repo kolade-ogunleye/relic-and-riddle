@@ -2429,6 +2429,8 @@ class TelegramApprovalBot:
                         ["CC0", "CC BY 4.0"])
             buttons.insert(0, [{"text": licence, "callback_data": f"uploadlic:{state['id']}:{licence}"} for licence in licences])
         text = f"🖼 <b>Upload: {html.escape(state.get('title', state['topic']))}</b>\n\n{html.escape(PROMPTS[stage])}"
+        if state.get("for_line"):
+            text += f"\n\nFor “{html.escape(state['for_line'])}”. It still needs picture review."
         left = self.__dict__.setdefault("_untaken", {})
         if n := left.get(state["id"], 0):   # said until the picture that was taken has its next question
             said = f"One picture at a time: {n} more {'was' if n == 1 else 'were'} not taken. Send them after this one."
@@ -6460,7 +6462,7 @@ class TelegramApprovalBot:
                 # the dashboard, as the button path does; its screen is the wizard (the 30-min return home).
                 panel = target[0]
                 with self._panel_lock:
-                    self._panel_screen[panel] = f"upload:{ref}"
+                    self._panel_screen[panel] = f"upload:{ref.split()[0]}"
             else:
                 panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
             self._audit_typed(msg, text, kind='command')   # rc86 A4: as every other command is written

@@ -113,7 +113,34 @@ def opened_image(content: bytes):
         raise ValueError("The image could not be read; try another image.") from e
 
 
-def add_image(db, assets_dir, ref, rights, content, uploaded_by):
+def _already_added(folder, upload_id, receipt, for_line, rights, uploaded_by):
+    """A restart after saving credits must finish the original wizard exactly once."""
+    from . import photo_directions
+
+    credits = load_credits(folder, include_missing=True)
+    def same(row):
+        return row.get("wizard_id") == upload_id or row.get("upload_receipt") == receipt
+
+    if any(same(row) for key in ("rejected_by_review", "diversity_reserve") for row in credits.get(key, [])):
+        raise ValueError("This upload has since been set aside. Check Pictures before trying again.")
+    found = [r for r in credits["images"] if same(r)]
+    if not found:
+        return False
+    expected = {"artist": rights["author"], "license": rights["licence"], "license_url": rights["licence_url"],
+                "source_url": rights["source"], "upload_receipt": receipt, "wizard_id": upload_id,
+                "uploaded_by": str(uploaded_by)}
+    if (len(found) == 1 and not found[0].get("operator_off")
+            and found[0].get("own_work", False) is bool(rights.get("own_work"))
+            and all(found[0].get(k) == v for k, v in expected.items())):
+        path = folder / found[0]["file"]
+        direction = photo_directions.request(folder, path, for_line)
+        if direction in credits.get(photo_directions.SENT, []):
+            write_contact_sheet(folder, load_credits(folder)["images"])
+            return True
+    raise ValueError("That upload was already saved with other details. Check Pictures before trying again.")
+
+
+def add_image(db, assets_dir, ref, rights, content, uploaded_by, *, for_line="", upload_id=""):
     if len(content) > MAX_BYTES:
         raise ValueError("Image exceeds the 20 MiB upload limit")
     from .source_policy import refuse_blocked
@@ -140,6 +167,14 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             raise PoolBusy("A photo fetch or check for this topic is running (it can take a few minutes). "
                            "Nothing was saved. Send the image again when it finishes.") from None
         try:
+            submitted = {}
+            if for_line and upload_id:
+                from .checkpoints import fingerprint
+                receipt = fingerprint([topic["id"], for_line, str(uploaded_by), rights,
+                                       hashlib.sha256(content).hexdigest()])
+                if _already_added(directory, upload_id, receipt, for_line, rights, uploaded_by):
+                    return topic["id"]
+                submitted = {"wizard_id": upload_id, "upload_receipt": receipt}
             if kept is not None:
                 (directory / name).write_bytes(kept)
             else:
@@ -149,7 +184,10 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
                 "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
                 "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
-                **({"own_work": True} if rights.get("own_work") else {})})
+                **submitted, **({"own_work": True} if rights.get("own_work") else {})})
+            if for_line:
+                from .photo_directions import attach
+                attach(credits, directory, directory / name, for_line)
             save_credits(directory, credits)
             write_contact_sheet(directory, credits["images"])
         except BaseException:

@@ -236,6 +236,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/photo_quality.py` | Byte-bound technical measurements |
 | `src/photo_queries.py` | Structured shot searches anchored to an explicitly selected Wikidata item. |
 | `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
+| `src/photo_directions.py` | Keep the chosen picture bytes with the operator’s exact sentence during upload and regeneration. |
 | `src/picture_card.py` | A topic's pictures in the navigator: on and off by tapping, questions one at a time (rc93). |
 | `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
 | `src/picture_checks.py` | Checks each planned still against all the words spoken over it and records the decision for that file. |

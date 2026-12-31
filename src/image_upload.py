@@ -77,8 +77,13 @@ class ImageUpload:
     def begin(self, chat, user, ref, message_id):
         """Opens (or resumes) the upload for the topic `ref`. An upload open for another topic is never resumed in
         its place: TopicSwitch carries both, so the operator chooses (QF-218: Upload on B staged B's photo in A)."""
+        from .photo_directions import upload_target
+
+        ref, line = upload_target(ref)
         state = self.load(chat, user)
         topic = topic_for(self.db, ref)
+        if line and state and (state.get("topic") != topic["id"] or state.get("for_line") != line):
+            raise ValueError("Finish or cancel the open upload before choosing a different sentence.")
         if state and state.get("topic") != topic["id"]:
             state["choosing"] = topic["id"]   # until you choose, nothing is staged or answered into it
             self.save(chat, user, state)
@@ -88,6 +93,8 @@ class ImageUpload:
             state["message_id"] = message_id
         else:
             state = self._new(chat, user, topic, message_id)
+            if line:
+                state["for_line"] = line
         self.save(chat, user, state)
         return state
 
@@ -108,8 +115,11 @@ class ImageUpload:
             # no upload open (B was cancelled or completed since), or another one: a replayed tap does nothing
             raise ValueError("This upload button is stale; use the current prompt")
         else:
-            (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
+            old = self.root / (state["id"] + ".image")
             state = self._new(chat, user, topic, message_id)
+            self.save(chat, user, state)
+            old.unlink(missing_ok=True)
+            return state
         self.save(chat, user, state)
         return state
 
@@ -184,8 +194,13 @@ class ImageUpload:
             state["stage"] = STEPS[index + 1]
             self.save(chat, user, state)
             return state
-        content = (self.root / (state["id"] + ".image")).read_bytes()
-        topic_id = add_image(self.db, self.assets, topic_ref(state["topic"]), state["rights"], content, user)
+        try:
+            content = (self.root / (state["id"] + ".image")).read_bytes()
+        except FileNotFoundError:
+            self.save(chat, user, None)
+            raise ValueError("The staged photo is missing. Check Pictures before opening a new upload.") from None
+        options = {"for_line": state["for_line"], "upload_id": state["id"]} if state.get("for_line") else {}
+        topic_id = add_image(self.db, self.assets, topic_ref(state["topic"]), state["rights"], content, user, **options)
         self.cancel(chat, user)
         return {"stage": "complete", "topic": topic_id, "message_id": state["message_id"]}
 
@@ -194,6 +209,7 @@ class ImageUpload:
         state = self.load(chat, user)
         if expected_id and (not state or state["id"] != expected_id):
             raise ValueError("This upload button is stale; use the current prompt")
+        # If closing fails, an author retry still needs the bytes to identify the saved upload.
+        self.save(chat, user, None)
         if state:
             (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
-        self.save(chat, user, None)

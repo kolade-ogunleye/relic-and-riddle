@@ -56,7 +56,8 @@ _CUE = re.compile(r"\b(?:(?:when(?:ever)?|as|while|where) (?:the )?(?:narration|
 
 def concerns_words(fb: dict[str, Any]) -> bool:
     """A spoken direction counts even under Pictures or Sound."""
-    text = str(fb.get("text") or "").strip().replace("’", "'")
+    from .photo_directions import without_orders
+    text = without_orders(str(fb.get("text") or "")).strip().replace("’", "'")
     if not text:
         return False
     reason = fb.get("reason")
@@ -70,7 +71,8 @@ _active: ContextVar[str] = ContextVar("wording_for_this_draft", default="")
 @contextmanager
 def writing(fb: dict[str, Any]) -> Iterator[None]:
     """Scope the instruction to this draft and the edits requested by its checks."""
-    token = _active.set(str(fb["text"]).strip() if concerns_words(fb) else "")
+    from .photo_directions import without_orders
+    token = _active.set(without_orders(str(fb["text"])).strip() if concerns_words(fb) else "")
     try:
         yield
     finally:
@@ -86,7 +88,10 @@ def identity(fb: dict[str, Any]) -> str:
     if not concerns_words(fb):
         return ""
     from .checkpoints import fingerprint
-    return fingerprint({k: str(fb.get(k) or "").strip() for k in ("from_run", "reason", "text")})
+    from .photo_directions import without_orders
+    request = {k: str(fb.get(k) or "").strip() for k in ("from_run", "reason", "text")}
+    request["text"] = without_orders(request["text"])
+    return fingerprint(request)
 
 
 def unchanged(fb: dict[str, Any], expected: str) -> None:
@@ -318,7 +323,8 @@ def check(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, Any] | N
     """Stop before voice when a wording request conflicts or cannot be checked."""
     if not concerns_words(fb):
         return
-    lines = trace_check.sentences(str(fb["text"]))
+    from .photo_directions import without_orders
+    lines = trace_check.sentences(without_orders(str(fb["text"])))
     copy: dict[str, str] = {}
     slide = 0
     for label, text in trace_check.surfaces(payload):

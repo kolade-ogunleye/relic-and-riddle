@@ -343,6 +343,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/visual_engine.py` | Scene sequencing and the delivered cover engine. |
 | `src/voice_licence.py` | The recorded commercial-licence status of each voice provider and tier (QF-127). |
 | `src/voice_prosody.py` | Pillar III: Neural TTS Prosody & Directed Narrative Pacing Engine. |
+| `src/window_repeats.py` | Compares the visible portions of photos in sampled video frames and flags repeated views for repair. |
 | `src/worker_deadline.py` | The run deadline (QF-74). |
 | `src/writer_visuals.py` | Builds a list of available images, maps and film clips for the script writer. |
 | `src/youtube_analytics.py` | YouTube's own audience-retention curve for a posted Short (2026-11-01). |

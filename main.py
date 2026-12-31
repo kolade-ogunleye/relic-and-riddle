@@ -6631,9 +6631,10 @@ class PipelineCoordinator:
             fut_pages = submit_with_context(pool, note_photo_pages, run_dir, [*strong_media, hero_img])
             art = art_direction.record(run_dir, hero_img)  # the topic's accent and grade bias, recorded in palette.json
             payload["art_direction"] = art
+            graphic_refusals = {}
             fut_graphics = submit_with_context(
                 pool, graphics.make_all, payload, topic, run_dir / "graphics",
-                photo=hero_img, palette=art, words=words,
+                photo=hero_img, palette=art, words=words, graphic_refusals=graphic_refusals,
             )
             # The carousel is not drawn here: only the episode that takes a carousel slot draws it, then (QF-81:
             # seven a week were drawn for three slots). The run records the photos it will be drawn from.
@@ -6673,6 +6674,7 @@ class PipelineCoordinator:
             cred["upscaled"] = str(prepared_still(path))
         # The channel's own animated graphics (map, timeline, scale) as further candidates.
         own_graphics += [g for g in (labelled, then_clip) if g]
+        built_graphics = list(own_graphics)
         # D-16b: a graphic this run withdrew stays out of a resume's plans (the run folder's record)
         from src import graphic_repair
         own_graphics = graphic_repair.without_withdrawn(run_dir, own_graphics)
@@ -7002,8 +7004,6 @@ class PipelineCoordinator:
                     raise MissingAssetsError("The picture check changed or could not be saved. "
                                              "Check the episode folder before rendering again.")
                 payload["beat_coverage"]["picture_sentences"] = picture_checks.proof(coverage)
-            used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
-            payload["graphics_note"] = ("🗺 Original graphics in this video: " + ", ".join(used_graphics)) if used_graphics else ""
             generated_list = fit_report.get("generated", [])
             if generated_list:
                 # Every illustrated beat on the review card with its narrated line, the illustration and its
@@ -7140,6 +7140,8 @@ class PipelineCoordinator:
                 number_ground=lambda k, said, pool=[*candidates, *reserve], shown=on_beats: self._number_ground(
                     run_dir, said, pool, [*shown[:k], *shown[k + 1:], *([hero_img] if hook else [])], credit))
             operator_photos.check_media(bound, render_scenes)
+            from src import graphic_log
+            graphic_log.record(payload, built_graphics, own_graphics, on_beats, graphic_refusals, render_words)
             if any("ground" in r for r in payload["graphics_on_beats"]):
                 # the photo a card stands on is shown: credited like a beat's photo, through the plan's clip, which
                 # names it (graphics._stand_on); one it stood on in an earlier pass and left is credited no more

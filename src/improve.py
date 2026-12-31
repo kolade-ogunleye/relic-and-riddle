@@ -1281,6 +1281,9 @@ def digest_text(db) -> str:
                               (since,)).fetchone()[0]
     if waited:
         lines.append(f"{waited} run{'' if waited == 1 else 's'} waited for Wikimedia: no fault, nothing was made.")
+    from . import graphic_log
+    if summary := graphic_log.summary(db, since):
+        lines.append(summary)
     try:   # rc103: why videos were sent back or stopped
         from . import lost_videos
         lines.append("\n" + lost_videos.block(db))

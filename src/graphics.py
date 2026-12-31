@@ -17279,7 +17279,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              beat: tuple[str, int, beat_cues.Plan | None, float] | None = None,
              beat_refused: dict[str, str] | None = None,
-             only: Collection[str] | None = None, ground: Path | None = None) -> list[Path]:
+             only: Collection[str] | None = None, ground: Path | None = None,
+             graphic_refusals: dict[str, str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, the timeline's and the design cards' ground (blurred and toned).
     `ground` (rc104): the photo the number card stands on, a picture of what it measures that no beat shows
@@ -17434,11 +17435,15 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                 if beat_refused is not None:
                     beat_refused[name] = f"{e.code}: {e.reason}"
                 return None
+            if graphic_refusals is not None:
+                graphic_refusals[name] = "layout check failed"
             log.error("Graphic '%s' held (%s: %s); continuing without it.", name, e.code, e.reason)
             payload.setdefault("layout_holds", []).append({"deck": f"graphics/{name}", "error": str(e), "moved": [],
                                                            "code": e.code})
             return None
         except Exception as e:  # noqa: BLE001  never raises (make_all): one failed graphic, not the run
+            if graphic_refusals is not None:
+                graphic_refusals[name] = "drawing failed"
             log.warning("Graphic '%s' failed (%s); continuing without it.", name, e)
             if beat_refused is not None:
                 beat_refused[name] = f"failed: {e}"
@@ -17471,6 +17476,13 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     if omitted and beat is None:   # F2: a beat draw's omissions are the designed clip's, already recorded
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
+    if graphic_refusals is not None:
+        for (kind, _job), result in zip(jobs, results, strict=True):
+            if not result:
+                graphic_refusals.setdefault(kind, "no drawing returned")
+        for kind, field in (("numbers", "stat_cards"), ("scale", "scale_fact"), ("timeline", "timeline")):
+            if payload.get(field) and not drawn.get(field):
+                graphic_refusals[kind] = "no supported figure"
     made = [p for p in results if p]
     if beat is not None or only is not None:
         return made

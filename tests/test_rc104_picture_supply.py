@@ -66,6 +66,82 @@ def episode(world, monkeypatch):
     return w
 
 
+@pytest.mark.parametrize("method", ["upload", "note"])
+@pytest.mark.parametrize("turned", [True, False])
+def test_a_hook_keeps_the_first_approved_photo_for_screening_and_selection(episode, monkeypatch, method, turned):
+    from src import beat_images, operator_photos as op, photo_directions as pd, visual_engine
+
+    w = episode
+    folder = w.media[0].parent
+    engine = visual_engine.VisualEngine(folder.parent)
+    w.coord.visual_engine = engine
+    monkeypatch.setattr(visual_engine, "MIN_SCENE_IMAGES", 2)
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    save_credits(folder, data)
+    original = engine.get_scene_sequence(w.topic)
+    chosen = original[0]
+    if method == "upload":
+        pd.attach(data, folder, chosen, INTRO)
+        save_credits(folder, data)
+        feedback = {}
+    else:
+        number = next(n for n, (path, _) in pd._usable(folder, data).items() if path == chosen)
+        text = f"Use photo {number} for “{INTRO}”"
+        feedback = {"text": text, pd.FIELD: pd.capture(folder.name, text)}
+    movie = folder / "hook_motion.mp4"
+    movie.write_bytes(b"movie")
+    screened = []
+
+    def screen(paths, *args, **kwargs):
+        screened.extend(paths)
+        return paths
+
+    monkeypatch.setattr(beat_images, "without_burned_in_text", screen)
+    monkeypatch.setattr(w.coord, "_screen_photos", lambda _: None)
+    monkeypatch.setattr(w.coord, "_upright_photos", lambda _: {chosen.name} if turned else set())
+    media, excluded = w.coord._video_photos(w.topic)
+    selection = op.requests(folder.name, INTRO, feedback)
+    assert selection == {INTRO: chosen}
+    assert media[0] == movie and screened == media
+    if turned:
+        assert chosen.name in excluded and chosen not in media
+        with pytest.raises(MissingAssetsError):
+            op.prepare(selection, media)
+    else:
+        assert screened == [movie, *original[1:], chosen]
+        assert len(op.prepare(selection, media)) == 1
+        assert engine.get_scene_sequence(w.topic) == media  # a refill uses the same engine
+
+
+@pytest.mark.parametrize("reassign", [False, True])
+def test_an_upload_changed_during_the_second_look_stops_before_voice(episode, monkeypatch, reassign):
+    from src import photo_directions as pd
+
+    w = episode
+    folder = w.media[0].parent
+    w.files[1]["vision_review"]["reason"] = "Close-up detail of a crack in the concrete."
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    pd.attach(data, folder, w.media[0], INTRO)
+    save_credits(folder, data)
+    judge = pl.judge
+
+    def changing(narration, photos, title):
+        rows = judge(narration, photos, title)
+        if REWORDED in narration:
+            data.pop(pd.SENT)
+            if reassign:
+                pd.attach(data, folder, w.media[1], INTRO)
+            save_credits(folder, data)
+        return rows
+
+    monkeypatch.setattr(pl, "judge", changing)
+    w.saved.write_text(json.dumps(w.payload), encoding="utf-8")
+    with pytest.raises(MissingAssetsError, match="changed"):
+        w.coord._script_for_voice(w.topic, "run_x", w.run_dir, False, w.payload, w.media,
+                                  w.checkpoints, False, w.saved, lambda: {})
+    assert len(w.calls) == 2 and len(w.revisions) == 1
+
+
 @pytest.mark.parametrize("first", ["upload", "note", "none"])
 @pytest.mark.parametrize("has_upload", [True, False])
 def test_rewording_can_activate_a_photo_attached_to_the_revised_sentence(episode, monkeypatch, first, has_upload):

@@ -5768,6 +5768,9 @@ class PipelineCoordinator:
                     from src.visual_engine import MissingAssetsError
                     raise MissingAssetsError("Your chosen picture changed during the rewrite. Check Pictures.")
                 again = pl.judge(revised["narration_script"], photos, title)
+                if picture_supply.selections(topic, revised["narration_script"], self._feedback()) != updated:
+                    from src.visual_engine import MissingAssetsError
+                    raise MissingAssetsError("Your chosen picture changed during the check. Check Pictures.")
                 now = pl.sentences(revised["narration_script"])
                 if again is None:
                     still = [v for v in missing if v["sentence"] in now]

@@ -270,7 +270,7 @@ class VisualEngine:
               If the folder has a credits.json (fetched images), only credited files are
               used, and only after a human approved the set (`main.py assets approve`).
           the shared suite, for the topics it actually depicts
-        An optional assets/<topic_id>/hook_motion.mp4 replaces the first still (Beat 1).
+        An optional assets/<topic_id>/hook_motion.mp4 opens Beat 1. Its still stays available for requests.
         """
         tid = topic["id"]
         topic_dir = self.assets_dir / tid
@@ -324,7 +324,8 @@ class VisualEngine:
         hook_video = topic_dir / "hook_motion.mp4"
         if hook_video.exists():
             log.info("Motion hook clip found for Beat 1: %s", hook_video.name)
-            resolved = [hook_video] + resolved[1:]
+            # Keep the normal order of subsequent shots and screen the displaced photo like every other one.
+            resolved = [hook_video, *resolved[1:], *resolved[:1]]
         return resolved
 
     def reserve_sequence(self, topic: Dict[str, Any]) -> List[Path]:

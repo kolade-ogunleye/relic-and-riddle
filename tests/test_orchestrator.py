@@ -91,19 +91,18 @@ def test_failed_fact_check_is_revised_then_fails_closed(db, monkeypatch, tmp_pat
     assert notes_seen[2].startswith("bad claim 2") and "- bad claim 1" in notes_seen[2]
 
 
-def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, curated_payload, checked_stamp):
+@pytest.mark.parametrize("current", [True, False], ids=["current rules", "retired rules"])
+def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, curated_payload, checked_stamp, current):
     import json
 
     import main
+    from src import fact_sheet, trace_check
+    from tests.test_concurrency import _resume_sheet
+
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     run_dir = tmp_path / "r5"
     run_dir.mkdir()
-    from src import config as test_config
-    data_dir = tmp_path / "data"
-    sheet = data_dir / "fact_sheets" / "01_topic.json"
-    sheet.parent.mkdir(parents=True)
-    sheet.write_text('{"facts": []}', encoding="utf-8")
-    monkeypatch.setattr(test_config, "DATA_DIR", data_dir)
+    sheet = _resume_sheet(monkeypatch, tmp_path, current=current)
     saved_payload = dict(curated_payload, guardrail_passed=True)
     checked_stamp(saved_payload, sheet)   # the checkers passed on it (2026-11-04: a stamp needs their record)
     (run_dir / "script_metadata.json").write_text(json.dumps(saved_payload), encoding="utf-8")
@@ -119,6 +118,7 @@ def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, cu
     checkpoints = Checkpoints(run_dir)
     (run_dir / "verified_script.json").write_bytes((run_dir / "script_metadata.json").read_bytes())
     topic = db.get_topic_by_id("01_topic")
+    assert (fact_sheet.used_sheet("01_topic", topic) is not None) == current
     checkpoints.complete("script", {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
         "fact_sheet": file_inputs([pipeline_config.DATA_DIR / "fact_sheets" / "01_topic.json"])},
         [run_dir / "verified_script.json"])
@@ -132,6 +132,11 @@ def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, cu
     monkeypatch.setattr(coord.audio_engine, "generate_ambient_bed", lambda *a, **k: None)
     seen = {}
     monkeypatch.setattr(coord, "_render_approve_publish", lambda *a: seen.setdefault("ok", True) and {"status": "simulated"})
+    if not current:
+        with pytest.raises(trace_check.FactCheckRefused, match="needs its current fact sheet"):
+            coord.resume_run("r5", dry_run=True)
+        assert not seen
+        return
     assert coord.resume_run("r5", dry_run=True)["status"] == "simulated"
     assert seen["ok"]
 

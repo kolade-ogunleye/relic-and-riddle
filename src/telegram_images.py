@@ -113,7 +113,7 @@ def opened_image(content: bytes):
         raise ValueError("The image could not be read; try another image.") from e
 
 
-def add_image(db, assets_dir, ref, rights, content, uploaded_by):
+def add_image(db, assets_dir, ref, rights, content, uploaded_by, *, for_line=""):
     if len(content) > MAX_BYTES:
         raise ValueError("Image exceeds the 20 MiB upload limit")
     from .source_policy import refuse_blocked
@@ -150,6 +150,9 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
                 "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
                 "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
                 **({"own_work": True} if rights.get("own_work") else {})})
+            if for_line:
+                from .photo_directions import attach
+                attach(credits, directory, directory / name, for_line)
             save_credits(directory, credits)
             write_contact_sheet(directory, credits["images"])
         except BaseException:

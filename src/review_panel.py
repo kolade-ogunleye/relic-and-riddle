@@ -871,6 +871,9 @@ class ReviewPanel:
                 if regen
                 else "Add a note for the improvement log: type it now, or tap Done."
             )
+            if regen and view.get("reason") == "pictures":
+                from .photo_directions import HELP
+                ask += "\n" + HELP
             if view.get("kept"):
                 ask = f"📝 Note kept: “{view['kept']}”\nAdd to it: type now, or tap Done."
             row = [{"text": "Done", "style": "primary", "callback_data": f"rvd:{key}"}]

@@ -1,0 +1,159 @@
+"""An operator's direction is a choice of bytes for a sentence. It is never approval."""
+
+import json
+from io import BytesIO
+
+import pytest
+from PIL import Image
+from test_rc93_pictures import a_row
+
+from src import config, improve, photo_directions as directions, picture_set, telegram_images
+from src.credits import load_credits, save_credits, sha256_file
+from src.image_upload import ImageUpload
+
+LINE = "The pilot behind those photographs was Air Force Major Richard Heyser."
+OTHER = "On October 28, the Soviets agreed to remove the missiles from Cuba."
+NOTE = f"Use photo 2 for “{LINE}”"
+
+
+def _picture(n):
+    buffer = BytesIO()
+    Image.new("RGB", (108, 192), (5, 120, n)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def pool(tmp_path, db, monkeypatch):
+    topic = db.list_all_topics()[0]["id"]
+    root = tmp_path / "assets"
+    folder = root / topic
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(config, "ASSETS_DIR", root)
+    rows = []
+    for n in range(3):
+        path = folder / f"renamed_{9 - n}.png"
+        path.write_bytes(_picture(n))
+        rows.append(a_row(path.name, relevance=15 - n))
+    save_credits(folder, {"reviewed": True, "reviewed_by": "operator", "images": rows})
+    monkeypatch.setattr(telegram_images, "write_contact_sheet", lambda *a: None)
+    return folder
+
+
+def test_gap_upload_survives_restart_but_does_not_grant_permission(pool, db, tmp_path):
+    wizard = ImageUpload(db, tmp_path / "staging", pool.parent)
+    request = f'1 for "{LINE}"'
+    state = wizard.begin(55, 11, request, 42)
+    assert state["for_line"] == LINE
+    wizard.file(55, 11, _picture(8), state["id"])
+    resumed = ImageUpload(db, tmp_path / "staging", pool.parent)
+    for ref in (f'1 for "{OTHER}"', f'2 for "{LINE}"'):
+        with pytest.raises(ValueError, match="Finish or cancel"):
+            resumed.begin(55, 11, ref, 124)
+    assert resumed.begin(55, 11, "1", 125)["for_line"] == LINE
+    for value in ("https://example.org/source", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/",
+                  "Photographer"):
+        result = resumed.answer(55, 11, value)
+    assert result["stage"] == "complete"
+    credits = load_credits(pool)
+    assert not credits["reviewed"]
+    path, = pool.glob("telegram_*.png")
+    assert credits["sent_for"] == [{"topic": pool.name, "sha256": sha256_file(path), "sentence": LINE}]
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, [OTHER, LINE], {})
+    uploaded = next(row for row in credits["images"] if row["file"] == path.name)
+    uploaded["vision_review"] = a_row(path.name)["vision_review"]
+    uploaded["relevance"] = 18
+    credits["reviewed"] = True
+    save_credits(pool, credits)
+    assert directions.selected(pool.name, [OTHER, LINE], {}) == {LINE: path}
+    assert directions.selected(pool.name, [OTHER, LINE.replace("Heyser", "Smith")], {}) == {}
+
+
+def test_number_is_read_when_the_operator_types_not_when_the_worker_runs(pool, db, monkeypatch):
+    monkeypatch.setattr(db, "get_run", lambda run_id: {"topic_id": pool.name})
+    monkeypatch.setattr(improve, "record", lambda *a, **kw: None)
+    before = (pool / "credits.json").read_bytes()
+    photo = picture_set.pictures(pool)[1].path
+    improve.record_reason(db, "reel", "pictures", "regenerate", NOTE)
+    feedback = improve.operator_feedback(db, "reel")
+    assert directions.selected(pool.name, [LINE, OTHER], feedback) == {LINE: photo}
+    assert (pool / "credits.json").read_bytes() == before
+    credits = load_credits(pool)
+    row = next(r for r in credits["images"] if r["file"] == photo.name)
+    row["relevance"] = 100
+    new = pool / "renumbered.png"
+    photo.rename(new)
+    row["file"] = new.name
+    credits["images"].remove(row)
+    credits["images"].insert(0, row)
+    save_credits(pool, credits)
+    assert picture_set.pictures(pool)[1].path != new
+    improve.record_reason(db, "reel", "pictures", "regenerate", NOTE + "\nKeep the opening.")
+    more = improve.operator_feedback(db, "reel")
+    assert more[directions.FIELD] == feedback[directions.FIELD]
+    assert directions.selected(pool.name, [OTHER, LINE], more) == {LINE: new}
+    assert directions.selected(pool.name, [LINE], {}) == {}
+    improve.record_reason(db, "reel", "pictures", "rejected", NOTE)
+    assert directions.FIELD not in improve.operator_feedback(db, "reel")
+
+
+@pytest.mark.parametrize("problem", ["changed", "off", "unchecked", "licence", "duplicate", "edited text",
+                                     "two lines", "topic", "corrupt", "wrong number", "two pictures", "no receipt"])
+def test_stale_ambiguous_or_unapproved_choices_cannot_claim_a_match(pool, problem):
+    text = {"wrong number": NOTE.replace("2", "99"),
+            "two pictures": NOTE + "\n" + NOTE.replace("2", "1")}.get(problem, NOTE)
+    saved = directions.capture(pool.name, text)
+    assert saved
+    fb = {directions.FIELD: saved, "text": text}
+    lines = [LINE]
+    data = load_credits(pool)
+    p = picture_set.pictures(pool, data)[1]
+    if problem == "changed":
+        p.path.write_bytes(_picture(22))
+    elif problem == "duplicate":
+        picture_set.pictures(pool, data)[0].path.write_bytes(p.path.read_bytes())
+    elif problem == "off":
+        picture_set.switch(pool, p.token, False)
+    elif problem == "unchecked":
+        data["reviewed"] = False
+        save_credits(pool, data)
+    elif problem == "licence":
+        # The numbered sheet is a view. Change the source record behind it.
+        next(row for row in data["images"] if row["file"] == p.path.name).update(
+            license="CC BY-SA 4.0", attribution_required=True)
+        save_credits(pool, data)
+        assert picture_set.pictures(pool)[1].state == "barred"
+    elif problem == "edited text":
+        lines = [LINE.replace("was", "was not")]
+    elif problem == "two lines":
+        lines *= 2
+    elif problem == "corrupt":
+        fb[directions.FIELD] = "true"
+    elif problem == "topic":
+        wrong = json.loads(saved)
+        wrong[0]["topic"] = "another"
+        fb[directions.FIELD] = json.dumps(wrong)
+    elif problem == "no receipt":
+        del fb[directions.FIELD]
+    with pytest.raises(ValueError, match="chosen picture"):
+        directions.selected(pool.name, lines, fb)
+
+
+@pytest.mark.parametrize("note", ["Do not " + NOTE, "Can we use photo 2?", "Photo 2 is wrong.",
+                                  "Use photo 2 for something else.", "He said " + NOTE, "Use photo 2 for line 4."])
+def test_a_description_question_or_unresolved_number_never_invents_a_binding(pool, note):
+    assert directions.capture(pool.name, note) == ""
+    assert directions.selected(pool.name, [LINE], {"text": note}) == {}
+
+
+def test_explicit_choice_overrides_an_upload_only_for_that_version(pool):
+    photo, second, _ = picture_set.pictures(pool)
+    data = load_credits(pool)
+    directions.attach(data, pool, photo.path, LINE)
+    save_credits(pool, data)
+    fb = {directions.FIELD: directions.capture(pool.name, NOTE)}
+    assert directions.selected(pool.name, [LINE], fb) == {LINE: second.path}
+    assert directions.selected(pool.name, [LINE], {}) == {LINE: photo.path}
+    assert directions.upload_target(f'~123 for “{OTHER}”') == ("~123", OTHER)
+    with pytest.raises(ValueError):
+        directions.upload_target("1 for the new subject")

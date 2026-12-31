@@ -597,6 +597,11 @@ def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", n
     record(db, f"review.{reason}", text or REASONS.get(reason, reason), f"decision:{decision}",
            run_id=run_id, topic_id=run.get("topic_id"))
     value = {"reason": reason, "text": text, "decision": decision}
+    if decision == "regenerate" and text:
+        from .photo_directions import FIELD, capture
+        previous = operator_feedback(db, run_id) or {}
+        if choices := capture(run.get("topic_id") or "", text, previous.get(FIELD) or ""):
+            value[FIELD] = choices
     if note_asked and not text:
         value["note"] = NOTE_ASKED
     db.set_setting(f"decision_reason:{run_id}", json.dumps(value))

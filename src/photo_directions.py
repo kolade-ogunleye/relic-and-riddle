@@ -1,0 +1,145 @@
+"""Tie an explicit operator choice to the original photo bytes and one complete sentence.
+
+Upload directions live in the topic's host-side credits. A regeneration note belongs
+only to that decision. Never reread a picture number when a worker restarts.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from . import picture_set
+from .asset_names import topic_dir_of
+from .credits import load_credits, rights_gap, sha256_file
+
+Row = dict[str, Any]
+FIELD = "photo_directions"
+SENT = "sent_for"
+HELP = 'To choose a photo, put Use photo 3 for “the complete sentence” on its own line.'
+STALE = "Your chosen picture or sentence changed. Check Pictures and send the choice again."
+_REQUEST = re.compile(
+    r"(?:please\s+)?(?:(?:use|put|show|choose|place|pin)\s+)?(?:photo(?:graph)?|picture|image)\s*#?(\d{1,4})"
+    r"\s+(?:for|on|with|during)\s+(?:the\s+)?(?:(?:line|sentence)\s+)?"
+    r'(?:“(.+)”|"(.+)")\s*[.!]?', re.I,
+)
+_UPLOAD = re.compile(r'(\S+)\s+for\s+(?:“(.+)”|"(.+)")', re.I)
+
+
+def words(value: Any) -> str:
+    """Keep punctuation and case, including negations, dates, decimals and quoted speech."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 900 or "\x00" in value:
+        raise ValueError("Give one complete sentence of up to 900 characters.")
+    return " ".join(value.split())
+
+
+def upload_target(ref: str) -> tuple[str, str]:
+    """The regular upload and an explicit gap upload use the same rights wizard."""
+    m = _UPLOAD.fullmatch(ref.strip())
+    if m:
+        return m[1], words(m[2] or m[3])
+    if re.match(r"\S+\s+for\b", ref.strip(), re.I):
+        raise ValueError('Use /photos upload followed by the topic number and for “the complete sentence”.')
+    return ref, ""
+
+
+def _digest(folder: Path, path: Path) -> str:
+    """Hash the reviewed file itself. The saved record contains no filesystem path."""
+    if (path.parent != folder or path.is_symlink() or path.resolve().parent != folder.resolve()
+            or path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff")):
+        raise ValueError(STALE)
+    digest = sha256_file(path)
+    if not digest:
+        raise ValueError(STALE)
+    return digest
+
+
+def request(folder: Path, path: Path, line: str) -> Row:
+    return {"topic": folder.name, "sentence": words(line), "sha256": _digest(folder, path)}
+
+
+def attach(credits: Row, folder: Path, path: Path, line: str) -> None:
+    """Save with the upload in one write. A later upload for a sentence replaces the previous direction."""
+    new = request(folder, path, line)
+    old = credits.get(SENT, [])
+    if not isinstance(old, list) or not all(isinstance(x, dict) for x in old):
+        raise ValueError(STALE)
+    credits[SENT] = [r for r in old if r.get("sentence") != new["sentence"]
+                     and r.get("sha256") != new["sha256"]] + [new]
+
+
+def _usable(folder: Path, data: Row) -> dict[int, Path]:
+    if not picture_set.approved(data):
+        return {}
+    return {p.number: p.path for p in picture_set.pictures(folder, data)
+            if p.state == "used" and not rights_gap(p.row)}
+
+
+def capture(topic_id: str, text: str, saved: str = "") -> str:
+    """Resolve the numbers at input. Retain the same bytes when more words are added later."""
+    orders = [m for part in text.splitlines() if (m := _REQUEST.fullmatch(part.strip()))]
+    if not orders:
+        return ""
+    try:
+        folder = topic_dir_of(topic_id)
+        if not folder:
+            raise ValueError(STALE)
+        choices = _usable(folder, load_credits(folder))
+        prev = json.loads(saved) if saved else []
+        if not isinstance(prev, list):
+            raise ValueError(STALE)
+        result: list[Row] = []
+        for m in orders:
+            n, sentence = int(m[1]), words(m[2] or m[3])
+            prior = next((r for r in prev if isinstance(r, dict) and r.get("number") == n
+                          and r.get("sentence") == sentence and r.get("topic") == topic_id), None)
+            entry = prior or {**request(folder, choices[n], sentence), "number": n}
+            if entry in result:
+                continue
+            if any(r["sha256"] == entry["sha256"] or r["sentence"] == sentence for r in result):
+                raise ValueError(STALE)
+            result.append(entry)
+        return json.dumps(result)
+    except (OSError, ValueError, TypeError, IndexError, KeyError, RecursionError):
+        # Keep the request, never silently substitute another picture on a retry.
+        return json.dumps({"problem": STALE})
+
+
+def selected(topic_id: str, sentences: list[str], feedback: Row) -> dict[str, Path]:
+    """Explicit directions must still name a usable photo. Do not transfer them to rewritten words."""
+    folder = topic_dir_of(topic_id)
+    saved = feedback.get(FIELD)
+    if not saved and any(_REQUEST.fullmatch(p.strip()) for p in str(feedback.get("text") or "").splitlines()):
+        # Older feedback with no snapshot must never bind a possibly reordered sheet.
+        raise ValueError(STALE)
+    if not folder:
+        if saved is not None:
+            raise ValueError(STALE)
+        return {}
+    data = load_credits(folder)
+    uploads = data.get(SENT, [])
+    notes = json.loads(saved) if isinstance(saved, str) and saved else []
+    if (not isinstance(uploads, list) or not isinstance(notes, list) or saved is not None and not notes
+            or not all(isinstance(r, dict) for r in uploads + notes)):
+        raise ValueError(STALE)
+    if not uploads and not notes:
+        return {}
+    targets = [" ".join(s.split()) for s in sentences]
+    overrides = {words(r.get("sentence")) for r in notes}
+    current = [r for r in uploads if words(r.get("sentence")) in targets
+               and r["sentence"] not in overrides] + notes
+    if not current:
+        return {}
+    eligible = {p: _digest(folder, p) for p in _usable(folder, data).values()}
+    result: dict[str, Path] = {}
+    for record in current:
+        line = words(record.get("sentence"))
+        if (record.get("topic") != topic_id or targets.count(line) != 1 or line in result
+                or not re.fullmatch("[0-9a-f]{64}", str(record.get("sha256") or ""))):
+            raise ValueError(STALE)
+        matches = [p for p, digest in eligible.items() if digest == record["sha256"]]
+        if len(matches) != 1 or matches[0] in result.values():
+            raise ValueError(STALE)
+        result[line] = matches[0]
+    return result

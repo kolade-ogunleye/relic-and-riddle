@@ -231,6 +231,11 @@ def Opened(db, tmp_path, monkeypatch, run_id="rv", **review):
 
 def home(bot):
     """A tap on Dashboard under the open review, through the bot's own poll."""
+    poll_button(bot, "cdash:")
+
+
+def poll_button(bot, data):
+    """Deliver the displayed button through intake, including the dashboard activity timestamp."""
     bot.layout.start = lambda: None
     fake = telegram_bot._post.__self__
     n = next(_QUERIES)
@@ -238,9 +243,13 @@ def home(bot):
         "update_id": 10_000 + n,
         "callback_query": {
             "id": f"h{n}",
-            "data": "cdash:",
+            "data": data,
             "from": {"id": 7},
-            "message": {"message_id": bot.review.board(), "chat": {"id": 100}, "video": {}},
+            "message": {
+                "message_id": bot.review.board(),
+                "chat": {"id": 100},
+                **({"video": {}} if bot.review.video_message() else {}),
+            },
         },
     }
     real = fake._do
@@ -477,7 +486,10 @@ def test_a_card_whose_undo_runs_stays_when_the_bot_itself_leaves_and_its_undo_wo
     assert board in fake.deleted and bot.review.video_message() is None  # its video goes
     nav = bot.review.board()
     assert nav and "✅ Approved · " in caption(fake, nav)
-    tap(bot, f"v2.undo:{key}", nav)
+    undo = next(b["callback_data"] for row in rows(fake, nav) for b in row if b["text"].startswith("↩️ Undo"))
+    assert undo.startswith(f"v2.undo:{key}:")
+    bot.layout._last_edit = 0  # force the immediate renderer tick that a slow machine can hit during Undo
+    poll_button(bot, undo)
     assert db.get_approval("rv")["decision"] == "pending"
     assert approve_of(fake, bot.review.board())
 

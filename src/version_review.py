@@ -225,6 +225,37 @@ def posting(conn: sqlite3.Connection, run: str, *, retry: bool = False) -> bool:
         f"WHERE start.run_id=? AND {predicate} LIMIT 1", (_root(conn, run),)).fetchone() is not None
 
 
+def rejected_attempts(conn: sqlite3.Connection, source: str, *, creating: str = "") -> tuple[str, str]:
+    """Return a refusal and the exact last attempt seen before a new Make again order."""
+    rows = conn.execute(
+        "SELECT n.run_id, n.status FROM runs o JOIN runs n ON n.topic_id=o.topic_id AND n.rowid>o.rowid "
+        "WHERE o.run_id=? AND n.run_id<>? ORDER BY n.rowid DESC", (source, creating)).fetchall()
+    latest = rows[0]["run_id"] if rows else ""
+    if posting(conn, source, retry=True):
+        return POSTING, latest
+    if any(row["status"] not in STOPPED for row in rows):
+        return "This topic has a newer version. Check Reviews or History before making another.", latest
+    return "", latest
+
+
+def other_commitment(conn: sqlite3.Connection, run: str, *, at_slot: bool) -> str | None:
+    """Catch bookings and receipts even on failed replacements, including writes in the same clock tick."""
+    # Stop at this episode's first attempt. An earlier published episode can still owe its own followers.
+    # At the slot, the newer scheduled Reel keeps precedence over another scheduled Reel.
+    row = conn.execute(
+        "SELECT r.run_id FROM runs o JOIN runs r ON r.topic_id=o.topic_id AND r.rowid<>o.rowid "
+        "WHERE o.run_id=? AND r.rowid >= (SELECT rowid FROM runs WHERE run_id=?) "
+        "AND NOT (? AND r.status='scheduled' AND r.rowid<o.rowid) AND ("
+        "EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
+        "AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo') "
+        "AND p.status IN ('pending','waiting','blocked','posting','unknown','published')) OR "
+        "EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id "
+        "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
+        "AND p.status IN ('published','unknown'))) ORDER BY r.rowid DESC LIMIT 1",
+        (run, _root(conn, run), at_slot)).fetchone()
+    return row["run_id"] if row else None
+
+
 def resume_problem(conn: sqlite3.Connection, run: str) -> str:
     """Recheck the same decision at selection and under the write lock before resetting the worker."""
     if posting(conn, run, retry=True):
@@ -248,7 +279,7 @@ def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
 
 
 def started(conn: sqlite3.Connection, source: str, run: str, now: str, *,
-            rejected_revision: int | None = None) -> None:
+            rejected_revision: int | None = None, rejected_after: str = "") -> None:
     # A retry of a failed replacement uses the original source again. Its failed sibling can
     # acquire a booking between automatic selection and creation of this new version.
     previous = conn.execute(
@@ -263,15 +294,15 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str, *,
         "SELECT a.revision FROM runs r LEFT JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
         "WHERE r.run_id=? AND r.status='rejected' AND (a.run_id IS NULL OR a.decision='rejected')",
         (source,)).fetchone()
-    if rejected_revision is not None or rejected:
-        if posting(conn, source, retry=True):
-            raise ValueError(POSTING)
-        # A retry chosen before the rejection has no new instruction from the reviewer.
+    if rejected_revision is not None or rejected_after or rejected:
+        problem, last = rejected_attempts(conn, source, creating=run)
+        if problem:
+            raise ValueError(problem)
+        # The revision identifies the rejection. A fresh instruction also names any later stopped attempt.
         if (not rejected or _original(conn, run) != source or rejected["revision"] != rejected_revision
-                or (ticket and not ticket.startswith("restored:"))):
+                or last != rejected_after or (ticket and not ticket.startswith(("restored:", "remade:")))):
             raise ValueError("That review changed. Open History and choose Make again.")
-        if ticket:
-            _save(conn, source, "remade:" + run, now)
+        _save(conn, source, "remade:" + run, now)
         return
     if ticket is None:
         if _sent_back(conn, source) and posting(conn, source, retry=True):
@@ -425,8 +456,10 @@ def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
     conn.execute("DELETE FROM settings WHERE key IN (?,?)", (PREFIX + source, UNDELIVERED + run))
 
 
-def refuses_claim(conn: sqlite3.Connection, run: str) -> bool:
-    """Reopening is never approval."""
+def refuses_claim(conn: sqlite3.Connection, run: str, *, at_slot: bool = False) -> bool:
+    """Reopening is never approval. A late receipt can arrive between review and claim."""
+    if other_commitment(conn, run, at_slot=at_slot):
+        return True
     if conn.execute("SELECT 1 FROM settings WHERE key=?", (REVIEW_RESET_PREFIX + run,)).fetchone():
         return True
     return _ticket(conn, run) is not None and not conn.execute(

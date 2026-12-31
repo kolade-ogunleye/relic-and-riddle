@@ -1256,6 +1256,8 @@ def test_explicit_remake_after_rejection_rechecks_the_choice_and_receipts(
         rev = int(offered[offered.index("--rejected-revision") + 1])
         assert rev == before["revision"]
         options["rejected_revision"] = rev + int(event == "stale")
+        if "--rejected-after" in offered:
+            options["rejected_after"] = offered[offered.index("--rejected-after") + 1]
     if event in ("pending", "unknown", "published", "stale", "auto"):
         with pytest.raises(ValueError):
             db.create_run("fresh", TOPIC, settings={"version-of:fresh": SOURCE}, **options)
@@ -1269,6 +1271,125 @@ def test_explicit_remake_after_rejection_rechecks_the_choice_and_receipts(
         assert not db.waiting_reviews()
     assert db.get_approval(SOURCE) == before
     assert not db.claim_publication(SOURCE)
+
+
+def _rejected_args(args):
+    return {option[2:].replace("-", "_"): int(value) if option == "--rejected-revision" else value
+            for option, value in zip(args[::2], args[1::2], strict=True) if option.startswith("--rejected-")}
+
+
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("state", ["producing", "pending_approval", "approved", "rejected", "failed", "timed_out",
+                                   "waiting_research", "cancelled"])
+def test_repeat_make_again_only_a_fresh_choice_after_a_stopped_run(db, tmp_path, monkeypatch, restored, state):
+    import main
+
+    _first_panel(db, tmp_path)
+    if restored:
+        assert db.update_approval_decision(SOURCE, "regenerate", "operator")
+        db.update_run(SOURCE, "regenerate")
+        _version(db, NEXT, SOURCE)
+        db.update_run(NEXT, "failed")
+    assert db.update_approval_decision(SOURCE, "rejected", "operator")
+    db.update_run(SOURCE, "rejected")
+    db.record_topic_status(TOPIC, "rejected", SOURCE)
+    (tmp_path / SOURCE).mkdir(exist_ok=True)
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "new_version_short", lambda *a: "")
+    monkeypatch.setattr(main, "research_wait_words", lambda *a: "")
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    assert not coord.rerender_refusal(SOURCE)
+    args = coord.remake_args(SOURCE)
+
+    def make(run, order):
+        db.create_run(run, TOPIC, settings={"version-of:" + run: SOURCE}, **_rejected_args(order))
+
+    make("d", args)
+    if state in ("pending_approval", "approved", "rejected"):
+        _master(db, tmp_path, "d")
+        db.record_approval("d", TOPIC, 990)
+        if state != "pending_approval":
+            assert db.update_approval_decision("d", state, "operator")
+    db.update_run("d", state)
+    if state in ("producing", "pending_approval", "approved", "rejected"):
+        assert coord.rerender_refusal(SOURCE)
+        with pytest.raises(ValueError):
+            make("offered", coord.remake_args(SOURCE))
+    else:
+        assert not coord.rerender_refusal(SOURCE)
+    with pytest.raises(ValueError):
+        make("stale", args)
+    assert not db.get_run("stale") and not db.get_setting("version-of:stale")
+    if state in ("failed", "timed_out", "waiting_research", "cancelled"):
+        fresh = coord.remake_args(SOURCE)
+        assert fresh != args
+        make("e", fresh)
+        assert db.get_run("e")["status"] == "producing"
+    assert db.get_approval(SOURCE)["decision"] == "rejected"
+
+
+@pytest.mark.parametrize("state", ["pending", "unknown", "published", "cancelled", "fb_photo", "none"])
+def test_rejected_return_checks_the_last_booking_at_queue_claim(db, tmp_path, state):
+    _first_panel(db, tmp_path)
+    assert db.update_approval_decision(SOURCE, "rejected", "operator")
+    db.update_run(SOURCE, "rejected")
+    db.record_topic_status(TOPIC, "rejected", SOURCE)
+    assert db.requeue_topic(TOPIC)
+    if state in ("pending", "cancelled", "fb_photo"):
+        db.add_scheduled_post(SOURCE, "fb_photo" if state == "fb_photo" else "reel",
+                              datetime.now(UTC).isoformat(), [], status="pending" if state == "fb_photo" else state)
+    elif state != "none":
+        db.record_publication(TOPIC, SOURCE, "facebook", state, {})
+    if state in ("pending", "unknown", "published"):
+        with pytest.raises(ValueError):
+            db.create_run("fresh", TOPIC, check_queue=True)
+        assert not db.get_run("fresh")
+    else:
+        db.create_run("fresh", TOPIC, check_queue=True)
+        assert db.get_run("fresh")["status"] == "producing"
+
+
+@pytest.mark.parametrize(("kind", "status"), [("carousel", "pending"), ("carousel", "waiting"),
+                                               ("carousel", "blocked"), ("tiktok", "pending"),
+                                               ("reel", "pending"), ("reel", "blocked")])
+def test_a_previous_distinct_episode_keeps_its_own_followers_and_slot_order(db, kind, status):
+    db.create_run(SOURCE, TOPIC)
+    db.update_run(SOURCE, "scheduled" if kind == "reel" else "published")
+    if kind != "reel":
+        db.record_publication(TOPIC, SOURCE, "facebook", "published", {})
+    due = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    db.add_scheduled_post(SOURCE, kind, due, [], status=status)
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, "scheduled")
+    booking = db.add_scheduled_post(NEXT, "reel", due, [])
+    if kind == "reel":
+        assert db.made_again(SOURCE, posting=True) == NEXT
+        assert db.made_again(NEXT) == SOURCE
+    else:
+        assert not db.made_again(NEXT)
+    assert not db.made_again(NEXT, posting=True)
+    assert db.claim_publication(NEXT, booking=booking, due=due)
+
+
+@pytest.mark.parametrize("evidence", ["unknown", "published", "pending", "none", "cancelled", "fb_photo"])
+def test_receipt_in_same_clock_tick_as_recovered_review_is_checked_again_at_claim(db, original, evidence):
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    assert db.update_approval_decision(SOURCE, "approved", "operator")
+    db.update_run(SOURCE, "approved")
+    assert not db.made_again(SOURCE)
+    stamp = db.get_run(SOURCE)["created_at"]
+    if evidence in ("unknown", "published", "fb_photo"):
+        db.record_publication(TOPIC, NEXT, "upload-post:fb_photo" if evidence == "fb_photo" else "facebook",
+                              "published" if evidence == "fb_photo" else evidence, {})
+        with db._conn() as conn:
+            conn.execute("UPDATE publications SET created_at=? WHERE run_id=?", (stamp, NEXT))
+    elif evidence != "none":
+        db.add_scheduled_post(NEXT, "reel", stamp, [], status=evidence)
+    conflict = evidence in ("unknown", "published", "pending")
+    assert db.made_again(SOURCE) == (NEXT if conflict else None)
+    assert db.claim_publication(SOURCE) != conflict
 
 
 def test_a_later_booking_still_blocks_restoration_if_its_run_is_marked_failed(db, original):

@@ -530,7 +530,7 @@ class PipelineDatabase:
                 "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
                 "AND (t.status='in_production' OR r.status IN "
                 "('timed_out','failed','waiting_research','cancelled','regenerate',"
-                "'publishing','publish_unknown','scheduled'))"):
+                "'publishing','publish_unknown','scheduled','rejected'))"):
             if r[0] in ids and version_review.queue_posting(conn, r[1]):
                 holds[r[0]] = HOLD_POSTING
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
@@ -825,19 +825,20 @@ class PipelineDatabase:
         gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
                 "(s.key = ? || n.run_id AND s.value < ?) OR s.key = 'replacement-awaiting-panel:' || n.run_id))")
         film = "AND n.status <> 'producing' " if video else ""
+        from . import version_review
         with self._conn() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
                 f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
-                "EXISTS (SELECT 1 FROM scheduled_posts b WHERE b.run_id=n.run_id AND "
-                "COALESCE(b.kind,'') NOT IN ('fb_text','fb_photo') AND "
-                "b.status IN ('pending','waiting','blocked','posting','unknown')) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
                 "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
                 (run_id, *_timed_out_params()[:2])).fetchone()
-        return row["run_id"] if row else None
+            if row:
+                return row["run_id"]
+            return version_review.other_commitment(conn, run_id, at_slot=posting)
 
     def bump_topic(self, topic_id: str) -> bool:
         """Promotes a topic to highest priority in the queue."""
@@ -986,6 +987,7 @@ class PipelineDatabase:
         settings: dict[str, str] | None = None,
         check_queue: bool = False,
         rejected_revision: int | None = None,
+        rejected_after: str = "",
     ):
         """The run and the context required to resume it become visible together."""
         now = _now()
@@ -1007,7 +1009,8 @@ class PipelineDatabase:
                                  [(key, meta_tokens(value), now) for key, value in settings.items()])
                 from . import version_review
                 if source := settings.get(version_review.VERSION + run_id):
-                    version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision)
+                    version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision,
+                                           rejected_after=rejected_after)
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""
@@ -1055,7 +1058,7 @@ class PipelineDatabase:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
             from . import version_review
-            if version_review.refuses_claim(conn, run_id):
+            if version_review.refuses_claim(conn, run_id, at_slot=booking is not None):
                 return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))

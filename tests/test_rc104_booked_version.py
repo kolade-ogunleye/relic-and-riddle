@@ -308,8 +308,10 @@ def test_an_old_rejection_cannot_claim_an_approved_booking(booked):
 
 
 @pytest.mark.parametrize("outcome", ["transferred", "restored"])
-def test_scheduler_pause_preserves_the_current_owner_after_a_booking_change(booked, monkeypatch, outcome):
+@pytest.mark.parametrize("change", ["unchanged", "decision_changed", "review_reset"])
+def test_scheduler_pause_preserves_the_current_owner_after_a_booking_change(booked, monkeypatch, outcome, change):
     from src import control
+    from src.db import REVIEW_RESET_PREFIX
 
     b = booked
     _start(b)
@@ -331,9 +333,21 @@ def test_scheduler_pause_preserves_the_current_owner_after_a_booking_change(book
 
     b.db.set_setting(control.PAUSED_KEY, "false")
     b.db.set_setting(control.MAKING_PAUSED_KEY, "true")
+    # The other run can retry on its own, but it does not own this appointment.
+    b.db.create_run("unrelated", "02_topic")
+    b.db.update_run("unrelated", "failed")
+    assert not b.db.claim_publication("unrelated", **slot)
     assert not b.db.claim_publication(stale, **slot)
-    assert b.db.claim_publication(current, **slot)
+    if change == "decision_changed":
+        with b.db._conn() as conn:
+            conn.execute("UPDATE approvals SET revision=revision+1 WHERE run_id=?", (current,))
+    elif change == "review_reset":
+        b.db.set_setting(REVIEW_RESET_PREFIX + current, "waiting")
+    assert b.db.claim_publication(current, **slot) is (change == "unchanged")
     assert not b.db.claim_publication(current, **slot)
+    if change != "unchanged":
+        assert b.db.get_run(current)["status"] == "scheduled"
+        assert b.db.booking_open(b.reel, owner=current)
 
 
 def test_the_confirmation_for_a_healthy_booking_does_not_threaten_cancellation(booked):

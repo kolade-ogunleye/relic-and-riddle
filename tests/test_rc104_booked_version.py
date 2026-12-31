@@ -94,7 +94,8 @@ def _new_cut(b, decision: str | None = "approved", master=None, actor="operator"
     for n in range(1, 8):
         Image.new("RGB", (54, 96), (40, n * 20, 80)).save(deck / f"carousel_slide_{n:02d}.jpg")
     b.db.update_run(run, "pending_approval", master_video_path=master,
-                    script_payload={"caption": CAPTION, "carousel_caption": "The unfinished monument in seven photos."})
+                    script_payload={"title": "The unfinished monument", "caption": CAPTION,
+                                    "carousel_caption": "The unfinished monument in seven photos."})
     b.db.record_approval(run, TOPIC)
     if decision:
         assert b.db.update_approval_decision(run, decision, actor)
@@ -859,6 +860,152 @@ def test_a_discarded_cut_cannot_write_over_a_later_owner(booked, stage, late):
     assert {p["run_id"] for p in b.db.list_scheduled_posts()} == {later}
     assert b.db.booking_open(b.reel, owner=later)
     assert TOPIC not in {t["id"] for t in b.db.ranked_topics()}
+
+
+def _current_cut(b, owner):
+    _start(b)
+    if owner == NEW:
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+    else:
+        b.db.update_run(NEW, "failed")
+    assert b.db.booking_open(b.reel, owner=owner)
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("change", ["revision", "reset", "cancel", "move", "valid"])
+def test_the_private_short_still_needs_the_same_approved_slot_after_preparation(booked, monkeypatch, owner, change):
+    from contextlib import nullcontext
+
+    from src import short_upload as shorts
+
+    b = booked
+    _current_cut(b, owner)
+    now = b.due - timedelta(hours=1)
+    prepared, requests = [], []
+    monkeypatch.setattr(shorts, "switched_on", lambda: True)
+    from src.publisher import MetaPublisher
+    pub = MetaPublisher.__new__(MetaPublisher)
+    monkeypatch.setattr(pub, "publishers", [], raising=False)
+    monkeypatch.setattr(pub, "short_action", lambda *a: nullcontext(True))
+    monkeypatch.setattr(pub, "voice_gate", lambda *a: {"blocked": False})
+
+    def prepare(run):
+        prepared.append(run)
+        if change == "cancel":
+            assert b.db.cancel_reel_bookings(run, "test")
+        elif change == "move":
+            assert b.db.update_scheduled_post(b.reel, "pending", due_at=(b.due + shorts.AHEAD).isoformat(),
+                                              expect="pending", owner=run)
+        else:
+            _damage_approval(b.db, run, change)
+        return {"run_id": run}
+
+    sender = shorts.PrivateShorts(b.db, pub, prepare, lambda run: True)
+    monkeypatch.setattr(sender, "simulate", lambda envelope: requests.append(envelope["run_id"]))
+    assert sender._booked(now) == [(b.due, owner)]
+    sender.upload(owner, now)
+    assert prepared == [owner]
+    assert requests == ([owner] if change == "valid" else [])
+    if change != "valid":
+        assert sender._booked(now) == []
+        assert not shorts._insert(b.db, owner, "start", "new-copy", {}, at=now)
+        assert not shorts.copies(b.db, owner)
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("kind", ["carousel", "tiktok"])
+@pytest.mark.parametrize("change", ["revision", "reset", "missing", "unchanged"])
+def test_an_attached_post_checks_the_current_approval_on_claim(booked, monkeypatch, owner, kind, change):
+    from src import config
+    b = booked
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+    if kind == "tiktok":
+        from src import publishable
+        monkeypatch.setattr(publishable, "tiktok_caption", lambda db, run, meta: CAPTION)
+        monkeypatch.setattr(publishable, "tiktok_card_privacy", lambda *a: config.TIKTOK_PRIVACY_LEVEL)
+        b.db.add_scheduled_post(OLD, kind, (b.due + timedelta(hours=1)).isoformat(), [])
+    _current_cut(b, owner)
+    post = next(p for p in b.db.list_scheduled_posts() if p["kind"] == kind)
+    assert post["run_id"] == owner
+    _damage_approval(b.db, owner, change)
+    with b.c._photo_claim(post) as claimed:
+        assert bool(claimed) == (change == "unchanged")
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("change", ["missing", "empty", "revision"])
+def test_a_lost_booking_decision_cannot_be_recreated_by_another_replacement(booked, owner, change):
+    from src import booked_version as hold
+
+    b = booked
+    _current_cut(b, owner)
+    assert hold.offer(b.db, owner)
+    if change == "revision":
+        _damage_approval(b.db, owner, change)
+    elif change == "missing":
+        with b.db._conn() as conn:
+            conn.execute("DELETE FROM settings WHERE key=?", (hold.DECISION + owner,))
+    else:
+        b.db.set_setting(hold.DECISION + owner, "")
+    assert not hold.offer(b.db, owner)
+    assert not b.db.claim_publication(owner, booking=b.reel, due=b.due.isoformat())
+
+
+def test_the_approver_cannot_change_during_a_second_hold(booked):
+    from src import booked_version as hold
+
+    b = booked
+    _current_cut(b, OLD)
+    assert b.c.prepare_new_version(OLD) is None
+    with b.db._conn() as conn:
+        conn.execute("UPDATE approvals SET decided_by='other' WHERE run_id=?", (OLD,))
+    assert not hold.unstarted(b.db, OLD)
+    assert hold.paused(b.db, OLD)
+    assert not b.db.claim_publication(OLD, booking=b.reel, due=b.due.isoformat())
+
+
+@pytest.mark.parametrize("action", ["cancel", "change"])
+def test_a_transferred_booking_requires_its_owner_even_when_the_slot_id_is_known(booked, action):
+    b = booked
+    _current_cut(b, NEW)
+    if action == "cancel":
+        assert not b.db.cancel_photo_booking(b.slides)
+        assert b.db.cancel_photo_booking(b.slides, owner=NEW)
+    else:
+        assert not b.db.update_scheduled_post(b.slides, "cancelled", expect="waiting")
+        assert b.db.update_scheduled_post(b.slides, "cancelled", expect="waiting", owner=NEW)
+
+
+def test_a_second_replacement_interrupted_before_claim_recovers_its_own_parent(booked):
+    from src import booked_version as hold
+
+    b = booked
+    _start(b)
+    _new_cut(b, decision="regenerate")
+    b.db.update_run(NEW, "regenerate")
+    b.db.record_topic_status(TOPIC, "in_production", NEW)
+    b.db.create_run("third", TOPIC, settings={"version-of:third": NEW, "run_mode:third": "live"})
+    b.db.update_run("third", "failed")
+    assert not hold.paused(b.db, OLD)
+    assert b.db.get_run(OLD)["status"] == "scheduled"
+    assert b.db.get_topic_by_id(TOPIC)["last_run_id"] == OLD
+    assert b.db.booking_open(b.reel, owner=OLD)
+
+
+def test_unqueue_of_a_second_replacement_does_not_offer_the_discarded_copy(booked):
+    import json
+    from src import control
+
+    b = booked
+    _start(b)
+    _new_cut(b, decision="regenerate")
+    b.db.update_run(NEW, "regenerate")
+    b.db.set_setting(control.MANUAL_QUEUE_KEY, json.dumps([{"extra": ["--regenerate-from", NEW]}]))
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "")
+    reply = handler("unqueue", b.db.run_key(NEW))
+    assert "Posting" in str(reply) and "Make again" not in str(reply)
+    assert b.db.booking_open(b.reel, owner=OLD)
 
 
 def _damage_approval(db, owner, damage):

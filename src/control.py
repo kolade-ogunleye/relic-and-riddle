@@ -4051,6 +4051,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             run = db.get_run(run_id) or {}
             if run.get("status") == "scheduled":
                 return f"⏹ The replacement was cancelled. Check {label} in Posting for its original slots.", [[HOME]]
+            from .booked_version import returned
+            if returned(db, run_id):
+                return (f"⏹ The queued replacement for {label} was cancelled. Check the current video in Posting.",
+                        [[HOME]])
             if run.get("topic_id") in stale_topics(db):   # nothing else holds its topic now
                 db.requeue_topic(run["topic_id"], stale=True)
             return (f"⏹ Not started: the queued new version of {label} was cancelled. Its run keeps Make again.",

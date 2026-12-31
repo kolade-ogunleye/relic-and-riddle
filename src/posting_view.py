@@ -2558,7 +2558,8 @@ def carousel_settle(db, post: dict[str, Any], platform: str, posted: bool) -> st
             detail["last_retry"] = {**detail["last_retry"], "status": "failed" if missing else "published"}
         if not missing:
             detail.pop("error", None)
-    if not db.update_scheduled_post(post["id"], status, detail=detail, expect="unknown", expect_due=post.get("due_at")):
+    if not db.update_scheduled_post(post["id"], status, detail=detail, expect="unknown",
+                                    expect_due=post.get("due_at"), owner=post["run_id"]):
         return "Nothing changed: it was settled meanwhile."
     if posted:
         record_published(db, post["run_id"], "carousel", [platform])
@@ -2634,7 +2635,8 @@ def tiktok_settle(db, post_id: int, posted: bool, platform: str = "") -> tuple[s
         text, rows = posting_episode(db, post["run_id"])
         return f"Nothing changed: this TikTok is {STATUS.get(post['status'], post['status'])}.\n\n" + text, rows
     detail = dict(post.get("detail") or {}, confirmed_by="operator", confirmed_at=datetime.now(UTC).isoformat())
-    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail, expect="unknown"):
+    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail,
+                                    expect="unknown", owner=post["run_id"]):
         text, rows = posting_episode(db, post["run_id"])
         return "Nothing changed: it was settled meanwhile.\n\n" + text, rows
     if posted:

@@ -2167,8 +2167,8 @@ class PipelineDatabase:
             if row is None or (expect is not None and self._as_read(row["status"]) != expect):
                 return False if expect is not None else None
             from . import booked_version
-            if ((owner and owner != row["run_id"]) or
-                    (row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]))):
+            if (booked_version.mismatched(conn, post_id, row["run_id"], owner)
+                    or (row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]))):
                 return False
             expired = row["kind"] in booked_version.KINDS and booked_version.missed(row)
             if expired and not booked_version.rebooking(row, status, due_at):
@@ -2179,6 +2179,10 @@ class PipelineDatabase:
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
+            if status == "posting" and row["kind"] in booked_version.KINDS:
+                run = row["run_id"]
+                if booked_version.blocked(conn, run) or not booked_version.approved(conn, self, run):
+                    return False
             if row["kind"] == "reel" and row["status"] == "blocked" and status == "pending":
                 if not booked_version.approved(conn, self, row["run_id"]):
                     return False
@@ -2276,11 +2280,11 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT status, run_id, kind FROM scheduled_posts WHERE id = ?",
                                (int(post_id),)).fetchone()
-            if row is None or (owner and owner != row["run_id"]):
+            from . import booked_version
+            if row is None or booked_version.mismatched(conn, post_id, row["run_id"], owner):
                 return False
             if row["status"] in (self.POSTING_BOOKING, "published", "unknown"):
                 return None
-            from . import booked_version
             if row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]):
                 return None
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?

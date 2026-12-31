@@ -3149,7 +3149,7 @@ class PipelineCoordinator:
                     f"({html.escape(_error_words(e))}). Check {where_unsure(self.db, run_id)} before trying again, so "
                     "nothing posts twice; then answer It posted or It didn't post.")
         now = datetime.now(timezone.utc)
-        self.db.update_scheduled_post(booking["id"], res["status"], detail={
+        _write_booking(self.db, booking, res["status"], detail={
             "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
         if res.get("status") != "published":
             return f"⚡ Publishing ended with status '{html.escape(str(res.get('status')))}'; see the receipt above."
@@ -4420,7 +4420,7 @@ class PipelineCoordinator:
             # (production, 2026-10-26: a failed slot, then a retry, left it cancelled for good)
             for booking in self.db.list_scheduled_posts(("failed", "unknown"), run_id=run_id):
                 if booking["kind"] == "reel" and not unsure:
-                    self.db.update_scheduled_post(booking["id"], "published",
+                    _write_booking(self.db, booking, "published",
                                                   detail={"posted_at": now.isoformat(), "retry": tag})
             from src.posting_view import carousel_standing  # the one rule: Retry Reel's confirmation reads it too
             booked, stands = [], carousel_standing(self.db, run_id)
@@ -7737,12 +7737,12 @@ class PipelineCoordinator:
             self._need_second_check(run)   # rc102: asked for before the pass began (_ask_for_slots)
             res = self._publish_booking(post["id"], post["run_id"], due=post["due_at"])
             own = {post_schedule.OWN_TIME: post["due_at"]} if post_schedule.own_at(post) else {}   # it was extra
-            self.db.update_scheduled_post(post["id"], res["status"], detail={
+            _write_booking(self.db, post, res["status"], detail={
                 "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat(), **own})
             if res["status"] != "published":
                 for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
                     if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
-                        self.db.update_scheduled_post(other["id"], "cancelled", expect=other["status"],
+                        _write_booking(self.db, other, "cancelled", expect=other["status"],
                                                       detail={"reason": "the Reel did not post"})
         elif post["kind"] == "tiktok":
             if run.get("status") == "scheduled":
@@ -8010,10 +8010,10 @@ class PipelineCoordinator:
         asked once whether it posted (the pubok/pubno reconciliation; a remake is never offered)."""
         if not self._still(post):
             return
-        self.db.update_scheduled_post(post["id"], "unknown", detail={"error": _error_words(exc)})
+        _write_booking(self.db, post, "unknown", detail={"error": _error_words(exc)})
         for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
             if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
-                self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"},
+                _write_booking(self.db, other, "cancelled", detail={"reason": "the Reel did not post"},
                                               expect=other["status"])
         from src.posting_view import where_unsure
         key = self.db.run_key(post["run_id"])

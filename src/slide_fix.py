@@ -237,7 +237,7 @@ def _hold(db: Any, post: dict[str, Any], run_id: str, kept: dict[str, Any], n: i
 
 def _put_back(db: Any, post: dict[str, Any], run_id: str, kept: dict[str, Any], files: list[str], n: int) -> bool:
     """The booking waits again; False as _hold's."""
-    return bool(db.update_scheduled_post(post["id"], "waiting", expect="failed", files=files,
+    return bool(db.update_scheduled_post(post["id"], "waiting", expect="failed", files=files, owner=run_id,
                                          detail=post["detail"][HELD]["detail"], when=_still(run_id, n),
                                          settings={KEY + run_id: json.dumps(kept)}))
 
@@ -645,7 +645,7 @@ def cancel(coordinator: Any, run_id: str) -> str:
     db = coordinator.db
 
     def act(run: dict[str, Any], post: dict[str, Any], kept: dict[str, Any]) -> str:
-        done = db.update_scheduled_post(post["id"], "cancelled", expect="failed",
+        done = db.update_scheduled_post(post["id"], "cancelled", expect="failed", owner=run_id,
                                         detail={"reason": "cancelled by the operator"})
         return "" if done else f"✋ {GONE}"
     return _decide(coordinator, run_id, act)
@@ -672,7 +672,7 @@ def expire(coordinator: Any, post: dict[str, Any], now: datetime, ended: datetim
               "second": "its corrected slides had no second fact check before its last slot",
               "held": f"its corrected slides would not post: {fix.get('why')}",
               }.get(str(fix.get("status")), "its corrected slides were not used before its last slot")
-    if not db.update_scheduled_post(post["id"], "expired", expect="failed", detail={
+    if not db.update_scheduled_post(post["id"], "expired", expect="failed", owner=run_id, detail={
             "reason": reason, "window_end": ended.isoformat(), "expired_at": now.isoformat()}):
         return
     log.info("Carousel %s of %s expired: its corrected slides were not used in time.", post["id"], run_id)

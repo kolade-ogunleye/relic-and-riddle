@@ -227,6 +227,11 @@ def _insert(db: Any, run_id: str, event: str, request_id: str | None, detail: di
             content: str | None = None, next_at: float = 0.0, at: datetime | None = None) -> int:
     now = (at or datetime.now(UTC)).isoformat()
     with db._conn() as conn:
+        if event == "start":
+            from .booked_version import may_send
+            conn.execute("BEGIN IMMEDIATE")
+            if not may_send(conn, db, run_id, at or datetime.now(UTC)):
+                return 0
         return conn.execute(
             "INSERT INTO short_uploads (run_id, request_id, state, content, next_at, detail_json, created_at, "
             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -578,7 +583,7 @@ class PrivateShorts:
         from .booked_version import posting_blocked
         found = []
         for post in self.db.list_scheduled_posts(("pending",)):
-            if post["kind"] != "reel" or posting_blocked(self.db, post["run_id"]):
+            if post["kind"] != "reel" or posting_blocked(self.db, post["run_id"], now):
                 continue
             try:
                 at = post_schedule.booking_time(post["due_at"])
@@ -641,7 +646,7 @@ class PrivateShorts:
 
     def _upload(self, run_id: str, now: datetime) -> dict[str, Any]:
         from .booked_version import posting_blocked
-        if posting_blocked(self.db, run_id):
+        if posting_blocked(self.db, run_id, now):
             return {"state": "busy"}
         rows = copies(self.db, run_id)
         if not owns(self.db, run_id) or any(r["state"] in OPEN and not _given_up(r, now) for r in rows):
@@ -661,6 +666,8 @@ class PrivateShorts:
                 raise ValueError(gate["error"])
         except ValueError as e:   # the slot runs the same checks and says so to you
             return self._held(run_id, rows, str(e), now)
+        if posting_blocked(self.db, run_id, now):
+            return {"state": "busy"}
         n = 1 + max((int(str(r["request_id"]).rsplit(":", 1)[1]) for r in rows if r["request_id"]), default=0)
         key = f"{run_id}:youtube-short:early:{n}"   # never a key of the public flow (publisher.short_request_id)
         envelope = dict(envelope, short_private=True, short_request_id=key)
@@ -675,6 +682,8 @@ class PrivateShorts:
             row_id = _insert(self.db, run_id, "start", key, {
                 "ai": bool(envelope["metadata"]["is_ai_generated"]), "caption": fields["description"],
                 **short_sender()}, content=content_of(envelope), at=now)
+            if not row_id:
+                return {"state": "busy"}
             row = next(r for r in copies(self.db, run_id) if r["id"] == row_id)
             log.info("Uploading the YouTube Short of %s as private (%s).", run_id, key)
             self._outcome(row, self._send(lambda: up.publish_short(envelope), now), now)

@@ -17,6 +17,7 @@ HOLD = "replacement-hold:"
 SOURCE = "replacement-source:"
 RETURNED = "replacement-returned:"
 DECISION = "replacement-decision:"
+BOUND = "replacement-owner:"
 MOVED = "transferred-booking:"
 VERSION = "version-of:"
 CONSENT = "replacement-consent"
@@ -63,11 +64,36 @@ def _ticket(conn: sqlite3.Connection, run: str) -> Row:
     return json.loads(_get(conn, HOLD + run) or "{}")
 
 
-def posting_blocked(db: Any, run: str) -> bool:
+def may_send(conn: sqlite3.Connection, db: Any, run: str, now: datetime) -> bool:
+    """A private upload for a replacement still needs its pending Reel at the moment the request is recorded."""
+    if blocked(conn, run) or not approved(conn, db, run):
+        return False
+    if not _get(conn, DECISION + run):
+        return True
+    from . import post_schedule
+    from .short_upload import AHEAD
+
+    slots = conn.execute("SELECT p.due_at FROM scheduled_posts p JOIN runs r ON p.run_id=r.run_id "
+                         "WHERE p.run_id=? AND p.kind='reel' AND p.status='pending' AND r.status='scheduled'",
+                         (run,)).fetchall()
+    try:
+        due = post_schedule.booking_time(slots[0][0]) if len(slots) == 1 else None
+        return bool(due and now < due <= now + AHEAD)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def posting_blocked(db: Any, run: str, now: datetime | None = None) -> bool:
     if not hasattr(db, "_conn"):
         return paused(db, run)
     with db._conn() as conn:
-        return blocked(conn, run)
+        return not may_send(conn, db, run, now or datetime.now(UTC))
+
+
+def mismatched(conn: sqlite3.Connection, post_id: int, run: str, owner: str | None) -> bool:
+    """After a transfer the unchanged row ID alone identifies neither the version nor the appointment."""
+    moved = _get(conn, MOVED + str(post_id))
+    return (owner is not None and owner != run) or bool(moved and (moved != run or owner != run))
 
 
 def _queued(conn: sqlite3.Connection, run: str) -> bool:
@@ -142,7 +168,8 @@ def _rehearsed(conn: sqlite3.Connection, posts: list[Row]) -> bool:
 
 def _run(conn: sqlite3.Connection, run: str) -> Row:
     row = conn.execute("SELECT r.run_id, r.status, r.content_format, r.master_video_path, r.topic_id, "
-                       "r.script_payload_json, a.decision, a.decision_timestamp, a.revision, a.telegram_message_id "
+                       "r.script_payload_json, a.decision, a.decision_timestamp, a.revision, a.telegram_message_id, "
+                       "a.decided_by "
                        "FROM runs r JOIN approvals a "
                        "ON r.run_id=a.run_id AND r.topic_id=a.topic_id WHERE r.run_id=?", (run,)).fetchone()
     if not row:
@@ -193,7 +220,11 @@ def _owns_topic(conn: sqlite3.Connection, old: Row, child: str = "") -> bool:
     """A hold covers just the original and its replacement, never an unrelated owner of the same topic."""
     topic, root = old["topic_id"], old["run_id"]
     who = conn.execute("SELECT last_run_id, status FROM topics WHERE id=?", (topic,)).fetchone()
-    if not who or who["last_run_id"] not in (root, child) or who["status"] in ("published", "publish_unknown"):
+    if not who or who["status"] in ("published", "publish_unknown"):
+        return False
+    if who["last_run_id"] not in (root, child) and not (
+            child and who["last_run_id"] and _get(conn, RETURNED + who["last_run_id"]) == root
+            and _get(conn, VERSION + child) == who["last_run_id"]):
         return False
     return not conn.execute(
         "SELECT 1 FROM runs r WHERE r.topic_id=? AND r.run_id NOT IN (?,?) AND ("
@@ -207,7 +238,7 @@ def _signature(conn: sqlite3.Connection, run: str, now: str) -> Row | None:
     old = _run(conn, run)
     if (old.get("status") != "scheduled" or old.get("content_format") != "reel" or old["decision"] != "approved"
             or not old["decision_timestamp"] or not old["master_hash"]
-            or held(conn, run) or _unsafe(conn, run)):
+            or held(conn, run) or _unsafe(conn, run) or not _same_decision(conn, run)):
         return None
     posts = _posts(conn, run)
     if not _rehearsed(conn, posts):
@@ -349,6 +380,7 @@ def started(conn: sqlite3.Connection, parent: str, run: str, now: str) -> None:
 def _unchanged(conn: sqlite3.Connection, root: str, ticket: Row) -> bool:
     old = _run(conn, root)
     return (old == {**ticket["old"], "status": "regenerate"} and not _unsafe(conn, root)
+            and _same_decision(conn, root)
             and Path(old["master_video_path"]).is_file() and _rehearsed(conn, ticket["posts"])
             and _posts(conn, root) == ticket["posts"] and _owns_topic(conn, old, ticket["child"]))
 
@@ -360,6 +392,7 @@ def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None
     proof = _approval(conn, owner)
     if not proof:
         raise ValueError(CHANGED)
+    _set(conn, BOUND + owner, root, now)
     _set(conn, DECISION + owner, proof, now)
     _set(conn, "decision_reason:" + root, ticket["reason"], now)
     conn.execute("UPDATE runs SET status='scheduled', updated_at=? WHERE run_id=?", (now, owner))
@@ -414,13 +447,22 @@ def _approval(conn: sqlite3.Connection, run: str) -> str:
     return json.dumps(list(row)) if row else ""
 
 
+def _same_decision(conn: sqlite3.Connection, run: str) -> bool:
+    saved = _get(conn, DECISION + run)
+    if saved:
+        return saved == _approval(conn, run)
+    # Legacy appointments have no saved proof. A known replacement must never fall back to that path.
+    return not conn.execute(
+        "SELECT 1 FROM settings WHERE key IN (?,?,?) OR (value=? AND key LIKE ?) LIMIT 1",
+        (DECISION + run, BOUND + run, SOURCE + run, run, MOVED + "%")).fetchone()
+
+
 def approved(conn: sqlite3.Connection, db: Any, run: str) -> bool:
-    """Asked inside the rebooking and claim transactions. Do not infer consent from a run's status."""
+    """Compare the exact decision and verify the reviewed files before any claim for a changed booking."""
     from .telegram_state import publication_problem
 
-    saved = _get(conn, DECISION + run)
-    return not saved or (saved == _approval(conn, run)
-                         and not publication_problem(db, run, require_approval=True))
+    return _same_decision(conn, run) and (
+        not _get(conn, DECISION + run) or not publication_problem(db, run, require_approval=True))
 
 
 def owner(db: Any, run: str) -> str:

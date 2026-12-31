@@ -5337,8 +5337,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: an item offering it stays open (UI-01a)
                 from .notifications import Outcome
                 return Outcome("That button only works while the bot is running.", done=False)
-            ref, _, token = args.partition(":") if command in ("promote", "postnow", "ytshort") else (args, "", "")
+            ref, _, token = (args.partition(":") if command in ("promote", "postnow", "ytshort", "newversion")
+                             else (args, "", ""))
             run_id = db.resolve_run(ref)
+            future = None
+            if command == "newversion":
+                from . import booked_version
+                future = booked_version.offer(db, run_id)
+                if future and not token:
+                    return handle("newversionask", ref)
+                if token:
+                    stale = take_consent(db, booked_version.CONSENT, run_id, token, lambda: future)
+                    if stale or not future:
+                        return str(stale or booked_version.CHANGED), [[HOME]]
             if command == "rerender" and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:
                 from .notifications import Outcome   # QF-166 ruling: its own choice, never a paid re-production
                 return Outcome("Not re-rendered: this run did not post and waits for your choice, Retry Reel or Back "
@@ -5375,7 +5386,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                                         if again else ""),
                             ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]
                              if again else []) + [[HOME]])
-            result = action(run_id)
+            result = action(run_id, future) if future else action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))
             if (command in EPISODE_ANSWERS or blocked) and isinstance(result, str):

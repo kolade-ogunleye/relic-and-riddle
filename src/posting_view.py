@@ -818,6 +818,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     from .slide_fix import is_held
     e = html.escape
     posts = dict(_episode_bookings(db)).get(run_id, [])
+    from . import booked_version
+    if booked_version.paused(db, run_id):
+        return booked_version.status(db, run_id)
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
     plan = outlook["plan"]
     lines = [f"<b>{e(db.run_name(run_id))}</b>", e(_made(db, run_id))]
@@ -937,6 +940,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         if p["kind"] == "reel" and p["status"] == "pending":
             change, *undo = own_time.buttons(db, p, run_id)
             buttons += [[*change, {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}], *undo]
+            if booked_version.offer(db, run_id):
+                buttons.append([new_version_button(db, run_id)])
         if p["kind"] in ("fb_text", "fb_photo") and p["status"] in ("pending", "unknown"):   # QF-151: its own card
             from .fb_text_post import lane_of
             lane = lane_of(p["kind"])
@@ -2267,7 +2272,10 @@ def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
 
 
 def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
-    """♻️ Make a new version of an episode whose booking was blocked: it asks first (QF-110)."""
+    """Ask separately for a held appointment and for a blocked appointment that must be cancelled."""
+    from . import booked_version
+    if plan := booked_version.offer(db, run_id):
+        return booked_version.confirmation(db, run_id, plan)
     label = html.escape(db.run_label(run_id))
     booked = bool(db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id))
     text = (f"♻️ <b>Make a new version?</b>\n{label}\n\n"

@@ -232,7 +232,7 @@ def _hold(db: Any, post: dict[str, Any], run_id: str, kept: dict[str, Any], n: i
     before = post["detail"][HELD] if is_held(post) else {"detail": post.get("detail") or {}}
     return bool(db.update_scheduled_post(
         post["id"], "failed", expect=post["status"], settings={KEY + run_id: json.dumps(kept)}, when=_still(run_id, n),
-        detail={"held": True, "error": WHY, HELD: {**before, "n": kept["new"]["n"]}}))
+        detail={"held": True, "error": WHY, HELD: {**before, "n": kept["new"]["n"]}}, owner=run_id))
 
 
 def _put_back(db: Any, post: dict[str, Any], run_id: str, kept: dict[str, Any], files: list[str], n: int) -> bool:

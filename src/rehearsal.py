@@ -402,15 +402,19 @@ def booked(coordinator: Any, now: datetime) -> list[tuple[dict[str, Any], dateti
     has passed posts now, or says itself why it is held."""
     from . import post_schedule
     from .posting_view import carousel_outlook
+    from . import booked_version
     db, out = coordinator.db, []
     for post in db.list_scheduled_posts(("pending",)):
+        if post["kind"] in booked_version.KINDS and booked_version.paused(db, post["run_id"]):
+            continue
         try:
             due = post_schedule.booking_time(post["due_at"])
         except ValueError:
             due = None       # its slot says so itself, at once
         if due and (post["kind"] in ("fb_text", "fb_photo") or coordinator._may_post(post["run_id"])):
             out.append((post, due))
-    waiting = [p for p in db.list_scheduled_posts(("waiting",)) if coordinator._may_post(p["run_id"])]
+    waiting = [p for p in db.list_scheduled_posts(("waiting",))
+               if coordinator._may_post(p["run_id"]) and not booked_version.paused(db, p["run_id"])]
     plan = carousel_outlook(db, now, may_post=coordinator._may_post)["plan"] if waiting else {}
     out += [(p, plan[p["id"]]) for p in waiting if p["id"] in plan]
     return sorted((x for x in out if now < x[1] <= now + timedelta(days=DAYS)), key=lambda x: x[1])
@@ -463,7 +467,7 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
     from .posting_view import new_version_button
     from main import _notice
     db, before = coordinator.db, _found(coordinator.db, post["id"])
-    if not db.booking_open(post["id"]):
+    if not db.booking_open(post["id"], owner=post["run_id"]):
         return False
     redrawn, key = int(before.get("redrawn") or 0) + result.redrawn, db.run_key(post["run_id"])
     # a Facebook gallery that would not go out asks nothing of you: its carousel is out, and this waits (rc99)

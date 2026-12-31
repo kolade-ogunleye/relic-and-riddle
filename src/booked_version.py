@@ -1,0 +1,349 @@
+"""Hold the original Reel and its followers until another version has passed review.
+
+The booking rows keep their IDs, times, files and owner during a hold. A slot is
+still taken. Only the scheduler and changes to those rows are stopped. Upload
+claims and changes of owner compare the same data under the database write lock.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+HOLD = "replacement-hold:"
+SOURCE = "replacement-source:"
+RETURNED = "replacement-returned:"
+VERSION = "version-of:"
+CONSENT = "replacement-consent"
+KINDS = ("reel", "carousel", "tiktok")
+STOPPED = ("failed", "cancelled", "rejected", "timed_out", "waiting_research")
+CHANGED = "The booking changed. Open Posting again to see the current times. Nothing was replaced."
+PAUSED = "This booking is on hold for a new version. Check the original in Posting."
+MISSED = "The slot passed during a replacement. Choose a new time in Posting before this goes out."
+Row = dict[str, Any]
+
+
+def _get(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return str(row[0] or "") if row else ""
+
+
+def _set(conn: sqlite3.Connection, key: str, value: str, now: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)", (key, value, now))
+
+
+def held(conn: sqlite3.Connection, run: str) -> bool:
+    return bool(_get(conn, HOLD + run))
+
+
+def paused(db: Any, run: str) -> bool:
+    return bool(hasattr(db, "get_setting") and db.get_setting(HOLD + run))
+
+
+def _ticket(conn: sqlite3.Connection, run: str) -> Row:
+    return json.loads(_get(conn, HOLD + run) or "{}")
+
+
+def _run(conn: sqlite3.Connection, run: str) -> Row:
+    row = conn.execute("SELECT r.run_id, r.status, r.content_format, r.master_video_path, r.topic_id, "
+                       "a.decision, a.decision_timestamp FROM runs r JOIN approvals a "
+                       "ON r.run_id=a.run_id AND r.topic_id=a.topic_id WHERE r.run_id=?", (run,)).fetchone()
+    return dict(row) if row else {}
+
+
+def _unsafe(conn: sqlite3.Connection, run: str) -> bool:
+    if _get(conn, "run_mode:" + run) == "dry_run" or _get(conn, "promoted:" + run):
+        return True
+    if conn.execute("SELECT 1 FROM publications WHERE run_id=? AND status IN ('unknown','published')",
+                    (run,)).fetchone():
+        return True
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='short_uploads'").fetchone():
+        if conn.execute("SELECT 1 FROM short_uploads WHERE run_id=?", (run,)).fetchone():
+            return True
+    return bool(_get(conn, "short-flow:" + run))
+
+
+def _posts(conn: sqlite3.Connection, run: str) -> list[Row]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, kind, due_at, status, detail_json, files_json FROM scheduled_posts "
+        "WHERE run_id=? AND kind IN ('reel','carousel','tiktok') AND status <> 'cancelled' ORDER BY id", (run,))]
+
+
+def _future(posts: list[Row], now: str) -> bool:
+    from .post_schedule import booking_time
+
+    for post in posts:
+        if post["kind"] == "carousel" and post["status"] == "waiting" and not post["due_at"]:
+            continue
+        try:
+            due = booking_time(post["due_at"])
+        except (TypeError, ValueError):
+            return False
+        if post["status"] != "pending" or due is None or due <= datetime.fromisoformat(now):
+            return False
+    return True
+
+
+def _signature(conn: sqlite3.Connection, run: str, now: str) -> Row | None:
+    old = _run(conn, run)
+    if (old.get("status") != "scheduled" or old.get("content_format") != "reel" or old["decision"] != "approved"
+            or not old["decision_timestamp"] or not Path(old["master_video_path"] or "").is_file()
+            or held(conn, run) or _unsafe(conn, run)):
+        return None
+    posts = _posts(conn, run)
+    kinds = [p["kind"] for p in posts]
+    if "tiktok" in kinds:
+        from . import config
+        if not getattr(config, "TIKTOK_POSTS", False):
+            return None
+    if "carousel" in kinds:
+        from .slide_fix import KEY
+        correction = json.loads(_get(conn, KEY + run) or "{}")
+        if correction.get("new") or correction.get("used"):
+            return None
+    if "reel" not in kinds or len(set(kinds)) != len(kinds) or not _future(posts, now):
+        return None
+    if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND run_id<>? AND status IN "
+                    "('publishing','scheduled','publish_unknown','producing','pending_approval','approved')",
+                    (old["topic_id"], run)).fetchone():
+        return None
+    return {"old": old, "posts": posts}
+
+
+def offer(db: Any, run: str) -> Row | None:
+    """Posted, legacy, unsafe and failed rehearsal paths never offer a future-slot confirmation."""
+    from .rehearsal import would_not_post
+
+    if not hasattr(db, "_conn"):
+        return None
+    with db._conn() as conn:
+        plan = _signature(conn, run, datetime.now(UTC).isoformat())
+    if plan and not any(would_not_post(db, p["id"]) for p in plan["posts"]):
+        return plan
+    return None
+
+
+def reserve(db: Any, run: str, plan: Row) -> str | None:
+    from .publication_lock import exclusive
+    from .short_upload import UPLOAD_LOCK
+
+    with exclusive(db.db_path, UPLOAD_LOCK) as free:
+        if not free:
+            return "A Short is being prepared. Try again when that upload has finished."
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = datetime.now(UTC).isoformat()
+            if _signature(conn, run, now) != plan:
+                return CHANGED
+            why = "decision_reason:" + run
+            ticket = {**plan, "child": "", "since": now, "reason": _get(conn, why)}
+            _set(conn, HOLD + run, json.dumps(ticket), now)
+            _set(conn, why, json.dumps({"decision": "regenerate", "reason": "other",
+                                      "text": "Make another version for the existing posting time."}), now)
+            conn.execute("UPDATE runs SET status='regenerate', updated_at=? WHERE run_id=?", (now, run))
+    return None
+
+def _active_source(conn: sqlite3.Connection, run: str) -> str:
+    source = _get(conn, SOURCE + run)
+    return source if source and _ticket(conn, source).get("child") == run else ""
+
+
+def missed(row: Any) -> bool:
+    """Only a new time can release an appointment that passed during the hold."""
+    if row["status"] != "blocked":
+        return False
+    try:
+        detail = json.loads(row["detail_json"] or "{}")
+        return bool(detail.get("missed_replacement"))
+    except (TypeError, ValueError, AttributeError):
+        return True
+
+
+def missed_reel(conn: sqlite3.Connection, run: str) -> bool:
+    return any(missed(p) for p in conn.execute(
+        "SELECT status, detail_json FROM scheduled_posts WHERE run_id=? AND kind='reel' AND status='blocked'",
+        (run,)))
+
+
+def rebooking(row: Any, status: str, due: str | None) -> bool:
+    if status in ("cancelled", "expired"):
+        return True
+    if row["kind"] != "reel" or status != "pending" or not due or due == row["due_at"]:
+        return False
+    return _future([{"kind": "reel", "status": status, "due_at": due}], datetime.now(UTC).isoformat())
+
+
+def rebook_followers(conn: sqlite3.Connection, db: Any, run: str, due: str, now: str) -> None:
+    """Book again also releases this hold's linked rows, preserving their files and IDs."""
+    from . import post_schedule
+
+    slot = datetime.fromisoformat(due)
+    for row in _posts(conn, run):
+        if row["kind"] == "reel" or not missed(row):
+            continue
+        kind = row["kind"]
+        status, when = "waiting", None
+        if kind in post_schedule.TIMED_FOLLOWERS:
+            status = "pending"
+            when = post_schedule.follower_time(kind, slot).astimezone(UTC).isoformat()
+        db._check_topic_booking(conn, run, kind, when, status)
+        detail = {"rebooked_from": "blocked", "was": json.loads(row["detail_json"])}
+        conn.execute("UPDATE scheduled_posts SET status=?, due_at=?, detail_json=?, updated_at=? WHERE id=?",
+                     (status, when, json.dumps(detail), now, row["id"]))
+
+
+def blocked(conn: sqlite3.Connection, run: str) -> bool:
+    """Neither an old card nor a newer one can post directly during a replacement."""
+    return (held(conn, run) or bool(_active_source(conn, run)) or bool(_get(conn, RETURNED + run))
+            or missed_reel(conn, run))
+
+
+def started(conn: sqlite3.Connection, parent: str, run: str, now: str) -> None:
+    """Link the successor in the transaction that creates it. Only one worker can own a hold."""
+    root = _active_source(conn, parent) or parent
+    ticket = _ticket(conn, root)
+    if not ticket:
+        if _get(conn, RETURNED + parent) or (_run(conn, parent).get("status") == "scheduled" and _posts(conn, parent)):
+            raise ValueError(CHANGED)
+        return
+    row = conn.execute("SELECT topic_id FROM runs WHERE run_id=?", (run,)).fetchone()
+    if (ticket["child"] != ("" if parent == root else parent) or row[0] != ticket["old"]["topic_id"]
+            or _get(conn, "run_mode:" + run) == "dry_run"):
+        raise ValueError(CHANGED)
+    if parent != root:
+        previous = _run(conn, parent)
+        if previous.get("status") != "regenerate" or previous["decision"] != "regenerate":
+            raise ValueError(CHANGED)
+        _set(conn, RETURNED + parent, root, now)
+    ticket.update(child=run, since=now)
+    _set(conn, HOLD + root, json.dumps(ticket), now)
+    _set(conn, SOURCE + run, root, now)
+
+
+def _unchanged(conn: sqlite3.Connection, root: str, ticket: Row) -> bool:
+    old = _run(conn, root)
+    return (old == {**ticket["old"], "status": "regenerate"} and not _unsafe(conn, root)
+            and Path(old["master_video_path"]).is_file() and _posts(conn, root) == ticket["posts"])
+
+
+def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None:
+    old = ticket["old"]
+    root = old["run_id"]
+    conn.execute("DELETE FROM settings WHERE key=?", (HOLD + root,))
+    _set(conn, "decision_reason:" + root, ticket["reason"], now)
+    conn.execute("UPDATE runs SET status='scheduled', updated_at=? WHERE run_id=?", (now, owner))
+    conn.execute("UPDATE topics SET status='scheduled', last_run_id=?, updated_at=? WHERE id=?",
+                 (owner, now, old["topic_id"]))
+
+
+def _restore(conn: sqlite3.Connection, root: str, ticket: Row, now: str) -> bool:
+    if not _unchanged(conn, root, ticket):
+        return False
+    run = ticket["child"]
+    if run and (_unsafe(conn, run) or _posts(conn, run)):
+        return False
+    if not _future(ticket["posts"], now):
+        # No late upload and no silent move to another slot. All the old files and times remain on record.
+        for p in ticket["posts"]:
+            detail = json.loads(p["detail_json"] or "{}")
+            detail.update(missed_replacement=True, reason=MISSED, reasons=[MISSED])
+            conn.execute("UPDATE scheduled_posts SET status='blocked', detail_json=?, updated_at=? WHERE id=?",
+                         (json.dumps(detail), now, p["id"]))
+    if run:
+        _set(conn, RETURNED + run, root, now)
+    _finish(conn, ticket, root, now)
+    return True
+
+
+def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
+    source = _active_source(conn, run)
+    return bool(source and _restore(conn, source, _ticket(conn, source), now))
+
+
+def unstarted(db: Any, root: str) -> bool:
+    """Only an attempt that has not produced a run can be rolled back here."""
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = _ticket(conn, root)
+        return bool(ticket and not ticket["child"] and _restore(conn, root, ticket, datetime.now(UTC).isoformat()))
+
+
+def restored(conn: sqlite3.Connection, topic: str, run: str) -> bool:
+    """A failure callback for the discarded run must not put its scheduled topic back in the queue."""
+    return bool(_get(conn, RETURNED + run) and conn.execute(
+        "SELECT 1 FROM topics WHERE id=? AND status='scheduled' AND last_run_id=?",
+        (topic, _get(conn, RETURNED + run))).fetchone())
+
+
+def owner(db: Any, run: str) -> str:
+    if not hasattr(db, "_conn"):
+        return ""
+    with db._conn() as conn:
+        return _active_source(conn, run)
+
+
+def _appointments(posts: list[Row]) -> str:
+    from .posting_view import _at
+
+    names = {"reel": "Reel", "carousel": "Carousel", "tiktok": "TikTok"}
+    return "\n".join(f'{names[p["kind"]]} · {_at(p["due_at"]) if p["due_at"] else "waiting for a slot"}'
+                     for p in posts)
+
+
+def confirmation(db: Any, run: str, plan: Row) -> tuple[str, list[list[Row]]]:
+    import html
+
+    from .control import issue_consent
+    token = issue_consent(db, CONSENT, run, plan, exclusive=True)
+    key = db.run_key(run)
+    text = (f"♻️ <b>Hold these bookings and make another version?</b>\n{html.escape(db.run_label(run))}\n\n"
+            f"{html.escape(_appointments(plan['posts']))}\n\n"
+            "These posts wait while the new video is made and reviewed. Approve it to use these times. "
+            "If the attempt fails or you reject it, the original keeps its future slots. "
+            "If a time passes, neither version goes out until you choose a new time.")
+    return text, [[{"text": "Hold and make it", "callback_data": f"newversion:{key}:{token}"}],
+                  [{"text": "Keep the original", "callback_data": f"cpost:{key}"}]]
+
+
+def status(db: Any, run: str) -> tuple[str, list[list[Row]]]:
+    import html
+
+    data = json.loads(db.get_setting(HOLD + run) or "{}")
+    text = (f"<b>{html.escape(db.run_name(run))} · on hold</b>\n"
+            f"{html.escape(_appointments(data.get('posts', [])))}\n\n"
+            "Waiting for another version. No post in this list will go out during the hold.")
+    buttons = []
+    if child := data.get("child"):
+        buttons.append([{"text": "Open the new version", "callback_data": f"chist:{db.run_key(child)}"}])
+    buttons.append([{"text": "← Posting", "callback_data": "cposts:"}])
+    return text, buttons
+
+
+def reconcile(db: Any, grace: int, owned: Any) -> list[str]:
+    """Return an abandoned hold once the normal worker grace and any wait for sources have ended."""
+    from .control import regeneration_starting, version_wait
+
+    with db._conn() as conn:
+        holds = {row[0][len(HOLD):]: json.loads(row[1]) for row in conn.execute(
+            "SELECT key, value FROM settings WHERE key GLOB ?", (HOLD + "*",))}
+    released = []
+    for root, ticket in holds.items():
+        child = ticket["child"]
+        run = child or root
+        state = db.get_run(run)
+        if (not state or state["status"] not in (*STOPPED, "regenerate") or owned(db, run)
+                or version_wait(db, run) or regeneration_starting(db, state)):
+            continue
+        now = datetime.now(UTC)
+        if (now - datetime.fromisoformat(state["updated_at"])).total_seconds() < grace:
+            continue
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if (_ticket(conn, root) == ticket and conn.execute(
+                    "SELECT 1 FROM runs WHERE run_id=? AND status=? AND updated_at=?",
+                    (run, state["status"], state["updated_at"])).fetchone()
+                    and _restore(conn, root, ticket, now.isoformat())):
+                released.append(root)
+    return released

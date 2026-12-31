@@ -569,9 +569,10 @@ class PrivateShorts:
     # -- which Shorts to upload now
     def _booked(self, now: datetime) -> list[tuple[datetime, str]]:
         """(its slot, its run) of each Reel booked within AHEAD, the soonest first."""
+        from .booked_version import paused
         found = []
         for post in self.db.list_scheduled_posts(("pending",)):
-            if post["kind"] != "reel":
+            if post["kind"] != "reel" or paused(self.db, post["run_id"]):
                 continue
             try:
                 at = post_schedule.booking_time(post["due_at"])
@@ -633,6 +634,9 @@ class PrivateShorts:
                 return self._upload(run_id, now)
 
     def _upload(self, run_id: str, now: datetime) -> dict[str, Any]:
+        from .booked_version import paused
+        if paused(self.db, run_id):
+            return {"state": "busy"}
         rows = copies(self.db, run_id)
         if not owns(self.db, run_id) or any(r["state"] in OPEN and not _given_up(r, now) for r in rows):
             return {"state": "settled"}

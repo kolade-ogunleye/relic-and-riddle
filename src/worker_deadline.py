@@ -248,6 +248,9 @@ def finalize_stopped_worker(db, attempt: str, notify: Callable[..., Any], minute
             if not conn.execute("UPDATE runs SET status = ?, error = ?, updated_at = ? WHERE run_id = ? AND status = ?",
                                 (new, error, now, run_id, old)).rowcount:
                 continue
+            if new == "timed_out":
+                from . import booked_version
+                booked_version.stopped(conn, run_id, now)
         requeued = False
         if old == "producing":
             requeued = requeue_topic(db, run)

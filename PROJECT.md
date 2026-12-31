@@ -337,6 +337,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/video_qa.py` | Automated look at the finished video before it reaches the human reviewer. |
 | `src/visual_critic.py` | QF-136: the visual critic, an ADVISORY check on design render sets before a freeze panel looks at them. |
 | `src/visual_engine.py` | Scene sequencing and the delivered cover engine. |
+| `src/version_review.py` | Return the previous cut to review when its requested replacement fails before delivery. |
 | `src/voice_licence.py` | The recorded commercial-licence status of each voice provider and tier (QF-127). |
 | `src/voice_prosody.py` | Pillar III: Neural TTS Prosody & Directed Narrative Pacing Engine. |
 | `src/worker_deadline.py` | The run deadline (QF-74). |

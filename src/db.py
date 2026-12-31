@@ -954,6 +954,9 @@ class PipelineDatabase:
             if settings:
                 conn.executemany("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, meta_tokens(value), now) for key, value in settings.items()])
+                from . import version_review
+                if source := settings.get(version_review.VERSION + run_id):
+                    version_review.started(conn, source, run_id, now)
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""
@@ -981,6 +984,11 @@ class PipelineDatabase:
             cur = conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE run_id = ?", values)
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
+            from . import version_review
+            if status == "regenerate":
+                version_review.remember(conn, run_id, _now())
+            elif status in version_review.STOPPED:
+                version_review.stopped(conn, run_id, _now())
 
     def claim_publication(self, run_id: str, booking: int | None = None,
                           settings: dict[str, str] | None = None, due: str | None = None) -> bool:
@@ -995,6 +1003,9 @@ class PipelineDatabase:
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
+            from . import version_review
+            if version_review.refuses_claim(conn, run_id):
+                return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))
                 if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
@@ -1456,6 +1467,8 @@ class PipelineDatabase:
             """, (run_id, topic_id, message_id, _now(), UNDONE_BY, only_pending)).fetchone()
             if row is None:
                 return None
+            from . import version_review
+            version_review.delivered(conn, run_id, _now())
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
             return row[0]

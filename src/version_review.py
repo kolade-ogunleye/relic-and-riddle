@@ -1,0 +1,190 @@
+"""Keep a finished review recoverable while the requested replacement is being made.
+
+All writes run in the same SQLite transaction as the event they accompany.
+Only a review actually sent back by the operator owns a return ticket. A failed
+or rejected episode and a blocked booking are different workflows.
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .db import REVIEW_CLAIM_PREFIX, REVIEW_STALE_PREFIX, REVIEW_WINDOW_MOST
+
+log = logging.getLogger(__name__)
+PREFIX = "replacement-review:"
+VERSION = "version-of:"
+STOPPED = ("failed", "timed_out", "cancelled", "waiting_research")
+
+
+def _ticket(conn: sqlite3.Connection, source: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (PREFIX + source,)).fetchone()
+    return row["value"] if row else None
+
+
+def _save(conn: sqlite3.Connection, source: str, state: str, now: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                 (PREFIX + source, state, now))
+
+
+def _original(conn: sqlite3.Connection, run: str) -> str | None:
+    row = conn.execute("SELECT s.run_id FROM settings x JOIN runs s ON s.run_id=x.value "
+                       "JOIN runs r ON r.topic_id=s.topic_id AND s.rowid<r.rowid "
+                       "WHERE x.key=? AND r.run_id=?", (VERSION + run, run)).fetchone()
+    return row["run_id"] if row else None
+
+
+def _sent_back(conn: sqlite3.Connection, source: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT r.master_video_path, r.topic_id, a.created_at, a.expires_at "
+                        "FROM runs r JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
+                        "WHERE r.run_id=? AND r.status='regenerate' AND a.decision='regenerate'", (source,)).fetchone()
+
+
+def _committed(conn: sqlite3.Connection, source: str) -> bool:
+    return conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id=? AND status NOT IN ('cancelled','expired') "
+                        "UNION ALL SELECT 1 FROM publications WHERE run_id=? AND status IN ('published','unknown')",
+                        (source, source)).fetchone() is not None
+
+
+def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
+    """A new request owns the next attempt. Nothing historical is reopened at install."""
+    prior = _ticket(conn, source)
+    if prior and prior.startswith("making:"):
+        return
+    if _sent_back(conn, source) and not _committed(conn, source):
+        _save(conn, source, "starting", now)
+
+
+def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
+    ticket = _ticket(conn, source)
+    if ticket is None:
+        return
+    if ticket != "starting" or _original(conn, run) != source or not _sent_back(conn, source):
+        raise ValueError("That version request changed. Open the current review.")
+    _save(conn, source, "making:" + run, now)
+
+
+def _window(row: sqlite3.Row) -> float:
+    try:
+        duration = float(row["expires_at"]) - datetime.fromisoformat(row["created_at"]).timestamp()
+        if 0 < duration <= REVIEW_WINDOW_MOST:
+            return duration
+    except (ValueError, TypeError, OSError, OverflowError):
+        pass
+    return 86400.
+
+
+def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
+    expected = "making:" + run if run else "starting"
+    if _ticket(conn, source) != expected or _committed(conn, source):
+        return False
+    row = _sent_back(conn, source)
+    if not row or not row["master_video_path"]:
+        return False
+    try:
+        master = Path(row["master_video_path"])
+        if not master.is_file() or master.is_symlink() or not master.stat().st_size:
+            return False
+    except (OSError, ValueError):
+        return False
+    newer = conn.execute("SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid "
+                         "WHERE r.topic_id=? AND r.status NOT IN ('failed','cancelled','timed_out','waiting_research')",
+                         (run or source, row["topic_id"])).fetchone()
+    if newer or (run and _committed(conn, run)):
+        return False
+    expires = datetime.fromisoformat(now).timestamp() + _window(row)
+    conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
+                 "telegram_message_id=NULL, revision=revision+1, created_at=?, expires_at=? WHERE run_id=?",
+                 (now, expires, source))
+    conn.execute("UPDATE runs SET status='pending_approval', updated_at=? WHERE run_id=?", (now, source))
+    conn.execute("DELETE FROM settings WHERE key IN (?,?)",
+                 (REVIEW_CLAIM_PREFIX + source, REVIEW_STALE_PREFIX + source))
+    _save(conn, source, "restored:" + run, now)
+    log.info("The requested replacement did not reach review. Returned %s to review.", source)
+    return True
+
+
+def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
+    source = _original(conn, run)
+    if not source:
+        return False
+    if _restore(conn, source, run, now):
+        return True
+    # A missing master, for example, must not leave the request stuck behind a worker that has stopped.
+    conn.execute("DELETE FROM settings WHERE key=? AND value=?", (PREFIX + source, "making:" + run))
+    return False
+
+
+def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
+    """A retry of a failed replacement may finish. Retire the restored review only with the new one."""
+    source = _original(conn, run)
+    if not source:
+        return
+    ticket = _ticket(conn, source)
+    if ticket == "restored:" + run:
+        if _committed(conn, source) or not conn.execute(
+                "UPDATE approvals SET decision='regenerate', decision_timestamp=?, decided_by='replacement ready', "
+                "revision=revision+1 WHERE run_id=? AND decision='pending' AND EXISTS "
+                "(SELECT 1 FROM runs WHERE run_id=? AND status='pending_approval')",
+                (now, source, source)).rowcount:
+            raise ValueError("The previous review changed. Check the current video.")
+        conn.execute("UPDATE runs SET status='regenerate', updated_at=? WHERE run_id=?", (now, source))
+    elif ticket != "making:" + run:
+        return
+    conn.execute("DELETE FROM settings WHERE key=?", (PREFIX + source,))
+
+
+def refuses_claim(conn: sqlite3.Connection, run: str) -> bool:
+    """Reopening is never approval."""
+    return _ticket(conn, run) is not None and not conn.execute(
+        "SELECT 1 FROM approvals WHERE run_id=? AND decision='approved'", (run,)).fetchone()
+
+
+RESTORED = "The previous video is back in Reviews. It needs a new decision."
+
+
+def review_button(db: Any, run: str) -> dict[str, str] | None:
+    """Only show a returned source as long as its own review is still open."""
+    if not hasattr(db, "_conn"):
+        return None
+    try:
+        with db._conn() as conn:
+            row = conn.execute(
+                "SELECT a.run_id FROM approvals a JOIN settings s ON s.key=? || a.run_id "
+                "JOIN runs r ON r.run_id=a.run_id WHERE s.value=? AND a.decision='pending' "
+                "AND r.status='pending_approval' AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? || a.run_id)",
+                (PREFIX, "restored:" + run, REVIEW_STALE_PREFIX)).fetchone()
+        if row:
+            return {"text": "Open previous review", "callback_data": f"rvshow:{db.run_key(row['run_id'])}"}
+    except (OSError, sqlite3.Error, AttributeError, KeyError, ValueError):
+        log.warning("Could not find the earlier review for %s", run)
+    return None
+
+
+def reconcile(db: Any) -> list[str]:
+    """Restore a request abandoned before a worker even created a run. Respect the existing startup grace."""
+    from .control import regeneration_starting
+    with db._conn() as conn:
+        queued = [r["key"][len(PREFIX):] for r in conn.execute(
+            "SELECT key FROM settings WHERE key GLOB ? AND value='starting'", (PREFIX + "*",))]
+    opened = []
+    for source in queued:
+        state = db.get_run(source)
+        if not state or regeneration_starting(db, state):
+            continue
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # A new request or a worker may have won the race since the first read.
+            from .control import REGEN_STARTING_PREFIX, REGEN_STARTING_SECONDS
+            now = datetime.now(UTC)
+            if not conn.execute("SELECT 1 FROM runs WHERE run_id=? AND updated_at=? AND NOT EXISTS "
+                                "(SELECT 1 FROM settings WHERE key=? AND CAST(value AS REAL)>?)",
+                                (source, state.get("updated_at"), REGEN_STARTING_PREFIX + source,
+                                 now.timestamp() - REGEN_STARTING_SECONDS)).fetchone():
+                continue
+            if _restore(conn, source, "", now.isoformat()):
+                opened.append(source)
+    return opened

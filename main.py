@@ -1051,6 +1051,9 @@ class PipelineCoordinator:
                                    "WHERE run_id = ? AND status = 'producing'",
                                    (reason + " and stopped at a stage boundary.", datetime.now(UTC).isoformat(),
                                     run_id)).rowcount
+            if stopped:
+                from src import version_review
+                version_review.stopped(conn, run_id, datetime.now(UTC).isoformat())
         if not stopped:
             return
         worker_deadline.mark_stopped(run_id)
@@ -1211,6 +1214,9 @@ class PipelineCoordinator:
         the topic set aside."""
         head = (f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                 f"<blockquote expandable>{html.escape(str(error)[:600])}</blockquote>\n")
+        from src import version_review
+        if version_review.review_button(self.db, run_id):
+            return head + version_review.RESTORED
         if outage:
             from src.resume_points import kept_phrase, worth_resuming
             run = self.db.get_run(run_id) or {}
@@ -11614,6 +11620,8 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
         worker_deadline.forget(db, run_id)  # its process cannot release it any more (QF-74)
         log.warning("Run %s was interrupted (its process ended); marked failed, topic back in the queue.", run_id)
         done.append(run_id)
+    from src import version_review
+    version_review.reconcile(db)
     return done
 
 
@@ -11701,6 +11709,9 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         at_once = run.get("content_format") == config.LONG_RUN or not getattr(coordinator, "schedule_posts", False)
         found = getattr(coordinator, "_second_check_of", lambda _: None)(run) if decided_only and at_once else None
         return found is not None and second_check.state(*found) == second_check.MISSING
+    if decided_only:
+        from src import version_review
+        version_review.reconcile(coordinator.db)
     if not decided_only:   # at startup: approvals recorded before the posting copy's digest (TG G1 F2), once
         try:
             from src.publishable import stamp_legacy_review_copies

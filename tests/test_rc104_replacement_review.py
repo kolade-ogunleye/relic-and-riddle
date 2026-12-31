@@ -1,0 +1,169 @@
+"""A failed replacement gives the original video back to its reviewer, exactly once."""
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src import recovery
+from src.control import REGENERATIONS_PREFIX, regenerations_of
+
+TOPIC = "01_topic"
+SOURCE = "original"
+NEXT = "replacement"
+
+
+def _version(db, name, source, n=2):
+    db.create_run(name, TOPIC, settings={f"version-of:{name}": source, REGENERATIONS_PREFIX + name: str(n)})
+    db.record_topic_status(TOPIC, "in_production", name)
+
+
+def _master(db, folder, run, content=b"the source video"):
+    path = folder / f"{run}_master.mp4"
+    path.write_bytes(content)
+    db.update_run(run, "pending_approval", master_video_path=path)
+    return path
+
+
+@pytest.fixture
+def original(db, tmp_path):
+    db.create_run(SOURCE, TOPIC, settings={REGENERATIONS_PREFIX + SOURCE: "1"})
+    path = _master(db, tmp_path, SOURCE)
+    db.record_approval(SOURCE, TOPIC, 902, window_seconds=3600)
+    assert db.update_approval_decision(SOURCE, "regenerate", "operator")
+    db.update_run(SOURCE, "regenerate")
+    return path
+
+
+def _restored(db, before):
+    assert db.get_run(SOURCE)["status"] == "pending_approval"
+    now = db.get_approval(SOURCE)
+    assert now["decision"] == "pending" and not now["decided_by"] and not now["decision_timestamp"]
+    assert now["revision"] > before["revision"] and not now["telegram_message_id"]
+    assert now["expires_at"] > datetime.now(UTC).timestamp()
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+    assert regenerations_of(db, SOURCE) == 1
+    assert not db.claim_publication(SOURCE)
+
+
+@pytest.mark.parametrize("status", ["failed", "timed_out", "cancelled"])
+def test_a_failed_second_replacement_restores_the_source_with_a_fresh_revision(db, original, status):
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, status, error="A picture repeats.")
+    _restored(db, before)
+    revision = db.get_approval(SOURCE)["revision"]
+    db.update_run(NEXT, status, error="A second report.")
+    assert db.get_approval(SOURCE)["revision"] == revision
+    assert db.get_run(NEXT)["status"] == status
+    assert original.read_bytes() == b"the source video"
+    assert recovery.direct(db, datetime.now(UTC) + timedelta(days=1)) is None
+
+
+def test_reaching_review_transfers_no_decision_and_only_one_video_waits(db, original, tmp_path):
+    _version(db, NEXT, SOURCE)
+    _master(db, tmp_path, NEXT, b"a newer video")
+    db.record_approval(NEXT, TOPIC, 903)
+    assert db.get_run(SOURCE)["status"] == db.get_approval(SOURCE)["decision"] == "regenerate"
+    assert [run for run, _ in db.waiting_reviews()] == [NEXT]
+    assert regenerations_of(db, NEXT) == 2
+
+
+def test_never_restore_a_missing_master(db, original):
+    _version(db, NEXT, SOURCE)
+    original.unlink()
+    db.update_run(NEXT, "failed")
+    assert not db.waiting_reviews()
+    assert db.get_run(SOURCE)["status"] == "regenerate"
+
+
+def test_restart_recovers_the_previous_video_after_a_worker_dies(db, original, monkeypatch):
+    import main
+
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    assert main.reconcile_interrupted_runs(db) == [NEXT]
+    _restored(db, before)
+
+
+def test_replacement_that_never_starts_honours_the_worker_grace(db, original):
+    from src import version_review
+
+    before = db.get_approval(SOURCE)
+    assert not version_review.reconcile(db)
+    earlier = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    with db._conn() as conn:
+        conn.execute("UPDATE approvals SET decision_timestamp=? WHERE run_id=?", (earlier, SOURCE))
+        conn.execute("UPDATE runs SET updated_at=? WHERE run_id=?", (earlier, SOURCE))
+    assert version_review.reconcile(db) == [SOURCE]
+    _restored(db, before)
+    with pytest.raises(ValueError, match="changed"):
+        _version(db, NEXT, SOURCE)
+    assert db.get_run(NEXT) is None and not version_review.reconcile(db)
+
+
+def test_the_action_opens_the_original_until_a_real_retry_reaches_review(db, original, tmp_path):
+    from src import notifications, version_review
+
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    action = notifications.failure_actions(db, NEXT)[0]
+    assert action == {"text": "Open previous review", "callback_data": f"rvshow:{db.run_key(SOURCE)}"}
+    assert len(action["callback_data"].encode()) <= 64
+    db.update_run(NEXT, "producing")
+    assert version_review.review_button(db, NEXT) == action
+    _master(db, tmp_path, NEXT, b"another clip")
+    db.record_approval(NEXT, TOPIC, 904)
+    assert [run for run, _ in db.waiting_reviews()] == [NEXT]
+    assert db.get_run(SOURCE)["status"] == "regenerate"
+    assert version_review.review_button(db, NEXT) is None
+    assert not db.claim_publication(SOURCE)
+
+
+def test_a_fresh_decision_cannot_be_taken_away_by_a_late_retry(db, original, tmp_path):
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    db.update_run(NEXT, "producing")
+    assert db.update_approval_decision(SOURCE, "rejected", "operator")
+    _master(db, tmp_path, NEXT)
+    with pytest.raises(ValueError, match="changed"):
+        db.record_approval(NEXT, TOPIC, 905)
+    assert db.get_approval(NEXT) is None
+    assert db.get_approval(SOURCE)["decision"] == "rejected"
+
+
+@pytest.mark.parametrize("status", ["pending", "blocked", "posting", "published", "unknown"])
+def test_posting_activity_wins_over_recovery(db, original, status):
+    _version(db, NEXT, SOURCE)
+    if status in ("published", "unknown"):
+        db.record_publication(TOPIC, SOURCE, "test", status, {})
+    else:
+        db.add_scheduled_post(SOURCE, "reel", "2027-01-02T17:00:00+00:00", [], status=status)
+    db.update_run(NEXT, "failed")
+    assert not db.waiting_reviews()
+    assert db.get_approval(SOURCE)["decision"] == "regenerate"
+
+
+def test_an_interrupted_worker_without_a_callback_restores_the_source(db, original, monkeypatch):
+    import json
+    from src import stage_timer, worker_deadline
+
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    db.set_setting(worker_deadline.OWNER_PREFIX + NEXT, json.dumps({"attempt": "dying"}))
+    monkeypatch.setattr(stage_timer, "file_findings", lambda *a: None)
+    stopped = worker_deadline.finalize_stopped_worker(db, "dying", lambda *a, **k: None, 45, 3)
+    assert stopped == [NEXT]
+    assert db.get_run(NEXT)["status"] == "timed_out"
+    _restored(db, before)
+
+
+def test_the_older_recovery_record_cannot_reopen_a_different_request(db, original):
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    assert db.update_approval_decision(SOURCE, "regenerate")
+    db.update_run(SOURCE, "regenerate")
+    _version(db, "another", SOURCE)
+    db.update_run(NEXT, "failed")
+    assert not db.waiting_reviews()
+    db.update_run("another", "failed")
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]

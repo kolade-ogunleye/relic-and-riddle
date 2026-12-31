@@ -1169,6 +1169,41 @@ def _crop_band(edge: str, box: List[int]) -> float:
     return {"bottom": 1 - ymin, "top": ymax, "right": 1 - xmin, "left": xmax}[edge] + TEXT_CROP_MARGIN
 
 
+def verified_caption_band(source: Path, copy: Path, proof: dict[str, Any]) -> bool:
+    """The chosen subject must survive. Only a single bounded caption band made by crop_text_band qualifies."""
+    from .image_presentation import full_image
+    from .lineage import legacy_key, source_key
+
+    operation, settings = proof["operation"], proof["settings"]
+    if (operation not in ("text_crop", CAPTION_STRIP_CROP) or not isinstance(settings, dict)
+            or copy.parent.parent != TEXT_CROP_DIR.resolve() or copy.name != source.with_suffix(".png").name
+            or full_image(source)):
+        return False
+    edge, pixels = settings["edge"], settings["pixels"]
+    box = settings["text_box" if operation == "text_crop" else "object_box"]
+    if (edge not in ("top", "bottom", "left", "right") or not isinstance(box, list) or len(box) != 4
+            or any(type(v) not in (int, float) or not 0 <= v <= 1000 for v in box)
+            or box[0] >= box[2] or box[1] >= box[3]):
+        return False
+    fraction = round(_crop_band(edge, box), 4)
+    if not TEXT_CROP_MARGIN < fraction <= TEXT_CROP_MAX or fraction != settings["fraction"]:
+        return False
+    with Image.open(source) as im:
+        area, k = _band_area(im.size, edge, fraction)
+    if k <= 0 or pixels != list(area):
+        return False
+    key = source_key(source, edge, str(k), operation)
+    previous = legacy_key(source, edge, str(k), *(() if operation == "text_crop" else (operation,)))
+    return copy.parent.name in (key, previous) and exact_crop(source, copy, pixels)
+
+
+def _band_area(size: tuple[int, int], edge: str, cut: float) -> tuple[tuple[int, int, int, int], int]:
+    w, h = size
+    k = int(round(cut * (h if edge in ("top", "bottom") else w)))
+    area = {"bottom": (0, 0, w, h - k), "top": (0, k, w, h), "right": (0, 0, w - k, h), "left": (k, 0, w, h)}[edge]
+    return area, k
+
+
 def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text_crop",
                    why: str = "") -> Optional[Path]:
     """A copy of `path` without the band along `edge` that holds the text in `box`, or None when the text is not
@@ -1187,9 +1222,7 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
     if cut <= TEXT_CROP_MARGIN or cut > TEXT_CROP_MAX:
         return None
     with Image.open(path) as im:
-        w, h = im.size
-        k = int(round(cut * (h if edge in ("top", "bottom") else w)))
-        area = {"bottom": (0, 0, w, h - k), "top": (0, k, w, h), "right": (0, 0, w - k, h), "left": (k, 0, w, h)}[edge]
+        area, k = _band_area(im.size, edge, cut)
         settings = {"edge": edge, "fraction": round(cut, 4), "text_box": list(box), "pixels": list(area)}
         if operation != "text_crop":
             settings.update(object=why, object_box=settings.pop("text_box"))

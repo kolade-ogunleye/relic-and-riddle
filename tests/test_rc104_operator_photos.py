@@ -121,6 +121,64 @@ def _release(folder, record):
     assert verdict() == "fail"
 
 
+@pytest.mark.parametrize("method", ["upload", "note"])
+@pytest.mark.parametrize("operation", ["text_crop", "caption_strip_crop"])
+@pytest.mark.parametrize("edge", ["top", "bottom", "left", "right"])
+def test_a_caption_band_can_be_removed_from_an_explicit_choice(tmp_path, pool, monkeypatch, method, operation, edge):
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", tmp_path / "copies")
+    photos, feedback = _order(pool, method)
+    boxes = {"top": [5, 210, 90, 870], "bottom": [900.0, 210, 990, 870],
+             "left": [210, 5, 870, 90], "right": [210, 900, 870, 990]}
+    cropped = beat_images.crop_text_band(photos[1], edge, boxes[edge], operation)
+    assert cropped
+    beats = script(tmp_path, LINE)
+    chosen, pins = _plan(tmp_path, pool, beats, feedback, [cropped])
+    assert pins == {0: cropped}
+    scenes, report = plan(tmp_path, beats, [photos[0]], extras=[cropped], pinned=pins)
+    bound = op.certify(chosen, tmp_path, beats, scenes, report)
+    op.check_media(bound, scenes)
+    assert scenes == [cropped] and not report["unshown"]
+    assert picture_checks.check_plan(tmp_path, beats, scenes, report, SUBJECT, {"ok": True})["ok"]
+
+
+@pytest.mark.parametrize("damage", ["name", "folder", "pixels", "rectangle", "repeated", "object", "angle", "bounds"])
+def test_a_caption_band_cannot_be_used_to_hide_a_new_crop_or_changed_image(tmp_path, pool, monkeypatch, damage):
+    import json
+
+    from PIL import Image
+
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", tmp_path / "copies")
+    photos, feedback = _order(pool)
+    source = photos[1]
+    cropped = beat_images.crop_text_band(source, "bottom", [890, 330, 940, 600])
+    assert cropped
+    orders = op.requests(pool.name, LINE, feedback)
+    chosen = op.prepare(orders, [cropped])
+    assert chosen[0].photo == cropped
+    settings = json.loads(lineage.sidecar(cropped).read_text(encoding="utf-8"))["settings"]
+    if damage in ("name", "folder"):
+        other = tmp_path / cropped.name if damage == "folder" else cropped.with_name("other.png")
+        other.write_bytes(cropped.read_bytes())
+        cropped = other
+    if damage == "pixels":
+        with Image.open(cropped) as image:
+            changed = image.copy()
+        changed.putpixel((1, 1), (255, 1, 1))
+        changed.save(cropped)
+    if damage == "rectangle":
+        settings["pixels"][3] -= 1
+    if damage == "bounds":
+        settings["text_box"] = [1100, 20, 1200, 30]
+    if damage == "angle":
+        settings["edge"] = "top"
+    lineage.record_derived(cropped, [source], "edge_object_crop" if damage == "object" else "text_crop", settings)
+    if damage == "repeated":
+        cropped = beat_images.crop_text_band(cropped, "bottom", [900, 330, 940, 600])
+        assert cropped
+    with pytest.raises(MissingAssetsError):
+        op.prepare(orders, [cropped])
+
+
 def test_unchanged_single_photo_has_no_pre_render_or_final_cache_look(tmp_path, pool):
     photos, feedback = _order(pool)
     beats = script(tmp_path, LINE)

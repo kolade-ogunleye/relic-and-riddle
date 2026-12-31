@@ -31,7 +31,7 @@ def requests(topic_id: str, narration: str, feedback: Row) -> dict[str, Path]:
 
 def _descends(path: Path, original: Path, operations: tuple[str, ...]) -> bool:
     """A named source, with one checked parent per allowed operation. A lookalike filename is insufficient."""
-    if not path.is_file() or not original.is_file():
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file() or not original.is_file():
         return False
     try:
         current = path.resolve()
@@ -40,14 +40,21 @@ def _descends(path: Path, original: Path, operations: tuple[str, ...]) -> bool:
             return True
         lineage.source_chain(current)
         seen = set()
+        cropped = False
         while current != target:
             if current in seen:
                 return False
             seen.add(current)
             data = json.loads(lineage.sidecar(current).read_text(encoding="utf-8"))
-            if data["operation"] not in operations or len(data["sources"]) != 1:
+            if len(data["sources"]) != 1:
                 return False
-            current = Path(data["sources"][0]["path"]).resolve()
+            parent = Path(data["sources"][0]["path"]).resolve()
+            if data["operation"] not in operations:
+                from .beat_images import verified_caption_band
+                if operations != PREP or cropped or not verified_caption_band(parent, current, data):
+                    return False
+                cropped = True
+            current = parent
         return True
     except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
         return False
@@ -63,7 +70,7 @@ class Choice:
 
 
 def prepare(orders: dict[str, Path], media: list[Path]) -> list[Choice]:
-    """Use only a screened full image from the episode's own photo pool."""
+    """Allow the screened original, including a checked copy with a caption removed at one edge."""
     from .picture_checks import still_kind
 
     result = []

@@ -5762,16 +5762,23 @@ class PipelineCoordinator:
                 if lost:  # a protected line keeps its numbers and names, or the rewording is refused
                     revised, why_left = None, lost
             if revised is not None:
+                # A revised sentence can match an existing upload for the first time.
+                updated = picture_supply.selections(topic, revised["narration_script"], self._feedback())
+                if any(updated.get(line) != path for line, path in orders.items()):
+                    from src.visual_engine import MissingAssetsError
+                    raise MissingAssetsError("Your chosen picture changed during the rewrite. Check Pictures.")
                 again = pl.judge(revised["narration_script"], photos, title)
                 now = pl.sentences(revised["narration_script"])
                 if again is None:
                     still = [v for v in missing if v["sentence"] in now]
                 else:
-                    still = picture_supply.rewrite(pl.needs_rewrite(again, revised), topic, folder, again, photos, orders)
+                    still = picture_supply.rewrite(pl.needs_rewrite(again, revised), topic, folder, again, photos,
+                                                   updated)
                 if still:
                     revised, why_left = None, "the rewording still names something no photo shows"
                 else:
                     final, final_verdicts, rewritten = revised, again or [], missing
+                    orders = updated
             if revised is None:
                 left = missing
                 log.info("Line-picture check: the verified script stands (%s).", why_left)

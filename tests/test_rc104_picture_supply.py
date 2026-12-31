@@ -66,6 +66,47 @@ def episode(world, monkeypatch):
     return w
 
 
+@pytest.mark.parametrize("first", ["upload", "note", "none"])
+@pytest.mark.parametrize("has_upload", [True, False])
+def test_rewording_can_activate_a_photo_attached_to_the_revised_sentence(episode, monkeypatch, first, has_upload):
+    from src import photo_directions as pd
+
+    w = episode
+    folder = w.media[0].parent
+    w.files[1]["vision_review"]["reason"] = "Close-up detail of a crack in the concrete."
+    data = dict(reviewed=True, reviewed_by="operator", images=w.files)
+    if first == "upload":
+        pd.attach(data, folder, w.media[0], INTRO)
+    if has_upload:
+        pd.attach(data, folder, w.media[1], REWORDED)
+    save_credits(folder, data)
+    if first == "note":
+        text = f"Use photo 1 for “{INTRO}”"
+        feedback = {"text": text, pd.FIELD: pd.capture(w.topic["id"], text)}
+        monkeypatch.setattr(w.coord, "_feedback", lambda: feedback)
+    judge = pl.judge
+
+    def named(*args):
+        rows = judge(*args)
+        assert rows
+        if rows[1]["sentence"] == REWORDED:
+            rows[1].update(kind="unshown", visual="named_subject", photo=None)
+        return rows
+
+    monkeypatch.setattr(pl, "judge", named)
+    w.saved.write_text(json.dumps(w.payload), encoding="utf-8")
+    out = w.coord._script_for_voice(w.topic, "run_x", w.run_dir, False, w.payload, w.media,
+                                    w.checkpoints, False, w.saved, lambda: {})
+    assert len(w.revisions) == 1 and len(w.calls) == 2
+    if has_upload:
+        assert REWORDED in w.take(out)["narration_script"] and not out[pl.STAGE]["unshown"]
+        assert out[pl.STAGE]["rewritten"] == [MODERN]
+    else:
+        assert MODERN in out["narration_script"]
+        with pytest.raises(MissingAssetsError):
+            w.take(out)
+
+
 def test_one_spare_view_is_enough_for_one_unpictured_line(episode):
     assert episode.verify()["narration_script"] == episode.payload["narration_script"]
     assert not episode.revisions and len(episode.calls) == 1

@@ -457,7 +457,8 @@ def _downgradable(row: dict[str, Any], tier: str, planned: str | None, names: li
     from . import picture_coverage as pc
     if row.get("severity") not in ("minor", "major"):
         return False
-    if tier == pc.RECONSTRUCTION:
+    from .beat_images import shown_again
+    if tier == pc.RECONSTRUCTION or shown_again(str(row.get("issue") or "")):
         return False
     if tier == pc.STAND_IN:
         return stand_in_gap(str(row.get("issue") or ""), names)
@@ -630,10 +631,12 @@ def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None
 @llm_task("video_qa")
 def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_dir: Path,
                   assets: list[Any] | None = None, stand_ins: set[int] | None = None,
-                  about: str = "") -> QAReport | None:
+                  about: str = "", originals: list[Path] | None = None) -> QAReport | None:
     """Returns the QA report, or None if Claude is unavailable or the check fails. `stand_ins`: the 1-based beats the
     plan filled with a declared stand-in (scene_planner._stand_in), said as such beside their frames. `about`
-    (own_lettering.about): what the topic is about; a map of a topic about maps is said to have its own lettering."""
+    (own_lettering.about): what the topic is about; a map of a topic about maps is said to have its own lettering.
+    `originals`: aligned pictures before motion and parallax. Only the comparison of views uses them, so that
+    a still animated into a clip is still compared, and a real film clip remains exempt."""
     if not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
     try:
@@ -670,7 +673,8 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         prompt_fence.check_reply(report, mark)   # FenceEchoed is an LLMError: the check did not run, said as such
         from . import window_repeats
         report = drop_designed_backdrops(drop_reconstruction_aesthetic_findings(report, assets), assets)
-        return window_repeats.compare(drop_source_label_findings(report), frames, assets)
+        photos = originals if originals is not None else assets
+        return window_repeats.compare(drop_source_label_findings(report), frames, photos)
     except (LLMError, subprocess.SubprocessError, OSError, ValueError) as e:
         log.warning("Video QA could not run: %s", e)
         return None

@@ -47,8 +47,12 @@ def _same_view(first: Features, later: Features) -> bool:
     aligned = mask[:, 0] != 0
     if aligned.sum() < 16 or aligned.mean() < .55:
         return False
-    if any(cv2.contourArea(cv2.convexHull(p[aligned])) < .10 * AREA for p in (left, right)):
-        return False
+    for points_in_view in (left[aligned], right[aligned]):
+        if cv2.contourArea(cv2.convexHull(points_in_view)) < .10 * AREA:
+            return False
+        # Matching headers and footers can span the frame but leave no evidence inside it.
+        if sum(HEIGHT * .20 < y < HEIGHT * .80 for y in points_in_view[:, 1]) < 3:
+            return False
     corners = np.float32([[0, 0], [WIDTH, 0], [WIDTH, HEIGHT], [0, HEIGHT]])
     mapped = cv2.transform(corners[None], matrix)[0]
     common = cv2.intersectConvexConvex(corners, mapped)[0]
@@ -59,6 +63,7 @@ def compare(report: QAReport | None, frames: list[Path], assets: list | None) ->
     """Add at most one repeat per later beat. Keep every original finding, including uncertain repeats."""
     from .beat_images import shown_again
     from .scene_planner import _shot_key
+    from .video_qa import is_reconstruction
 
     if report is None or not assets or len(frames) < 2 or len(frames) != len(assets):
         return report
@@ -68,7 +73,11 @@ def compare(report: QAReport | None, frames: list[Path], assets: list | None) ->
     previous = None
     start = 0
     for beat, (frame, asset) in enumerate(zip(frames, assets, strict=True), 1):
-        key = _shot_key(Path(asset)) if asset else None
+        try:
+            key = _shot_key(Path(asset)) if asset and not is_reconstruction(asset) else None
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            # Incomplete lineage on one shot must not lose the other beats' independent QA.
+            key = None
         if key != previous:
             start = beat
         previous = key

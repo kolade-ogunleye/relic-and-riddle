@@ -7110,7 +7110,7 @@ class PipelineCoordinator:
                 from src.scene_planner import stand_in_beats
                 stand_ins = stand_in_beats(fit_report, scenes)
                 fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir,
-                                             scenes, stand_ins, own_lettering.about(topic))
+                                             scenes, stand_ins, own_lettering.about(topic), on_beats)
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
             try:
                 timeline_cuts = []

@@ -27,7 +27,7 @@ def test_a_minor_repeat_goes_to_repair_without_withdrawing_a_good_photo(beat, fi
     assert beat_images.wrong_subject_beats(actual) == []
 
 
-def _review(tmp_path, monkeypatch, frames, *, names=None, issues=()):
+def _review(tmp_path, monkeypatch, frames, *, names=None, issues=(), originals=None):
     files = []
     for i, image in enumerate(frames):
         path = tmp_path / f"qa_{i}.png"
@@ -43,8 +43,9 @@ def _review(tmp_path, monkeypatch, frames, *, names=None, issues=()):
     monkeypatch.setattr(video_qa, "structured_call", lambda *a, **kw: response)
     beats = [{"start": 4 * i, "end": 4 * (i + 1), "text": "A quarry."} for i in range(len(files))]
     names = names or [f"{i}_source.jpg" for i in range(len(files))]
+    args = ([tmp_path / name for name in originals],) if originals is not None else ()
     return video_qa.review_render(tmp_path / "film.mp4", beats, tmp_path / "cover.jpg", tmp_path,
-                                  [tmp_path / name for name in names])
+                                  [tmp_path / name for name in names], set(), "", *args)
 
 
 def _texture(seed):
@@ -88,3 +89,60 @@ def test_explicit_finding_survives_once_and_is_always_repaired(tmp_path, monkeyp
     report = _review(tmp_path, monkeypatch, [photo, photo], issues=[old])
     assert report.issues == [old]
     assert beat_images.mismatched_beats(report) == [2]
+
+
+def test_render_stage_keeps_photo_identity_through_animation(db, monkeypatch, tmp_path, curated_payload):
+    import main
+    from tests.test_d16_graphic_repair import _photos, _setup
+
+    photos = _photos(tmp_path)
+    _, _, start = _setup(db, monkeypatch, tmp_path, photos, lambda media, feedback: list(photos), [], drawn=())
+    clips = [tmp_path / f"scene_{i:02d}.mp4" for i in range(1, 5)]
+    for i, clip in enumerate(clips):
+        clip.write_bytes(bytes([i + 1]))
+    monkeypatch.setattr(main, "render_parallax", lambda *a, **kw: clips)
+    received = []
+
+    def review(video, beats, cover, folder, rendered, stands, about, originals=None):
+        received.append((rendered, originals))
+        return QAReport(issues=[], summary="")
+
+    monkeypatch.setattr(main, "review_render", review)
+    db.create_run("r_clips", "01_topic")
+    start(dict(curated_payload, caption="Story."), tmp_path / "run", "r_clips")
+    assert received == [(clips, photos)]
+
+
+def test_parallax_photos_compare_but_a_real_clip_is_not_a_photo(tmp_path, monkeypatch):
+    photo = _texture(11)
+    report = _review(tmp_path, monkeypatch, [photo, photo, photo],
+                     names=["scene_01.mp4", "film.mp4", "scene_03.mp4"],
+                     originals=["01.jpg", "film.mp4", "02.jpg"])
+    assert beat_images.mismatched_beats(report) == [3]
+    assert "beat 1" in report.issues[0].issue
+
+
+def test_a_lower_tier_can_explain_a_substitute_but_never_a_repeat():
+    rows = [{"severity": "minor", "beat": 2, "issue": "This generic photo repeats the view shown on beat 1."}]
+    coverage = {"beats": [{"beat": i, "tier": "same_kind" if i == 2 else "exact", "cascade": i == 2,
+                           "seconds": 4} for i in range(1, 7)]}
+    assert video_qa.coverage_severity(rows, coverage) == rows
+
+
+def test_measured_repeats_ignore_drawings_and_broken_lineage_without_losing_other_checks(tmp_path, monkeypatch):
+    from src.lineage import sidecar
+
+    sidecar(tmp_path / "broken.jpg").write_text("[]", encoding="utf-8")
+    picture = _texture(8)
+    old = QAIssue(beat=1, severity="major", issue="The picture shows the wrong site.")
+    report = _review(tmp_path, monkeypatch, [picture] * 4,
+                     names=["real.jpg", "gen_1.png", "broken.jpg", "repeat.jpg"], issues=[old])
+    assert report.issues[0] == old
+    assert beat_images.mismatched_beats(report) == [1, 4]
+
+
+def test_separate_matching_border_text_does_not_make_two_pictures_the_same(tmp_path, monkeypatch):
+    a, b = _texture(20), _texture(21)
+    b[:60] = a[:60]
+    b[-60:] = a[-60:]
+    assert not _review(tmp_path, monkeypatch, [a, b]).issues

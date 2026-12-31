@@ -71,6 +71,30 @@ def test_quoted_speech_stays_together_and_an_edit_never_erases_the_next_fact(lin
     assert ends == [len(line.split()) - 1, len(words) - 1]
 
 
+@pytest.mark.parametrize("name", ["King Charles", "Elizabeth", "Henry"])
+@pytest.mark.parametrize("roman", "I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI".split())
+def test_a_regnal_name_survives_the_change_to_voice_words(name, roman):
+    from src import audio_engine, fewer_shots, prevoice_lines, script_edits, video_composer
+
+    question = "“Who built this tower?”"
+    tail = "The team returned at dawn."
+    spoken = name + " " + audio_engine.ROMAN_REGAL_MAP[roman]
+    for verb, joined in (("asked.", True), ("asked for another sample.", False)):
+        raw = f"{question} {name} {roman} {verb} {tail}"
+        voice = audio_engine.normalize_speech_text(raw)
+        assert spoken in voice
+        for text, speaker in ((raw, f"{name} {roman}"), (voice, spoken)):
+            attribution = f"{speaker} {verb}"
+            groups = [f"{question} {attribution}", tail] if joined else [question, attribution, tail]
+            assert prevoice_lines.sentences(text) == script_edits.sentences(text) == groups
+            assert script_edits.replaced_at(text, {0: "Changed."}) == " ".join(["Changed.", *groups[1:]])
+            labels = [n for n, group in enumerate(groups) for _ in group.split()]
+            words = text.split()
+            assert fewer_shots._sentences([{"word": word} for word in words]) == labels
+            assert [i for i in range(len(words)) if video_composer.ends_sentence_at(words, i)] == [
+                i for i, label in enumerate(labels) if i + 1 == len(labels) or label != labels[i + 1]]
+
+
 @pytest.mark.parametrize("label", [
     'The name read “T. rex.”', "The label read (on the back!)", "She said ‘T. rex.’", 'One tag [“Rex.”]',
     "One site remained…",

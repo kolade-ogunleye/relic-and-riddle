@@ -32,8 +32,10 @@ def no_network(monkeypatch):
     ('“Who built this tower?” asked the archaeologist. The team returned.', "archaeologist"),
     ('“Who built this tower?” Cleopatra asked. The team returned.', "Cleopatra"),
     ('“Who built this tower?” Dr. Lee said. The team returned.', "Lee"),
+    ('“Who built this tower?” Elizabeth I asked. The team returned.', "Elizabeth"),
+    ('“Who built this tower?” Elizabeth the First asked. The team returned.', "Elizabeth"),
 ])
-@pytest.mark.parametrize("resume", [None, 5, 6])
+@pytest.mark.parametrize("resume", [None, 5, 6, 7])
 def test_before_voice_rechecks_old_sentence_boundaries(tmp_path, text, banned, resume):
     from src.checkpoints import Checkpoints
     saved = tmp_path / "verified_script.json"

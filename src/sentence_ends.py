@@ -29,13 +29,21 @@ BREAK = re.compile(after_stop() + r"\s+")
 
 _REPORTING = frozenset("""asked. said. replied. answered. added. wrote. whispered. shouted. continued.
     explained. observed. wondered. exclaimed. recalled. remarked. insisted. warned. declared. responded.""".split())
+# A voice word can carry the same ordinal as a printed regnal numeral (audio_engine.normalize_speech_text).
+_ORDINALS = frozenset("""First Second Third Fourth Fifth Sixth Seventh Eighth Ninth Tenth Eleventh
+    Twelfth Thirteenth Fourteenth Fifteenth Sixteenth""".split())
 
 
 def _attribution(following: str) -> bool:
     """A name and a short speech tag such as 'Dr. Lee asked.' A new fact after the verb stays separate."""
-    for i, word in enumerate(following.split(None, 6)[:6]):
+    parts = following.split(None, 7)[:7]
+    for i, word in enumerate(parts):
         if i and word in _REPORTING:
             return True
+        if i and word == "I":
+            return i + 1 < len(parts) and parts[i + 1] in _REPORTING
+        if i and word == "the":
+            return (i + 2 < len(parts) and parts[i + 1] in _ORDINALS and parts[i + 2] in _REPORTING)
         if (not word[0].isupper() or word.lower() in _STARTERS
                 or word.endswith(".") and word[:-1].lower() not in _TITLES and len(word) != 2
                 or not all(c.isalpha() or c in ".-'’" for c in word)):
@@ -130,7 +138,7 @@ def _at(words: Sequence[str], k: int) -> tuple[str, str, str, bool]:
 def inner_at(words: Sequence[str], k: int) -> bool:
     """`inner` for word k of a text's words."""
     if words[k].rstrip().endswith(tuple(_CLOSING)):
-        return _continues(words[k].rstrip(), " ".join(words[k + 1:k + 7]))
+        return _continues(words[k].rstrip(), " ".join(words[k + 1:k + 8]))
     return inner(*_at(words, k))
 
 

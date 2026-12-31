@@ -165,7 +165,12 @@ def _start(beat: dict[str, Any], part: list[str], voice: list[str], offsets: lis
 
 
 def positions(lines: list[str], words: list[str], beats: Plan, *, for_picture: bool) -> list[tuple[int, ...]]:
-    """Each beat's ordered sentence indices, or () where there is no certain match.
+    """The complete ordered sentence indices for each shot."""
+    return [tuple(dict.fromkeys(s)) for s in word_owners(lines, words, beats, for_picture=for_picture)]
+
+
+def word_owners(lines: list[str], words: list[str], beats: Plan, *, for_picture: bool) -> list[tuple[int, ...]]:
+    """One sentence index per aligned token, or () where there is no certain match.
 
     A missing span permits a unique whole-word match only for a picture look. Never repair a bad span
     by searching the text. Reconstruction permission takes neither text guesses nor pronunciation changes.
@@ -192,5 +197,5 @@ def positions(lines: list[str], words: list[str], beats: Plan, *, for_picture: b
             start = _unique_start(script, part)
         else:
             start = _start(beat, part, voice, offsets, alignment) if part else None
-        result.append(tuple(dict.fromkeys(owners[start:start + len(part)])) if start is not None else ())
+        result.append(tuple(owners[start:start + len(part)]) if start is not None else ())
     return result

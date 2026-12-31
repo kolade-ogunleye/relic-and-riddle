@@ -650,6 +650,7 @@ def apply(
     allow_paid: bool = True,
     seed_dirs: Optional[List[Path]] = None,
     durations: Optional[List[float]] = None,
+    keep_still: set[int] | None = None,
 ) -> Tuple[List[Path], List[str]]:
     """Animates up to MOTION_MAX_CLIPS photos, the opening beat first. Returns (scenes, providers used).
     `memo` ({photo: (clip, provider)}) carries clips across a re-plan so nothing is paid for twice.
@@ -669,6 +670,10 @@ def apply(
     if config.MOTION_MAX_CLIPS <= 0:
         return scenes, []
     ok = opening_slots(scenes, durations)
+    if keep_still:
+        ok = [enabled and i not in keep_still for i, enabled in enumerate(ok)]
+        if 0 in keep_still and not is_video(scenes[0]):
+            return scenes, []  # No second animated shot before the opening moves.
     # A clip this run already paid for is still on disk after a restart or a resume (the memo lives in
     # memory): reusing it costs nothing, so it is used whether or not this pass may buy one. A clip on disk or
     # carried over passes today's checks again first (passes_gates).

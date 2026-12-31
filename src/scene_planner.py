@@ -947,7 +947,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
         if card_composition.is_card(pick) and not card_composition.matches(pick, beats[k]):
             chosen[k] = next((p for p in stills if p not in chosen), stills[k % len(stills)])
     before = list(chosen)
-    if hook is not None and not (documentary_chapters and 0 in locked
+    if hook is not None and not (pinned and 0 in pinned) and not (documentary_chapters and 0 in locked
                                 and card_composition.is_card(locked[0])):
         chosen[0] = hook
     _track_footage(trace, before, chosen, "the opening motion clip")
@@ -993,7 +993,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                  work_dir: Path | None = None,
                  kept: dict[str, dict[str, Any]] | None = None,
                  demoted: dict[str, set] | None = None,
-                 judged: dict[str, Any] | None = None, last: bool = False, storyboard: bool = False
+                 judged: dict[str, Any] | None = None, last: bool = False, storyboard: bool = False,
+                 pinned: dict[int, Path] | None = None
                  ) -> tuple[list[Path], dict[str, Any]]:
     """Each photo beat's picture judged against its own line before the render (render audit 2026-10-28), with a
     bounded repair. Returns (scenes, report).
@@ -1048,6 +1049,10 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     out = [Path(p) for p in scenes]
     report: Dict[str, Any] = {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "related": [],
                               "generated": [], "unshown": [], "stopped": "", "tiers": []}
+    from . import operator_photos
+    pinned = pinned or {}
+    if pinned:
+        operator_photos.initial(report, out, pinned, pool)
     if not config.PICTURE_VISION_CHECK or not getattr(config, "PRE_RENDER_PICTURE_FIT", True):
         report["stopped"] = "off"
         return out, report
@@ -1104,7 +1109,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
 
     def unverified(end: int) -> int:
         """Keep enough checks for earlier stand-ins and holds before searching for more photos."""
-        return sum(1 for j in range(end) if full[j] and still(out[j]) and not is_detail_crop(out[j])
+        return sum(1 for j in range(end) if j not in pinned and full[j] and still(out[j]) and not is_detail_crop(out[j])
                    and not checks.cached(j, out[j]))
 
     def guarded(k: int, slack: int = 0):
@@ -1119,7 +1124,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         later, backups = 0, 0
         for j in range(k + 1, min(len(out), len(beats))):
             said = (beats[j].get("text") or "").strip()
-            if not (said and still(out[j])):
+            if j in pinned or not (said and still(out[j])):
                 continue
             hit = checks.cached(j, out[j])
             if not (hit and hit.get("fits")):
@@ -1135,7 +1140,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         return look
 
     # the kept pictures are placed, and their crop regions reserved, before any beat is judged (rc92 review 4)
-    held_kept = _place_kept(kept, beats, out, pool, reserve, durations, crop_regions)
+    held_kept = _place_kept(kept, beats, out, pool, reserve, durations, crop_regions, set(pinned))
     for k, (tier, planned_pick) in held_kept.items():
         # rc92 (Colossi of Memnon r2 -> r3): the last video check passed this lower-tier picture under this very
         # line; it stays as it is, on its tier, with its declaration, never drawn again. Its rows are written here,
@@ -1150,7 +1155,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                   "fallback": "related" if tier == SAME_KIND else tier, "filled_by": out[k].name})
         log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name, tier)
     try:
-        if out and beats and still(out[0]):
+        if 0 not in pinned and out and beats and still(out[0]):
             opening = checks.look(0, out[0])
             if opening and opening["fits"]:
                 fits_at[0] = True
@@ -1161,7 +1166,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     fits_at[0] = True
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
-            if k in held_kept:
+            if k in pinned or k in held_kept:
                 continue
             pick = out[k]
             if not line or not still(pick):
@@ -1359,6 +1364,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # stop the run. rc93: never to the beat's own photo, also one found for this very line (QF-58b kept that
             # one): a look refused it for the line.
             withheld = set(failed_at.get(line_key(line)) or ()) | {picture_id(out[j]) for j in held_kept}
+            withheld.update(picture_id(p) for p in pinned.values())
             can_hold = still(prev) and picture_id(prev) not in withheld
             holds = holds and can_hold
             if holds or (can_hold and related_before(k, out, fits_at, report)):
@@ -1446,7 +1452,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                  context=checks.contexts[j], never=failed_at.get(line_key(said)) or (),
                                  doubtful=failed | refused_sources(work_dir))
             _spread_photos(beats, out, durations, [p for p in [*pool, *(reserve or [])] if picture_id(p) not in failed],
-                           visual_of, set(held_kept), failed_at, _cited_photos(work_dir, ictx["verdicts"]), subject,
+                           visual_of, set(held_kept) | set(pinned), failed_at,
+                           _cited_photos(work_dir, ictx["verdicts"]), subject,
                            fits_at, report, spare_look, general_view, passed)
         checks.finish(out)
     finally:
@@ -2676,7 +2683,7 @@ def _crop_summary(report: dict[str, Any], out: list[Path], work_dir: Path | None
 
 def _place_kept(kept: dict[str, dict[str, Any]], beats: list[dict[str, Any]], out: list[Path], pool: list[Path],
                 reserve: list[Path] | None, durations: list[float],
-                crop_regions: dict[str, list]) -> dict[int, tuple[str, Path]]:
+                crop_regions: dict[str, list], locked: set[int] | None = None) -> dict[int, tuple[str, Path]]:
     """Places the pictures the last repair round passed (picture_coverage.kept_fallbacks: a same-kind photo or a
     detail crop) on the beats saying their very lines, in `out`, and reserves a crop's region; {beat index: (tier,
     the plan's own pick)}. A picture is kept only while its photograph is still offered (`pool` or `reserve`), no
@@ -2686,6 +2693,8 @@ def _place_kept(kept: dict[str, dict[str, Any]], beats: list[dict[str, Any]], ou
     offered = {picture_id(Path(p)) for p in list(pool) + list(reserve or [])}
     placed: dict[int, tuple[str, Path]] = {}
     for k in range(1, min(len(out), len(beats))):
+        if locked and k in locked:
+            continue
         keep = kept.get(pc.line_key(beats[k].get("text"))) if kept else None
         if not keep:
             continue
@@ -3522,7 +3531,7 @@ KIND_MOVED, KIND_SPLIT = "cut moved across words", "split"
 
 def repair_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
                       words: list[dict[str, Any]], pool: list[Path], check,
-                      line_beat: dict[Path, int] | None = None
+                      line_beat: dict[Path, int] | None = None, locked: set[int] | None = None
                       ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]],
                                  list[dict[str, Any]]]:
     """A Reel still whose own words keep it on screen past config.REEL_PHOTO_HOLD_MAX (fit_holds had no pause to
@@ -3584,7 +3593,7 @@ def repair_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations
         why = "no shot beside it to take the words"
         for side, cut in shifts:
             j = k + side
-            if not 0 <= j < len(out_s):
+            if not 0 <= j < len(out_s) or (locked and j in locked):
                 continue
             if _shot_kind(out_s[j]) is None:
                 why = "the shot beside it is not a still"
@@ -3620,6 +3629,8 @@ def repair_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations
         if len(hold["beats"]) != 1:
             return left(hold, "the hold runs over several beats")
         k = hold["beats"][0] - 1
+        if locked and k in locked:
+            return left(hold, "the words for your chosen photo need a shorter shot")
         move, no_move = shifted(k)
         if move is not None:
             first, new, out_d, gate = move.pop("_")
@@ -3794,7 +3805,7 @@ def still_shortfall(n_beats: int, media: List[Path]) -> int:
 
 def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], durations: List[float],
                         fits: Optional[Dict[int, bool]] = None, check=None, available: Optional[int] = None,
-                        merge: bool = True
+                        merge: bool = True, locked: set[int] | None = None
                         ) -> Tuple[List[Dict[str, Any]], List[Path], List[float], List[int], Dict[str, Any]]:
     """(beats, scenes, durations, where each old beat went (old index -> new index), report) with repeated stills'
     beats joined to neighbouring photo beats where the rules above allow (see above); nothing changes when no picture
@@ -3842,12 +3853,16 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
         now = ids()
         options = []
         for k in range(len(scenes) - 1, 0, -1):   # the hook (0) is never joined
+            if locked and locked.intersection(groups[k]):
+                continue
             if now[k] is None or now.count(now[k]) < 2:
                 continue
             first = now.index(now[k]) == k
             if first and not any(status[o] is False for o in groups[k]):
                 continue   # the first copy keeps the line it was judged right for (or not judged against)
             for j in (k - 1, k + 1):
+                if locked and 0 <= j < len(groups) and locked.intersection(groups[j]):
+                    continue
                 if 1 <= j < len(scenes) and now[j] is not None and durations[j] + durations[k] <= HELD_SHOT_MAX:
                     options.append((0 if now[j] == now[k] else 1, durations[j] + durations[k], -k, j))
         step = None
@@ -3956,7 +3971,9 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     places = " ".join(str(site.get(f) or "") for f in ("city", "region", "country"))
     cache = beat_images.load_fit_cache()
     looks_before = int(fit.get("crop_looks") or 0)
-    given_up: set[int] = set()   # beats nothing could settle
+    from .operator_photos import indices
+    chosen = indices(fit)
+    given_up = chosen.copy()   # never replace an explicit choice in a repeat repair
     grades: dict[str, str] = {}  # the details that are less than good
 
     def kinds(g: dict[str, Any]) -> set[str]:
@@ -4029,7 +4046,8 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
 
     while shared(gate):
         fits = set(fit.get("fits") or [])
-        targets = [b - 1 for beat, first in shared(gate) for b in ([beat, first] if beat in fits else [beat])
+        targets = [b - 1 for beat, first in shared(gate)
+                   for b in ([beat, first] if beat in fits or beat - 1 in chosen else [beat])
                    if b > 1 and b - 1 not in given_up]
         targets.sort(key=lambda k: k + 1 in fits)   # a line with no picture of its own gives way first
         if not targets:
@@ -4250,7 +4268,8 @@ def _what_to_do(gate: dict[str, Any], lines: list[str], storyboard: bool) -> str
     if gate.get("picture_lines"):
         if storyboard:
             return "edit the approved storyboard to show the detail in each complete sentence."
-        return ("add a photo in /photos showing the detail or event in the complete sentence, "
+        return ("add a photo in /photos showing the detail or event in the complete sentence. "
+                "Use /photos upload followed by the topic number and for “the complete sentence”, "
                 "or reword that sentence with Regenerate.")
     if storyboard:
         return "edit the approved storyboard so no photo is shown twice or stays longer than the limit."

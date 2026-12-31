@@ -644,7 +644,7 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         frames = extract_frames(video, times, work_dir / "qa_frames")
         content: List[dict] = []
         mark = prompt_fence.new_token()   # archive captions and film titles are quoted inside this call's fence
-        for i, (frame, beat) in enumerate(zip(frames, beats), 1):
+        for i, (frame, beat) in enumerate(zip(frames, beats, strict=True), 1):
             said = beat_prompt(i, beat, assets, stand_ins, about, mark)
             content += [{"type": "text", "text": said}, image_block(frame, 768)]
         manifest_path = video.with_suffix(".composition.json")

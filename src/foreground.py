@@ -196,6 +196,11 @@ def render_frames(folder: Path, scenes: list[Path], record: Row) -> list[Path]:
         if row["image"] == "detail" or "projection" in row:
             if not row.get("projection") or row["projection"] != projection(source, row["image"] == "detail"):
                 raise ValueError(f"Beat {k + 1} lost its checked detail mapping.")
+        if row.get("tier") == "operator":
+            from .operator_photos import valid
+            if not valid(row, k + 1) or sha256_file(source) != row.get("sha256"):
+                raise ValueError("The selected photo changed")
+            continue
         frame = row.get("foreground")
         if not clear(frame) or not valid_for(source, frame) or sha256_file(source) != row.get("sha256"):
             raise ValueError(f"Beat {k + 1} no longer has its checked picture and window.")

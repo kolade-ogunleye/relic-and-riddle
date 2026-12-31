@@ -4588,7 +4588,9 @@ class PipelineCoordinator:
         if payload.get("human_reviewed") or payload.get("origin") not in ("claude", "gemini-free"):
             return not_tried("the script is not the writer's")
         sentence = lw.sentence_of(payload.get("narration_script") or "", line["text"])
-        if not sentence or sentence in pl.protected_sentences(payload):
+        from src.operator_photos import requests
+        chosen = requests(topic["id"], payload.get("narration_script") or "", feedback)
+        if not sentence or sentence in chosen or sentence in pl.protected_sentences(payload):
             return not_tried("it is the opening, the payoff, the closing line or one with a figure the cover shows"
                              if sentence else "the script does not have it")
         left = config.RUN_DEADLINE_MINUTES * 60 - (worker_deadline.production_seconds(run_id) or 0)
@@ -4768,8 +4770,12 @@ class PipelineCoordinator:
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 note_check.unchanged(self._feedback(), request)
-                return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
-                                              saved_script, script_inputs, expected_note=request)
+                from src import operator_photos
+                final = self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
+                                               saved_script, script_inputs, expected_note=request)
+                ordered = operator_photos.requests(topic["id"], final["narration_script"], self._feedback())
+                operator_photos.prepare(ordered, scene_media)
+                return final
             payload = for_voice(payload, kept_words)
 
             timer.record("script_and_fact_check", time.perf_counter() - t0)
@@ -5649,13 +5655,19 @@ class PipelineCoordinator:
         # is left to the render's fallback cascade (src/picture_coverage.py).
         # With the payload, protected "marvel" lines the fact check supports with a source are kept from the writer and
         # routed to the render's cascade (illustration panel, 2026-11-02).
-        missing = pl.needs_rewrite(verdicts, payload)
+        from src.operator_photos import requests
+        ordered = requests(topic["id"], payload["narration_script"], self._feedback())
+
+        def unassigned(rows):
+            return [v for v in rows if " ".join(v["sentence"].split()) not in ordered]
+
+        missing = unassigned(pl.needs_rewrite(verdicts, payload))
         side_report: Dict[str, Any] = {}
         if missing:  # the picture side first: the reserve photos, then a bounded search for just these lines
             missing, verdicts, photos, side_report = self._picture_side(topic, run_id, run_dir, payload["narration_script"],
                                                                         verdicts, missing, photos)
-            missing = pl.needs_rewrite(verdicts, payload) if missing else missing
-        protected = pl.protected_sentences(payload)
+            missing = unassigned(pl.needs_rewrite(verdicts, payload)) if missing else missing
+        protected = [*pl.protected_sentences(payload), *ordered]
         final, final_verdicts, rewritten, left, why_left = payload, verdicts, [], [], ""
         if missing and for_pictures:
             # QF-14: a kept script written before the hook rule may open over the cap or on a label (blocking faults).
@@ -5736,7 +5748,8 @@ class PipelineCoordinator:
             if revised is not None:
                 again = pl.judge(revised["narration_script"], photos, title)
                 now = pl.sentences(revised["narration_script"])
-                still = pl.needs_rewrite(again, revised) if again is not None else [v for v in missing if v["sentence"] in now]
+                still = (unassigned(pl.needs_rewrite(again, revised)) if again is not None else
+                         [v for v in missing if v["sentence"] in now])
                 if still:
                     revised, why_left = None, "the rewording still names something no photo shows"
                 else:
@@ -5753,7 +5766,8 @@ class PipelineCoordinator:
         for text in pl.findings(rewritten, left, why_left):
             improve.note("video.picture_relevance", text, source="prevoice_lines")
         done = pl.keys(final["narration_script"], photos)
-        out = dict(final, **{pl.STAGE: {**done, "unshown": [v["sentence"] for v in pl.unshown(final_verdicts)],
+        unshown = unassigned(pl.unshown(final_verdicts))
+        out = dict(final, **{pl.STAGE: {**done, "unshown": [v["sentence"] for v in unshown],
                                         "rewritten": [v["sentence"] for v in rewritten],
                                         "left": [v["sentence"] for v in left],
                                         **({"pictured": side_report["covered"],
@@ -5871,7 +5885,7 @@ class PipelineCoordinator:
         return still, final_verdicts, pool_out, report
 
     def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True,
-                      kept=None, demoted=None, judged=None, last=False, storyboard=False, run_dir=None):
+                      kept=None, demoted=None, judged=None, last=False, storyboard=False, run_dir=None, pinned=None):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
@@ -5892,10 +5906,14 @@ class PipelineCoordinator:
                                           cancel=lambda: self._check_cancel(run_id),
                                           topic=topic, work_dir=run_dir, kept=kept, demoted=demoted,
                                           judged=judged, last=last, storyboard=storyboard,
+                                          **({"pinned": pinned} if pinned else {}),
                                           **({"reserve": reserve} if reserve else {}))
         except JobCancelled:
             raise
         except Exception as e:  # the check is a saving, never a new way for a run to fail
+            if pinned:
+                from src.visual_engine import MissingAssetsError
+                raise MissingAssetsError("Could not place your chosen photo. Check Pictures and retry.") from e
             log.warning("Picture-line check could not run (%s); the plan is kept.", e)
             return list(scenes), {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "unshown": [],
                                   "stopped": f"error: {e}"}
@@ -6154,8 +6172,9 @@ class PipelineCoordinator:
                 return (len(on) == credits or len(text) <= 2200) and check(picture, line)   # Instagram's limit
 
             try:
+                from src.operator_photos import indices
                 beats, scenes, durations, origin, repairs, unrepaired = repair_long_holds(
-                    beats, scenes, durations, words, pool, right, line_beat=line_beat)
+                    beats, scenes, durations, words, pool, right, line_beat=line_beat, locked=indices(fit_report))
             finally:
                 keep_looks()
             for row in unrepaired:
@@ -6328,9 +6347,11 @@ class PipelineCoordinator:
             fits.update({u["beat"] - 1: False for u in fit_report.get("unshown") or [] if isinstance(u.get("beat"), int)})
             check, keep_looks = self._line_check(run_id, topic, fit_report)
             try:
+                from src.operator_photos import indices
                 beats, scenes, durations, where, held = hold_for_short_pool(beats, scenes, durations, fits=fits,
                                                                              check=check, available=available,
-                                                                             merge=not storyboard)
+                                                                             merge=not storyboard,
+                                                                             locked=indices(fit_report))
             finally:
                 keep_looks()
             if held["merged"]:
@@ -6553,11 +6574,16 @@ class PipelineCoordinator:
         master_mp4 = run_dir / f"{tid}_master.mp4"
         caption_base, feedback, qa = payload["caption"], "", None
         fb = self._feedback()
+        from src import operator_photos, photo_directions
+        ordered = operator_photos.requests(tid, payload.get("narration_script", ""), fb)
+        choices = operator_photos.prepare(ordered, scene_media)
+        pins = operator_photos.locked(operator_photos.place(choices, run_dir, beats))
+        fit_pins = {"pinned": pins} if pins else {}
         if fb.get("reason") == "pictures":
             if not fb.get("first_topic"):
                 feedback = "The human reviewer sent the previous version back for its pictures."
             if fb.get("text") and _takes(plan_scenes, "operator_note"):
-                reel_title["operator_note"] = fb["text"]
+                reel_title["operator_note"] = photo_directions.without_orders(fb["text"])
         motion_memo: Dict[str, Any] = {}
         # The narration's own beats: every plan starts from them; a hold (_hold_short_pool) joins some for the video
         # it makes, and the video check numbers the beats that video has (`where` maps one to the other).
@@ -6620,6 +6646,8 @@ class PipelineCoordinator:
                 plan_kwargs = {**reserve_arg, **reel_title}
                 if attempt >= 2 and pinned_beats and _takes(plan_scenes, "pinned"):
                     plan_kwargs["pinned"] = pinned_beats
+                if pins:
+                    plan_kwargs["pinned"] = {**plan_kwargs.get("pinned", {}), **pins}
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
                 from src.scene_planner import STORYBOARD_NOTES, last_footage_trace
                 plan_trace = last_footage_trace()
@@ -6630,7 +6658,7 @@ class PipelineCoordinator:
                                                         kept=picture_coverage.kept_fallbacks(repair_rounds),
                                                         demoted=picture_coverage.demotions(repair_rounds),
                                                         judged=judged, last=attempt == 3,
-                                                        storyboard=plan_notes == STORYBOARD_NOTES)
+                                                        storyboard=plan_notes == STORYBOARD_NOTES, **fit_pins)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, beat_credits))
@@ -6679,13 +6707,13 @@ class PipelineCoordinator:
                 beats = plan_beats    # a fresh plan: from the narration's own beats again
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **reserve_arg,
-                                                            **reel_title)
+                                                            **reel_title, **fit_pins)
                 from src.scene_planner import last_footage_trace
                 plan_trace = last_footage_trace()
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, [],
                                                         file_findings=False, run_dir=run_dir, judged=judged,
                                                         last=attempt == 3,
-                                                        storyboard=plan_notes == STORYBOARD_NOTES)
+                                                        storyboard=plan_notes == STORYBOARD_NOTES, **fit_pins)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, []))
@@ -6699,6 +6727,7 @@ class PipelineCoordinator:
             payload["graphic_beats"] = [*(r for r in payload.get("graphic_beats") or [] if r.get("attempt") != attempt),
                                         *({**m, "attempt": attempt} for m in graphic_moves)]
             origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
+            bound = {}
             holds_repaired: list[dict[str, Any]] = []
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
                 from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
@@ -6754,6 +6783,11 @@ class PipelineCoordinator:
                                                          used_footage, scenes, cover=hero_img)
                     coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                 from src import picture_checks
+                if choices:
+                    confirmed = operator_photos.requests(tid, payload["narration_script"], self._feedback())
+                    if operator_photos.prepare(confirmed, scene_media) != choices:
+                        raise MissingAssetsError(photo_directions.STALE)
+                    bound = operator_photos.certify(choices, run_dir, beats, scenes, fit_report)
                 coverage_gate = picture_checks.check_plan(
                     run_dir, beats, scenes, fit_report, topic.get("title", ""), coverage_gate,
                     lambda: self._check_cancel(run_id))
@@ -6827,6 +6861,7 @@ class PipelineCoordinator:
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),
                                                                map_note(beats, scenes, candidates),
+                                                               operator_photos.note(fit_report),
                                                                fit_note(fit_report), hold_note(held, reserve_used, fit_report),
                                                                graphic_repair.withdrawal_note(run_dir),
                                                                graphic_repair.exclusion_note(run_dir)) if n)
@@ -6915,6 +6950,7 @@ class PipelineCoordinator:
                     allow_paid=paid_motion,
                     seed_dirs=self._previous_motion_dirs(),  # a regeneration keeps its paid clips
                     durations=durations,
+                    **({"keep_still": set(bound)} if bound else {}),
                 )
             payload["motion_note"] = (f"🤖 AI motion ({', '.join(motion_used)}) animates {len(motion_used)} real photo(s); "
                                       "the Reel carries the AI label") if motion_used else ""
@@ -6985,6 +7021,7 @@ class PipelineCoordinator:
                 run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"),
                 number_ground=lambda k, said, pool=[*candidates, *reserve], shown=on_beats: self._number_ground(
                     run_dir, said, pool, [*shown[:k], *shown[k + 1:], *([hero_img] if hook else [])], credit))
+            operator_photos.check_media(bound, render_scenes)
             if any("ground" in r for r in payload["graphics_on_beats"]):
                 # the photo a card stands on is shown: credited like a beat's photo, through the plan's clip, which
                 # names it (graphics._stand_on); one it stood on in an earlier pass and left is credited no more
@@ -7240,6 +7277,7 @@ class PipelineCoordinator:
                 1 for i in payload["video_check"]["issues"] if isinstance(i, dict) and i.get("warning"))
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:  # the findings stand as they were
             log.warning("Picture coverage could not grade the video check (%s); its findings stand.", e)
+        operator_photos.bind_review(master_mp4, payload)
         (run_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2) if qa else "null", encoding="utf-8")
         log.info("%s", re.sub(r"<[^>]+>", "", payload["qa_summary"]).replace("\n", " | "))
         self._fit_slides(topic, run_dir, payload)

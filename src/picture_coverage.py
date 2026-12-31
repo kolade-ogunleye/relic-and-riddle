@@ -58,6 +58,7 @@ VISUAL_CLASSES = (NAMED_SUBJECT, KIND_OF_THING, ABSTRACT)
 
 # ------------------------------------------------------------------ the fallback cascade (at the render)
 EXACT = "exact"
+OPERATOR = "operator"  # A requested photo still needs the final on-screen review, never a cascade downgrade.
 SAME_KIND = "same_kind"
 DETAIL_CROP = "detail_crop"
 ARCHIVE_FILM = "archive_film"
@@ -814,6 +815,11 @@ def sentence_problems(record: dict[str, Any], *, before_windows: bool = False) -
             problems.append(n)
             continue
         if row.get("tier") in (MAP, GRAPHIC, ARCHIVE_FILM, RECONSTRUCTION) and not row.get("image"):
+            continue
+        if row.get("tier") == OPERATOR:
+            from .operator_photos import valid
+            if row.get("planned_visual") not in VISUAL_CLASSES or not valid(row, n):
+                problems.append(n)
             continue
         valid = (row.get("beat") == n and row.get("image") in ("photo", "detail")
                  and row.get("planned_visual") in VISUAL_CLASSES

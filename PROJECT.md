@@ -225,6 +225,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/onnx_session.py` | DirectML adapter selection for the ONNX image models. |
 | `src/openai_llm.py` | OpenAI, the last model tier (rc-openai): takes a structured call the Gemini and Claude tiers could not, within its own monthly cap (off by default). |
 | `src/operator_jobs.py` | Cooperative operator jobs. |
+| `src/operator_photos.py` | Places an operator’s chosen photo on the spoken line, checks the source through the final cut and requires video review. |
 | `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
 | `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |
 | `src/photo_fitness.py` | Is a photograph fit for the window it is put in? One measure, used by every picker and cropper (design-freeze cycle 5, PHOTO stream). |

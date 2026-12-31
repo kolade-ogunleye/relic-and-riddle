@@ -53,11 +53,15 @@ class Checks:
         self.subject, self.folder = subject, folder
         self.max_calls, self.cancel = max_calls, cancel
         self.contexts = [(v or {}).get("identification") for v in plan] if plan is not None else [None] * len(lines)
+        from .operator_photos import indices
+        self.operator = indices(report)
 
     def cached(self, k: int, path: Path) -> Row | None:
         return known(self.cache, Path(path), self.lines[k], self.subject, self.folder, context=self.contexts[k])
 
     def look(self, k: int, path: Path, *, known_only: bool = False, count: bool = True) -> Row | None:
+        if k in self.operator:
+            return None
         line, report = self.lines[k], self.report
         if not line or not path.is_file() or not still_kind(path):
             return None
@@ -131,6 +135,12 @@ def record(folder: Path, beats: list[Row], scenes: list[Path], report: Row, subj
         current = plan[k] or {}
         line = str(current.get("sentence") or "")
         visual = plan_visual(str(current.get("kind") or ""), current.get("visual"))
+        if row["tier"] == pc.OPERATOR:
+            from .operator_photos import annotate
+            row.update(match=pc.UNJUDGED)
+            if kind == "photo":
+                annotate(row, report, scene, line, visual)
+            continue
         hit = known(cache, Path(scene), line, subject, folder, context=current.get("identification"))
         if not hit or k >= len(keys) or not keys[k] or keys[k] != hit.get("key"):
             hit = {}
@@ -244,6 +254,10 @@ def release(folder: Path, payload: Row, composition: Row | None) -> Row | None:
     bad = pc.sentence_problems(saved)
     if bad:
         row["detail"] = "A picture does not match the full sentence at beat " + ", ".join(map(str, bad)) + "."
+        return row
+    from .operator_photos import reviewed
+    if not reviewed(saved, payload, bound):
+        row["detail"] = "A photo you chose still needs the on-screen check on this exact video."
         return row
     row.update(status="pass", detail="The final stills and details were checked against their complete sentences.")
     return row

@@ -135,15 +135,20 @@ production voices with ElevenLabs itself. Rules:
   | `OPENAI_MID_MODEL` | `gpt-6.2-sol` | ideas and the post reader, once switched on |
   | `OPENAI_LIGHT_MODEL` | `gpt-6.1-terra` | small tasks, a script's copy edit and shortening, once switched on |
 
-  A model name `src/openai_llm.PRICES` has no price for keeps OpenAI off, and the page says which. The switch is
-  kept with the models it was confirmed for: after a change of `OPENAI_MODEL` or `OPENAI_LIGHT_MODEL`, or once the
-  newest comparison that decided for these models is not a pass, OpenAI is the last tier only again until the
-  operator confirms the question for the new models or a new comparison passes; the page says which it is and how
-  to put it right. A comparison's folder counts only under its own name (`<UTC>` as `20261229T000000Z`): a copy
-  under another name is not read. The day's brake stops a new large request while less than one request's hold is
-  left under it, so the day ends up to one hold below the brake; the page says how many still fit. The measurements (`/claude openai compare`, `pictures`, `facts`,
-  `checker`) run on the development bot only; the price of an OpenAI web search in `facts` is unverified and its
-  question says so.
+  An unpriced model keeps OpenAI off. The confirmation covers the three selected models,
+  their rates, the deployment environment, the monthly cap and the daily brake. Only the
+  latest question can be answered. It expires after five minutes. Dismissing the question
+  or changing the switch invalidates it. Changing any of the three model names requires
+  fresh confirmation for OpenAI to take second place. A later failed writer comparison
+  returns it to last place until a new comparison passes. A comparison folder must name
+  a valid UTC date and time, for example `20261229T000000Z`.
+
+  Each reservation includes the highest applicable input rate, including cache writes,
+  and the full output allowance. A completed response with missing or invalid usage
+  retains its reservation. A damaged reservation blocks new requests and the page reports
+  that remaining capacity is unknown. The measurements (`/claude openai compare`, `pictures`,
+  `facts`, `checker`) run on the development bot only. The price of an OpenAI web search
+  in `facts` is unverified, as stated on the confirmation page.
 - **Telegram review safety (TG G1).** A post is now checked against the posting
   copy its review card showed, by a digest recorded with that copy. At the first
   start after the upgrade, a one-time migration stamps the digest on approvals

@@ -29,7 +29,7 @@ that tool all the same, for a measurement only (src/openai_eval.py): whether its
 import logging
 import time
 from datetime import UTC, datetime
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -193,17 +193,40 @@ def _prices(model: str, tokens_in: int) -> tuple:
     return tiers[1] if tokens_in > LONG_CONTEXT_TOKENS else tiers[0]
 
 
+def _counts(usage: Any, *, allow_empty: bool = False) -> tuple[int, int] | None:
+    """An incomplete reply cannot settle an outstanding reservation at zero."""
+    sent, received = getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None)
+    if type(sent) is int and type(received) is int and sent >= 0 and received >= 0:
+        if sent > 0 or (allow_empty and received == 0):
+            return sent, received
+    return None
+
+
+def _cache_count(data: Any, name: str) -> int:
+    value = getattr(data, name, None)
+    if value is None:
+        return 0
+    if type(value) is not int or value < 0:
+        raise ValueError("Invalid cache usage.")
+    return value
+
+
 def call_cost(model: str, usage) -> float:
     """The estimated USD cost of one response's `usage` on `model` (PRICES). Cache writes the reply splits by
     retention are priced at their own rate; any it does not split, at the dearer 12-hour rate."""
-    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
-    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+    counts = _counts(usage, allow_empty=True)
+    if counts is None:
+        raise ValueError("Missing or invalid OpenAI token counts.")
+    tokens_in, tokens_out = counts
     details = getattr(usage, "input_tokens_details", None)
-    cached = int(getattr(details, "cached_tokens", 0) or 0)
-    written = int(getattr(details, "cache_write_tokens", 0) or 0)
+    cached = _cache_count(details, "cached_tokens")
+    written = _cache_count(details, "cache_write_tokens")
     split = getattr(details, "cache_write_tokens_details", None)
-    written_30m = int(getattr(split, "ttl_30m_tokens", 0) or 0)
-    written_12h = max(0, written - written_30m)
+    written_30m = _cache_count(split, "ttl_30m_tokens")
+    if (cached + written > tokens_in
+            or written_30m + _cache_count(split, "ttl_12h_tokens") > written):
+        raise ValueError("Cache counts exceed the reported tokens.")
+    written_12h = written - written_30m
     price_in, price_cached, price_out, price_30m, price_12h = _prices(model, tokens_in)
     plain = max(0, tokens_in - cached - written)
     return (plain * price_in + cached * price_cached + written_30m * price_30m + written_12h * price_12h
@@ -357,8 +380,9 @@ def _answer(response, schema: type[T]) -> T:
 
 def _record_spend(model: str, usage, task_class: str, searches: int = 0) -> bool:
     """Writes a served request's cost. False when it could not be written: its hold then stays (_request)."""
-    if usage is None:
-        return True
+    if _counts(usage) is None:
+        log.warning("The OpenAI answer lacks valid usage. Its full reservation stays in the ledger.")
+        return False
     try:
         cost = call_cost(model, usage) + searches * UNVERIFIED_WEB_SEARCH_PRICE
         _db().record_llm_usage(f"{model} (OpenAI fallback)", int(getattr(usage, "input_tokens", 0) or 0),
@@ -412,10 +436,10 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
 
     def recorded(outcome: str = "ok") -> None:
         usage = getattr(response, "usage", None)
+        sent, received = _counts(usage) or (0, 0)
         record_llm_call(current_task(), model, time.perf_counter() - started, role=role,
-                        **({} if outcome == "ok" else {"outcome": outcome}),
-                        tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
-                        tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
+                        outcome=outcome,
+                        tokens_in=sent, tokens_out=received,
                         attempts=[{"key": "openai", "status": status,
                                    "seconds": round(time.perf_counter() - started, 2)}])
     try:
@@ -448,9 +472,7 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
                 raise translated from e
             raise translated from None   # a rejected key's message is not chained into the traceback
         usage = getattr(response, "usage", None)
-        if usage is None:   # an answer that told no usage was billed all the same: its input, as a timeout's
-            booked = _record_estimate(model, estimated_input_tokens(system, prompt), task_class)
-        booked = _record_spend(model, usage, task_class, _searches(response)) and booked
+        booked = _record_spend(model, usage, task_class, _searches(response))
         result = read(response)
     except LLMError as e:
         status = status if status != "ok" else type(e).__name__

@@ -85,7 +85,7 @@ def unset(tiers, monkeypatch, tmp_path):
 def second(unset):
     """... and OpenAI switched on, as the confirmed question does it after a writer comparison that passed."""
     _record()
-    openai_tier.answer(unset.db, "v2.openaion", "")
+    openai_tier.answer(unset.db, *_confirmation(unset.db))
     assert openai_tier.second(unset.db)
     return unset
 
@@ -120,9 +120,9 @@ def test_the_new_order_needs_openai_switched_on(second, monkeypatch):
     monkeypatch.setattr(config, "OPENAI_FALLBACK", True)
     openai_tier.answer(second.db, "v2.openaiset", "off")
     assert free_llm.call("s", "p", Out).note == "gemini" and second.openai.asked == []
-    openai_tier.answer(second.db, "v2.openaiset", "on")              # typed or tapped: it asks, and changes nothing
+    _, rows = openai_tier.answer(second.db, "v2.openaiset", "on")
     assert free_llm.call("s", "p", Out).note == "gemini" and second.openai.asked == []
-    openai_tier.answer(second.db, "v2.openaion", "")                 # the question's own button
+    openai_tier.answer(second.db, *rows[0][0]["callback_data"].split(":", 1))
     assert free_llm.call("s", "p", Out).ok and len(second.openai.asked) == 1
 
 
@@ -202,7 +202,7 @@ def test_the_most_a_request_may_cost_is_held_before_it_is_sent(second):
     second.use(openai_fake=FakeOpenAI(answer=answer))
     assert free_llm.call("s", "p" * 3000, Out, max_tokens=1000).ok
     tokens = openai_llm.estimated_input_tokens("s", "p" * 3000)
-    most = (tokens * 8.00 + (1000 + openai_llm.REASONING_RESERVE_TOKENS) * 40.00) / 1e6
+    most = (tokens * 20.00 + (1000 + openai_llm.REASONING_RESERVE_TOKENS) * 40.00) / 1e6
     assert len(held) == 1 and float(held[0][0].split("|")[0]) == pytest.approx(most)
     with second.db._conn() as conn:   # the real cost took its place
         assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'openai:hold:%'").fetchone()[0] == 0
@@ -779,10 +779,10 @@ def test_a_measurement_stops_before_its_limit(second, tmp_path, monkeypatch):
         second.db.record_llm_usage("gpt-6.2-astra (OpenAI fallback)", 1, 1, 1, 1.0, task="openai-fallback:light")
         return "ANSWER: 1518", ["https://example.org/p"]
     monkeypatch.setattr(openai_llm, "searched", searched)
-    said, _ = openai_eval.job(None, second.db, "facts", {"models": ["gpt-6.2-astra"]}, 2.5)
+    said, _ = openai_eval.job(None, second.db, "facts", {"models": ["gpt-6.2-astra"]}, 2.75)
     where = next((tmp_path / "data" / "evals" / "openai_facts").glob(f"{stamp}*"))
     assert openai_eval.FACTS_MARK in (where / "pass_mark.md").read_text(encoding="utf-8")
-    assert "It stopped early: the limit of $2.50" in said
+    assert "It stopped early: the limit of $2.75" in said
     assert len(json.loads((where / "rows.json").read_text(encoding="utf-8"))) == 2
     assert openai_llm.month_spend() == pytest.approx(2.0)              # the third request was never sent
 
@@ -853,12 +853,13 @@ def test_turning_openai_on_asks_first_with_the_models_the_prices_the_cap_and_the
                      "At most <b>$20.00</b> a calendar month and <b>$5.00</b> a day", "a writing request at $1.64",
                      "The newest writer comparison passed for these models", "This counts development only"):
             assert said in text, said
-        assert [[b["callback_data"] for b in row] for row in buttons[:2]] == [["v2.openaion:"], ["v2.openai:"]]
+        assert buttons[0][0]["callback_data"].startswith("v2.openaion:")
+        assert buttons[1][0]["callback_data"] == "v2.openai:dismiss " + buttons[0][0]["callback_data"].split(":")[1]
         assert telegram_ui.long_labels(buttons) == [] and sum(b == control.HOME for row in buttons for b in row) == 1
     assert "v2.openaiask" in telegram_ui.OPENS_ONLY and "v2.openaion" in telegram_ui.STARTS
     assert {"v2.openaiask", "v2.openaion"} <= telegram_ui.NOT_REPLAYABLE
     assert control.AUDIT_NAMES["v2.openaiask"] == "Turn OpenAI on?"
-    text, rows = handler("v2.openaion", "")
+    text, rows = handler(*buttons[0][0]["callback_data"].split(":", 1))
     assert "Turned on" in text and openai_tier.second(db) and rows[0][0]["callback_data"] == "v2.openaiset:off"
     assert "Already on" in handler("v2.openaiask", "")[0]
     text, rows = handler("v2.openaiset", "last")                         # back to what rc103 did, without a new PASS
@@ -1126,10 +1127,12 @@ def test_a_request_that_was_never_served_releases_its_hold(second):
 def test_a_measurements_price_is_what_its_requests_are_held_at(second):
     reserve = openai_llm.REASONING_RESERVE_TOKENS
     hold = openai_eval.request_hold
-    assert hold("pictures", TOP) == pytest.approx((4000 * 8 + (800 + reserve) * 40) / 1e6)             # about $1.06
-    assert hold("facts", TOP) == pytest.approx((75_500 * 8 + (2000 + reserve) * 40) / 1e6 + 5 * 0.01)   # about $1.73
-    assert hold("checker", TOP) == pytest.approx((14_000 * 8 + (8000 + reserve) * 40) / 1e6)            # about $1.43
-    assert 1.0 < hold("pictures", TOP) < 1.1 and 1.7 < hold("facts", TOP) < 1.8 and 1.4 < hold("checker", TOP) < 1.5
+    assert hold("pictures", TOP) == pytest.approx((4000 * 20 + (800 + reserve) * 40) / 1e6)
+    assert hold("facts", TOP) == pytest.approx((75_500 * 20 + (2000 + reserve) * 40) / 1e6 + 5 * 0.01)
+    assert hold("checker", TOP) == pytest.approx((14_000 * 20 + (8000 + reserve) * 40) / 1e6)
+    assert hold("pictures", TOP) == pytest.approx(1.112)
+    assert hold("facts", TOP) == pytest.approx(2.64)
+    assert hold("checker", TOP) == pytest.approx(1.6)
     both = [TOP, SMALL]
     assert openai_eval.estimate("pictures", 10, both) == pytest.approx(
         10 * (hold("pictures", TOP) + hold("pictures", SMALL)))
@@ -1168,7 +1171,7 @@ def test_a_job_that_cannot_pay_for_its_first_request_refuses_before_anything_is_
     monkeypatch.setattr(config, "OPENAI_MONTHLY_BUDGET_USD", 60.0)
     asked = []
     monkeypatch.setattr(free_llm, "billed", lambda ask, what, task_class="heavy", **k: asked.append(what))
-    why = r"A limit of \$1.00 cannot pay for the first request: one is held at up to \$1.76 "
+    why = r"A limit of \$1.00 cannot pay for the first request: one is held at up to \$2.67 "
     with pytest.raises(Refusal, match=why):
         openai_eval.screen(second.db, "facts max 1")
     with pytest.raises(Refusal, match="cannot pay for the first request"):
@@ -1400,7 +1403,7 @@ def test_with_a_switch_nobody_set_the_days_brake_does_not_count(unset):
         assert free_llm.call("s", "p", Out).ok                          # as rc103: asked until the cap is spent
     assert len(state.openai.asked) == 1
     _record()
-    openai_tier.answer(state.db, "v2.openaion", "")                     # switched on: now the brake counts
+    openai_tier.answer(state.db, *_confirmation(state.db))
     assert openai_tier.limited(state.db) and "brake" in openai_tier.not_now(db=state.db)
     with pytest.raises(openai_tier.OpenAIBudgetExceeded, match="brake for the day"):
         openai_tier.hold(0.01)
@@ -1480,7 +1483,8 @@ def test_the_guide_and_the_module_list_what_differs_from_rc103_before_the_switch
 # ------------------------------------------------------------------ N2: on is tied to what was confirmed
 def test_other_models_than_the_confirmed_ones_are_not_second_and_the_page_says_why(second, monkeypatch):
     db = second.db
-    assert openai_tier.switched_for(db) == {"heavy": TOP, "light": SMALL} and openai_tier.not_second(db) == ""
+    assert openai_tier.switched_for(db) == {"heavy": TOP, "light": SMALL, "mid": MID}
+    assert openai_tier.not_second(db) == ""
     monkeypatch.setattr(config, "OPENAI_MODEL", MID)                    # priced, and never measured as the writer
     assert openai_tier.switch(db) == "on" and not openai_tier.second(db) and not openai_tier.on(db)
     with llm.task("script_writing"):
@@ -1499,9 +1503,10 @@ def test_other_models_than_the_confirmed_ones_are_not_second_and_the_page_says_w
     _record(heavy=MID, stamp="20261229T070000Z")                        # measured and passed: it asks to confirm
     assert "tap Turn OpenAI on to confirm the new ones" in openai_tier.screen(db)[0]
     assert not openai_tier.second(db)                                   # a PASS alone confirms nothing
-    assert "<b>Turn OpenAI on?</b>" in openai_tier.answer(db, "v2.openaiask", "")[0]
-    assert "Turned on" in openai_tier.answer(db, "v2.openaion", "")[0]
-    assert openai_tier.second(db) and openai_tier.switched_for(db) == {"heavy": MID, "light": SMALL}
+    text, rows = openai_tier.answer(db, "v2.openaiask", "")
+    assert "<b>Turn OpenAI on?</b>" in text
+    assert "Turned on" in openai_tier.answer(db, *rows[0][0]["callback_data"].split(":", 1))[0]
+    assert openai_tier.second(db) and openai_tier.switched_for(db) == {"heavy": MID, "light": SMALL, "mid": MID}
     monkeypatch.setattr(config, "OPENAI_MODEL", TOP)                    # and back: not what was confirmed last
     assert not openai_tier.second(db)
     with second.db._conn() as conn:                                     # a switch with no models kept is not second
@@ -1678,3 +1683,128 @@ def test_whether_openai_wrote_is_decided_in_one_place(tiers, monkeypatch):
     used = sorted(name for name, text in source.items() if "is_openai_model(" in text)
     assert used == ["openai_llm.py"]                                    # elsewhere: openai_llm.wrote
     assert source["openai_llm.py"].count("is_openai_model(") == 2      # its definition, and wrote()
+
+
+def _confirmation(db):
+    _, rows = openai_tier.ask(db)
+    return rows[0][0]["callback_data"].split(":", 1)
+
+
+@pytest.mark.parametrize("change", ["writer", "ideas", "small", "price", "cap", "brake", "environment", "no prompt"])
+def test_old_confirmation_never_enables_terms_that_were_not_shown(unset, monkeypatch, change):
+    db = unset.db
+    _record()
+    command, receipt = _confirmation(db)
+    if change == "writer":
+        monkeypatch.setattr(config, "OPENAI_MODEL", MID)
+        _record(heavy=MID, stamp="20261229T233500Z")
+    if change == "ideas":
+        monkeypatch.setattr(config, "OPENAI_MID_MODEL", TOP)
+    if change == "small":
+        monkeypatch.setattr(config, "OPENAI_LIGHT_MODEL", MID)
+        _record(light=MID, stamp="20261229T233500Z")
+    if change == "price":
+        monkeypatch.setitem(openai_llm.PRICES, MID, openai_llm.PRICES[TOP])
+    if change == "cap":
+        monkeypatch.setattr(config, "OPENAI_MONTHLY_BUDGET_USD", 15)
+    if change == "brake":
+        db.set_setting(openai_tier.BRAKE, "4")
+    if change == "environment":
+        monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "isolated")
+    if change == "no prompt":
+        receipt = ""
+    assert not openai_tier.may_switch_on(db)
+    controller = control.make_command_handler(db, lambda: None, lambda: "started")
+    controller(command, receipt)
+    assert not openai_tier.second(db) and openai_tier.switch(db) == ""
+    assert not openai_tier.switched_for(db)
+
+
+def test_new_confirmation_is_one_use_even_after_switching_back_off(unset, monkeypatch):
+    db = unset.db
+    _record()
+    command, receipt = _confirmation(db)
+    assert len((command + ":" + receipt).encode()) <= 64
+    openai_tier.answer(db, command, receipt)
+    assert openai_tier.second(db)
+    openai_tier.answer(db, "v2.openaiset", "off")
+    openai_tier.answer(db, command, receipt)
+    assert openai_tier.switch(db) == "off"
+    openai_tier.answer(db, *_confirmation(db))
+    assert openai_tier.second(db)
+    monkeypatch.setattr(config, "OPENAI_MID_MODEL", TOP)
+    assert not openai_tier.second(db)
+
+
+@pytest.mark.parametrize("stamp", ["20261299T299999Z", "20270229T230000Z", "20261229T240000Z", "20261229T235960Z"])
+def test_folders_with_impossible_timestamps_cannot_reverse_a_failure(unset, stamp):
+    _record(verdict="fail", stamp="20261229T010000Z")
+    _record(stamp=stamp)
+    assert "ended in a FAIL" in openai_tier.may_switch_on(unset.db)
+
+
+@pytest.mark.parametrize("bad", ["-4.00|2099-01-01T00:00:00+00:00", "nan|a", "-inf|a", "2", "3|soon",
+                                 "1|2026-12-29T00:00:00", "0.00|2099-01-01T00:00:00+00:00"])
+def test_invalid_reservations_cannot_release_room_or_change_the_ledger(unset, bad):
+    db = unset.db
+    db.set_setting(openai_tier.HOLD + "old", bad)
+    with pytest.raises(openai_tier.NotAsked):
+        openai_tier.hold(0.01)
+    assert openai_tier.room(db)[0] == 0
+    assert db.get_setting(openai_tier.HOLD + "old") == bad
+    assert openai_llm.month_spend() == 0
+
+
+@pytest.mark.parametrize("model", [TOP, MID, SMALL, "gpt-6-luna"])
+@pytest.mark.parametrize("tokens", [1000, 400_000])
+def test_reservation_covers_the_highest_valid_cache_price(model, tokens):
+    usage = _usage(tokens, 100)
+    usage.input_tokens_details.cache_write_tokens = tokens
+    assert openai_tier.most(model, tokens, 100) >= openai_llm.call_cost(model, usage)
+
+
+@pytest.mark.parametrize("usage", [SimpleNamespace(), _usage(0, 0), _usage(-1, 30), _usage(1200, -1),
+                                   _usage(45, 20, cached=60), SimpleNamespace(input_tokens=15)])
+def test_a_malformed_usage_reply_cannot_clear_its_spending_hold(second, usage):
+    second.use(openai_fake=FakeOpenAI(answer=_response(usage=usage)))
+    result = free_llm.call("s", "p", Out, max_tokens=1000)
+    assert result.ok and len(_holds(second.db)) == 1
+    assert openai_llm.month_spend() == 0
+
+
+@pytest.mark.parametrize("action", ["dismiss", "new question", "switch", "pass withdrawn", "expired"])
+def test_answer_belongs_to_the_current_open_question_only(unset, action, monkeypatch):
+    db = unset.db
+    _record()
+    handler = control.make_command_handler(db, lambda: None, lambda: "started")
+    _, buttons = handler("v2.openaiask", "")
+    command, token = buttons[0][0]["callback_data"].split(":", 1)
+    if action == "dismiss":
+        handler(*buttons[1][0]["callback_data"].split(":", 1))
+    if action == "new question":
+        new = _confirmation(db)
+    if action == "switch":
+        handler("v2.openaiset", "off")
+        handler("v2.openaiset", "last")
+    if action == "pass withdrawn":
+        _record(verdict="fail", stamp="20261230T010000Z")
+        handler(command, token)
+        assert not openai_tier.second(db)
+        _record(stamp="20261230T020000Z")
+    if action == "expired":
+        now = openai_tier.time.time()
+        monkeypatch.setattr(openai_tier.time, "time", lambda: now + 301)
+    assert not openai_tier.may_switch_on(db)
+    handler(command, token)
+    assert not openai_tier.second(db)
+    if action == "new question":
+        handler(*new)
+        assert openai_tier.second(db)
+
+
+def test_missing_usage_after_a_real_answer_still_keeps_the_hold(second):
+    reply = _response()
+    reply.usage = None
+    second.use(openai_fake=FakeOpenAI(answer=reply))
+    assert free_llm.call("s", "p", Out, max_tokens=1000).ok
+    assert len(_holds(second.db)) == 1 and openai_llm.month_spend() == 0

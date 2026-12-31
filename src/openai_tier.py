@@ -50,6 +50,7 @@ import contextvars
 import html
 import json
 import logging
+import math
 import re
 import sqlite3
 import time
@@ -66,7 +67,7 @@ from .llm import BudgetExceeded, LLMError
 log = logging.getLogger(__name__)
 
 SWITCH, BRAKE, STATE, HOLD = "openai:switch", "openai:brake_usd", "openai:state", "openai:hold:"
-SWITCHED_FOR = "openai:switched_on_for"   # the writing models the confirmed question showed (`writing_models`)
+SWITCHED_FOR = "openai:switched_on_for"   # the writing models and the ideas model shown in the question
 # Dollars a day. The least is above what one writing request of the top model is held at (`writing_hold`: $1.64 and its
 # input at the prices of 2026-12-08), so no brake that can be chosen serves none of them; the page says so should a
 # dearer model ever make it too small (`lines`).
@@ -240,7 +241,7 @@ def switch(db: Any = None) -> str:
 
 
 def switched_for(db: Any = None) -> dict[str, str]:
-    """The writing models OpenAI was switched on for, {} when none are kept."""
+    """The exact model choices enabled by the operator."""
     try:
         got = json.loads((db or _db()).get_setting(SWITCHED_FOR) or "{}")
     except ValueError:
@@ -259,7 +260,9 @@ def not_second(db: Any = None) -> str:
     db = db or _db()
     if switch(db) != "on" or not allowed():
         return ""
-    was, now = switched_for(db), writing_models()
+    was, now = switched_for(db), {**writing_models(), MID: _names()[MID]}
+    if was and was.get(MID) != now[MID]:
+        return ("The ideas model changed after confirmation. Tap Turn OpenAI on to review the models again.")
     if was != now:
         other = (f"It was switched on for {_writers(was)}" if was else "The models it was switched on for are not kept")
         fix = ("put the old names back in the settings and restart, or tap Turn OpenAI on to confirm the new ones"
@@ -308,6 +311,16 @@ PASS_RECORD = "pass_mark.json"           # in a comparison's folder: each OpenAI
 RECORD_FOLDER = re.compile(r"\d{8}T\d{6}Z")
 
 
+def _dated(folder: str) -> bool:
+    if not RECORD_FOLDER.fullmatch(folder):
+        return False
+    try:
+        datetime.strptime(folder, "%Y%m%dT%H%M%SZ")
+    except ValueError:
+        return False
+    return True
+
+
 def writer_pass() -> str:
     """Why no passed writer comparison stands for the models that would write now, "" when one does. Of the recorded
     comparisons, the newest that decided for these models (PASS or FAIL) counts: a later FAIL takes an earlier PASS
@@ -315,7 +328,7 @@ def writer_pass() -> str:
     for the models it was written with, large and small calls, so another OPENAI_MODEL or OPENAI_LIGHT_MODEL needs a
     comparison of its own. The record is on the machine that measured: it has to be on this one."""
     found = sorted((p for p in comparison_folder().glob(f"*/{PASS_RECORD}")
-                    if RECORD_FOLDER.fullmatch(p.parent.name)), reverse=True)
+                    if _dated(p.parent.name)), reverse=True)
     now = writing_models()
     models = _writers(now)
     start = "/claude openai compare on the test bot measures it"
@@ -391,8 +404,12 @@ def _amount(key: str, value: Any) -> tuple[float, str]:
     so nothing more is sent, and the call ends as if OpenAI had not been ready."""
     usd, _, until = str(value).partition("|")
     try:
-        return float(usd), until
-    except ValueError:
+        amount = float(usd)
+        stop = datetime.fromisoformat(until)
+        if not math.isfinite(amount) or amount <= 0 or stop.tzinfo is None:
+            raise ValueError
+        return amount, stop.astimezone(UTC).isoformat()
+    except (ValueError, OverflowError):
         raise NotAsked(f"OpenAI is not asked: a hold in its ledger cannot be read ({key}).") from None
 
 
@@ -437,6 +454,8 @@ def hold(usd: float) -> str:
     NotAsked when a hold cannot be read). Decided in one transaction with what every other process holds, so calls
     side by side cannot pass the cap together. The day's brake counts only once OpenAI was switched on (`limited`): a
     switch nobody set has the month's cap alone, as rc103. 0: only asks."""
+    if not math.isfinite(usd) or usd < 0:
+        raise NotAsked("The request has no valid cost.")
     db, now = _db(), datetime.now(UTC)
     limit, day_limit, key, by_day = cap(), brake(db), HOLD + uuid.uuid4().hex, limited(db)
     with db._conn() as conn:
@@ -468,7 +487,9 @@ def most(model: str, tokens_in: int, tokens_out: int, searches: int = 0) -> floa
     """The most one request may cost: its input and all the output it may use at the list price, and its searches."""
     from .openai_llm import UNVERIFIED_WEB_SEARCH_PRICE, _prices
     price = _prices(model, tokens_in)
-    return (tokens_in * price[0] + tokens_out * price[2]) / 1e6 + searches * UNVERIFIED_WEB_SEARCH_PRICE
+    # Cache writes can cost more than plain input. Include the largest possible input rate in the hold.
+    return (tokens_in * max(price[0], price[1], price[3], price[4]) + tokens_out * price[2]) / 1e6 + (
+        searches * UNVERIFIED_WEB_SEARCH_PRICE)
 
 
 def writing_hold() -> float:
@@ -628,16 +649,20 @@ def room(db: Any, now: datetime | None = None) -> tuple[int, int | None]:
     """How many whole writing requests of the top model still fit: (in what is left of the month's cap, under what is
     left of the day's brake; None while the brake does not count, `limited`). Counted as `hold` decides, with what is
     under way and without a request's input, so each number is the most that can fit."""
+    try:
+        return _room(db, now)
+    except NotAsked:
+        return 0, 0 if limited(db) else None
+
+
+def _room(db: Any, now: datetime | None) -> tuple[int, int | None]:
     now = now or datetime.now(UTC)
     one = writing_hold()
     with db._conn() as conn:
         month, today = _spent_month(conn, now), _spent_today(conn, now)
         under_way = 0.0
-        for (value,) in conn.execute("SELECT value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
-            try:
-                under_way += float(str(value).partition("|")[0])
-            except ValueError:   # `hold` refuses while it stands; the page only counts
-                continue
+        for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
+            under_way += _amount(key, value)[0]
 
     def fit(limit: float, used: float) -> int:
         return max(int((limit - used - under_way + 1e-9) // one), 0) if one > 0 and used < limit else 0
@@ -672,7 +697,11 @@ def lines(db: Any, now: datetime | None = None) -> list[str]:
     held, stop, limit = writing_hold(), brake(db), cap()
     if not allowed() or switch(db) == "off" or held <= 0:
         return out
-    in_month, in_day = room(db, now)
+    try:
+        in_month, in_day = _room(db, now)
+    except NotAsked:
+        return [*out, "⚠️ Room this month is unknown. A spending hold cannot be read. "
+                "No more OpenAI requests can start until its record is repaired."]
     aside = f"each is set aside at ${held:.2f} and its input before it is sent"
     if in_month == 0 and month < limit:   # also a cap below one hold, switched on or not: never refused in silence
         out.append(f"⚠️ No large writing request fits in what is left of this month's cap (${limit - month:.2f} of "
@@ -724,26 +753,60 @@ def screen(db: Any, note: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     return "\n".join(text), rows
 
 
+def _terms(db: Any) -> dict[str, Any]:
+    """All three jobs, including the ideas model, and the rates and limits in the question."""
+    from .openai_llm import PRICES
+
+    names = _names()
+    return {"models": names, "prices": {name: [list(tier) for tier in PRICES.get(model, ())]
+                                        for name, model in names.items()},
+            "monthly": cap(), "daily": brake(db), "environment": config.RELIC_ENVIRONMENT,
+            "switch": switch(db), "writing_hold": writing_hold()}
+
+
+def _confirmed(db: Any, token: str) -> bool:
+    """Consume the question once, checking the terms again after any application restart."""
+    from .telegram_state import get_record, initialize, take
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        return False
+    initialize(db)
+    latest = get_record(db, "openai-switch", "pending")
+    if not latest or latest.get("token") != token or take(db, "openai-switch", "pending") != latest:
+        return False
+    until, now = latest.get("until"), time.time()
+    return (isinstance(until, (int, float)) and now < until <= now + 300
+            and latest.get("terms") == _terms(db))
+
+
 def ask(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
     """The question before OpenAI is switched on: the models, their list prices, the cap, the brake. Nothing changes
     before its button."""
-    names = _names()
-    here = "production" if config.RELIC_ENVIRONMENT == "production" else "development"
+    from .telegram_state import initialize, put
+    initialize(db)
+    token = uuid.uuid4().hex
+    terms = _terms(db)
+    put(db, "openai-switch", "pending", {"token": token, "until": time.time() + 300, "terms": terms})
+    names = terms["models"]
+    here = "production" if terms["environment"] == "production" else "development"
     return ("🤖 <b>Turn OpenAI on?</b>\n\nWith Claude first on, a text call that Claude is out for then goes to OpenAI "
             "before Gemini. Looks at pictures, web searches and Facebook text posts stay with Gemini.\n\n"
             "<b>Models and list prices</b>, dollars a million tokens\n"
             f"• Writing and fact checks: {_priced(names[TOP])}\n"
             f"• Ideas and the post reader: {_priced(names[MID])}\n"
             f"• Small tasks: {_priced(names[SMALL])}\n\n"
-            f"At most <b>${cap():.2f}</b> a calendar month and <b>${brake(db):.2f}</b> a day. Each request is held at "
-            f"the most it may cost before it is sent: a writing request at ${writing_hold():.2f} and its input.\n\n"
+            f"At most <b>${terms['monthly']:.2f}</b> a calendar month and <b>${terms['daily']:.2f}</b> a day. "
+            "Each request reserves the highest applicable input rate, including cache writes, plus its output. "
+            f"That puts a writing request at ${terms['writing_hold']:.2f} and its input.\n\n"
             "The newest writer comparison passed for these models.\n\nIt starts with the next call, also in a run "
             f"that is being made. This counts {here} only.",
-            [[{"text": "✅ Yes, turn it on", "callback_data": "v2.openaion:"}],
-             [{"text": "✖ Not now", "callback_data": "v2.openai:"}]])
+            [[{"text": "✅ Yes, turn it on", "callback_data": f"v2.openaion:{token}"}],
+             [{"text": "✖ Not now", "callback_data": f"v2.openai:dismiss {token}"}]])
 
 
 def _set(db: Any, key: str, value: str, words: str) -> None:
+    from .telegram_state import drop, initialize
+    initialize(db)
+    drop(db, "openai-switch", "pending")
     db.set_setting(key, value)
     with _changing(db) as state:   # a new switch or amount: OpenAI is asked again at once
         for old in ("all", LIGHT, HEAVY, *(k for k in list(state) if k.startswith(MODEL))):
@@ -758,6 +821,10 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
     """The screen, its question and its settings (control.make_command_handler): /claude openai · on (asks first) ·
     off · last · brake N."""
     what, _, number = args.strip().lower().partition(" ")
+    if command == "v2.openai" and what == "dismiss":
+        _confirmed(db, number)
+        return screen(db)
+    confirmed_now = command == "v2.openaion" and _confirmed(db, args)
     if command in ("v2.openaiask", "v2.openaion") or (command == "v2.openaiset" and what == "on"):
         if second(db):
             return screen(db, "Already on. Nothing changed.")
@@ -765,8 +832,10 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
             return screen(db, f"⚠️ Not turned on. {html.escape(why, quote=False)}")
         if command != "v2.openaion":   # typed or tapped: the question comes first, only its own button switches
             return ask(db)
-        # the models the question showed: `second` holds only while these are the ones that would write
-        db.set_setting(SWITCHED_FOR, json.dumps(writing_models(), sort_keys=True))
+        if not confirmed_now:
+            return screen(db, "Not turned on. This question expired, was used or its terms changed. Review it again.")
+        confirmed = {**writing_models(), MID: _names()[MID]}
+        db.set_setting(SWITCHED_FOR, json.dumps(confirmed, sort_keys=True))
         _set(db, SWITCH, "on", f"on, second in line behind Claude, for {_writers(writing_models())}")
         return screen(db, "✅ Turned on. It takes text work when Claude is out.")
     if command != "v2.openaiset" or not what:

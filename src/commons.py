@@ -255,9 +255,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     host = (urlparse(str(url or "")).hostname or "").lower()
-    if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
-        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     from . import commons_pause
+    if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
+        if is_wikimedia(host):
+            commons_pause.interrupted()
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
+    if commons_pause.SKIPPED.get() and is_wikimedia(host):
+        raise requests.RequestException("This picture search was interrupted. Wait for the next pass.")
     pictures = commons_pause.picture_request(host, urlparse(str(url or "")).path)
     if not pictures and _searches(params) and search_rest_seconds(host):
         raise requests.RequestException(f"{host}'s search was too busy a moment ago. Try again later.")
@@ -273,11 +277,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         if pictures:
             manual, shared, prior = commons_pause._shared()
             if manual:
-                commons_pause.SKIPPED.set(True)
+                commons_pause.interrupted()
                 raise requests.RequestException(commons_pause.PAUSED)
             if shared or time.monotonic() < _search_rests_until.get(commons_pause.HOST, 0):
+                commons_pause.interrupted()
                 raise requests.RequestException("Commons is too busy. No more picture requests during this pause.")
         if is_wikimedia(host) and (host in held_hosts() or _shared_hold_ends() is not None):
+            commons_pause.interrupted()
             raise RateLimited("Wikimedia asked for a pause (HTTP 429).")
         # the contact only for a Wikimedia host, decided per request (and so per redirect hop through url_guard)
         resp = requests.get(url, params=params, headers=headers_for(url), timeout=timeout, **hops,
@@ -290,6 +296,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
             break
         if pictures and busy is not None:
             delay = commons_pause.refused()
+            commons_pause.interrupted()
             rest_search(delay)
             log.warning("%s: Commons is too busy. Pausing picture requests for %d s.", host, delay)
             raise requests.RequestException("Wikimedia's search is too busy. Try again later.")
@@ -336,6 +343,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
                 store(datetime.now(UTC) + timedelta(seconds=hold))
             except Exception as e:  # noqa: BLE001 - this process still holds it
                 log.warning("The rate limit hold could not be shared: %s", e)
+            commons_pause.interrupted()
         raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp

@@ -775,8 +775,6 @@ def main() -> int:
     try:
         return _search_topics(args)
     finally:
-        if commons_pause.SKIPPED.get():
-            print(commons_pause.PAUSE_LINE)
         commons_pause.SKIPPED.reset(skipped)
         commons_pause.WORKER.reset(token)
 
@@ -798,13 +796,11 @@ def _search_topics(args: argparse.Namespace) -> int:
     short, busy = [], []
     for t in topics:
         if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
+            commons_pause.interrupted()
             break
         spec = specs.get(t["id"])
-        if commons_pause.paused():
-            commons_pause.SKIPPED.set(True)
-            short.append(t["id"])
-            continue
-        if commons.search_rest_seconds():
+        if commons_pause.SKIPPED.get() or commons_pause.paused() or commons.search_rest_seconds():
+            commons_pause.interrupted()
             short.append(t["id"])
             continue
         if not spec:

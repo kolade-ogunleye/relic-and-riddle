@@ -504,11 +504,11 @@ def test_a_listing_cut_by_the_clock_is_no_empty_search(world, monkeypatch):
     def slow(cmd, timeout, **k):
         raise ap.subprocess.TimeoutExpired(cmd, timeout)
     monkeypatch.setattr(ap.subprocess, "run", slow)
-    assert world.fetch("t0", world.assets) and not ap._fetch_rate_limited               # a whole search: as before
+    assert world.fetch("t0", world.assets) and not ap.search_interrupted()              # a whole search: as before
     monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
     assert not world.fetch("t0", world.assets, listing=True)
     monkeypatch.setattr(ap, "_search_rests_until", None)
-    assert world.fetch("t0", world.assets, listing=True) and ap._fetch_rate_limited
+    assert world.fetch("t0", world.assets, listing=True) and ap.search_interrupted()
 
 
 def test_the_wait_for_the_search_counts_from_the_start_of_the_first_choice(busy_run, monkeypatch):

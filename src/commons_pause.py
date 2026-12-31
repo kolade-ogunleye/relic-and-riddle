@@ -17,10 +17,18 @@ DELAYS = (10 * 60, 30 * 60, 2 * 3600)
 WORKER_LIMIT = len(DELAYS)
 WORKER_DAY = "day-worker"
 WORKER = ContextVar("picture_search_attempt", default="")
-SKIPPED = ContextVar("picture_search_skipped", default=False)
-PAUSE_LINE = "Commons picture search paused by operator"
+# Set only inside the fetch CLI. A long museum fallback cannot lose a prior refusal or renew its deadline.
+SKIPPED: ContextVar[bool | None] = ContextVar("picture_search_skipped", default=None)
+PAUSE_LINE = "Commons picture search interrupted"
 PAUSED = "Picture searches are paused. Resume them under Work by itself. Your saved photos are still available."
 HOST = "commons.wikimedia.org"
+
+
+def interrupted() -> None:
+    """Report the first interruption immediately, including when a timeout prevents the final summary."""
+    if SKIPPED.get() is False:
+        SKIPPED.set(True)
+        print(PAUSE_LINE, flush=True)
 
 
 def picture_request(host: str, path: str) -> bool:

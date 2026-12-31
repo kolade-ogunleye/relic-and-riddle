@@ -55,5 +55,5 @@ def test_the_photo_fetch_keeps_its_count_past_an_unreadable_letter(monkeypatch, 
                         SimpleNamespace(run=fetch, TimeoutExpired=subprocess.TimeoutExpired))
     monkeypatch.setattr(asset_pipeline, "rate_limit_hold", lambda: None)
     assert asset_pipeline._fetch("a_topic", tmp_path) is True
-    assert asset_pipeline._downloads_made == 7
+    assert asset_pipeline._downloads_made.get() == 7
     assert (seen["encoding"], seen["errors"]) == ("utf-8", "replace")

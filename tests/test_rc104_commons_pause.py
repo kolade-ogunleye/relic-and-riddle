@@ -261,7 +261,129 @@ def test_a_manual_pause_during_child_startup_is_not_an_empty_search(isolated, mo
 
     monkeypatch.setattr(ap, "_run_fetch", fetch)
     assert ap._fetch("01_topic", tmp_path)
-    assert ap._fetch_rate_limited and not isolated.asked
+    assert ap.search_interrupted() and not isolated.asked
+
+
+@pytest.mark.parametrize("mode", ["busy", "429", "manual", "paused_elsewhere"])
+@pytest.mark.parametrize("ending", ["empty", "added", "timed_out"])
+def test_refusal_is_remembered_even_if_the_museum_pass_outlasts_it(
+        isolated, monkeypatch, tmp_path, capsys, mode, ending):
+    import subprocess
+    import sys
+    from contextvars import Context
+
+    from scripts import fetch_commons_images as child
+    from src import commons_pause, config, image_review, topic_store
+
+    w = isolated
+    tid = "01_topic"
+    folder = tmp_path / tid
+    folder.mkdir()
+    ap.save_credits(folder, {"images": []})
+    attempts = []
+    if mode == "429":
+        w.answer = Answer({})
+        w.answer.status_code, w.answer.ok, w.answer.headers = 429, False, {"Retry-After": "1"}
+    monkeypatch.setattr(config, "PHOTO_POOL_FETCH_PASSES", 3)
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    monkeypatch.setattr(child, "PipelineDatabase", lambda: w.db)
+    monkeypatch.setattr(child, "reconfirm_held", lambda *a: None)
+    monkeypatch.setattr(topic_store, "read_queries", lambda *a: {tid: {"queries": ["Bridge"]}})
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **kw: {"status": "short", "kept": 0})
+    monkeypatch.setattr(ap, "pool_ready", lambda *a, **kw: False)
+    monkeypatch.setattr(ap, "not_ready_reason", lambda *a: "short")
+
+    def get_photos(*a, **kw):
+        if mode == "manual":
+            commons_pause.switch(w.db, True)
+        elif mode == "paused_elsewhere":
+            commons_pause.refused()
+        with pytest.raises(requests.RequestException):
+            commons._get(API, SEARCH)
+        if ending == "added":
+            from PIL import Image
+            Image.new("RGB", (72, 96), "navy").save(folder / "museum.jpg")
+            ap.save_credits(folder, {"images": [{"file": "museum.jpg"}]})
+        if ending != "timed_out":
+            # The operator resumed or the hold expired during the museum fallback.
+            w.move(7500)
+            commons_pause.switch(w.db, False)
+            w.db.set_setting(ap.RATE_LIMIT_SETTING, "")
+            ap._held_until = None
+        return 0
+
+    def run_child(cmd, limit):
+        attempts.append(cmd)
+        monkeypatch.setattr(sys, "argv", cmd[1:])
+        code = Context().run(child.main)
+        output = capsys.readouterr().out
+        if ending == "timed_out":
+            raise subprocess.TimeoutExpired(cmd, limit, output=output.encode())
+        return SimpleNamespace(returncode=code, stdout=output, stderr="")
+
+    monkeypatch.setattr(child, "fetch_topic", get_photos)
+    monkeypatch.setattr(ap, "_run_fetch", run_child)
+    ap._ensure_pool({"id": tid}, tmp_path, refresh=True)
+    assert len(attempts) == 1
+    assert len(w.asked) == int(mode in ("busy", "429"))
+    saved = ap._load_pool(folder)
+    assert not ap.searched_empty_recently(saved)
+    if ending == "added":
+        assert saved["pool_fetch_added"] == 1
+    else:
+        assert ap.TRIED_AT in saved and "pool_fetched_at" not in saved
+    if ending != "timed_out":
+        assert not ap.search_rests() and not ap.rate_limit_hold() and not commons_pause.paused()
+
+
+@pytest.mark.parametrize("mode", ["operator", "429"])
+def test_timeout_without_output_still_respects_a_current_picture_pause(isolated, monkeypatch, tmp_path, mode):
+    from src import commons_pause, image_review
+
+    def expire(cmd, limit):
+        if mode == "operator":
+            commons_pause.switch(isolated.db, True)
+        else:
+            ap._store_hold(datetime.now(UTC) + timedelta(minutes=20))
+        raise ap.subprocess.TimeoutExpired(cmd, limit)
+
+    monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_run_fetch", expire)
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **kw: {"status": "short", "kept": 0})
+    monkeypatch.setattr(ap, "not_ready_reason", lambda *a: "short")
+    folder = tmp_path / "01_topic"
+    folder.mkdir()
+    ap.save_credits(folder, {"images": []})
+    ap._ensure_pool({"id": "01_topic"}, tmp_path, refresh=True)
+    saved = ap._load_pool(folder)
+    assert ap.TRIED_AT in saved and not ap.searched_empty_recently(saved)
+
+
+def test_a_child_timeout_keeps_the_interrupt_that_windows_delivers_only_on_close(tmp_path, monkeypatch):
+    from src import commons_pause
+
+    class Process:
+        stopped = False
+
+        def communicate(self, timeout=None):
+            if not self.stopped:
+                raise ap.subprocess.TimeoutExpired(["fixture"], timeout)
+            return commons_pause.PAUSE_LINE + "\n", ""
+
+        def poll(self):
+            return 1 if self.stopped else None
+
+        def kill(self):
+            self.stopped = True
+
+    proc = Process()
+    monkeypatch.setattr(ap.subprocess, "Popen", lambda *a, **k: proc)
+    with ap.stop_when(lambda: False), pytest.raises(ap.subprocess.TimeoutExpired) as caught:
+        ap._run_fetch(["fixture"], 0)
+    assert proc.stopped
+    assert caught.value.output == commons_pause.PAUSE_LINE + "\n"
 
 
 @pytest.mark.parametrize("mode", ["busy", "429", "elsewhere", "paid"])

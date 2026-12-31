@@ -151,8 +151,14 @@ def test_an_interrupted_worker_without_a_callback_restores_the_source(db, origin
     _version(db, NEXT, SOURCE)
     db.set_setting(worker_deadline.OWNER_PREFIX + NEXT, json.dumps({"attempt": "dying"}))
     monkeypatch.setattr(stage_timer, "file_findings", lambda *a: None)
+    notices = []
+    from src import notifications
+    monkeypatch.setattr(notifications, "say", lambda callback, text, **kwargs: notices.append((text, kwargs)))
     stopped = worker_deadline.finalize_stopped_worker(db, "dying", lambda *a, **k: None, 45, 3)
     assert stopped == [NEXT]
+    text, details = notices[0]
+    assert "previous video" in text and "simply made again" not in text
+    assert details["actions"][0]["callback_data"] == f"rvshow:{db.run_key(SOURCE)}"
     assert db.get_run(NEXT)["status"] == "timed_out"
     _restored(db, before)
 
@@ -167,3 +173,130 @@ def test_the_older_recovery_record_cannot_reopen_a_different_request(db, origina
     assert not db.waiting_reviews()
     db.update_run("another", "failed")
     assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+
+
+def _panel(db):
+    from src import telegram_state
+
+    telegram_state.initialize(db)
+    record = {"fingerprint": "original", "video_hash": "proof", "files": {"manifest": "unchanged"},
+              "revision": db.get_approval(SOURCE)["revision"]}
+    telegram_state.put(db, "review-panel", SOURCE, record)
+    return record
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_a_reopened_manifest_matches_its_new_controls_but_rejects_the_old_buttons(db, original, started):
+    from src import telegram_state, version_review
+
+    proof = _panel(db)
+    if started:
+        _version(db, NEXT, SOURCE)
+        db.update_run(NEXT, "failed")
+    else:
+        with db._conn() as conn:
+            assert version_review._restore(conn, SOURCE, "", datetime.now(UTC).isoformat())
+    revision = db.get_approval(SOURCE)["revision"]
+    assert not db.decide_telegram_review(SOURCE, 902, "approved", "operator", revision=proof["revision"])
+    assert revision == proof["revision"] + 1
+    assert telegram_state.get(db, "review-panel", SOURCE) == {**proof, "revision": revision}
+
+
+def test_an_out_of_date_manifest_never_acquires_a_fresh_signature(db, original):
+    from src import telegram_state
+
+    proof = {**_panel(db), "revision": -1}
+    telegram_state.put(db, "review-panel", SOURCE, proof)
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "cancelled")
+    assert telegram_state.get(db, "review-panel", SOURCE) == proof
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_a_missing_proxy_cannot_retire_a_good_panel(db, original, tmp_path, monkeypatch, retry):
+    from src import notifications, telegram_bot, telegram_state
+
+    _panel(db)
+    _version(db, NEXT, SOURCE)
+    if retry:
+        db.update_run(NEXT, "failed")
+        db.update_run(NEXT, "producing")
+    _master(db, tmp_path, NEXT)
+    bot = telegram_bot.TelegramApprovalBot.__new__(telegram_bot.TelegramApprovalBot)
+    bot.db = db
+    monkeypatch.setattr(bot, "is_configured", lambda: True)
+    monkeypatch.setattr(bot, "_review_window", lambda: {})
+    monkeypatch.setattr(notifications, "say", lambda *a, **kw: None)
+    assert not bot._record_review(tmp_path / "missing.mp4", tmp_path / "cover.png",
+                                  {"topic_id": TOPIC}, NEXT, None)
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+    assert db.made_again(SOURCE) is None
+    assert db.get_approval(SOURCE)["revision"] == telegram_state.get(db, "review-panel", SOURCE)["revision"]
+    db.update_run(NEXT, "failed")
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+
+
+def test_a_retry_cannot_take_the_place_of_an_intervening_request(db, original, tmp_path):
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    db.update_run(NEXT, "producing")
+    assert db.update_approval_decision(SOURCE, "regenerate", "operator")
+    db.update_run(SOURCE, "regenerate")
+    _master(db, tmp_path, NEXT)
+    with pytest.raises(ValueError, match="changed"):
+        db.record_approval(NEXT, TOPIC, 905)
+    _version(db, "another", SOURCE)
+    db.update_run("another", "failed")
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+
+
+@pytest.mark.parametrize("capture", [False, True])
+def test_a_worker_lost_between_render_and_review_cannot_hide_both_versions(
+        db, original, tmp_path, monkeypatch, capture):
+    import main
+
+    _panel(db)
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    _master(db, tmp_path, NEXT)
+    if capture:
+        db.record_approval(NEXT, TOPIC, only_pending=True)
+    assert not main.reconcile_interrupted_runs(db)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda *a: 105)
+    assert not main.reconcile_interrupted_runs(db)
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda *a: None)
+    assert main.reconcile_interrupted_runs(db) == [NEXT]
+    _restored(db, before)
+    assert db.get_run(NEXT)["status"] == "failed"
+    assert not db.made_again(SOURCE)
+    assert not main.reconcile_interrupted_runs(db)
+
+
+def test_commit_of_the_delivered_panel_retires_a_restored_source_in_the_same_transaction(
+        db, original, tmp_path):
+    from src import telegram_state, version_review
+
+    proof = _panel(db)
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    db.update_run(NEXT, "producing")
+    _master(db, tmp_path, NEXT)
+    revision = db.record_approval(NEXT, TOPIC, only_pending=True)
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+    assert db.made_again(SOURCE) is None
+    now = datetime.now(UTC).isoformat()
+    with pytest.raises(RuntimeError):
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            telegram_state.put(db, "review-panel", NEXT, {**proof, "revision": revision}, conn=conn)
+            version_review.delivered(conn, NEXT, now)
+            raise RuntimeError("interrupted write")
+    assert not telegram_state.get(db, "review-panel", NEXT)
+    assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        telegram_state.put(db, "review-panel", NEXT, {**proof, "revision": revision}, conn=conn)
+        version_review.delivered(conn, NEXT, now)
+    assert [run for run, _ in db.waiting_reviews()] == [NEXT]
+    assert db.made_again(SOURCE) == NEXT

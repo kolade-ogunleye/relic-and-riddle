@@ -146,6 +146,7 @@ def calculate_vps(topic: Dict[str, Any]) -> float:
 # The reviews waiting for a decision (D-03's one count), shared by the lists and count_reviews_waiting: a pending
 # approval that is not stale (one parameter, REVIEW_STALE_PREFIX; a stale one is timed out) ...
 _PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WHERE a.decision = 'pending' "
+                    "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'replacement-awaiting-panel:' || a.run_id) "
                     "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)")
 # ... and one that closed undecided (Older reviews): a stale one (QF-70), or one recorded "timeout" before that, within
 # TIMEOUT_HOLD_DAYS (parameters: _timed_out_params()).
@@ -791,8 +792,8 @@ class PipelineDatabase:
         out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
         alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
         older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
-        gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || n.run_id "
-                "AND s.value < ?))")
+        gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
+                "(s.key = ? || n.run_id AND s.value < ?) OR s.key = 'replacement-awaiting-panel:' || n.run_id))")
         film = "AND n.status <> 'producing' " if video else ""
         with self._conn() as conn:
             row = conn.execute(
@@ -1468,7 +1469,10 @@ class PipelineDatabase:
             if row is None:
                 return None
             from . import version_review
-            version_review.delivered(conn, run_id, _now())
+            if message_id is not None:   # an already delivered card, not the start of a capture
+                version_review.delivered(conn, run_id, _now())
+            else:
+                version_review.current(conn, run_id)
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
             return row[0]
@@ -1532,6 +1536,9 @@ class PipelineDatabase:
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'
             """, (decision, _now(), decided_by, run_id))
+            if cur.rowcount and decision == "approved":   # explicit CLI approvals can have no Telegram card
+                from . import version_review
+                version_review.delivered(conn, run_id, _now())
             return cur.rowcount == 1
 
     def decide_telegram_review(self, run_id, message_id, decision, actor, *, revision=None, until=None, conn=None):

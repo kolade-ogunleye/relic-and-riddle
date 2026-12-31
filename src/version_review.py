@@ -6,6 +6,7 @@ or rejected episode and a blocked booking are different workflows.
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from .db import REVIEW_CLAIM_PREFIX, REVIEW_STALE_PREFIX, REVIEW_WINDOW_MOST
 log = logging.getLogger(__name__)
 PREFIX = "replacement-review:"
 VERSION = "version-of:"
+UNDELIVERED = "replacement-awaiting-panel:"
 STOPPED = ("failed", "timed_out", "cancelled", "waiting_research")
 
 
@@ -38,7 +40,7 @@ def _original(conn: sqlite3.Connection, run: str) -> str | None:
 
 
 def _sent_back(conn: sqlite3.Connection, source: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT r.master_video_path, r.topic_id, a.created_at, a.expires_at "
+    return conn.execute("SELECT r.master_video_path, r.topic_id, a.created_at, a.expires_at, a.revision "
                         "FROM runs r JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
                         "WHERE r.run_id=? AND r.status='regenerate' AND a.decision='regenerate'", (source,)).fetchone()
 
@@ -65,6 +67,7 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
     if ticket != "starting" or _original(conn, run) != source or not _sent_back(conn, source):
         raise ValueError("That version request changed. Open the current review.")
     _save(conn, source, "making:" + run, now)
+    conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)", (UNDELIVERED + run, source, now))
 
 
 def _window(row: sqlite3.Row) -> float:
@@ -75,6 +78,24 @@ def _window(row: sqlite3.Row) -> float:
     except (ValueError, TypeError, OSError, OverflowError):
         pass
     return 86400.
+
+
+def _reopen_panel(conn: sqlite3.Connection, run: str, revision: int) -> None:
+    """As for Undo, advance the controls only on the exact previously delivered record, keeping all proofs."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_transport'").fetchone():
+        return
+    row = conn.execute("SELECT value FROM telegram_transport WHERE namespace='review-panel' AND key=?",
+                       (run,)).fetchone()
+    try:
+        record = json.loads(row[0]) if row else None
+    except (TypeError, ValueError):
+        return
+    if (not isinstance(record, dict) or record.get("revision") != revision
+            or not all(record.get(k) for k in ("files", "fingerprint", "video_hash"))):
+        return
+    record["revision"] = revision + 1
+    conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='review-panel' AND key=?",
+                 (json.dumps(record), run))
 
 
 def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
@@ -102,6 +123,7 @@ def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
     conn.execute("UPDATE runs SET status='pending_approval', updated_at=? WHERE run_id=?", (now, source))
     conn.execute("DELETE FROM settings WHERE key IN (?,?)",
                  (REVIEW_CLAIM_PREFIX + source, REVIEW_STALE_PREFIX + source))
+    _reopen_panel(conn, source, row["revision"])
     _save(conn, source, "restored:" + run, now)
     log.info("The requested replacement did not reach review. Returned %s to review.", source)
     return True
@@ -118,9 +140,34 @@ def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
     return False
 
 
+def current(conn: sqlite3.Connection, run: str) -> str | None:
+    """An older retry cannot deliver into a later request, even before the later worker starts."""
+    pending = conn.execute("SELECT value FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone()
+    if not pending:
+        return None
+    source = pending[0]
+    ticket = _ticket(conn, source)
+    if ticket not in ("making:" + run, "restored:" + run) or not conn.execute(
+            "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
+            (run,)).fetchone():
+        raise ValueError("The previous request changed. Open the current review.")
+    return source
+
+
+def undelivered(db: Any, run: str, revision: int) -> None:
+    """A failed capture or a failed panel write must leave a usable review."""
+    if not hasattr(db, "_conn"):
+        return
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
+                        (run, revision)).fetchone():
+            stopped(conn, run, datetime.now(UTC).isoformat())
+
+
 def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
     """A retry of a failed replacement may finish. Retire the restored review only with the new one."""
-    source = _original(conn, run)
+    source = current(conn, run)
     if not source:
         return
     ticket = _ticket(conn, source)
@@ -132,9 +179,7 @@ def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
                 (now, source, source)).rowcount:
             raise ValueError("The previous review changed. Check the current video.")
         conn.execute("UPDATE runs SET status='regenerate', updated_at=? WHERE run_id=?", (now, source))
-    elif ticket != "making:" + run:
-        return
-    conn.execute("DELETE FROM settings WHERE key=?", (PREFIX + source,))
+    conn.execute("DELETE FROM settings WHERE key IN (?,?)", (PREFIX + source, UNDELIVERED + run))
 
 
 def refuses_claim(conn: sqlite3.Connection, run: str) -> bool:
@@ -162,6 +207,22 @@ def review_button(db: Any, run: str) -> dict[str, str] | None:
     except (OSError, sqlite3.Error, AttributeError, KeyError, ValueError):
         log.warning("Could not find the earlier review for %s", run)
     return None
+
+
+def interrupted(db: Any, run: str, updated: str, error: str) -> bool:
+    """A dead worker between the render and review. A committed panel or a live decision always wins."""
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
+            return False
+        now = datetime.now(UTC).isoformat()
+        if not conn.execute("UPDATE runs SET status='failed', error=?, updated_at=? "
+                            "WHERE run_id=? AND updated_at=? AND status='pending_approval' AND NOT EXISTS "
+                            "(SELECT 1 FROM approvals WHERE run_id=? AND decision<>'pending')",
+                            (error, now, run, updated, run)).rowcount:
+            return False
+        stopped(conn, run, now)
+        return True
 
 
 def reconcile(db: Any) -> list[str]:

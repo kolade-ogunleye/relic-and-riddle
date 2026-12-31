@@ -3001,6 +3001,8 @@ class TelegramApprovalBot:
             current = self.db.get_approval(run_id) or {}
             if current.get("revision") != revision or current.get("decision") != "pending":
                 return
+            from . import version_review
+            version_review.undelivered(self.db, run_id, revision)
         notes.say(self.notify, f"⚠️ <b>Review not ready</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                   "It cannot be approved: its video could not be checked.\n" + html.escape(plain_reason(reason, 300)),
                   group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
@@ -3042,6 +3044,8 @@ class TelegramApprovalBot:
         if delivery_revision is None:
             return None
         if not self.is_configured():
+            from . import version_review
+            version_review.undelivered(self.db, run_id, delivery_revision)
             log.warning("Telegram not configured. Review with: python main.py review approve|reject %s", run_id)
             return None
         run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None

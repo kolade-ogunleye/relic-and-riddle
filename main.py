@@ -1063,7 +1063,7 @@ class PipelineCoordinator:
         label = self.db.run_label(run_id)
         self._finish_progress(label, run_id, False, reason)
         worker_deadline.notice_once(self.db, run_id, worker_deadline.deadline_notice(
-            label, minutes, worker_deadline.kept_line(run_id, run), requeued=requeued), self._alert)
+            label, minutes, worker_deadline.kept_line(run_id, run, self.db), requeued=requeued), self._alert)
         raise worker_deadline.RunDeadlineExceeded(reason)
 
     def _progress_note(self, run_id: str, title: str, step: int, text: str) -> None:
@@ -11596,7 +11596,10 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
     except ValueError:
         record = {}
     with db._conn() as conn:
-        rows = conn.execute("SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'producing'").fetchall()
+        rows = conn.execute(
+            "SELECT run_id, topic_id, updated_at, status FROM runs WHERE status='producing' OR "
+            "(status='pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
+            "s.key='replacement-awaiting-panel:' || runs.run_id))").fetchall()
     done = []
     for row in rows:
         run_id = row["run_id"]
@@ -11613,7 +11616,13 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
             if (datetime.now(timezone.utc) - started).total_seconds() < INTERRUPTED_GRACE_SECONDS:
                 continue
         from src.telegram_bot import INTERRUPTED_ERROR
-        db.update_run(run_id, "failed", error=INTERRUPTED_ERROR)
+        if row["status"] == "pending_approval":
+            from src import version_review
+            if run_owned_elsewhere(db, run_id) or not version_review.interrupted(
+                    db, run_id, row["updated_at"], INTERRUPTED_ERROR):
+                continue
+        else:
+            db.update_run(run_id, "failed", error=INTERRUPTED_ERROR)
         db.clear_active_progress(run_id)
         if topic_engine is not None and row["topic_id"]:
             topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
@@ -11722,6 +11731,7 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         except Exception as e:  # noqa: BLE001 - never stops startup; an unstamped approval stays held, with its reason
             log.warning("Could not check posting copies recorded before their digest: %s", e)
     query = ("SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.status = 'pending_approval'"
+             " AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='replacement-awaiting-panel:' || r.run_id)"
              + (" AND a.decision NOT IN ('pending', 'timeout')" if decided_only else ""))
     try:
         with coordinator.db._conn() as conn:

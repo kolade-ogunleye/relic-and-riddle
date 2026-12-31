@@ -1299,6 +1299,9 @@ class ReviewPanel:
             publishable.save_record(self.db, run_id, posted, release=release, conn=conn)
             put(self.db, STATE, run_id, record, conn=conn)
             put(self.db, "review-assets", run_id, assets, conn=conn)
+            from . import version_review
+
+            version_review.delivered(conn, run_id, datetime.now(UTC).isoformat())
         self.db.set_setting(OLD_REDRAW, "draw")
         self._tried.pop(run_id, None)
         if self.view().get("run") == run_id:

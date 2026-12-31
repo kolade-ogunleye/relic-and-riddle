@@ -101,7 +101,10 @@ def release(db, run_id: str) -> None:
     forget(db, run_id, keep_start=run.get("status") in WAITING)
 
 
-def kept_line(run_id: str, run: dict[str, Any]) -> str:
+def kept_line(run_id: str, run: dict[str, Any], db: Any = None) -> str:
+    from . import version_review
+    if db is not None and version_review.review_button(db, run_id):
+        return version_review.RESTORED
     from .resume_points import kept_phrase, worth_resuming
     run_dir = config.OUTPUT_DIR / run_id
     try:
@@ -269,7 +272,7 @@ def finalize_stopped_worker(db, attempt: str, notify: Callable[..., Any], minute
         from .stage_timer import file_findings
         file_findings(db, run_id, config.OUTPUT_DIR / run_id)  # its process cannot file them any more
         label = db.run_label(run_id) if hasattr(db, "run_label") else run_id
-        notice_once(db, run_id, deadline_notice(label, minutes, kept_line(run_id, run), grace=grace,
+        notice_once(db, run_id, deadline_notice(label, minutes, kept_line(run_id, run, db), grace=grace,
                                                 publishing=old == "publishing", requeued=requeued), notify)
         forget(db, run_id)  # its process cannot release it any more
         log.warning("Run %s was stopped at its deadline: %s -> %s.", run_id, old, new)

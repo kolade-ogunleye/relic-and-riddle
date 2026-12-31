@@ -383,6 +383,35 @@ def test_daemon_rechecks_the_exact_queue_request_before_opening_a_worker(daemon_
     _daemon_dispatch(db, monkeypatch, "queued", event)
 
 
+@pytest.mark.parametrize("lane", ["first", "queued", "manual_queue", "daily", "second", "own"])
+@pytest.mark.parametrize("event", ["spawn_error", "setup_error"])
+def test_a_failed_worker_launch_is_left_for_the_periodic_check(daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("change", ["replaced", "expired", "kept"])
+def test_failed_first_launch_only_retains_the_same_live_reservation(db, change):
+    from datetime import UTC, datetime, timedelta
+
+    from src import control
+
+    stamp = datetime.now(UTC)
+    request = {"batch": True, "content_format": "reel"}
+    if change == "expired":
+        stamp -= timedelta(days=2)
+    current = stamp + timedelta(seconds=1) if change == "replaced" else stamp
+    db.set_setting(control.BATCH_STARTED_KEY, current.isoformat())
+    db.set_setting(control.BATCH_REMAINING_KEY, "2")
+    control.queue_manual_run(db, {"content_format": "reel", "resume": "older"})
+    for _ in range(2):
+        assert control.keep_first_batch(db, request, stamp.isoformat()) == (change == "kept")
+    assert db.get_setting(control.BATCH_STARTED_KEY) == current.isoformat()
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert control.startable_manual_run(db)["resume"] == "older"
+    assert control.remove_manual_run(db, {"content_format": "reel", "resume": "older"})
+    assert bool(control.startable_manual_run(db)) == (change == "kept")
+
+
 def _daemon_dispatch(db, monkeypatch, lane, event):
     import json
     from datetime import UTC, datetime, timedelta
@@ -399,7 +428,8 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
     monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
     monkeypatch.setattr(stock, "full", lambda *a: False)
-    monkeypatch.setattr(main, "say_run_not_begun", lambda *a: None)
+    problems = []
+    monkeypatch.setattr(main, "say_run_not_begun", lambda *a: problems.append(a))
     monkeypatch.setattr(main, "say_worker_crash", lambda *args: None)
     monkeypatch.setattr(main.config, "run_deadline_limits", lambda *a: (60, 120))
     monkeypatch.setattr(main.worker_deadline, "supervise", lambda *a: ("", "", False))
@@ -408,15 +438,19 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
                      if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     now = datetime.now(UTC)
     other = PipelineDatabase(db.db_path)
+    failed = event in ("setup_error", "spawn_error")
     batch = lane in ("queued", "first")
     if batch:
         start = now if event != "old_on_entry" else now - timedelta(days=2)
         db.set_setting(control.BATCH_STARTED_KEY, start.isoformat())
-        db.set_setting(control.BATCH_REMAINING_KEY, "0")
+        db.set_setting(control.BATCH_REMAINING_KEY, "2" if failed else "0")
     entry = {"batch": True, "content_format": "reel"}
     if lane == "queued":
         control.queue_manual_run(db, entry)
+    if lane == "manual_queue":
+        control.queue_manual_run(db, {"content_format": "reel", "resume": "reserved"})
     options = {"daily": {}, "manual": {"manual": True}, "own": {"own": {"what": "again"}},
+               "manual_queue": {"manual": True, "queued": True, "resume": "reserved"},
                "second": {"second": {"topic": "01_topic", "slot": "afternoon"}},
                "queued": {"manual": True, "queued": True, "batch": True}, "first": {"manual": True, "batch": True}}
     prepared, launched = [], []
@@ -424,6 +458,8 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
 
     def prepare():
         prepared.append(event)
+        if event == "setup_error":
+            raise OSError("simulated setup failure")
         if event in ("full", "making"):
             other.set_setting(control.PAUSED_KEY if event == "full" else control.MAKING_PAUSED_KEY, "true")
         elif event in ("cancelled", "lost"):
@@ -446,6 +482,8 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
 
     monkeypatch.setattr(main.worker_deadline, "launch_options", prepare)
     monkeypatch.setattr(main.subprocess, "Popen", spawn)
+    deferred = FakeScheduler.instances[-1].jobs
+    deferred.clear()
     scheduled(**options[lane])
     if event != "old_on_entry":
         assert prepared == [event]
@@ -461,8 +499,16 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
     if event == "lost":
         assert [item.get("resume") for item in jobs] == ["unrelated"]
     elif batch:
-        retained = event in ("full", "making", "spawn_error") or (event == "replaced" and lane == "queued")
+        retained = failed or event in ("full", "making") or (event == "replaced" and lane == "queued")
         assert [item.get("batch") for item in jobs] == ([True] if retained else [])
+    if failed:
+        if lane == "manual_queue":
+            assert [item.get("resume") for item in jobs] == ["reserved"]
+        if batch:
+            assert other.get_setting(control.BATCH_REMAINING_KEY) == "2"
+            assert control.startable_manual_run(PipelineDatabase(db.db_path))["batch"]
+        assert not [f for f, t, _ in deferred if t is None and f.__name__ in ("production_run", "own_start")]
+        assert len(problems) == 1 and "simulated" in problems[0][3]
 
 
 @pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual", "preview"])

@@ -128,7 +128,7 @@ def _blocked(day, made=None, status="scheduled"):
 
 def test_the_daily_run_starts_when_the_other_one_ends(day):
     daemon = _blocked(day)
-    assert daemon.started() == [{"content_format": "dual", "waited": True}]
+    assert daemon.started() == [{"content_format": "dual", "waited": True, "wait_due": day.due}]
     control.queue_manual_run(day.db, {"content_format": "reel"})
     daemon.run(**daemon.started()[0])
     assert today.waiting(day.db) is None                      # it had its turn
@@ -137,6 +137,62 @@ def test_the_daily_run_starts_when_the_other_one_ends(day):
     daemon.jobs.clear()
     daemon.run(content_format="dual", waited=True)            # a second start of the same wait does nothing
     assert daemon.started() == []
+
+
+@pytest.mark.parametrize("event", ["expired", "changed", "cleared", "made", "at_limit"])
+@pytest.mark.parametrize("when", ["scheduler", "preparation"])
+def test_daily_wait_is_still_current_at_the_last_start_decision(day, monkeypatch, event, when):
+    daemon = _blocked(day)
+    request = daemon.started()[0]
+    daemon.jobs.clear()
+    real_worker = main.run_in_worker
+    launched = []
+    later = day.due + timedelta(days=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+
+    def change():
+        if event == "expired":
+            day.until = NOW - timedelta(milliseconds=30)
+        elif event == "changed":
+            today.wait(day.db, later)
+        elif event == "cleared":
+            today.wait(day.db, None)
+        elif event == "made":
+            _run(day.db, "already", "scheduled")
+        else:
+            day.until = NOW
+
+    def prepare(*a, **kw):
+        if when == "preparation":
+            change()
+        dispatch = kw["dispatch"]
+
+        def guarded(spawn):
+            def start():
+                launched.append(True)
+                return spawn()
+            return dispatch(start)
+
+        return real_worker(*a, **{**kw, "dispatch": guarded})
+
+    monkeypatch.setattr(main, "run_in_worker", prepare)
+    if when == "scheduler":
+        change()
+    daemon.run(**request)
+    assert launched == [True] * (event == "at_limit")
+    assert bool(day.db.get_setting(today.STARTED_KEY)) == (event == "at_limit")
+    assert today.waiting(day.db) == (later if event == "changed" else None)
+    assert notes.has_key(day.db, "no-video") == (event == "expired")
+    if event == "expired":
+        assert "too late" in _rang(day.db, "no-video")["body"]
+    if event == "changed":
+        assert notes.has_open(day.db, "daily-skipped")
 
 
 def test_the_other_run_made_the_days_video(day):

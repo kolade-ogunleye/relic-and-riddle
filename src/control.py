@@ -1240,6 +1240,19 @@ def startable_manual_run(db) -> dict[str, Any] | None:
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
+def keep_first_batch(db, entry: dict[str, Any], started: str | None) -> bool:
+    """A failed launch leaves its first episode for reconciliation, only for this same live batch."""
+    if not entry.get("batch") or not started:
+        return False
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db):
+            return False
+        if not any(job.get("batch") for job in _requests(conn)):
+            _append_request(conn, entry)
+        return True
+
+
 def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any],
                       *, automatic: bool = False, record: Callable[[sqlite3.Connection], bool] | None = None):
     """Recheck at the last boundary shared by the daemon and the standalone bot.

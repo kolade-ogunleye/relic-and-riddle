@@ -47,7 +47,7 @@ from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, Q
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, making_paused, ping_healthcheck, record_run_mode
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
-                         queued_run_ids, queued_wait_text, launch_if_current)
+                         queued_run_ids, queued_wait_text, launch_if_current, keep_first_batch)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import autopilot, recovery
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
@@ -13401,17 +13401,27 @@ def main(argv=None) -> int:
             return (bool(when) and not making_paused(coordinator.db)
                     and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF)
 
-        def end_daily_wait(lost: datetime | None = None) -> None:
-            """The daily run no longer waits, and its line on the pinned card goes with it. `lost`: its turn never came,
-            which is listed and rings, by the day it was for."""
+        def finish_daily_wait(lost: datetime | None = None) -> None:
+            """Report a wait that this callback has already cleared in the database."""
             from src import today
-            today.wait(coordinator.db, None)
-            notifications.resolve(coordinator.db, "daily-skipped")
+            if today.waiting(coordinator.db) is None:
+                notifications.resolve(coordinator.db, "daily-skipped")
             if lost:
                 not_started(coordinator, today.job_title(lost, time.time()),
                             "skipped: it waited, and its turn came too late for its slot.")
                 say_no_video(coordinator.db, bot, "The daily run waited for another run to end, and its turn came too "
                              "late for that day's slot.", lost)
+
+        def end_daily_wait(due: datetime, *, lost: bool = False) -> None:
+            """A later request may already have taken the place of the one we saw."""
+            from src import today
+            db = coordinator.db
+            with db._conn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if today.waiting(db) != due:
+                    return
+                today.wait(db, None, connection=conn)
+            finish_daily_wait(due if lost else None)
 
         def start_waiting_daily() -> bool:
             """The daily run that found another run still going starts when that one ends (rc92, operator: such a day
@@ -13428,11 +13438,11 @@ def main(argv=None) -> int:
             if run_lock.locked() and (not late or today.making(db, due)):
                 return False   # it waits on; one that is made today may still be the day's video
             if late or today.made_on(db, due):   # the run it waited for may have made it
-                end_daily_wait(lost=None if today.made_on(db, due) else due)
+                end_daily_wait(due, lost=not today.made_on(db, due))
                 return False
             if queue_wait_reason(db) or daily_due_soon():
                 return False
-            scheduler.add_job(production_run, kwargs={"content_format": "dual", "waited": True})
+            scheduler.add_job(production_run, kwargs={"content_format": "dual", "waited": True, "wait_due": due})
             return True
 
         def drain_manual_queue() -> None:
@@ -13459,7 +13469,7 @@ def main(argv=None) -> int:
                            resume: str | None = None, queued: bool = False, batch: bool = False,
                            batch_at: str | None = None,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
-                           waited: bool = False,
+                           waited: bool = False, wait_due: datetime | None = None,
                            own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
             # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
@@ -13503,9 +13513,12 @@ def main(argv=None) -> int:
             if acquired and second and today.waiting(coordinator.db):
                 run_lock.release()   # the day's first run still waits for its turn: it goes first
                 return
-            if acquired and waited and today.waiting(coordinator.db) is None:
-                run_lock.release()   # started already by another drain
-                return
+            if acquired and waited:
+                selected = today.waiting(db)
+                if selected is None or (wait_due is not None and selected != wait_due):
+                    run_lock.release()   # started, cleared or replaced before this callback
+                    return
+                wait_due = selected
             if acquired and by_itself and not manual and not second and not own and stock_full():
                 run_lock.release()   # rc98: enough finished videos are ahead
                 return
@@ -13514,7 +13527,7 @@ def main(argv=None) -> int:
             if not manual and not second and not own and not (waited and not acquired):
                 daily_due, daily_wait = today.due_time(db, run_started), today.waiting(db)
                 if daily_wait and not waited and not (daily_due and today.same_day(daily_wait, daily_due)):
-                    end_daily_wait(lost=None if today.made_on(db, daily_wait) else daily_wait)
+                    end_daily_wait(daily_wait, lost=not today.made_on(db, daily_wait))
                     daily_wait = None
             if not acquired and (queued or second or waited or own):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
@@ -13538,9 +13551,26 @@ def main(argv=None) -> int:
                                   f"is before {until}. If not, a message rings.",
                                   group="info", key="daily-skipped", replace=True)
                 return
+            wait_ended = lost_wait = False
+            worker_launched = failed_launch = False
+
             def record(conn):
+                nonlocal wait_ended, lost_wait
                 if manual:
                     return True
+                if not second and not own:
+                    # The scheduler and command preparation can outlive a wait. Check the
+                    # precise request again under the same write lock as the start record.
+                    current_wait = today.waiting(db)
+                    if current_wait != daily_wait or (waited and current_wait != wait_due):
+                        return False
+                    if waited and current_wait is not None:
+                        made_today = today.made_on(db, current_wait)
+                        deadline = today.start_until(db, current_wait)
+                        if made_today or datetime.now(current_wait.tzinfo) > deadline:
+                            today.wait(db, None, connection=conn)
+                            wait_ended, lost_wait = True, not made_today
+                            return False
                 try:
                     what = own["what"] if own else "second" if second else "daily"
                     autopilot.started(db, datetime.now(UTC), what, preview=not by_itself and own is None,
@@ -13559,9 +13589,17 @@ def main(argv=None) -> int:
                 return True
 
             def dispatch(spawn):
-                proc = launch_if_current(db, entry, queued, batch_at, spawn,
+                def launch():
+                    nonlocal worker_launched
+                    proc = spawn()
+                    worker_launched = True
+                    return proc
+
+                proc = launch_if_current(db, entry, queued, batch_at, launch,
                                          automatic=not manual, record=record)
-                if proc is not None and daily_wait:
+                if wait_ended:
+                    finish_daily_wait(daily_wait if lost_wait else None)
+                elif proc is not None and daily_wait:
                     try:
                         notifications.resolve(db, "daily-skipped")
                     except Exception as e:
@@ -13639,6 +13677,13 @@ def main(argv=None) -> int:
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
+                failed_launch = not worker_launched
+                if failed_launch and batch and not queued:
+                    try:
+                        if keep_first_batch(db, entry, batch_at):
+                            result["error"] += " The first episode is queued for another attempt."
+                    except Exception as failure:
+                        log.warning("Could not put the batch's first episode back in the queue: %s", failure)
             finally:
                 try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
                     from src.control import end_run_starting
@@ -13646,17 +13691,19 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
-                if status in (None, "failed", "paused") and not batch and not resume:
+                if failed_launch or (status in (None, "failed", "paused") and not batch and not resume):
                     why = str(result.get("error") or result.get("reason") or "")
                     say_run_not_begun(coordinator, bot, not manual and not second and (
                         not own or own["what"] == "again"), why, run_started)
                 try:
-                    if not handed_off and status != "deferred":
+                    # Without a worker there was no run to settle. The next periodic check
+                    # handles work that is still queued, without a tight launch loop.
+                    if not failed_launch and not handed_off and status != "deferred":
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
-                if by_itself and status != "deferred":
+                if by_itself and not failed_launch and status != "deferred":
                     try:
                         if not manual:
                             died = status == "crashed" and not resume and not run_made_since(
@@ -13666,7 +13713,7 @@ def main(argv=None) -> int:
                         scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
                     except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
                         log.warning("What comes after this run was not looked up: %s", e)
-                if not daily_hand_off and status != "deferred":
+                if not failed_launch and not daily_hand_off and status != "deferred":
                     drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
 
         def waits_until(result: dict[str, Any]) -> datetime | None:
@@ -13681,8 +13728,8 @@ def main(argv=None) -> int:
                 if not autopilot.rests(coordinator.db, datetime.now(UTC)):
                     return False
                 log.info("The daily run rests: enough finished videos are ahead.")
-                if today.waiting(coordinator.db):
-                    end_daily_wait()
+                if due := today.waiting(coordinator.db):
+                    end_daily_wait(due)
                 return True
             except Exception as e:  # noqa: BLE001 - it never costs the daily run
                 log.warning("The finished videos ahead could not be counted: %s", e)

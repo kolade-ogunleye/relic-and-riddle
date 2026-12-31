@@ -1023,6 +1023,86 @@ def test_booking_confirmation_rechecks_a_receipt_after_the_panel_and_offer(booke
     assert b.db.get_run(OLD)["status"] == ("regenerate" if safe else "scheduled")
 
 
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+@pytest.mark.parametrize("status", ["published", "unknown", "failed"])
+@pytest.mark.parametrize("when", ["during_review", "after_transfer"])
+def test_a_separate_facebook_post_cannot_disqualify_the_real_successor(booked, monkeypatch, kind, status, when):
+    from src.review_evidence import ReviewEvidence
+
+    b = booked
+    due = (b.due + timedelta(days=1)).isoformat()
+    separate = b.db.add_scheduled_post(OLD, kind, due, [])
+    _start(b)
+    _new_cut(b, decision=None)
+    if when == "after_transfer":
+        assert b.db.update_approval_decision(NEW, "approved", "operator")
+        b.c.schedule_run(NEW)
+    post = next(p for p in b.db.list_scheduled_posts() if p["id"] == separate)
+    with b.c._photo_claim(post) as claimed:
+        assert claimed
+        b.db.record_publication(TOPIC, OLD, f"upload-post:{kind}", status, {})
+        assert b.db.update_scheduled_post(separate, status, expect="posting")
+    assert not b.db.made_again(NEW) and not b.db.made_again(NEW, video=True)
+    assert not ReviewEvidence.load(b.db, NEW).again
+    if when == "during_review":
+        assert b.db.update_approval_decision(NEW, "approved", "operator")
+        b.c.schedule_run(NEW)
+    assert b.db.booking_open(b.reel, owner=NEW)
+    assert not b.db.made_again(NEW, posting=True)
+
+    class FollowingGate(Exception):
+        pass
+
+    def next_check(*a):
+        raise FollowingGate
+
+    monkeypatch.setattr(b.c, "_require_binding", lambda *a: None)
+    monkeypatch.setattr(b.c, "_need_second_check", next_check)
+    token = main._POSTING_BOOKING.set(b.reel)
+    try:
+        with pytest.raises(FollowingGate):
+            main.PipelineCoordinator._require_release(b.c, b.db.get_run(NEW), recheck=False)
+    finally:
+        main._POSTING_BOOKING.reset(token)
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+@pytest.mark.parametrize("status", ["published", "unknown"])
+def test_a_prior_facebook_post_cannot_hide_a_late_reel_receipt(booked, kind, status):
+    from src.release import ReleaseBlocked
+
+    b = booked
+    b.db.record_publication(TOPIC, OLD, f"upload-post:{kind}", "published", {})
+    _current_cut(b, NEW)
+    assert not b.db.made_again(NEW, posting=True)
+    b.db.record_publication(TOPIC, OLD, "upload-post", status, {})
+    assert b.db.made_again(NEW, posting=True) == OLD
+    token = main._POSTING_BOOKING.set(b.reel)
+    try:
+        with pytest.raises(ReleaseBlocked, match="made again since"):
+            main.PipelineCoordinator._require_release(b.c, b.db.get_run(NEW), recheck=False)
+    finally:
+        main._POSTING_BOOKING.reset(token)
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo", "reel", "carousel", "fb_text_legacy"])
+@pytest.mark.parametrize("status", ["pending", "published", "unknown"])
+def test_a_separate_facebook_post_does_not_take_the_reviewers_immediate_undo(db, kind, status):
+    run = "fresh_panel"
+    db.create_run(run, TOPIC)
+    db.update_run(run, "pending_approval")
+    revision = db.record_approval(run, TOPIC, 802)
+    assert db.update_approval_decision(run, "rejected", "operator")
+    if status == "pending":
+        db.add_scheduled_post(run, kind, (datetime.now(UTC) + timedelta(days=2)).isoformat(), [])
+    else:
+        channel = "upload-post" if kind == "reel" else f"upload-post:{kind}"
+        db.record_publication(TOPIC, run, channel, status, {})
+    expected = kind in ("fb_text", "fb_photo")
+    assert db.undo_review_decision(run, "rejected", 802, 120, revision=revision) == expected
+    assert db.get_approval(run)["decision"] == ("pending" if expected else "rejected")
+
+
 def _current_cut(b, owner):
     _start(b)
     if owner == NEW:

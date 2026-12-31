@@ -811,6 +811,7 @@ class PipelineDatabase:
                 f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
+                "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
                 (run_id, *_timed_out_params()[:2])).fetchone()
         return row["run_id"] if row else None
@@ -1604,9 +1605,11 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
+                                AND COALESCE(kind,'') NOT IN ('fb_text', 'fb_photo')
                                 AND status IN ('pending', 'gallery', 'waiting', 'blocked', 'posting', 'published',
                                                'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
+                                AND COALESCE(channel,'') NOT IN ('upload-post:fb_text', 'upload-post:fb_photo')
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
                  REVIEW_CLAIM_PREFIX + run_id))

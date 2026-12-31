@@ -147,8 +147,16 @@ def _pre_rc87(make, photo: Path, recorded_from: Path) -> Path:
         key, folder, op = f"{sha}|bottom|324", beat_images.TEXT_CROP_DIR, "text_crop"   # 13.5% of 2400 px
     out = folder / hashlib.sha256(key.encode()).hexdigest()[:16] / photo.with_suffix(".png").name
     out.parent.mkdir(parents=True)
-    Image.open(photo).save(out, "PNG")
-    record_derived(out, [recorded_from], op, {})
+    settings = {}
+    with Image.open(photo) as original:
+        if make is _labelled:  # rc86 kept the declared rectangle and its actual pixels
+            area = (0, 0, original.width, original.height - 324)
+            original.crop(area).convert("RGB").save(out, "PNG")
+            settings = {"edge": "bottom", "fraction": 0.135, "text_box": [880, 330, 940, 600],
+                        "pixels": list(area)}
+        else:
+            original.save(out, "PNG")
+    record_derived(out, [recorded_from], op, settings)
     return out
 
 
@@ -159,6 +167,16 @@ def test_a_copy_made_before_rc87_from_this_file_keeps_its_path(tmp_path, make, p
     legacy = _pre_rc87(make, photo, photo)
     assert prepare(photo) == legacy and made_from(legacy, photo)
     assert [p.parent for p in legacy.parent.parent.glob("*/*.png")] == [legacy.parent]   # no second copy made
+
+
+def test_untrimmed_copy_with_the_right_filename_and_source_does_not_hide_the_label(tmp_path):
+    photo = _labelled(tmp_path / "assets" / "topic_x" / "07_commons.jpg")
+    legacy = _pre_rc87(_labelled, photo, photo)
+    with Image.open(photo) as original:
+        original.save(legacy, "PNG")
+    record_derived(legacy, [photo], "text_crop", {"pixels": [0, 0, 1600, 2076]})
+    assert made_from(legacy, photo)
+    assert _crop(photo) is None
 
 
 @pytest.mark.parametrize("make, prepare", [(_lamp_lit, colour_balance.balanced), (_labelled, _crop)],

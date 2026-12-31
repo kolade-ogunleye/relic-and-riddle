@@ -2301,6 +2301,36 @@ STAND_IN_REFUSALS = {
 }
 
 
+def added_text(entry: dict[str, Any], about: str) -> bool:
+    """Keep a photograph with added lettering out of the general views."""
+    from . import own_lettering
+    said = _record_text(entry) + " " + str(entry.get("description") or "")
+    return bool(_TEXT_IN_PICTURE.search(said) and (own_lettering.added(said) or not own_lettering.own(entry, about)))
+
+
+def stand_in_views(line: str, kind: bool, subject: str, places: str, paths: list[Path]) -> set[str]:
+    """Use the same location, feature and room rules before the voice and when making a cut."""
+    allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
+    if not kind and not _line_names_a_part(line, subject, places) and not _set_names_line(line, subject, paths, places):
+        allowed.add("interior")
+    return allowed
+
+
+def stand_in_refusal(entry: dict[str, Any], line: str, kind: bool, view: str, allowed: set[str],
+                     subject: str, places: str) -> str:
+    if added_text(entry, f"{subject} {line}"):
+        return "text"
+    if view not in allowed:
+        if view == "interior":
+            return "inside" if _line_names_a_part(line, subject, places) else "names"
+        return view if view in STAND_IN_REFUSALS else "unknown"
+    if view == "exterior" and _is_one_room(subject) and _other_buildings(line, subject, places):
+        return "names"
+    if kind:
+        return "names" if _names_another(entry, line, subject, places) or _other_front(entry, line, subject) else ""
+    return "names" if _names_a_feature(entry, line, subject, places) else ""
+
+
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
               visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "",
               kept_for: set[Path] | frozenset = frozenset(), why: dict[str, int] | None = None,
@@ -2339,15 +2369,11 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     A topic that is one room (_is_one_room) takes a view of the whole room as a site takes its exterior, and no
     exterior of a building while its line names another one. One in `doubtful`
     (flagged under another line, or a crop of it was refused as off topic) stands in only after every other."""
-    from . import own_lettering
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
-    allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
-    if not kind and not _line_names_a_part(line, subject, places) and not _set_names_line(
-            line, subject, [*out, *pool, *(reserve or [])], places):
-        allowed.add("interior")
+    allowed = stand_in_views(line, kind, subject, places, [*out, *pool, *(reserve or [])])
     words = subject_words(line)
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}
     kept = {picture_id(Path(p)) for p in kept_for} - shown
@@ -2375,21 +2401,9 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if source in never:
             refused(entry, "flagged")
             continue
-        said = _record_text(entry) + " " + str(entry.get("description") or "")
-        if _TEXT_IN_PICTURE.search(said) and (own_lettering.added(said) or not own_lettering.own(
-                entry, f"{subject} {line}")):   # an old map's place names are its own where maps are the subject
-            refused(entry, "text")
-            continue
-        if view not in allowed:
-            refused(entry, "inside" if view == "interior" and _line_names_a_part(line, subject, places) else
-                    "names" if view == "interior" else view if view in STAND_IN_REFUSALS else "unknown")
-            continue
-        if view == "exterior" and _is_one_room(subject) and _other_buildings(line, subject, places):
-            refused(entry, "names")   # a palace front under "shipped to the castle" would pass for that castle
-            continue
-        if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \
-                else _names_a_feature(entry, line, subject, places):
-            refused(entry, "names")
+        refusal = stand_in_refusal(entry, line, kind, view, allowed, subject, places)
+        if refusal:
+            refused(entry, refusal)
             continue
         if kind:
             closest: tuple = (-len(words & graphic_match.tokens(_known_text(cand, cache))),)

@@ -1197,6 +1197,35 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
                              (edge, str(k), *(() if operation == "text_crop" else (operation,))))
 
 
+def _crop_exif(image: Image.Image) -> bytes | None:
+    """Compare the complete TIFF payload. WebP can omit the wrapper that Pillow adds to a PNG."""
+    value = image.info.get("exif")
+    if value is not None and not isinstance(value, bytes):
+        raise ValueError("Unreadable photo metadata")
+    if value and value.startswith((b"Exif\x00\x00II*\x00", b"Exif\x00\x00MM\x00*")):
+        return value[6:]
+    return value
+
+
+def exact_crop(source: Path, output: Path, pixels: Any) -> bool:
+    """Verify the stored pixels against the current source, including when the source changed during a write."""
+    if (not isinstance(pixels, (list, tuple)) or len(pixels) != 4 or
+            any(type(x) is not int for x in pixels)):
+        return False
+    left, top, right, bottom = pixels
+    try:
+        with Image.open(source) as original, Image.open(output) as crop:
+            if not (0 <= left < right <= original.width and 0 <= top < bottom <= original.height):
+                return False
+            if (crop.format != "PNG" or crop.size != (right - left, bottom - top) or crop.mode != "RGB"
+                    or _crop_exif(original) != _crop_exif(crop)
+                    or original.info.get("icc_profile") != crop.info.get("icc_profile")):
+                return False
+            return original.crop(tuple(pixels)).convert("RGB").tobytes() == crop.tobytes()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
 def _cropped_copy(path: Path, im: Image.Image, area: tuple[int, int, int, int], operation: str,
                   settings: dict[str, Any], key: tuple[str, ...], old_key: tuple[str, ...] = ()) -> Path | None:
     """`im`, the opened `path`, cut to `area` and saved under TEXT_CROP_DIR with its lineage record (crop_text_band),
@@ -1216,12 +1245,14 @@ def _cropped_copy(path: Path, im: Image.Image, area: tuple[int, int, int, int], 
     out = TEXT_CROP_DIR / source_key(path, *key) / name
     hit = cached_copy(path, out, *((TEXT_CROP_DIR / legacy_key(path, *old_key) / name,) if old_key else ()))
     if hit is not None:
-        return hit
+        return hit if exact_crop(path, hit, area) else None
     out.parent.mkdir(parents=True, exist_ok=True)
     cropped = im.crop(area)
     extra = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}  # same orientation, colours
     cropped.convert("RGB").save(out, "PNG", **extra)
     record_derived(out, [path], operation, settings)
+    if source_key(path, *key) != out.parent.name or not exact_crop(path, out, area):
+        return None
     return out
 
 
@@ -1417,7 +1448,8 @@ def without_caption_strips(photos: list[Path]) -> list[Path]:
     return out
 
 
-def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about: str = "") -> list[Path]:
+def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about: str = "",
+                           *, cached_only: bool = False) -> list[Path]:
     """The topic's reviewed photos without those that carry text printed into the picture (a museum placard,
     a caption strip, a scale bar): cropped on screen, the text shows cut off or under the captions (the
     Tunguska development run, 2026-10-25). Text in a band along one edge is cropped away instead (the copy is
@@ -1427,7 +1459,8 @@ def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about
     runs pay nothing. Videos are kept. Never leaves fewer than `minimum` items: when it would, the photos stay and
     the run log says which carry text or an intrusion. `about` (own_lettering.about; else `subject`): what the topic is
     about. A picture of an object that is itself that subject (an old map of a topic about maps) keeps its own
-    lettering; a verdict that found text in one before that rule is asked again, once."""
+    lettering. An older text verdict is renewed once. Before a recording, cached_only applies the same
+    screen without making or renewing any model request."""
     from . import own_lettering
     from .credits import sha256_file
     import json as _json
@@ -1443,7 +1476,7 @@ def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about
         cache = _json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
     except (OSError, ValueError):
         cache = {}
-    changed, down = False, False
+    changed, down = False, cached_only
 
     def _logged(verdict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         # A cached reason is said without a model's stray notes or a run-on (llm.verdict_reason); the cache is as it was

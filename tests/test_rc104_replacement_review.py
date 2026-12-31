@@ -793,10 +793,32 @@ def test_a_posting_claim_or_choice_after_selection_wins_before_any_new_work(db, 
     assert not db.get_run("third")
 
 
+def _uncontested(db, run, monkeypatch):
+    import main
+    from src.review_evidence import ReviewEvidence
+
+    assert not db.made_again(run) and not db.made_again(run, video=True) and not db.made_again(run, posting=True)
+    assert not ReviewEvidence.load(db, run).again
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db = db
+    monkeypatch.setattr(c, "_require_binding", lambda *a: None)
+
+    class FollowingGate(Exception):
+        pass
+
+    def proceed(*args):
+        raise FollowingGate
+
+    monkeypatch.setattr(c, "_need_second_check", proceed)
+    with pytest.raises(FollowingGate):
+        c._require_release(db.get_run(run), recheck=False)
+
+
 @pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
 @pytest.mark.parametrize("owner", [SOURCE, NEXT])
 @pytest.mark.parametrize("late", [False, True])
-def test_an_independent_facebook_receipt_does_not_take_the_episodes_review(db, original, kind, owner, late):
+def test_an_independent_facebook_receipt_does_not_take_the_episodes_review(
+        db, original, kind, owner, late, tmp_path, monkeypatch):
     _version(db, NEXT, SOURCE)
     if late:
         db.update_run(NEXT, "failed")
@@ -804,7 +826,156 @@ def test_an_independent_facebook_receipt_does_not_take_the_episodes_review(db, o
     if not late:
         db.update_run(NEXT, "failed")
     assert db.get_approval(SOURCE)["decision"] == "pending"
+    _uncontested(db, SOURCE, monkeypatch)
     assert not db.begin_resume(NEXT)
+    _master(db, tmp_path, NEXT, b"another version")
+    db.record_approval(NEXT, TOPIC, 803)
+    _uncontested(db, NEXT, monkeypatch)
+
+
+def _ready_after_restart(db, ready):
+    from src.db import PipelineDatabase
+
+    again = PipelineDatabase(db.db_path)
+    assert (TOPIC in {t["id"] for t in again.ranked_topics()}) == ready
+    assert (TOPIC in again.topic_holds(lasting=True)) != ready
+
+
+@pytest.mark.parametrize("change", ["booked", "unknown", "failed", "another_worker", "unchanged"])
+def test_an_ordinary_worker_must_still_own_a_clear_queue_pick_at_claim(db, change):
+    db.create_run(SOURCE, TOPIC)
+    db.update_run(SOURCE, "failed")
+    db.record_topic_status(TOPIC, "queued", SOURCE)
+    assert TOPIC in {t["id"] for t in db.ranked_topics()}
+    if change == "booked":
+        db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [])
+    elif change == "another_worker":
+        db.record_topic_status(TOPIC, "in_production", SOURCE)
+    elif change != "unchanged":
+        db.record_publication(TOPIC, SOURCE, "upload-post", change, {})
+    if change == "unchanged":
+        db.create_run("fresh", TOPIC, check_queue=True)
+        assert db.get_run("fresh")["status"] == "producing"
+    else:
+        with pytest.raises(ValueError, match="no longer ready"):
+            db.create_run("fresh", TOPIC, settings={"run_mode:fresh": "live"}, check_queue=True)
+        assert not db.get_run("fresh") and not db.get_setting("run_mode:fresh")
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected", "regenerate", "starting", "settled"])
+def test_a_restored_decision_also_stops_a_fresh_ordinary_worker(db, original, decision):
+    from src import worker_deadline
+
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "timed_out")
+    assert worker_deadline.requeue_topic(db, db.get_run(NEXT))
+    answer = {"starting": "regenerate", "settled": "rejected"}.get(decision, decision)
+    assert db.update_approval_decision(SOURCE, answer, "operator")
+    if decision in ("starting", "settled"):
+        db.update_run(SOURCE, answer)
+    if decision == "settled":
+        db.record_topic_status(TOPIC, "rejected", SOURCE)
+        assert db.requeue_topic(TOPIC)
+    assert db.begin_resume(NEXT)
+    _ready_after_restart(db, decision == "settled")
+
+
+@pytest.mark.parametrize("kind", ["pending", "unknown", "published", "failed", "cancelled", "none"])
+def test_the_first_replacement_rechecks_its_original_before_work(db, original, kind):
+    if kind in ("pending", "cancelled"):
+        db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [],
+                              status=kind)
+    elif kind != "none":
+        db.record_publication(TOPIC, SOURCE, "upload-post", kind, {})
+    if kind in ("none", "cancelled"):
+        _version(db, NEXT, SOURCE)
+        assert db.get_run(NEXT)["status"] == "producing"
+    else:
+        with pytest.raises(ValueError, match="Posting"):
+            _version(db, NEXT, SOURCE)
+        assert not db.get_run(NEXT) and not db.get_setting(f"version-of:{NEXT}")
+
+
+@pytest.mark.parametrize("state", ["cancelled", "waiting_research"])
+@pytest.mark.parametrize("event", ["appointment", "receipt", "cancelled"])
+def test_the_ordinary_queue_checks_the_link_after_an_interruption(db, original, state, event):
+    _version(db, NEXT, SOURCE)
+    if event == "receipt":
+        db.record_publication(TOPIC, SOURCE, "upload-post", "unknown", {})
+    else:
+        db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [],
+                              status="pending" if event == "appointment" else "cancelled")
+    db.update_run(NEXT, state)
+    db.record_topic_status(TOPIC, "queued", NEXT)
+    if event == "cancelled":
+        assert db.get_approval(SOURCE)["decision"] == "pending"
+    _ready_after_restart(db, False)
+
+
+@pytest.mark.parametrize("evidence", ["marker", "failed"])
+@pytest.mark.parametrize("action", ["auto", "stale", "requeue", "bump", "late"])
+def test_a_failed_send_waits_for_a_deliberate_return_to_the_queue(db, original, tmp_path, evidence, action):
+    _version(db, NEXT, SOURCE)
+    _master(db, tmp_path, NEXT)
+    db.record_approval(NEXT, TOPIC, 721)
+    db.update_run(NEXT, "failed", error="worker interrupted")
+    now = datetime.now(UTC)
+    db.record_topic_status(TOPIC, "queued", NEXT)
+    recovery._keep(db, TOPIC, {"run": NEXT, "state": recovery.AGAIN, "cause": recovery.CRASH,
+                               "due": now.isoformat(), "version": SOURCE})
+
+    def failed():
+        if evidence == "marker":
+            db.set_setting(recovery.POST_FAILED + NEXT, "1")
+        else:
+            db.record_publication(TOPIC, NEXT, "upload-post", "failed", {})
+
+    failed()
+    assert recovery.direct(db, now) is None
+    if action != "auto":
+        db.record_topic_status(TOPIC, "in_production" if action == "stale" else "failed", NEXT)
+        if action == "bump":
+            assert db.bump_topic(TOPIC)
+        else:
+            assert db.requeue_topic(TOPIC, stale=action == "stale")
+    if action == "late":
+        failed()
+    _ready_after_restart(db, action in ("requeue", "bump"))
+
+
+@pytest.mark.parametrize("channel", ["upload-post", "coordinator", "instagram-graph", "facebook-page"])
+@pytest.mark.parametrize("event", ["answer", "open", "retrying", "late", "other", "published", "address"])
+def test_an_answered_unknown_only_releases_its_own_earlier_reel(db, channel, event):
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, "approved")
+    assert db.claim_publication(NEXT)
+    payload = {"post_ids": {"facebook": "confirmed"}} if event == "address" else {}
+    db.record_publication(TOPIC, NEXT, channel, "unknown", payload)
+    if event in ("other", "published"):
+        if event == "other":
+            db.record_publication(TOPIC, NEXT, "upload-post:carousel", "unknown", {})
+        else:
+            db.record_publication(TOPIC, NEXT, "facebook-page", "published", {})
+    db.update_run(NEXT, "publish_unknown")
+    assert db.settle_upload_answer(NEXT, False)["settled"]
+    if event in ("open", "retrying"):
+        if event == "retrying":
+            assert db.choose_not_posted(NEXT, event) is None
+        db.record_topic_status(TOPIC, "queued", NEXT)
+    else:
+        assert db.choose_not_posted(NEXT, "requeued") is None
+    if event == "late":
+        db.record_publication(TOPIC, NEXT, channel, "unknown", {})
+    _ready_after_restart(db, event == "answer")
+
+
+def test_a_deliberate_return_of_a_separate_published_episode_is_allowed(db):
+    db.create_run("earlier", TOPIC)
+    db.update_run("earlier", "published")
+    db.record_publication(TOPIC, "earlier", "upload-post", "published", {})
+    db.record_topic_status(TOPIC, "published", "earlier")
+    assert db.requeue_topic(TOPIC)
+    _ready_after_restart(db, True)
 
 
 @pytest.mark.parametrize("kind", ["pending", "unknown", "cancelled", "scheduled", "published"])

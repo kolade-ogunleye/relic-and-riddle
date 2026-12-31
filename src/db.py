@@ -509,16 +509,28 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
+        # A restored review can have a decision while the worker is still acting on it. Starting a
+        # replacement is also a live request, even before its new run has been recorded.
+        from . import version_review
+        for r in conn.execute(
+                "SELECT r.topic_id FROM runs r JOIN settings x ON x.key=? || r.run_id "
+                "JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
+                "WHERE (r.status IN ('pending_approval','approved') AND a.decision IN "
+                "('approved','rejected','regenerate') AND x.value LIKE 'restored:%') OR "
+                "(r.status='regenerate' AND a.decision='regenerate' AND x.value='starting')",
+                (version_review.PREFIX,)):
+            if r[0] in ids:
+                holds.setdefault(r[0], HOLD_REVIEW)
         # A dead worker's topic is selectable again after six hours. A live booking or a receipt
         # on that attempt must outlast the stale-worker timer, including after a restart.
-        from . import version_review
         for r in conn.execute(
                 "SELECT t.id, r.run_id FROM topics t JOIN runs r ON r.topic_id=t.id "
                 "WHERE t.status IN ('queued','in_production') "
                 "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
                 "AND (t.status='in_production' OR r.status IN "
-                "('timed_out','failed','publishing','publish_unknown','scheduled'))"):
-            if r[0] in ids and version_review.posting(conn, r[1]):
+                "('timed_out','failed','waiting_research','cancelled',"
+                "'publishing','publish_unknown','scheduled'))"):
+            if r[0] in ids and version_review.queue_posting(conn, r[1]):
                 holds[r[0]] = HOLD_POSTING
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
@@ -818,6 +830,7 @@ class PipelineDatabase:
                 f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
+                "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
                 (run_id, *_timed_out_params()[:2])).fetchone()
         return row["run_id"] if row else None
@@ -836,6 +849,9 @@ class PipelineDatabase:
                                    f"WHERE id = ? AND status IN ('archived', 'rejected', 'failed') "
                                    f"AND NOT {self._choice_holds()}",
                                    (max_p + 1, _now(), topic_id))
+                if cur.rowcount:
+                    from . import version_review
+                    version_review.requested_again(conn, topic_id, _now())
             else:
                 cur = conn.execute("UPDATE topics SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                                    (max_p + 1, _now(), topic_id))
@@ -913,6 +929,9 @@ class PipelineDatabase:
                 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))
                 AND NOT {self._choice_holds()}""",
                                (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
+            if cur.rowcount and not stale:
+                from . import version_review
+                version_review.requested_again(conn, topic_id, _now())
         self._end_version_waits(topic_id)
         return cur.rowcount == 1
 
@@ -961,10 +980,19 @@ class PipelineDatabase:
         content_format: str = "reel",
         *,
         settings: dict[str, str] | None = None,
+        check_queue: bool = False,
     ):
         """The run and the context required to resume it become visible together."""
         now = _now()
         with self._conn() as conn:
+            if check_queue:
+                # Selection can precede slow picture checks. The last read and the insert must agree.
+                conn.execute("BEGIN IMMEDIATE")
+                stale = (datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
+                picked = conn.execute("SELECT * FROM topics WHERE id=? AND (status='queued' OR "
+                                      "(status='in_production' AND updated_at < ?))", (topic_id, stale)).fetchone()
+                if picked is None or topic_id in self._topic_holds(conn, [picked]):
+                    raise ValueError("That topic is no longer ready. Check Queue, Reviews and Posting.")
             conn.execute(
                 "INSERT INTO runs (run_id, topic_id, status, parent_run_id, content_format, created_at, updated_at) VALUES (?, ?, 'producing', ?, ?, ?, ?)",
                 (run_id, topic_id, parent_run_id, content_format, now, now),
@@ -1624,9 +1652,11 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
+                                AND COALESCE(kind,'') NOT IN ('fb_text', 'fb_photo')
                                 AND status IN ('pending', 'gallery', 'waiting', 'blocked', 'posting', 'published',
                                                'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
+                                AND COALESCE(channel,'') NOT IN ('upload-post:fb_text', 'upload-post:fb_photo')
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
                  REVIEW_CLAIM_PREFIX + run_id))

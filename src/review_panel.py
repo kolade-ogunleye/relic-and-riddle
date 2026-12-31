@@ -507,10 +507,13 @@ class ReviewPanel:
         )
         due = str(booked["due_at"]) if booked else None
         status = (self.db.get_run(run_id) or {}).get("status")
-        # A part of it is being posted, went out, may have or is held: neither taken back nor waiting for its Undo
+        # Only the Reel and its followers count. A separate Facebook post has its own approval.
         begun = not booked and (
             status in ("published", "publishing", "publish_unknown")
-            or bool(self.db.list_scheduled_posts(("posting", "published", "unknown", "blocked"), run_id=run_id))
+            or any(
+                p.get("kind") not in ("fb_text", "fb_photo")
+                for p in self.db.list_scheduled_posts(("posting", "published", "unknown", "blocked"), run_id=run_id)
+            )
         )
         if view.get("back") == run_id and not booked and not begun:
             return ["back", None, None]

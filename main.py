@@ -776,7 +776,9 @@ class PipelineCoordinator:
                 settings[VERSION_OF_PREFIX + run_id] = source
             if _regenerations:
                 settings[REGENERATIONS_PREFIX + run_id] = str(_regenerations)
-            self.db.create_run(run_id, tid, content_format="reel", settings=settings)
+            picked = topic_id is None or advancing or topic.get("status") == "queued"
+            self.db.create_run(run_id, tid, content_format="reel", settings=settings,
+                               check_queue=bool(picked and not source))
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen

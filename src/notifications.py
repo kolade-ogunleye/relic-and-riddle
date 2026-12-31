@@ -1446,7 +1446,9 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
         key = db.run_key(run_id) if run else run_id
     except Exception:  # noqa: BLE001
         run, late, key = {}, False, run_id
-    from . import version_review
+    from . import booked_version, version_review
+    if run.get("status") != "publish_unknown" and (booking := booked_version.recovery(db, run_id)):
+        return [booking[1], {"text": "Details", "callback_data": f"chist:{key}"}]
     if button := version_review.review_button(db, run_id):
         return [button, {"text": "Details", "callback_data": f"chist:{key}"}]
     out = []

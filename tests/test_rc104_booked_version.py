@@ -133,6 +133,77 @@ def test_a_healthy_booking_can_request_a_replacement_and_failure_keeps_both_slot
     assert not b.db.list_scheduled_posts(("cancelled",))
 
 
+@pytest.mark.parametrize("change", ["none", "receipt", "time", "unknown", "decision", "sibling"])
+def test_the_real_release_gate_recognises_only_the_childs_reserved_appointments(booked, monkeypatch, change):
+    from src import release
+
+    b = booked
+    _start(b)
+    _new_cut(b)
+    with b.db._conn() as conn:
+        if change == "receipt":
+            conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, created_at) "
+                         "VALUES (?,?,?,?,?)",
+                         (TOPIC, OLD, "coordinator", "unknown", datetime.now(UTC).isoformat()))
+        elif change == "time":
+            conn.execute("UPDATE scheduled_posts SET due_at=? WHERE id=?",
+                         ((b.due + timedelta(hours=1)).isoformat(), b.reel))
+        elif change == "decision":
+            conn.execute("UPDATE approvals SET revision=revision+1 WHERE run_id=?", (OLD,))
+    if change == "unknown":
+        b.db.add_scheduled_post(OLD, "other", b.due.isoformat(), [])
+    if change == "sibling":
+        b.db.create_run("sibling", TOPIC)
+        b.db.update_run("sibling", "failed")
+        b.db.add_scheduled_post("sibling", "reel", b.due.isoformat(), [])
+    # Keep the real review binding, duplicate gate and schedule transfer. No provider or encoder.
+    monkeypatch.delattr(b.c, "_require_release")
+    monkeypatch.setattr(b.c, "_recheck_facts", lambda *a, **k: None)
+    monkeypatch.setattr(b.c, "_need_second_check", lambda *a: None)
+    monkeypatch.setattr(release, "require_release", lambda *a, **k: {})
+    assert not b.db.claim_publication(OLD, booking=b.reel)
+    assert not b.db.claim_publication(NEW)
+    if change == "none":
+        assert b.db.made_again(NEW) is None and b.db.made_again(NEW, video=True) is None
+        assert b.db.made_again(NEW, posting=True) == OLD
+        assert b.c.schedule_run(NEW)["scheduled_for"] == b.due.isoformat()
+        assert b.db.booking_open(b.reel, owner=NEW)
+    else:
+        assert b.db.made_again(NEW) and b.db.made_again(NEW, video=True)
+        with pytest.raises(release.ReleaseBlocked, match="made again"):
+            b.c._require_release(b.db.get_run(NEW), posting=False)
+        assert all(p["run_id"] != NEW for p in b.db.list_scheduled_posts())
+
+
+@pytest.mark.parametrize("event", ["capture", "restart", "delivered", "late"])
+def test_a_reserved_review_survives_only_after_delivery(booked, monkeypatch, event):
+    from src import booked_version, version_review
+
+    b = booked
+    _start(b)
+    _new_cut(b, decision=None)
+    revision = b.db.get_approval(NEW)["revision"]
+    delivered = event in ("delivered", "late")
+    if delivered:
+        with b.db._conn() as conn:
+            version_review.delivered(conn, NEW, datetime.now(UTC).isoformat())
+    if event in ("capture", "late"):
+        version_review.undelivered(b.db, NEW, revision)
+    else:
+        monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+        main.reconcile_interrupted_runs(b.db)
+    if delivered:
+        assert booked_version.paused(b.db, OLD)
+        assert b.db.get_run(NEW)["status"] == "pending_approval"
+        assert [r[0] for r in b.db.waiting_reviews()] == [NEW]
+    else:
+        assert b.db.booking_open(b.reel, owner=OLD)
+        assert b.db.get_run(NEW)["status"] == "failed"
+        assert not b.db.waiting_reviews() and not b.db.older_reviews()
+        assert not b.db.update_approval_decision(NEW, "approved", "cli")
+        assert booked_version.offer(b.db, OLD)
+
+
 def test_stopping_a_reserved_worker_returns_the_booking_without_reopening_a_review(booked, monkeypatch):
     import json
 
@@ -144,13 +215,21 @@ def test_stopping_a_reserved_worker_returns_the_booking_without_reopening_a_revi
     b.db.record_topic_status(TOPIC, "in_production", NEW)
     b.db.set_setting(worker_deadline.OWNER_PREFIX + NEW, json.dumps({"attempt": "active"}))
     monkeypatch.setattr(stage_timer, "file_findings", lambda *a: None)
-    monkeypatch.setattr(notifications, "say", lambda *a, **kw: None)
+    notices = []
+    monkeypatch.setattr(notifications, "say", lambda sender, text, **kw: notices.append((text, kw["actions"])))
     assert worker_deadline.finalize_stopped_worker(b.db, "older", lambda *a: None, 45, 3) == []
     assert booked_version.paused(b.db, OLD)
     assert worker_deadline.finalize_stopped_worker(b.db, "active", lambda *a: None, 45, 3) == [NEW]
     assert b.db.get_approval(OLD) == decision and b.db.get_run(OLD)["status"] == "scheduled"
     assert _slots(b.db) == before and b.db.booking_open(b.reel, owner=OLD)
     assert not version_review.review_button(b.db, NEW)
+    (text, actions), = notices
+    assert "Posting" in text and "Re-render" not in text and "made again" not in text
+    assert [item["callback_data"] for item in actions] == [f"cpost:{b.db.run_key(OLD)}", f"chist:{b.db.run_key(NEW)}"]
+    from src.control import history_details
+    history, buttons = history_details(b.db, b.db.run_key(NEW))
+    assert "Posting" in history and "Re-render" not in history
+    assert buttons[0][0]["callback_data"] == f"cpost:{b.db.run_key(OLD)}"
     assert b.db.begin_resume(NEW) == booked_version.DISCARDED
     assert b.db.get_run(NEW)["status"] == "timed_out"
     assert b.db.get_topic_by_id(TOPIC)["last_run_id"] == OLD

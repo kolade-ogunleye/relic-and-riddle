@@ -61,6 +61,27 @@ def returned(db: Any, run: str) -> str:
     return DISCARDED
 
 
+def recovery(db: Any, run: str) -> tuple[str, Row] | None:
+    """Point a stopped replacement to Posting without offering a stale retry or a duplicate topic."""
+    if not hasattr(db, "get_setting") or not hasattr(db, "_conn"):
+        return None
+    if not (db.get_setting(RETURNED + run) or db.get_setting(SOURCE + run)):
+        return None
+    with db._conn() as conn:
+        active = _active_source(conn, run)
+        root = active or _get(conn, RETURNED + run)
+        if not root:
+            return None
+        if held(conn, root):
+            text = "The booking remains on hold. Check the current version in Posting."
+        elif missed_reel(conn, root):
+            text = MISSED
+        else:
+            text = "This replacement is closed. Check the current booking in Posting."
+        target = f"cpost:{db.run_key(root)}" if _posts(conn, root) else "cposts:"
+    return text, {"text": "Posting", "callback_data": target}
+
+
 def _ticket(conn: sqlite3.Connection, run: str) -> Row:
     return json.loads(_get(conn, HOLD + run) or "{}")
 
@@ -504,8 +525,28 @@ def _restore(conn: sqlite3.Connection, root: str, ticket: Row, now: str) -> bool
                          (json.dumps(detail), now, p["id"]))
     if run:
         _set(conn, RETURNED + run, root, now)
+        # Capture can be interrupted between recording the approval and saving the review panel.
+        # Retire only an unanswered draft. A late tap must never grant it a decision.
+        from .version_review import UNDELIVERED
+        if conn.execute("UPDATE approvals SET decision='timeout', decision_timestamp=?, "
+                          "decided_by='replacement not delivered', revision=revision+1 "
+                          "WHERE run_id=? AND decision='pending' AND telegram_message_id IS NULL "
+                          "AND EXISTS (SELECT 1 FROM settings WHERE key=?)",
+                          (now, run, UNDELIVERED + run)).rowcount:
+            conn.execute("UPDATE runs SET status='failed', updated_at=?, error=? "
+                         "WHERE run_id=? AND status='pending_approval'",
+                         (now, "The replacement did not reach review.", run))
+        conn.execute("DELETE FROM settings WHERE key=?", (UNDELIVERED + run,))
     _finish(conn, ticket, root, now)
     return True
+
+
+def reserved_source(conn: sqlite3.Connection, run: str) -> str | None:
+    """Only a current replacement may reach review beside the exact appointments it will inherit."""
+    root = _active_source(conn, run)
+    if root and _unchanged(conn, root, _ticket(conn, root)):
+        return root
+    return None
 
 
 def replacing(conn: sqlite3.Connection, run: str) -> bool:

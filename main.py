@@ -1217,7 +1217,9 @@ class PipelineCoordinator:
         the topic set aside."""
         head = (f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                 f"<blockquote expandable>{html.escape(str(error)[:600])}</blockquote>\n")
-        from src import version_review
+        from src import booked_version, version_review
+        if booking := booked_version.recovery(self.db, run_id):
+            return head + html.escape(booking[0])
         if version_review.review_button(self.db, run_id):
             return head + version_review.RESTORED
         if outage:

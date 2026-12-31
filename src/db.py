@@ -1022,6 +1022,8 @@ class PipelineDatabase:
                     if booked_version.started(conn, source, run_id, now):
                         if rejected_revision is not None or rejected_after:
                             raise ValueError(booked_version.CHANGED)
+                        conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                     (version_review.UNDELIVERED + run_id, source, now))
                     else:
                         version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision,
                                                rejected_after=rejected_after)

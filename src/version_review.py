@@ -243,17 +243,20 @@ def other_commitment(conn: sqlite3.Connection, run: str, *, at_slot: bool) -> st
     """Catch bookings and receipts even on failed replacements, including writes in the same clock tick."""
     # Stop at this episode's first attempt. An earlier published episode can still owe its own followers.
     # At the slot, the newer scheduled Reel keeps precedence over another scheduled Reel.
+    # Only the review of the named successor shares a reservation. Receipts always count.
+    reserved = None if at_slot else booked_version.reserved_source(conn, run)
     row = conn.execute(
         "SELECT r.run_id FROM runs o JOIN runs r ON r.topic_id=o.topic_id AND r.rowid<>o.rowid "
         "WHERE o.run_id=? AND r.rowid >= (SELECT rowid FROM runs WHERE run_id=?) "
         "AND NOT (? AND r.status='scheduled' AND r.rowid<o.rowid) AND ("
         "EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
         "AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo') "
+        "AND NOT (r.run_id IS ? AND COALESCE(p.kind,'') IN ('reel','carousel','tiktok')) "
         "AND p.status IN ('pending','waiting','blocked','posting','unknown','published')) OR "
         "EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id "
         "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
         "AND p.status IN ('published','unknown'))) ORDER BY r.rowid DESC LIMIT 1",
-        (run, _root(conn, run), at_slot)).fetchone()
+        (run, _root(conn, run), at_slot, reserved)).fetchone()
     return row["run_id"] if row else None
 
 
@@ -427,6 +430,11 @@ def _pending_source(conn: sqlite3.Connection, run: str) -> str | None:
 
 
 def current(conn: sqlite3.Connection, run: str) -> str | None:
+    if booked_version.discarded(conn, run):
+        raise ValueError(booked_version.DISCARDED)
+    if booked_version.replacing(conn, run):
+        # The reservation, rather than an unbooked source review, owns this delivery.
+        return None
     source = _pending_source(conn, run)
     if source and (posting(conn, run) or not conn.execute(
             "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
@@ -441,6 +449,9 @@ def undelivered(db: Any, run: str, revision: int) -> None:
         return
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if booked_version.replacing(conn, run) and not conn.execute(
+                "SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
+            return  # already delivered, even if nobody has opened the video yet
         if conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
                         (run, revision)).fetchone():
             stopped(conn, run, datetime.now(UTC).isoformat())
@@ -449,6 +460,9 @@ def undelivered(db: Any, run: str, revision: int) -> None:
 def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
     """A retry of a failed replacement may finish. Retire the restored review only with the new one."""
     source = current(conn, run)
+    if booked_version.replacing(conn, run):
+        conn.execute("DELETE FROM settings WHERE key=?", (UNDELIVERED + run,))
+        return
     if not source:
         return
     ticket = _ticket(conn, source)

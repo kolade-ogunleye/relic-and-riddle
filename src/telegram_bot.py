@@ -3002,8 +3002,13 @@ class TelegramApprovalBot:
             current = self.db.get_approval(run_id) or {}
             if current.get("revision") != revision or current.get("decision") != "pending":
                 return
-            from . import version_review
+            from . import booked_version, version_review
             version_review.undelivered(self.db, run_id, revision)
+            if booking := booked_version.recovery(self.db, run_id):
+                notes.say(self.notify, f"⚠️ <b>Review not ready</b> · {html.escape(self.db.run_label(run_id))}\n\n"
+                          + html.escape(booking[0]), group="needs", key=f"fail:{run_id}", run=run_id,
+                          replace=True, actions=[booking[1]])
+                return
         notes.say(self.notify, f"⚠️ <b>Review not ready</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                   "It cannot be approved: its video could not be checked.\n" + html.escape(plain_reason(reason, 300)),
                   group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
@@ -4246,6 +4251,9 @@ class TelegramApprovalBot:
             return self._end_progress_panel(message_id, run_id, success, error, title=topic_title, step=step)
         if not success:
             run = self.db.get_run(run_id)
+            from . import booked_version
+            if booking := booked_version.recovery(self.db, run_id):
+                return self.edit_message_text(message_id, html.escape(booking[0]), buttons=[[booking[1]]])
             if run and run.get("status") == "cancelled":
                 # The label once (it was printed twice: once as the title, once in a code line; 2026-10-24),
                 # and the run id in the receipt's form.
@@ -4395,13 +4403,16 @@ class TelegramApprovalBot:
         label = self.db.run_label(run_id)
         cancelled = run.get("status") == "cancelled"
         outage = notes.outage_of(self.db, run_id) if run.get("status") == "failed" else ""
-        from . import version_review
-        if button := version_review.review_button(self.db, run_id):
+        from . import booked_version, version_review
+        booking = booked_version.recovery(self.db, run_id)
+        button = booking[1] if booking else version_review.review_button(self.db, run_id)
+        if button:
             from .control import failed_heading, short_reason
+            outcome = booking[0] if booking else version_review.RESTORED
             notes.post(self.db, notes.INFO if cancelled else notes.NEEDS,
                        f"cancel:{run_id}" if cancelled else f"fail:{run_id}",
                        "You cancelled this run" if cancelled else failed_heading(self.db, run_id),
-                       f"{html.escape(short_reason(error, 1000))}\n{version_review.RESTORED}",
+                       f"{html.escape(short_reason(error, 1000))}\n{html.escape(outcome)}",
                        emoji="⏹️" if cancelled else "❌", subject=label, run=run_id, replace=True,
                        actions=[button, {"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}])
         elif cancelled:

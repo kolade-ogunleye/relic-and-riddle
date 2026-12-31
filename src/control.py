@@ -2699,6 +2699,12 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     if cost_line:
         lines.append(cost_line)
     lines.append("")
+    from . import booked_version
+    if r.get("status") in booked_version.STOPPED and (booking := booked_version.recovery(db, run_id)):
+        if r.get("error"):
+            lines.append(e(clip_words(str(r["error"]), 240)))
+        lines.append(e(booking[0]))
+        return "\n".join(lines), [[booking[1]], [HOME]]
     if r.get("status") == "timed_out":
         # Stopped at its deadline: its saved reason and checkpoint first, never a clean "How it did" (QF-194)
         from . import version_review

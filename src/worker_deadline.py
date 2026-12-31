@@ -102,7 +102,9 @@ def release(db, run_id: str) -> None:
 
 
 def kept_line(run_id: str, run: dict[str, Any], db: Any = None) -> str:
-    from . import version_review
+    from . import booked_version, version_review
+    if db is not None and (booking := booked_version.recovery(db, run_id)):
+        return booking[0]
     if db is not None and version_review.review_button(db, run_id):
         return version_review.RESTORED
     from .resume_points import kept_phrase, worth_resuming

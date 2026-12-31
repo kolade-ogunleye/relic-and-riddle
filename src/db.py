@@ -1536,7 +1536,9 @@ class PipelineDatabase:
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'
             """, (decision, _now(), decided_by, run_id))
-            if cur.rowcount and decision == "approved":   # explicit CLI approvals can have no Telegram card
+            # Explicit CLI decisions can precede a panel. The normal review sweep must see every one.
+            if cur.rowcount and (decision == "approved" or (
+                    decided_by == "cli" and decision in ("rejected", "regenerate"))):
                 from . import version_review
                 version_review.delivered(conn, run_id, _now())
             return cur.rowcount == 1

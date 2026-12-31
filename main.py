@@ -11591,8 +11591,9 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
     production it would also have kept a dead run's progress on the dashboard. A run whose process is
     alive or can't be checked, or one too young to have a progress record, is left alone."""
     from src.process_state import identity
+    progress = db.get_setting("active_progress") or ""
     try:
-        record = json.loads(db.get_setting("active_progress") or "{}")
+        record = json.loads(progress or "{}")
     except ValueError:
         record = {}
     with db._conn() as conn:
@@ -11616,14 +11617,13 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
             if (datetime.now(timezone.utc) - started).total_seconds() < INTERRUPTED_GRACE_SECONDS:
                 continue
         from src.telegram_bot import INTERRUPTED_ERROR
-        if row["status"] == "pending_approval":
-            from src import version_review
-            if run_owned_elsewhere(db, run_id) or not version_review.interrupted(
-                    db, run_id, row["updated_at"], INTERRUPTED_ERROR):
-                continue
-        else:
-            db.update_run(run_id, "failed", error=INTERRUPTED_ERROR)
+        from src import version_review
+        if run_owned_elsewhere(db, run_id) or not version_review.interrupted(
+                db, run_id, row["updated_at"], INTERRUPTED_ERROR, row["status"], progress):
+            continue
         db.clear_active_progress(run_id)
+        if record.get("run_id") == run_id:
+            progress, record = "", {}
         if topic_engine is not None and row["topic_id"]:
             topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
         worker_deadline.forget(db, run_id)  # its process cannot release it any more (QF-74)

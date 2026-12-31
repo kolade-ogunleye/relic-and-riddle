@@ -231,7 +231,8 @@ def test_a_missing_proxy_cannot_retire_a_good_panel(db, original, tmp_path, monk
                                   {"topic_id": TOPIC}, NEXT, None)
     assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
     assert db.made_again(SOURCE) is None
-    assert db.get_approval(SOURCE)["revision"] == telegram_state.get(db, "review-panel", SOURCE)["revision"]
+    panel = telegram_state.get(db, "review-panel", SOURCE)
+    assert panel and db.get_approval(SOURCE)["revision"] == panel["revision"]
     db.update_run(NEXT, "failed")
     assert [run for run, _ in db.waiting_reviews()] == [SOURCE]
 
@@ -300,3 +301,162 @@ def test_commit_of_the_delivered_panel_retires_a_restored_source_in_the_same_tra
         version_review.delivered(conn, NEXT, now)
     assert [run for run, _ in db.waiting_reviews()] == [NEXT]
     assert db.made_again(SOURCE) == NEXT
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected", "regenerate"])
+def test_every_explicit_cli_answer_can_resume_even_before_the_panel_commits(
+        db, original, tmp_path, monkeypatch, decision):
+    from types import SimpleNamespace
+
+    import main
+    from src import version_review
+
+    _version(db, NEXT, SOURCE)
+    _master(db, tmp_path, NEXT)
+    db.record_approval(NEXT, TOPIC, only_pending=True)
+    assert db.get_setting(version_review.UNDELIVERED + NEXT) == SOURCE
+    assert db.update_approval_decision(NEXT, decision, decided_by="cli")
+    assert not db.get_setting(version_review.UNDELIVERED + NEXT)
+    assert not db.get_setting(version_review.PREFIX + SOURCE)
+    followed = []
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda *args: None)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    assert not main.reconcile_interrupted_runs(db)
+    coordinator = SimpleNamespace(db=db, schedule_posts=True)
+    assert main.resume_reviews(coordinator, lambda run, **kw: followed.append(run), decided_only=True) == [NEXT]
+    assert followed == [NEXT]
+    assert db.get_approval(NEXT)["decision"] == decision
+    assert not db.waiting_reviews()
+
+
+def test_expired_undelivered_review_can_recover_after_a_worker_exit(db, original, tmp_path, monkeypatch):
+    import main
+
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    _master(db, tmp_path, NEXT)
+    db.record_approval(NEXT, TOPIC, only_pending=True)
+    assert db.update_approval_decision(NEXT, "timeout", decided_by="system")
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda *args: None)
+    assert main.reconcile_interrupted_runs(db) == [NEXT]
+    _restored(db, before)
+    assert not main.reconcile_interrupted_runs(db)
+
+
+@pytest.mark.parametrize("stage", ["render", "panel", "source back", "asked again", "already booked"])
+def test_a_failed_replacement_can_retry_if_the_original_file_is_gone(
+        db, original, tmp_path, stage):
+    from src import version_review
+
+    before = db.get_approval(SOURCE)
+    _version(db, NEXT, SOURCE)
+    original.unlink()
+    if stage == "panel":
+        _master(db, tmp_path, NEXT)
+        db.record_approval(NEXT, TOPIC, only_pending=True)
+        version_review.undelivered(db, NEXT, db.get_approval(NEXT)["revision"])
+    else:
+        db.update_run(NEXT, "failed")
+        db.update_run(NEXT, "producing")
+    assert not db.waiting_reviews()
+    if stage == "source back":
+        original.write_bytes(b"the source video")
+        db.update_run(NEXT, "failed")
+        _restored(db, before)
+        return
+    if stage == "asked again":
+        db.update_run(SOURCE, "regenerate")
+    if stage == "already booked":
+        db.add_scheduled_post(SOURCE, "reel", "2027-01-02T17:00:00+00:00", [], status="pending")
+    _master(db, tmp_path, NEXT)
+    if stage in ("asked again", "already booked"):
+        with pytest.raises(ValueError, match="changed"):
+            db.record_approval(NEXT, TOPIC, 914)
+        return
+    db.record_approval(NEXT, TOPIC, 914)
+    assert [run for run, _ in db.waiting_reviews()] == [NEXT]
+    assert db.get_approval(NEXT)["decision"] == "pending"
+    assert db.get_approval(SOURCE)["decision"] == "regenerate"
+
+
+@pytest.mark.parametrize("action", ["deadline", "panel", "cli", "live", "restart"])
+def test_a_stale_producer_snapshot_cannot_erase_a_newer_outcome(
+        db, original, tmp_path, monkeypatch, action):
+    import json
+
+    import main
+    from src import process_state
+
+    _version(db, NEXT, SOURCE)
+    db.set_setting("active_progress", json.dumps({"run_id": NEXT, "owner_pid": 41, "owner_identity": "dead"}))
+    snapshots = []
+
+    def changed(pid):
+        assert pid == 41
+        if action == "deadline":
+            db.update_run(NEXT, "timed_out")
+        elif action == "restart":
+            db.update_run(NEXT, "producing")
+        elif action == "live":
+            db.record_approval(NEXT, TOPIC)
+            assert db.update_approval_decision(NEXT, "approved", decided_by="cli")
+        else:
+            _master(db, tmp_path, NEXT)
+            db.record_approval(NEXT, TOPIC, 918 if action == "panel" else None)
+            if action == "cli":
+                assert db.update_approval_decision(NEXT, "approved", decided_by="cli")
+        snapshots.append((db.get_run(NEXT), db.get_approval(NEXT), db.get_approval(SOURCE)))
+        return None
+
+    monkeypatch.setattr(process_state, "identity", changed)
+    assert not main.reconcile_interrupted_runs(db)
+    assert snapshots == [(db.get_run(NEXT), db.get_approval(NEXT), db.get_approval(SOURCE))]
+    assert db.get_setting("active_progress")
+
+
+def test_timeout_history_opens_the_same_previous_review_as_the_notice(db, original):
+    from src import control
+
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "timed_out", error="The worker stopped at its deadline.")
+    text, rows = control.history_details(db, db.run_key(NEXT))
+    assert "previous video" in text and "simply made again" not in text
+    assert rows[0][0]["callback_data"] == f"rvshow:{db.run_key(SOURCE)}"
+    assert db.update_approval_decision(SOURCE, "rejected", "operator")
+    _, rows = control.history_details(db, db.run_key(NEXT))
+    assert not any(b["callback_data"].startswith("rvshow:") for row in rows for b in row)
+
+
+def test_one_dead_progress_record_does_not_hide_a_second_abandoned_render(db, monkeypatch):
+    import json
+
+    import main
+    from src import process_state
+
+    for run in (SOURCE, NEXT):
+        db.create_run(run, TOPIC)
+    db.set_setting("active_progress", json.dumps({"run_id": SOURCE, "owner_pid": 41}))
+    monkeypatch.setattr(process_state, "identity", lambda pid: None)
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    assert set(main.reconcile_interrupted_runs(db)) == {SOURCE, NEXT}
+    assert not db.get_setting("active_progress")
+
+
+def test_a_new_progress_owner_during_the_check_keeps_the_producer(db, monkeypatch):
+    import json
+
+    import main
+    from src import process_state
+
+    db.create_run(SOURCE, TOPIC)
+    db.set_setting("active_progress", json.dumps({"run_id": SOURCE, "owner_pid": 41}))
+
+    def turnover(pid):
+        db.set_setting("active_progress", json.dumps({"run_id": SOURCE, "owner_pid": 48}))
+        return None
+
+    monkeypatch.setattr(process_state, "identity", turnover)
+    assert not main.reconcile_interrupted_runs(db)
+    assert db.get_run(SOURCE)["status"] == "producing"
+    assert json.loads(db.get_setting("active_progress"))["owner_pid"] == 48

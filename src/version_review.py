@@ -99,8 +99,8 @@ def _reopen_panel(conn: sqlite3.Connection, run: str, revision: int) -> None:
 
 
 def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
-    expected = "making:" + run if run else "starting"
-    if _ticket(conn, source) != expected or _committed(conn, source):
+    expected = ("making:" + run, "retry:" + run) if run else ("starting",)
+    if _ticket(conn, source) not in expected or _committed(conn, source):
         return False
     row = _sent_back(conn, source)
     if not row or not row["master_video_path"]:
@@ -135,8 +135,9 @@ def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
         return False
     if _restore(conn, source, run, now):
         return True
-    # A missing master, for example, must not leave the request stuck behind a worker that has stopped.
-    conn.execute("DELETE FROM settings WHERE key=? AND value=?", (PREFIX + source, "making:" + run))
+    # A missing original cannot be reopened. Keep only this run eligible for a retry until the next request.
+    conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=? AND value=?",
+                 ("retry:" + run, now, PREFIX + source, "making:" + run))
     return False
 
 
@@ -147,9 +148,12 @@ def current(conn: sqlite3.Connection, run: str) -> str | None:
         return None
     source = pending[0]
     ticket = _ticket(conn, source)
-    if ticket not in ("making:" + run, "restored:" + run) or not conn.execute(
-            "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
-            (run,)).fetchone():
+    if ticket in ("making:" + run, "retry:" + run) and not _sent_back(conn, source):
+        raise ValueError("The previous request changed. Open the current review.")
+    if (_committed(conn, source) or _committed(conn, run) or
+            ticket not in ("making:" + run, "restored:" + run, "retry:" + run) or not conn.execute(
+                "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
+                (run,)).fetchone()):
         raise ValueError("The previous request changed. Open the current review.")
     return source
 
@@ -209,17 +213,23 @@ def review_button(db: Any, run: str) -> dict[str, str] | None:
     return None
 
 
-def interrupted(db: Any, run: str, updated: str, error: str) -> bool:
-    """A dead worker between the render and review. A committed panel or a live decision always wins."""
+def interrupted(db: Any, run: str, updated: str, error: str, expected: str, progress: str) -> bool:
+    """Both the render and panel may finish while the process identity is being checked."""
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if not conn.execute("SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
+        seen = conn.execute("SELECT value FROM settings WHERE key='active_progress'").fetchone()
+        if (seen[0] if seen else "") != progress:
+            return False
+        if expected == "pending_approval" and not conn.execute(
+                "SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
             return False
         now = datetime.now(UTC).isoformat()
         if not conn.execute("UPDATE runs SET status='failed', error=?, updated_at=? "
-                            "WHERE run_id=? AND updated_at=? AND status='pending_approval' AND NOT EXISTS "
-                            "(SELECT 1 FROM approvals WHERE run_id=? AND decision<>'pending')",
-                            (error, now, run, updated, run)).rowcount:
+                            "WHERE run_id=? AND updated_at=? AND status=? AND NOT EXISTS "
+                            "(SELECT 1 FROM approvals WHERE run_id=? AND "
+                            "(decision NOT IN ('pending','timeout') OR "
+                            "(decision='pending' AND telegram_message_id IS NOT NULL)))",
+                            (error, now, run, updated, expected, run)).rowcount:
             return False
         stopped(conn, run, now)
         return True

@@ -2695,11 +2695,17 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     lines.append("")
     if r.get("status") == "timed_out":
         # Stopped at its deadline: its saved reason and checkpoint first, never a clean "How it did" (QF-194)
+        from . import version_review
         from .worker_deadline import kept_line
         lines += ["<b>Stopped at its deadline</b>",
                   f"• {e(clip_words(str(r.get('error') or 'no reason recorded'), 240))}",
-                  f"• {e(kept_line(run_id, r))}"]
+                  f"• {e(kept_line(run_id, r, db))}"]
         lines += ["", "<b>Card checks</b>"] + _card_check_lines(db, run_id)   # QF-215: every status shows them
+        if previous := version_review.review_button(db, run_id):
+            actions = [[previous]]
+            if remakeable(r):
+                actions.append([{"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key(run_id)}"}])
+            return "\n".join(lines), actions + [[HOME]]
         if remakeable(r):
             lines += ["", "<b>Re-render</b>: it continues from that checkpoint and comes back to you for review."]
             return "\n".join(lines), [[{"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key(run_id)}"}],

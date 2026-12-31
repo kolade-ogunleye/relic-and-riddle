@@ -10868,7 +10868,7 @@ def render_options_words(extra: list[str] | None) -> str:
 
 
 BATCH_LIMIT = 14      # /produce takes 1 to BATCH_LIMIT episodes (control refuses any other number)
-_BATCH_LOCK = threading.Lock()   # one /produce at a time decides, reserves and launches (QF-174)
+_BATCH_LOCK = threading.RLock()   # a scheduled launch can finish before reserve_batch returns
 
 
 def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str | None]) -> str:
@@ -10899,6 +10899,10 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         stamp = datetime.now(UTC).isoformat()
         with db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # A first episode can park after the initial busy check. Its queue write shares this lock.
+            from src.control import batch_queued
+            if batch_queued(conn):
+                return notifications.Outcome("A batch episode is already queued. Nothing new was started.", done=False)
             db.set_setting("produce_remaining", str(n - 1), connection=conn)
             db.set_setting(BATCH_STARTED_KEY, stamp, connection=conn)
         try:
@@ -11091,7 +11095,16 @@ def run_made_since(db, since: float) -> str | None:
 
 
 def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str | None = None, launched: bool = False,
-               error: str | None = None) -> bool:
+               error: str | None = None, *, batch_at: str | None = None) -> bool:
+    """A worker may finish after its slot passed to another batch, even for a one-episode order."""
+    with _BATCH_LOCK:
+        if batch_at is not None and batch_at != db.get_setting(BATCH_STARTED_KEY):
+            return False
+        return _settle_batch(db, status, notify, run_id, launched, error)
+
+
+def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: str | None, launched: bool,
+                  error: str | None) -> bool:
     """/produce N moves on by its own episode's outcome (both launchers; `launched`: this run was the batch's launch,
     else the run must be the batch's episode, batch_owns). A decision (Approve, Reject; at the decision, before the
     Undo window, item 4) queues the next episode. A failed episode is said, with its reason, and the next topic is
@@ -11159,8 +11172,9 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
             return stop(f"the same failure {count} times in a row ({html.escape(reason)})")
     else:
         db.set_setting(BATCH_FAILURES_KEY, "")
-    db.set_setting("produce_remaining", str(remaining - 1))
-    queue_manual_run(db, {"content_format": "reel", "batch": True})   # behind any version queued first
+    from src.control import queue_batch_episode
+    if not queue_batch_episode(db, begun, remaining):
+        return False
     # Queued, which is all that is known here: the run itself says when it starts (a release install restarted the
     # daemon a minute after this said "starting", and nothing started; 2026-10-28)
     if failed:
@@ -13168,7 +13182,8 @@ def main(argv=None) -> int:
                             note_batch_episode(db, run_id)
                     else:
                         try:
-                            batch_step(db, status, bot.notify, run_id=run_id, launched=batch, error=result.get("error"))
+                            batch_step(db, status, bot.notify, run_id=run_id, launched=batch,
+                                       error=result.get("error"), batch_at=started)
                         except Exception as e:  # noqa: BLE001 - the worker's end is handled either way
                             log.warning("Batch continuation failed: %s", e)
                 if handed_off:
@@ -13399,12 +13414,13 @@ def main(argv=None) -> int:
         rehearsing = threading.Event()   # the run lock is held by a rehearsal of the booked posts, not by a run (rc98)
 
         def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
-                           error: str | None = None, drain: bool = False) -> None:
+                           error: str | None = None, drain: bool = False, batch_at: str | None = None) -> None:
             """/produce N in the daemon (operator, 2026-10-25: "bot says I don't know /produce"; production runs the
             daemon, where the batch was never wired): the batch's own episode moves it on (batch_step: `batch`, its
             launch; else the run must be the batch's, never the daily run's or a forgotten batch's). `drain`: the
             queued next episode starts now (a decision on a review the daemon follows; a run's end drains anyway)."""
-            if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch, error=error) and drain:
+            if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch,
+                          error=error, batch_at=batch_at) and drain:
                 drain_manual_queue()
 
         def daily_due_soon() -> bool:
@@ -13721,7 +13737,7 @@ def main(argv=None) -> int:
                     # handles work that is still queued, without a tight launch loop.
                     if not failed_launch and not handed_off and status != "deferred":
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
-                        continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
+                        continue_batch(status, run_id=made, batch=batch, error=result.get("error"), batch_at=batch_at)
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
                 if by_itself and not failed_launch and status != "deferred":

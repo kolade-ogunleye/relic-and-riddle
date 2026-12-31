@@ -1240,6 +1240,27 @@ def startable_manual_run(db) -> dict[str, Any] | None:
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
+def batch_queued(conn: sqlite3.Connection) -> bool:
+    """Read the parked first or next episode inside the reservation transaction."""
+    return any(job.get("batch") for job in _requests(conn))
+
+
+def queue_batch_episode(db, started: str | None, left: int) -> bool:
+    """Commit the pending episode with its counter, so the last episode never looks like a free slot."""
+    request = {"content_format": "reel", "batch": True}
+    if not hasattr(db, "_conn"):
+        db.set_setting(BATCH_REMAINING_KEY, str(left - 1))
+        queue_manual_run(db, request)
+        return True
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if db.get_setting(BATCH_STARTED_KEY) != started or batch_remaining(db) != left:
+            return False
+        db.set_setting(BATCH_REMAINING_KEY, str(left - 1), connection=conn)
+        _append_request(conn, request)
+        return True
+
+
 def keep_first_batch(db, entry: dict[str, Any], started: str | None) -> bool:
     """A failed launch leaves its first episode for reconciliation, only for this same live batch."""
     if not entry.get("batch") or not started:
@@ -1248,7 +1269,7 @@ def keep_first_batch(db, entry: dict[str, Any], started: str | None) -> bool:
         conn.execute("BEGIN IMMEDIATE")
         if db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db):
             return False
-        if not any(job.get("batch") for job in _requests(conn)):
+        if not batch_queued(conn):
             _append_request(conn, entry)
         return True
 

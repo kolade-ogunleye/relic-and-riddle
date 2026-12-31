@@ -417,6 +417,94 @@ def test_stock_check_only_closes_the_daily_wait_it_counted_for(daemon_env, db, m
     _daemon_dispatch(db, monkeypatch, "daily", event)
 
 
+@pytest.mark.parametrize("status", ["scheduled", "rejected", "cancelled", "preflight_failed"])
+def test_a_finished_worker_never_settles_the_new_order_after_releasing_its_slot(
+        daemon_env, db, monkeypatch, status):
+    from src import control, env_sync
+
+    captured = {}
+
+    def commands(*args, **kwargs):
+        captured.update(kwargs)
+        return _stand_in_handler()
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    monkeypatch.setattr(main, "make_command_handler", commands)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: {"status": status})
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = FakeScheduler.instances[-1].jobs
+    jobs.clear()
+    produce = captured["produce_batch"]
+    assert "Producing 1" in produce(1)
+    callback, _, job = jobs.pop()
+    accepted = []
+
+    def reserve_after_release(*args):
+        accepted.append(produce(3))
+        return None
+
+    monkeypatch.setattr(main, "launch_run_id", reserve_after_release)
+    callback(**job["kwargs"])
+    assert len(accepted) == 1 and "Producing 3" in accepted[0]
+    assert db.get_setting(control.BATCH_STARTED_KEY) != job["kwargs"]["batch_at"]
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert not control.startable_manual_run(db)
+    assert len([f for f, _, _ in jobs if f == callback]) == 1
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_reservation_rechecks_an_episode_parked_after_the_first_queue_read(db, monkeypatch, size):
+    from datetime import UTC, datetime
+    from src import control
+
+    first = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, first)
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    parked, launched = [], []
+    get = db.get_setting
+
+    def read(key, *args, **kwargs):
+        value = get(key, *args, **kwargs)
+        if key == control.MANUAL_QUEUE_KEY and not parked:
+            parked.append(True)
+            assert control.keep_first_batch(db, {"batch": True, "content_format": "reel"}, first)
+        return value
+
+    monkeypatch.setattr(db, "get_setting", read)
+    answer = main.reserve_batch(db, size, lambda: launched.append(True) or "started", lambda: None)
+    assert parked and not launched and not answer.done
+    assert db.get_setting(control.BATCH_STARTED_KEY) == first
+    assert control.startable_manual_run(db)["batch"]
+
+
+@pytest.mark.parametrize("remaining", [1, 3])
+def test_counter_and_queued_episode_commit_together(db, monkeypatch, remaining):
+    from datetime import UTC, datetime
+    from src import control
+
+    stamp = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, stamp)
+    db.set_setting(control.BATCH_REMAINING_KEY, str(remaining))
+    append = control._append_request
+    visible = []
+
+    def enqueue(conn, entry):
+        visible.append(db.get_setting(control.BATCH_REMAINING_KEY))
+        return append(conn, entry)
+
+    monkeypatch.setattr(control, "_append_request", enqueue)
+    assert main.batch_step(db, "scheduled", lambda *a, **k: None, launched=True)
+    assert visible == [str(remaining)]
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == str(remaining - 1)
+    assert control.startable_manual_run(db)["batch"]
+
+
 @pytest.mark.parametrize("other", ["waited", "stale_batch", "no_other", "pause", "pause_replaced", "expired"])
 def test_only_the_accepted_first_callback_can_give_up_its_batch(daemon_env, db, monkeypatch, other):
     from datetime import UTC, datetime, timedelta

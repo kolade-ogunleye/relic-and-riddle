@@ -1254,7 +1254,8 @@ def keep_first_batch(db, entry: dict[str, Any], started: str | None) -> bool:
 
 
 def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any],
-                      *, automatic: bool = False, record: Callable[[sqlite3.Connection], bool] | None = None):
+                      *, automatic: bool = False, record: Callable[[sqlite3.Connection], bool] | None = None,
+                      park_first: bool = False):
     """Recheck at the last boundary shared by the daemon and the standalone bot.
 
     Serialize dispatch with cancellation, pause and the start counter. A failed Popen rolls
@@ -1271,7 +1272,9 @@ def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | No
         if batch and (db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db)):
             return None
         if (automatic and making_paused(db)) or queue_wait_reason(db, entry):
-            if batch and not queued:
+            # Only the daemon has already accepted the first request. A refused
+            # standalone launch must leave nothing to run after resume.
+            if park_first and batch and not queued:
                 _append_request(conn, entry)
             return None
         if queued and not _remove_request(conn, entry):

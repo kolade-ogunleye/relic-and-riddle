@@ -103,7 +103,7 @@ def test_a_run_you_asked_for_that_did_not_begin_says_so(day):
 
 
 def test_a_pause_during_the_wait_is_the_operators_own(day, monkeypatch):
-    daemon = day.start(lambda captured: monkeypatch.setattr(main, "is_paused", lambda db: True) or {"status": "paused"})
+    daemon = day.start(lambda captured: day.db.set_setting(control.PAUSED_KEY, "true") or {"status": "paused"})
     daemon.run(content_format="dual")
     assert not notes.has_key(day.db, "no-video")
 
@@ -305,12 +305,12 @@ def test_a_pause_when_its_turn_comes_keeps_the_wait(day, monkeypatch):
     daemon = _blocked(day)
     job = daemon.started()[0]
     daemon.jobs.clear()
-    monkeypatch.setattr(main, "is_paused", lambda db: True)
+    day.db.set_setting(control.PAUSED_KEY, "true")
     daemon.run(**job)
     assert today.waiting(day.db) and notes.has_open(day.db, "daily-skipped")
     daemon.run(manual=True)                                   # one you asked for ends, still paused
     assert daemon.started() == [] and today.waiting(day.db)
-    monkeypatch.setattr(main, "is_paused", lambda db: False)
+    day.db.set_setting(control.PAUSED_KEY, "false")
     daemon.run(manual=True)
     assert daemon.started() == [job]                          # there is still time
     daemon.jobs.clear()
@@ -358,6 +358,9 @@ def batch(db):
         assert "Producing" in main.reserve_batch(db, n, lambda: "", lambda: None)
 
     def step(status="failed", error="RuntimeError: no pictures", run_id=None):
+        # Each completed episode after the first was taken from the batch queue.
+        if entry := control.startable_manual_run(db):
+            assert entry.get("batch") and control.remove_manual_run(db, entry)
         return main.batch_step(db, status, notify, run_id=run_id, launched=True, error=error)
     return type("Batch", (), {"start": staticmethod(start), "step": staticmethod(step), "db": db})
 

@@ -138,15 +138,19 @@ def _stand_in_handler():
 
 
 @pytest.fixture
-def daemon(monkeypatch):
+def daemon(monkeypatch, db):
     """main.py daemon as it starts, its scheduler offline: (settings, produce_batch, trigger_run, scheduler, worker)."""
     import contextlib
 
     import apscheduler.schedulers.blocking as blocking
     _Scheduler.instances.clear()
     monkeypatch.setattr(blocking, "BlockingScheduler", _Scheduler)
-    settings = {}
-    db = SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__)
+    # Reserving a batch commits the count and stamp in one transaction.
+    class Settings:
+        get = staticmethod(db.get_setting)
+        __getitem__ = staticmethod(db.get_setting)
+
+    settings = Settings()
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False, notify=lambda *a, **k: None,
                           show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")

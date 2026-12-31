@@ -412,6 +412,73 @@ def test_failed_first_launch_only_retains_the_same_live_reservation(db, change):
     assert bool(control.startable_manual_run(db)) == (change == "kept")
 
 
+@pytest.mark.parametrize("event", ["stock_clear", "stock_replaced", "stock_added"])
+def test_stock_check_only_closes_the_daily_wait_it_counted_for(daemon_env, db, monkeypatch, event):
+    _daemon_dispatch(db, monkeypatch, "daily", event)
+
+
+@pytest.mark.parametrize("other", ["waited", "stale_batch", "no_other", "pause", "pause_replaced", "expired"])
+def test_only_the_accepted_first_callback_can_give_up_its_batch(daemon_env, db, monkeypatch, other):
+    from datetime import UTC, datetime, timedelta
+
+    from src import control, env_sync, today
+
+    captured = {}
+
+    def commands(*args, **kwargs):
+        captured.update(kwargs)
+        return _stand_in_handler()
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(main, "make_command_handler", commands)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: pytest.fail("unexpected launch"))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = FakeScheduler.instances[-1].jobs
+    jobs.clear()
+    produce = captured["produce_batch"]
+    assert "Producing 1" in produce(1)
+    assert len(jobs) == 1
+    callback, _, job = jobs[0]
+    args = job["kwargs"]
+    first = db.get_setting(control.BATCH_STARTED_KEY)
+    assert args["batch_at"] == first
+    if other == "waited":
+        today.wait(db, None)
+        callback(waited=True)
+    elif other == "stale_batch":
+        callback(**{**args, "batch_at": "a replaced reservation"})
+    elif other == "expired":
+        db.set_setting(control.BATCH_STARTED_KEY, (datetime.now(UTC) - timedelta(days=2)).isoformat())
+        assert "Producing 3" in produce(3)
+        callback(**args)
+        assert getattr(produce(1), "done", True) is False
+        assert len(jobs) == 2
+        return
+    elif other.startswith("pause"):
+        def pause(store):
+            if other == "pause_replaced":
+                later = datetime.fromisoformat(first) + timedelta(days=1)
+                store.set_setting(control.BATCH_STARTED_KEY, later.isoformat())
+            return True
+        monkeypatch.setattr(main, "making_paused", pause)
+        callback(**args)
+        if other == "pause_replaced":
+            assert not control.startable_manual_run(db)
+            return
+        assert control.startable_manual_run(db)["batch"]
+
+    assert getattr(produce(3), "done", True) is False
+    assert db.get_setting(control.BATCH_STARTED_KEY) == first
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "0"
+    assert len(jobs) == 1
+
+
 def _daemon_dispatch(db, monkeypatch, lane, event):
     import json
     from datetime import UTC, datetime, timedelta
@@ -438,6 +505,25 @@ def _daemon_dispatch(db, monkeypatch, lane, event):
                      if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     now = datetime.now(UTC)
     other = PipelineDatabase(db.db_path)
+    if event.startswith("stock_"):
+        # The counter can take long enough for another writer to replace the queued run.
+        later = now + timedelta(days=1)
+        if event != "stock_added":
+            today.wait(db, now)
+
+        def count(db):
+            if event != "stock_clear":
+                today.wait(other, later)
+            return 5
+
+        monkeypatch.setattr(autopilot, "active", lambda *a: True)
+        monkeypatch.setattr(stock, "full", lambda *a: True)
+        monkeypatch.setattr(stock, "count", count)
+        monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: pytest.fail("full stock must not launch"))
+        scheduled(waited=event != "stock_added")
+        assert autopilot.day(other, now)["full"] == 5
+        assert today.waiting(other) == (None if event == "stock_clear" else later)
+        return
     failed = event in ("setup_error", "spawn_error")
     batch = lane in ("queued", "first")
     if batch:

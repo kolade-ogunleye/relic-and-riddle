@@ -10896,8 +10896,11 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         if reason:
             return notifications.Outcome(reason, done=False)
         before = {key: db.get_setting(key) for key in ("produce_remaining", BATCH_STARTED_KEY)}
-        db.set_setting("produce_remaining", str(n - 1))   # set before the launch: a run that ends at once still sees it
-        db.set_setting(BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+        stamp = datetime.now(UTC).isoformat()
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            db.set_setting("produce_remaining", str(n - 1), connection=conn)
+            db.set_setting(BATCH_STARTED_KEY, stamp, connection=conn)
         try:
             started = launch()
         except BaseException:
@@ -10905,8 +10908,11 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
             raise
         finally:
             if started is None or "already in progress" in str(started) or getattr(started, "done", True) is False:
-                for key, value in before.items():   # refused (or raised): the settings as they were, never zeroed
-                    db.set_setting(key, value if value is not None else "")
+                with db._conn() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if db.get_setting(BATCH_STARTED_KEY) == stamp:   # never restore over another reservation
+                        for key, value in before.items():
+                            db.set_setting(key, value if value is not None else "", connection=conn)
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
     # P-03: a new batch is under way: the stopped one's item is answered
@@ -13381,7 +13387,15 @@ def main(argv=None) -> int:
             log.warning("Settings check did not run: %s", e)
         bot.register_commands()
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
-        batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet
+        # Only the first callback with the accepted stamp may relinquish this reservation.
+        # Subsequent episodes already have a durable entry in the manual queue.
+        starting_batches: set[str] = set()
+
+        def batch_starting() -> bool:
+            db = coordinator.db
+            return bool(starting_batches and db.get_setting(BATCH_STARTED_KEY) in starting_batches
+                        and not batch_expired(db))
+
         rehearsing = threading.Event()   # the run lock is held by a rehearsal of the booked posts, not by a run (rc98)
 
         def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
@@ -13390,10 +13404,8 @@ def main(argv=None) -> int:
             daemon, where the batch was never wired): the batch's own episode moves it on (batch_step: `batch`, its
             launch; else the run must be the batch's, never the daily run's or a forgotten batch's). `drain`: the
             queued next episode starts now (a decision on a review the daemon follows; a run's end drains anyway)."""
-            if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch, error=error):
-                batch_starting.set()   # the next episode is starting: a /produce meanwhile is refused (QF-174)
-                if drain:
-                    drain_manual_queue()
+            if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch, error=error) and drain:
+                drain_manual_queue()
 
         def daily_due_soon() -> bool:
             """The daily run starts within the hand-off window: the slot is kept for it (round 2, F2)."""
@@ -13477,20 +13489,25 @@ def main(argv=None) -> int:
 
             from src import today
             db = coordinator.db
+            entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
             if batch:
                 current = db.get_setting(BATCH_STARTED_KEY)
-                if (batch_at is not None and batch_at != current) or batch_expired(db):
-                    batch_starting.clear()
-                    end_expired_batch(db)
+                if batch_at is not None and batch_at != current:
+                    if not queued:
+                        starting_batches.discard(batch_at)
                     return
                 batch_at = current
+                if batch_expired(db):
+                    end_expired_batch(db)
+                    if not queued:
+                        starting_batches.discard(batch_at)
+                    return
             if (not manual or batch) and making_paused(db):
                 log.info("Scheduled run skipped: paused.")
                 if batch:
-                    batch_starting.clear()
                     if not queued:
-                        queue_manual_run(coordinator.db, {"content_format": content_format, "extra": extra,
-                                                           "resume": resume, "batch": True})
+                        keep_first_batch(db, entry, batch_at)
+                        starting_batches.discard(batch_at)
                     return
                 if own or second:
                     return
@@ -13505,8 +13522,12 @@ def main(argv=None) -> int:
                 return
             acquired = run_lock.acquire(blocking=False)
             run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
-            batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
-            entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
+            if batch and not queued:
+                if not acquired:
+                    keep_first_batch(db, entry, batch_at)
+                starting_batches.discard(batch_at)
+                if not acquired:
+                    return
             if acquired and queued and startable_manual_run(db) is None:
                 run_lock.release()
                 return
@@ -13519,7 +13540,7 @@ def main(argv=None) -> int:
                     run_lock.release()   # started, cleared or replaced before this callback
                     return
                 wait_due = selected
-            if acquired and by_itself and not manual and not second and not own and stock_full():
+            if acquired and by_itself and not manual and not second and not own and stock_full(wait_due):
                 run_lock.release()   # rc98: enough finished videos are ahead
                 return
             attempt = uuid.uuid4().hex if not manual else ""
@@ -13596,7 +13617,7 @@ def main(argv=None) -> int:
                     return proc
 
                 proc = launch_if_current(db, entry, queued, batch_at, launch,
-                                         automatic=not manual, record=record)
+                                         automatic=not manual, record=record, park_first=batch and not queued)
                 if wait_ended:
                     finish_daily_wait(daily_wait if lost_wait else None)
                 elif proc is not None and daily_wait:
@@ -13722,13 +13743,14 @@ def main(argv=None) -> int:
             except ValueError:
                 return None
 
-        def stock_full() -> bool:
+        def stock_full(expected: datetime | None = None) -> bool:
             from src import today
             try:
+                due = expected or today.waiting(coordinator.db)
                 if not autopilot.rests(coordinator.db, datetime.now(UTC)):
                     return False
                 log.info("The daily run rests: enough finished videos are ahead.")
-                if due := today.waiting(coordinator.db):
+                if due is not None:
                     end_daily_wait(due)
                 return True
             except Exception as e:  # noqa: BLE001 - it never costs the daily run
@@ -13744,7 +13766,7 @@ def main(argv=None) -> int:
                 return False
             if making_paused(db):  # posting rehearsals can run while automatic production and batches wait
                 return not startable_manual_run(db)
-            return not (batch_starting.is_set() or daily_due_soon() or today.waiting(db) or queued_run_ids(db)
+            return not (batch_starting() or daily_due_soon() or today.waiting(db) or queued_run_ids(db)
                         or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
                         or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
 
@@ -13794,19 +13816,21 @@ def main(argv=None) -> int:
             def busy() -> str | None:
                 if run_lock.locked() and not rehearsing.is_set():
                     return busy_reply(coordinator.db)
-                return "A run is already in progress." if batch_starting.is_set() else None
+                return "A run is already in progress." if batch_starting() else None
 
             def launch() -> str:
                 # Set before the run is scheduled (the scheduler may start it at once, and its clear must come after
                 # this set: else the flag stayed set with nothing running); cleared again when the launch is refused
-                batch_starting.set()
+                stamp = coordinator.db.get_setting(BATCH_STARTED_KEY)
+                starting_batches.clear()   # reserve_batch serializes all launches
+                starting_batches.add(stamp)
                 try:
                     started = trigger_run(batch=True)
-                except BaseException:   # a scheduler that is shutting down, say: nothing was scheduled
-                    batch_starting.clear()
+                except BaseException:
+                    starting_batches.discard(stamp)
                     raise
-                if "already in progress" in started:
-                    batch_starting.clear()
+                if "already in progress" in started or getattr(started, "done", True) is False:
+                    starting_batches.discard(stamp)
                 return started
             return reserve_batch(coordinator.db, n, launch, busy)
 
@@ -13974,8 +13998,9 @@ def main(argv=None) -> int:
             from src import stock
             if today.waiting(coordinator.db) or stock.target(coordinator.db):   # the first goes first
                 return
-            if (run_lock.locked() or batch_starting.is_set() or making_paused(coordinator.db) or daily_due_soon()
+            if (run_lock.locked() or batch_starting() or making_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)
+                    or json.loads(coordinator.db.get_setting(MANUAL_QUEUE_KEY) or "[]")
                     or (int(coordinator.db.get_setting("produce_remaining") or 0) and batch_live(coordinator.db))):
                 return
             voice = coordinator.audio_engine

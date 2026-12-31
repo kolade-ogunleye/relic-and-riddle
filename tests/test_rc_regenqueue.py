@@ -191,6 +191,48 @@ def test_a_bot_worker_prepared_before_a_queue_change_rechecks_at_launch(db, monk
         assert [p.get("batch") for p in pending] == ([True] if event in ("pause", "making", "renewed") else [])
 
 
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("change", ["making", "full", "release", "replaced", "ready"])
+def test_a_refused_first_standalone_episode_cannot_run_under_an_older_reservation(db, monkeypatch, old, change):
+    from src.db import PipelineDatabase
+
+    earlier = (datetime.now(UTC) - timedelta(hours=2)).isoformat() if old else ""
+    db.set_setting(control.BATCH_STARTED_KEY, earlier)
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    other = PipelineDatabase(db.db_path)
+    replacement = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    hold = []
+    real = control.queue_wait_reason
+    monkeypatch.setattr(control, "queue_wait_reason", lambda *a: "installing" if hold else real(*a))
+
+    def prepare():
+        if change in ("full", "making"):
+            other.set_setting(control.PAUSED_KEY if change == "full" else control.MAKING_PAUSED_KEY, "true")
+        if change == "replaced":
+            other.set_setting(control.BATCH_STARTED_KEY, replacement)
+            other.set_setting(control.BATCH_REMAINING_KEY, "4")
+        if change == "release":
+            hold.append(True)
+        return {}
+
+    monkeypatch.setattr(main.config, "worker_environment", prepare)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    reply = bot.produce(3)
+    if change == "ready":
+        assert "Producing 3" in reply and len(bot.launched) == 1
+        assert other.get_setting(control.BATCH_REMAINING_KEY) == "2"
+        return
+    assert reply.done is False and not bot.launched
+    assert json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]") == []
+    assert other.get_setting(control.BATCH_STARTED_KEY) == (replacement if change == "replaced" else earlier)
+    assert other.get_setting(control.BATCH_REMAINING_KEY) == ("4" if change == "replaced" else "0")
+    hold.clear()
+    other.set_setting(control.PAUSED_KEY, "")
+    other.set_setting(control.MAKING_PAUSED_KEY, "")
+    after = _bot(other, monkeypatch, {"decision": "pending"})
+    assert not after.launched
+
+
 def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
     """Only the newest was offered: once #54's item replaced #53's, #53 was in no list."""
     first, second = db.list_all_topics()[0]["id"], db.list_all_topics()[1]["id"]

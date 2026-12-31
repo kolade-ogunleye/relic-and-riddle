@@ -234,6 +234,57 @@ def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):
     return calls, notes, cleared
 
 
+@pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual"])
+def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env, db, monkeypatch, kind):
+    import json
+
+    from src import autopilot, cadence, config, env_sync, stock, today
+
+    run = "Morning"
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    monkeypatch.setattr(cadence, "claim", lambda *a: None)
+    monkeypatch.setattr(today, "waiting", lambda *a: None)
+    attempts = []
+
+    def worker(fmt, **kwargs):
+        attempt = kwargs.get("attempt", "")
+        attempts.append(attempt)
+        # The daemon launches subprocesses in production. Here the worker claims the same isolated database.
+        monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", attempt or "external")
+        if kind == "resume":
+            assert kwargs["resume"] == run
+        else:
+            db.create_run(run, "01_topic")
+        main.claim_run(db, run)
+        return {"status": "simulated", "run_id": run}
+
+    monkeypatch.setattr(main, "run_in_worker", worker)
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                 if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    if kind == "resume":
+        db.create_run(run, "01_topic")
+    if kind in ("again", "resume", "version"):
+        daily(own={"what": kind, "resume": run, "topic": "01_topic", "version": "earlier"})
+    elif kind == "second":
+        daily(second={"topic": "01_topic"})
+    else:
+        daily(manual=kind == "manual")
+    assert len(attempts) == 1
+    starts = json.loads(db.get_setting(autopilot.LOG) or "{}").get("starts", [])
+    if kind == "manual":
+        assert attempts == [""] and not starts
+    else:
+        assert attempts[0] and len(starts) == 1
+        assert (starts[0]["what"], starts[0]["run"], starts[0]["attempt"]) == (kind, run, attempts[0])
+
+
 def test_daemon_runs_production_in_a_worker_process(daemon_env, monkeypatch):
     # 2026-10-23: a native crash in a run would have taken the daemon (its bot and schedule) down with it.
     calls, notes, cleared = _daemon_run(monkeypatch, daemon_env, {"status": "simulated", "run_id": "r1"})

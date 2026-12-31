@@ -180,6 +180,7 @@ def test_no_second_start_beside_a_run_or_after_you_cancelled(play):
         week.Clock.at = week.START + week.timedelta(hours=8)
         db.create_run(f"run_{how}", "t05")
         db.update_run(f"run_{how}", how, error="x")
+        sim.autopilot.started(db, week.Clock.at, "daily", f"run_{how}")
         db.set_setting("version-of:run_v", "run_before")
         db.create_run("run_v", "t00") if not db.get_run("run_v") else None
         db.update_run("run_v", "failed", error=week.BUG.format(n=1))

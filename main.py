@@ -11292,7 +11292,8 @@ def say_update_report(bot, plan) -> None:
 
 
 def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, timeout: Optional[float] = None,
-                  extra: Optional[List[str]] = None, resume: Optional[str] = None, db=None) -> Dict[str, Any]:
+                  extra: Optional[List[str]] = None, resume: Optional[str] = None, db=None, *,
+                  attempt: str = "") -> Dict[str, Any]:
     """Runs one production cycle in its own process (main.py run), as the development bot already does.
     A native crash in a run (2026-10-23: a GPU library brought a worker down) then costs that run only,
     not the daemon with its bot and schedule. The daemon's poller keeps handling Telegram; the worker
@@ -11305,7 +11306,7 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
     limit = config.run_deadline_limits()[1] if timeout is None else timeout
     if not 0 < limit < float("inf"):
         raise ValueError("The worker's limit must be a positive number of seconds")
-    attempt = uuid.uuid4().hex  # the runs this worker claims carry it (claim_run); nothing else is ever stopped
+    attempt = attempt or uuid.uuid4().hex  # the runs this worker claims carry it (claim_run)
     fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
     os.close(fd)
     # `resume`: re-render that failed run in place (its script, voice and clips are reused).
@@ -11671,6 +11672,11 @@ def claim_run(db, run_id: str) -> None:
         db.set_setting(worker_deadline.STARTED_PREFIX + run_id, now)  # the slot it was made for (missed_slot_notice)
     except Exception as e:  # never fails the run; the review lock still guards the act itself
         log.warning("Could not record the owner of %s: %s", run_id, e)
+    try:
+        from src import autopilot
+        autopilot.claimed(db, run_id, config.WORKER_ATTEMPT_ID)
+    except Exception as e:  # losing a Home receipt must not lose the run
+        log.warning("Could not identify who started %s: %s", run_id, e)
 
 
 def release_run(db, run_id: str) -> None:
@@ -13408,9 +13414,10 @@ def main(argv=None) -> int:
             if acquired and by_itself and not manual and not second and not own and stock_full():
                 run_lock.release()   # rc98: enough finished videos are ahead
                 return
+            attempt = ""
             if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
                 try:
-                    autopilot.started(coordinator.db, datetime.now(UTC), own["what"], own.get("resume") or "")
+                    attempt = autopilot.started(coordinator.db, datetime.now(UTC), own["what"])
                 except Exception as e:  # noqa: BLE001 - asked again in ten minutes, by the scheduler alone
                     log.error("No run starts by itself: its start could not be written down: %s", e)
                     run_lock.release()
@@ -13458,7 +13465,7 @@ def main(argv=None) -> int:
                     extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
                 if by_itself and not manual and not own:
                     try:
-                        autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily")
+                        attempt = autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily")
                     except Exception as e:  # noqa: BLE001 - never in the way of the daily run
                         log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
@@ -13466,7 +13473,7 @@ def main(argv=None) -> int:
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
                                            extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
-                                           resume=resume)  # supervised against this process's database
+                                           resume=resume, **({"attempt": attempt} if attempt else {}))
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
                     # The worker gave its open review's wait to the daemon (item 5: once its card is out; QF-70

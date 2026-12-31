@@ -423,6 +423,8 @@ def test_a_day_that_rested_says_the_stock_as_it_is_now(due_today, monkeypatch):
     ahead[0] = 1
     assert "rested" in today.video(db).line and "3" not in today.video(db).line
     run(db, 0, "failed")
+    assert "rested" in today.video(db).line  # a failed manual run cannot replace the reason
+    autopilot.started(db, datetime.now(UTC), "daily", "run_0")
     assert "stopped before it was finished" in today.video(db).line
 
 
@@ -430,6 +432,7 @@ def test_why_no_other_run_starts_is_said(due_today, monkeypatch):
     db, now = due_today, datetime.now(UTC)
     db.set_setting(autopilot.LIVE, "1")
     run(db, 0, "cancelled")
+    autopilot.started(db, now, "daily", "run_0")
     autopilot.looked(db, now, "you cancelled today's run")
     assert "you cancelled today" in autopilot.line(db, now) and "you cancelled today" in autopilot.screen(db, now)[0]
     assert "you cancelled today" in today.video(db).line
@@ -593,6 +596,8 @@ def test_cancelling_a_run_says_what_still_starts_today(db, monkeypatch, when):
     monkeypatch.setattr(stock, "full", lambda db: when.endswith("stock full"))
     run(db, 0, "producing")
     at = begun - timedelta(days=1) if when == "of yesterday" else begun
+    if when == "had its turn":
+        autopilot.started(db, noon.astimezone(UTC), "daily", "run_0")
     with db._conn() as conn:
         conn.execute("UPDATE runs SET created_at = ?", (at.astimezone(UTC).isoformat(),))
     if when == "waits":

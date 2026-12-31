@@ -253,7 +253,10 @@ def video(db, now: float | None = None) -> Today:
         return Today(True, f"Today: {name(closed[0])} was made; its review closed undecided (Reviews, Older reviews)",
                      "🕘")
     due = due_time(db, now)
-    stopped = next((r for r in runs if r["status"] in STOPPED), None)
+    from .autopilot import holds_back, latest_run
+    at = datetime.fromtimestamp(now, UTC)
+    automatic = latest_run(db, at)
+    stopped = automatic if automatic.get("status") in STOPPED else None
     if _enough(db, now) and not is_paused(db) and not stopped:   # a run that failed since is the day's news
         return Today(True, rested(db), "📦")
     if waiting(db) and not is_paused(db):
@@ -268,12 +271,14 @@ def video(db, now: float | None = None) -> Today:
         why = WAS_PAUSED if why.startswith(PAUSED_THEN) else why
     if due and now < (due + START_GRACE).timestamp():
         return Today(True, f"Today's video starts at {html.escape(show(due.timestamp(), '%H:%M %Z'))}", "🗓")
+    waiting_for = holds_back(db, at)
+    if not why and waiting_for:
+        why = f"No run starts by itself now because {waiting_for}."
     if not due and not why:
         return Today(True, "Today: no video yet; this bot makes one only when you ask", "🗓")
     if due and not why:
         why = f"It was due at {show(due.timestamp(), '%H:%M %Z')} and did not start."
-    from .autopilot import holds_back
-    more = holds_back(db, datetime.fromtimestamp(now, UTC)) if stopped or why == WAS_PAUSED else ""
+    more = waiting_for if stopped or why == WAS_PAUSED else ""
     if more:   # rc103: why the bot starts no other run by itself
         more = f" No other run starts by itself now: {html.escape(more)}."
     return Today(False, f"<b>No video today.</b> {html.escape(why)}{more}", "⛔", why)

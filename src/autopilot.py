@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -84,11 +85,44 @@ def day(db: Any, now: datetime) -> dict[str, Any]:
     return kept if kept.get("day") == today else {"day": today, "starts": []}
 
 
-def started(db: Any, now: datetime, what: str = "run", run: str = "") -> None:
-    """A run by itself starts now (the daily one too). `run`: the earlier run it goes on with."""
+def started(db: Any, now: datetime, what: str = "run", run: str = "") -> str:
+    """Count before launching. Only the worker that actually claims a run can give this start its name."""
+    attempt = uuid.uuid4().hex
     today = day(db, now)
-    today = {"day": today["day"], "starts": [*today["starts"], {"at": now.isoformat(), "what": what, "run": run}]}
-    db.set_setting(LOG, json.dumps(today))
+    entry = {"at": now.isoformat(), "what": what, "run": run, "attempt": attempt}
+    db.set_setting(LOG, json.dumps({"day": today["day"], "starts": [*today["starts"], entry]}))
+    return attempt
+
+
+def claimed(db: Any, run: str, attempt: str) -> None:
+    """Record the actual run, even if the worker crashes before returning. A manual retry takes it back."""
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (LOG,)).fetchone()
+        if not row:
+            return
+        record = json.loads(row[0])
+        changed = False
+        for entry in record.get("starts", []):
+            if attempt and entry.get("attempt") == attempt:
+                entry["run"] = run
+            elif entry.get("run") == run:
+                entry["run"] = ""
+            else:
+                continue
+            changed = True
+        if changed:
+            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=? AND value=?",
+                         (json.dumps(record), datetime.now(UTC).isoformat(), LOG, row[0]))
+
+
+def latest_run(db: Any, now: datetime) -> dict[str, Any]:
+    """The most recent run started by this bot today, including an older run it resumed."""
+    for entry in reversed(day(db, now)["starts"]):
+        if isinstance(entry, dict) and entry.get("run"):
+            run = db.get_run(entry["run"]) or {}
+            if run.get("content_format") != config.LONG_RUN:
+                return run
+    return {}
 
 
 AS_USUAL = ("it is switched off", "everything is paused", "the daily run comes first", "today has its video",
@@ -284,7 +318,7 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     runs = today.runs_since(db, _midnight(now).timestamp())
     if db.get_active_progress() or any(r["status"] in today.MAKING for r in runs):   # by an older process, it may be
         return None, "a run is on record as being made"
-    if any(r["status"] == "cancelled" for r in runs[:1]):
+    if latest_run(db, now).get("status") == "cancelled":
         return None, "you cancelled today's run"
     if rejected(db, now) >= REJECTED_ENOUGH:
         return None, f"you rejected {REJECTED_ENOUGH} videos today"
@@ -329,8 +363,7 @@ def after_cancel(db: Any, run_id: str, now: datetime | None = None) -> str:
     if now < due:
         rests_ = " unless enough finished videos are still ahead then" if stock.full(db) else ""
         return f"Today's daily run still starts at {show(due.timestamp(), '%H:%M %Z')}{rests_}."
-    begun = recovery._at((db.get_run(run_id) or {}).get("created_at"))
-    if begun is None or begun < _midnight(now):   # a run of an earlier day ends nothing of today
+    if latest_run(db, now).get("run_id") != run_id:
         return ""
     return "Today's daily run has had its turn, and no other video is started by itself today."
 

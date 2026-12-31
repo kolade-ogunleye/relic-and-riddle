@@ -438,7 +438,9 @@ def scheduled(db, monkeypatch):
     ("failed", "⛔ <b>No video today.</b> Gol Gumbaz stopped before it was finished."),
     ("cancelled", "⛔ <b>No video today.</b> Gol Gumbaz was cancelled.")])
 def test_today_says_the_days_video_or_why_there_is_none(scheduled, status, said):
+    from src import autopilot
     _run(scheduled, "r1", status, made=NOON - 3600)
+    autopilot.started(scheduled, datetime.fromtimestamp(NOON - 3600, UTC), "daily", "r1")
     assert today.line(scheduled, NOON) == said
     assert bool(today.not_in_order(scheduled, NOON)) == ("No video" in said)
 

@@ -760,6 +760,7 @@ def test_a_measurement_asks_first_with_its_price_and_runs_in_development_only(se
     command, _, token = go["callback_data"].partition(":")
     assert handler(command, token) is None
     work = {"runs": [str(tmp_path / "run_1")], "models": ["gpt-6.2-astra"]}
+    work["scripts"] = openai_eval._digest([({}, None)])
     confirmed = openai_eval._agreement(second.db, "checker", work, 2.0)
     assert started == [("checker", {**work, "confirmed": confirmed}, 2.0)]
     with pytest.raises(Refusal, match="used or ran out"):
@@ -783,11 +784,12 @@ def test_a_measurement_stops_before_its_limit(second, tmp_path, monkeypatch):
     monkeypatch.setattr(openai_llm, "searched", searched)
     monkeypatch.setattr(openai_eval, "_dev_only", lambda: None)
     work = {"models": [TOP]}
-    work["confirmed"] = openai_eval._agreement(second.db, "facts", work, 2.75)
-    said, _ = openai_eval.job(None, second.db, "facts", work, 2.75)
+    # Keep room to reserve a full pair twice. The first two return cheaper actual costs.
+    work["confirmed"] = openai_eval._agreement(second.db, "facts", work, 3.75)
+    said, _ = openai_eval.job(None, second.db, "facts", work, 3.75)
     where = next((tmp_path / "data" / "evals" / "openai_facts").glob(f"{stamp}*"))
     assert openai_eval.FACTS_MARK in (where / "pass_mark.md").read_text(encoding="utf-8")
-    assert "It stopped early: the limit of $2.75" in said
+    assert "It stopped early: the limit of $3.75" in said
     assert len(json.loads((where / "rows.json").read_text(encoding="utf-8"))) == 2
     assert openai_llm.month_spend() == pytest.approx(2.0)              # the third request was never sent
 
@@ -1284,6 +1286,7 @@ def test_the_picture_sets_sha256_is_in_the_pass_mark_record(second, tmp_path, mo
     text, _ = openai_eval.screen(second.db, f"pictures {run}")
     assert f"sha256 <code>{digest}</code>" in text
     asked = {"folders": [str(run)], "models": [TOP], "set_sha256": digest}
+    asked["resolved"] = openai_eval._pictures([{**c, "paths": [run / "photos/a.jpg"]} for c in cases])
     asked["confirmed"] = openai_eval._agreement(second.db, "pictures", asked, 50.0)
     openai_eval.job(None, second.db, "pictures", asked, 50.0)
     where = next(p for p in openai_eval.folder("pictures").glob("*") if p.is_dir())
@@ -1669,6 +1672,7 @@ def test_the_picture_set_is_read_once_and_its_sha256_is_of_what_was_asked(second
     reads.clear()
     set_file.write_bytes(first)
     asked = {"folders": [str(run)], "models": [TOP], "set_sha256": hashlib.sha256(first).hexdigest()}
+    asked["resolved"] = openai_eval._pictures([{**c, "paths": [run / "photos/a.jpg"]} for c in cases])
     asked["confirmed"] = openai_eval._agreement(second.db, "pictures", asked, 50.0)
     openai_eval.job(None, second.db, "pictures", asked, 50.0)
     assert len(reads) == 1                                              # one reading for the whole job
@@ -2018,3 +2022,150 @@ def test_measured_job_checks_the_same_work_and_counts_unreported_replies(second,
     with pytest.raises(Refusal):
         openai_eval.job(None, db, kind, asked, limit)
     assert not charged and not second.openai.asked
+
+
+@pytest.mark.parametrize("case, cost", [
+    ("write", .0402), ("split", .0302), ("plain", .0162), ("mixed", .0302),
+    ("unreadable", None), ("invalid split", None), ("invalid cached", None),
+    ("invalid reasoning", None), ("unknown reasoning", None), ("unknown writes", None),
+])
+def test_structured_or_mapping_usage_is_settled_once_or_left_pending(second, case, cost):
+    usage = _usage(2000, 5)
+    details = {"cache_write_tokens": 2000}
+    usage.input_tokens_details = details
+    if case in {"split", "mixed", "invalid split"}:
+        details["cache_write_tokens_details"] = {"ttl_30m_tokens": 1000, "ttl_12h_tokens": 1000}
+    if case == "split":
+        usage = vars(usage)
+    elif case == "plain":
+        usage = {**vars(usage), "input_tokens_details": {"cached_tokens": 0}}
+    elif case == "mixed":
+        usage.input_tokens_details = SimpleNamespace(**details)
+    elif case == "unreadable":
+        usage.input_tokens_details = [details]
+    elif case == "invalid split":
+        details["cache_write_tokens_details"]["ttl_30m_tokens"] = 2000
+    elif case == "invalid cached":
+        details["cached_tokens"] = True
+    elif case == "invalid reasoning":
+        usage.output_tokens_details = {"reasoning_tokens": 6}
+    elif case == "unknown reasoning":
+        usage.output_tokens_details = "six"
+    elif case == "unknown writes":
+        details["cache_write_tokens_details"] = [1]
+    second.use(openai_fake=FakeOpenAI(answer=_response(usage=usage)))
+    with openai_tier.measuring(TOP):
+        assert openai_llm.structured("s", "p", Out, max_tokens=1000, model=TOP).ok
+    assert len(_holds(second.db)) == int(cost is None)
+    assert openai_llm.month_spend() == pytest.approx(cost or 0.0)
+
+
+@pytest.mark.parametrize("item", [{"type": "web_search_call"}, {"message": "count unknown"}])
+def test_a_search_cost_is_counted_even_with_mapping_output(second, item):
+    reply = _response(text="ANSWER: 1518")
+    reply.output.insert(0, item)
+    second.use(openai_fake=FakeOpenAI(answer=reply))
+    with openai_tier.measuring(TOP):
+        assert openai_llm.searched("s", "p", model=TOP)[0] == "ANSWER: 1518"
+    if "type" in item:
+        expected = openai_llm.call_cost(TOP, reply.usage) + openai_llm.UNVERIFIED_WEB_SEARCH_PRICE
+        assert not _holds(second.db) and openai_llm.month_spend() == pytest.approx(expected)
+    else:
+        assert len(_holds(second.db)) == 1 and openai_llm.month_spend() == 0
+
+
+@pytest.mark.parametrize("change", ["topics", "limit", "title", "sheet", "queued"])
+def test_writer_comparison_preserves_the_agreement_shown_on_screen(second, monkeypatch, change):
+    from src import fact_sheet, telegram_state
+
+    db = second.db
+    bank = {"a": "The gate", "b": "The canal"}
+    facts = {"facts": ["alpha"]}
+    monkeypatch.setattr(compare, "_allowed", lambda: None)
+    monkeypatch.setattr(fact_sheet, "load", lambda *a, **k: facts)
+    monkeypatch.setattr(compare, "_ready", lambda db, ids, limit: [{"id": i, "title": bank[i]} for i in ids])
+    monkeypatch.setattr(compare, "job", lambda *a: pytest.fail("a different comparison started"))
+    _, rows = openai_eval.screen(db, "compare a max 15")
+    token = rows[0][0]["callback_data"].partition(":")[2]
+    if change in {"topics", "limit"}:
+        pending = telegram_state.take(db, compare.ASKED, token)
+        pending[change] = ["b"] if change == "topics" else 35
+        telegram_state.put(db, compare.ASKED, token, pending)
+    if change == "title":
+        bank["a"] = "Different topic"
+    if change == "sheet":
+        facts["facts"].append("beta")
+    started = []
+    with pytest.raises(Refusal):
+        openai_eval.answer(db, openai_eval.CONFIRM, token, lambda *a: started.append(a))
+        if change == "queued":
+            bank["a"] = "New title"
+            openai_eval.job(None, db, *started[0])
+    assert len(started) == int(change == "queued")
+
+
+@pytest.mark.parametrize("change", ["new file", "pixels", "metadata", "sheet"])
+def test_a_queued_measurement_uses_only_the_data_behind_its_estimate(second, tmp_path, monkeypatch, change):
+    from src import fact_sheet, trace_check
+
+    monkeypatch.setattr(openai_eval, "_dev_only", lambda: None)
+    bank = {"facts": ["unchanged"]}
+    monkeypatch.setattr(fact_sheet, "load", lambda *a, **k: bank)
+
+    def unexpected(*a, **k):
+        pytest.fail("unconfirmed inputs reached a provider")
+
+    monkeypatch.setattr(openai_eval, "_ask_gemini", unexpected)
+    monkeypatch.setattr(trace_check, "evidence_check", unexpected)
+    run = _picture_set(tmp_path, monkeypatch, [
+        {"id": name, "task": "label", "pictures": [f"run_7/photos/{name}.jpg"], "label": "gate",
+         "caption": "Gate", "expected": "yes"} for name in ("a", "c")])
+    script = run / "script_metadata.json"
+    script.write_text('{"topic_id":"t","title":"Original"}', encoding="utf-8")
+    a = run / "photos" / "a.jpg"
+    kind = "pictures" if change in {"pixels", "new file"} else "checker"
+    started = []
+    _, rows = openai_eval.screen(second.db, f"{kind} {run}")
+    command, token = rows[0][0]["callback_data"].split(":", 1)
+    openai_eval.answer(second.db, command, token, lambda *a: started.append(a))
+    if change == "new file":
+        a.with_name("c.jpg").write_bytes(a.read_bytes())
+    if change == "pixels":
+        from PIL import Image
+        Image.new("RGB", (40, 30), "blue").save(a)
+    if change == "metadata":
+        script.write_text('{"topic_id":"t","title":"Replacement"}', encoding="utf-8")
+    if change == "sheet":
+        bank["facts"].append("additional")
+    with pytest.raises(Refusal):
+        openai_eval.job(None, second.db, *started[0])
+
+
+@pytest.mark.parametrize("when", ["first", "next"])
+def test_each_pair_can_still_afford_openai_after_waiting_for_a_render(second, monkeypatch, when):
+    db = second.db
+    monkeypatch.setattr(openai_eval, "_dev_only", lambda: None)
+    monkeypatch.setattr(openai_eval, "load_questions", lambda path=None: ([QUESTION] * 3, 0))
+    gemini = []
+    monkeypatch.setattr(free_llm, "billed", lambda *a: (gemini.append(1) or "ANSWER: 1518", []))
+    reply = _response(text="ANSWER: 1518")
+    reply.usage = None
+    second.use(openai_fake=FakeOpenAI(answer=reply))
+    started = []
+    _, rows = openai_eval.screen(db, "facts max 10")
+    command, token = rows[0][0]["callback_data"].split(":", 1)
+    openai_eval.answer(db, command, token, lambda *a: started.append(a))
+    original = compare.Purse.between
+    waited = []
+
+    def between(purse):
+        original(purse)
+        if not waited:
+            waited.append(True)
+            amount = openai_tier.cap() - (0.01 if when == "first" else 2.75)
+            db.set_setting(openai_tier.HOLD + "other", f"{amount}|2035-01-01T00:00:00+00:00")
+
+    monkeypatch.setattr(compare.Purse, "between", between)
+    report, _ = openai_eval.job(None, db, *started[0])
+    assert len(gemini) == len(second.openai.asked) == int(when == "next")
+    assert "It stopped early" in report

@@ -28,6 +28,7 @@ that tool all the same, for a measurement only (src/openai_eval.py): whether its
 
 import logging
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
@@ -193,13 +194,25 @@ def _prices(model: str, tokens_in: int) -> tuple:
     return tiers[1] if tokens_in > LONG_CONTEXT_TOKENS else tiers[0]
 
 
+def _field(record: Any, name: str) -> Any:
+    """SDK responses may contain mapping-valued details, even under a typed usage object."""
+    return record.get(name) if isinstance(record, Mapping) else getattr(record, name, None)
+
+
+def _details(record: Any, *names: str) -> bool:
+    return record is None or isinstance(record, Mapping) or any(hasattr(record, name) for name in names)
+
+
 def _counts(usage: Any, *, allow_empty: bool = False) -> tuple[int, int] | None:
     """An incomplete reply cannot settle an outstanding reservation at zero."""
-    sent, received = getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None)
+    sent, received = _field(usage, "input_tokens"), _field(usage, "output_tokens")
     if type(sent) is not int or type(received) is not int or sent < 0 or received < 0:
         return None
-    total = getattr(usage, "total_tokens", None)
-    reasoning = getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None)
+    total = _field(usage, "total_tokens")
+    details = _field(usage, "output_tokens_details")
+    if not _details(details, "reasoning_tokens"):
+        return None
+    reasoning = _field(details, "reasoning_tokens")
     if total is not None and (type(total) is not int or total != sent + received):
         return None
     if reasoning is not None and (type(reasoning) is not int or not 0 <= reasoning <= received):
@@ -210,7 +223,7 @@ def _counts(usage: Any, *, allow_empty: bool = False) -> tuple[int, int] | None:
 
 
 def _cache_count(data: Any, name: str) -> int:
-    value = getattr(data, name, None)
+    value = _field(data, name)
     if value is None:
         return 0
     if type(value) is not int or value < 0:
@@ -225,10 +238,14 @@ def call_cost(model: str, usage) -> float:
     if counts is None:
         raise ValueError("Missing or invalid OpenAI token counts.")
     tokens_in, tokens_out = counts
-    details = getattr(usage, "input_tokens_details", None)
+    details = _field(usage, "input_tokens_details")
+    if not _details(details, "cached_tokens", "cache_write_tokens", "cache_write_tokens_details"):
+        raise ValueError("Invalid input details.")
     cached = _cache_count(details, "cached_tokens")
     written = _cache_count(details, "cache_write_tokens")
-    split = getattr(details, "cache_write_tokens_details", None)
+    split = _field(details, "cache_write_tokens_details")
+    if not _details(split, "ttl_30m_tokens", "ttl_12h_tokens"):
+        raise ValueError("Invalid cache write details.")
     written_30m = _cache_count(split, "ttl_30m_tokens")
     if (cached + written > tokens_in
             or written_30m + _cache_count(split, "ttl_12h_tokens") > written):
@@ -385,10 +402,10 @@ def _answer(response, schema: type[T]) -> T:
         raise LLMError(f"OpenAI's structured answer did not validate: {str(e)[:200]}") from e
 
 
-def _record_spend(model: str, usage, task_class: str, searches: int, held: str) -> None:
+def _record_spend(model: str, usage, task_class: str, searches: int | None, held: str) -> None:
     """Record the response and remove its reservation in one transaction, or keep the whole reservation."""
     counts = _counts(usage)
-    if counts is None:
+    if counts is None or searches is None:
         log.warning("The OpenAI answer lacks valid usage. Its full reservation stays in the ledger.")
         return
     try:
@@ -411,8 +428,12 @@ def _record_estimate(model: str, tokens_in: int, task_class: str, held: str) -> 
                     "most the request may have cost.", type(e).__name__)
 
 
-def _searches(response) -> int:
-    return sum(getattr(item, "type", None) == "web_search_call" for item in getattr(response, "output", None) or [])
+def _searches(response: Any, *, requested: bool) -> int | None:
+    output = _field(response, "output")
+    if requested and (not isinstance(output, list) or not output
+                      or any(not isinstance(_field(item, "type"), str) or not _field(item, "type") for item in output)):
+        return None
+    return sum(_field(item, "type") == "web_search_call" for item in output or [])
 
 
 def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: str, kind: str | None = None,
@@ -475,7 +496,8 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
                 raise translated from e
             raise translated from None   # a rejected key's message is not chained into the traceback
         chargeable = True
-        _record_spend(model, getattr(response, "usage", None), task_class, _searches(response), held)
+        _record_spend(model, _field(response, "usage"), task_class,
+                      _searches(response, requested=bool(searches)), held)
         result = read(response)
     except LLMError as e:
         status = status if status != "ok" else type(e).__name__

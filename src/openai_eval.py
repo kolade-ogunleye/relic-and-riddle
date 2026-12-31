@@ -324,11 +324,41 @@ def draft(folders: list[Path], most: int = 40) -> Path:
 
 
 # ------------------------------------------------------------------ pictures: the questions
+def _pictures(cases: list[dict[str, Any]]) -> str:
+    """Hash which cases resolved and the specific files that will be shown to both providers."""
+    from .credits import sha256_file
+
+    seen: dict[Path, str] = {}
+    for case in cases:
+        for path in case["paths"]:
+            if path not in seen:
+                seen[path] = sha256_file(path)
+                if not seen[path]:
+                    raise Refusal("A picture changed. Review the measurement again.")
+        case["_sources"] = [seen[p] for p in case["paths"]]
+    return _digest([[c["id"], [str(p) for p in c["paths"]], c["_sources"]] for c in cases])
+
+
+def _picture_bytes(case: dict[str, Any]) -> list[Any]:
+    """Bind the bytes the image reader actually gets, even when the job waited for a video."""
+    import io
+
+    if "_sources" not in case:
+        return case["paths"]
+    pictures = []
+    for path, expected in zip(case["paths"], case["_sources"], strict=True):
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise Refusal("A picture changed. Review the measurement again.")
+        pictures.append(io.BytesIO(raw))
+    return pictures
+
+
 def picture_request(case: dict[str, Any]) -> tuple[str, list[Any], type[BaseModel]]:
     """(system, content, the answer's class) of one case, the same for every model."""
     from . import prompt_fence
     from .llm import image_block
-    task, paths = case["task"], case["paths"]
+    task, paths = case["task"], _picture_bytes(case)
     if task == "label":
         from .fb_photo_card import SUBJECT_SYSTEM, SubjectVerdict
         mark = prompt_fence.new_token()
@@ -585,8 +615,24 @@ def _blocking(audits: list[dict[str, Any]]) -> list[str]:
             if a.get("verdict") in ("contradicted", "unsupported")]
 
 
+def _checker_inputs(runs: list[Path]) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
+    from . import fact_sheet
+
+    results = []
+    for run in runs:
+        try:
+            payload = json.loads((run / "script_metadata.json").read_text(encoding="utf-8"))
+            topic_id = str(payload.get("topic_id") or "")
+            if topic_id and not re.fullmatch(r"[\w.-]+", topic_id):
+                raise Refusal("A stored script has an invalid topic identifier.")
+            results.append((payload, fact_sheet.load(topic_id) if topic_id else None))
+        except (OSError, ValueError, AttributeError) as exc:
+            raise Refusal("The script or its fact sheet cannot be read. Check the selected runs.") from exc
+    return results
+
+
 def run_checker(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where: Path) -> str:
-    from . import fact_sheet, openai_llm, trace_check
+    from . import openai_llm, trace_check
     from .llm import LLMError
     model = asked["models"][0]
     rows: list[dict[str, Any]] = []
@@ -596,11 +642,13 @@ def run_checker(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, whe
         with openai_tier.measuring():
             return openai_llm.structured(trace_check.EVIDENCE_SYSTEM, prompt, trace_check.EvidenceReport,
                                          role="checker", effort="medium", max_tokens=CHECK_ROOM, model=model), model
+    runs = [Path(p) for p in asked["runs"]]
+    inputs = _checker_inputs(runs)
+    if "scripts" in asked and _digest(inputs) != asked["scripts"]:
+        raise Refusal("A selected script or its fact sheet changed. Review the measurement again.")
     try:
-        for run in (Path(p) for p in asked["runs"]):
+        for run, (payload, sheet) in zip(runs, inputs, strict=True):
             purse.between()
-            payload = json.loads((run / "script_metadata.json").read_text(encoding="utf-8"))
-            sheet = fact_sheet.load(str(payload.get("topic_id") or ""))
             row: dict[str, Any] = {"run": run.name, "topic": payload.get("topic_id")}
             if not sheet:
                 rows.append({**row, "left_out": "its fact sheet is not here any more"})
@@ -735,7 +783,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
                 f"{' and '.join(models())}." + (f" {len(left)} left out." if left else "")
                 + f"\n\nThe fixed answers: {SET}, sha256 <code>{digest}</code>.")
         return _question(db, kind, {"folders": [str(p) for p in folders], "models": models(),
-                                    "set_sha256": digest}, limit, what, PICTURES_MARK, usd)
+                                    "set_sha256": digest, "resolved": _pictures(cases)},
+                         limit, what, PICTURES_MARK, usd)
     if kind == "facts":
         questions, waiting = load_questions()
         if not questions:
@@ -761,8 +810,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
         what = (f"The evidence check of {len(runs)} stored script{'s' * (len(runs) != 1)}, given once by the checker "
                 f"in use and once by {config.OPENAI_MODEL}: " + ", ".join(p.name for p in runs[:6])
                 + (" …" if len(runs) > 6 else ""))
-        return _question(db, kind, {"runs": [str(p) for p in runs], "models": [config.OPENAI_MODEL]}, limit, what,
-                         CHECKER_MARK, usd)
+        return _question(db, kind, {"runs": [str(p) for p in runs], "models": [config.OPENAI_MODEL],
+                                    "scripts": _digest(_checker_inputs(runs))}, limit, what, CHECKER_MARK, usd)
     raise Refusal("Not understood. After /claude openai: compare, pictures, facts, checker or result")
 
 
@@ -811,9 +860,11 @@ def job(coordinator: Any, db: Any, kind: str, asked: dict[str, Any], limit: floa
         chosen = claude_compare.openai_arms()
         with claude_compare.with_arms(chosen):
             claude_compare._allowed()
-            if asked.get("confirmed") != _agreement(db, kind, asked, limit):
+            topics = asked.get("topics")
+            if (not isinstance(topics, claude_compare.ConfirmedTopics)
+                    or asked.get("confirmed") != _agreement(db, kind, asked, limit)):
                 raise Refusal("The comparison changed. Review its models and cost again.")
-            topics = claude_compare._ready(db, [t["id"] for t in asked["topics"]], limit)
+            topics = topics.recheck(db, limit)
         return claude_compare.job(coordinator, topics, limit, chosen)
     _dev_only()
     if not asked.get("confirmed") or asked["confirmed"] != _agreement(db, kind, asked, limit):
@@ -824,9 +875,18 @@ def job(coordinator: Any, db: Any, kind: str, asked: dict[str, Any], limit: floa
 class _Purse(claude_compare.Purse):
     """What one measurement has spent: the rows of its own run."""
 
-    def __init__(self, db: Any, stamp: str, limit: float):
+    def __init__(self, db: Any, stamp: str, limit: float, first: float = 0.0):
         super().__init__(db, stamp, limit)
         self.like = f"eval_{stamp}_%"
+        self.first = first
+
+    def between(self) -> None:
+        super().between()
+        # The render that just went first may have consumed the remaining monthly balance.
+        # Avoid paying the other provider for a comparison we cannot finish.
+        self.before(self.first)
+        if self.first and openai_tier.remaining(self.db) < self.first:
+            raise claude_compare.Spent("OpenAI has too little left this month for another comparison.")
 
 
 def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
@@ -838,6 +898,9 @@ def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, 
         if asked.get("set_sha256") not in (None, digest):
             raise Refusal(f"{SET} changed since you were asked: its fixed answers are not the ones the question "
                           "showed. Send /claude openai pictures again")
+        resolved = _pictures(cases)
+        if asked.get("resolved") != resolved:
+            raise Refusal("The selected pictures changed. Review the measurement again.")
         asked = {**asked, READ_SET: (cases, left, digest)}
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     where = folder(kind) / stamp
@@ -847,7 +910,7 @@ def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, 
             f"{_search_price_note()}\n" if kind == "facts" else "")
     _write(where / "pass_mark.md", f"# The pass mark, fixed before the run ({stamp})\n\n{mark}\n\n"
            f"Models: {', '.join(asked.get('models') or [])}\n{more}")   # before the first request
-    purse = _Purse(db, stamp, limit)
+    purse = _Purse(db, stamp, limit, first_request(kind, asked["models"]))
     run = {"pictures": run_pictures, "facts": run_facts, "checker": run_checker}[kind]
     try:
         # only OpenAI's own requests are a measurement's (openai_tier.measuring, where each is asked): the checker

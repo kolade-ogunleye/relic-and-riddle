@@ -101,8 +101,8 @@ production voices with ElevenLabs itself. Rules:
   1. OpenAI no longer takes every call in the last position. A call with a picture in it, a task whose limits were
      set on Gemini's answers, a task that searches the web and any task that is not on its list of text tasks
      (`src/openai_tier.py`, `ALLOWED` and `LAST_TIER_ONLY`) end with the error of the tiers before it.
-  2. Before sending each request, the pipeline reserves its maximum estimated cost against
-     `OPENAI_MONTHLY_BUDGET_USD`. It counts requests already in progress. If the reservation does not fit or
+  2. Before a request leaves the pipeline, its maximum estimated cost is set aside against
+     `OPENAI_MONTHLY_BUDGET_USD`. That includes requests in progress. If the reservation does not fit or
      cannot be recorded, the request stops. The OpenAI page warns when the cap cannot cover a large request.
      A valid usage report replaces the reservation with the actual charge in one transaction. Missing or
      inconsistent usage leaves the full amount reserved. On expiry that amount counts as a charge against

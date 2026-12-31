@@ -230,6 +230,26 @@ def comparison_terms(db: Any) -> dict[str, Any]:
             "judges": [CLAUDE_JUDGE, config.FREE_CHECKER_MODEL], "rule": PASS_MARK}
 
 
+class ConfirmedTopics(list[dict[str, Any]]):
+    """The exact topics and sheets accepted by a comparison's single-use button."""
+
+    def __init__(self, db: Any, topics: list[dict[str, Any]], ids: list[str], limit: float):
+        from .checkpoints import fingerprint
+        from .fact_sheet import load
+
+        super().__init__(copy.deepcopy(topics))
+        self.sheets = {tid: copy.deepcopy(load(tid)) for tid in ids}
+        self.receipt = fingerprint([ids, topics, self.sheets, limit, comparison_terms(db)])
+
+    def recheck(self, db: Any, limit: float) -> ConfirmedTopics:
+        _allowed()
+        ids = [t["id"] for t in self]
+        current = ConfirmedTopics(db, _ready(db, ids, limit), ids, limit)
+        if current.receipt != self.receipt or self != current:
+            raise Refusal("The comparison inputs changed. Review the topics and price again.")
+        return current
+
+
 def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     """The question: what is written and judged, and what it costs. Nothing is asked of a model before its button."""
     from .telegram_state import initialize, put
@@ -239,7 +259,7 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     token, costs = secrets.token_urlsafe(6), estimate(len(ids))
     initialize(db)
     put(db, ASKED, token, {"topics": ids, "limit": limit, "until": time.time() + CONSENT_SECONDS,
-                           "terms": comparison_terms(db)})
+                           "terms": comparison_terms(db), "receipt": ConfirmedTopics(db, topics, ids, limit).receipt})
     hours, minutes = divmod(round(costs["minutes"] / 10) * 10, 60)
     lines = "\n".join(f"• {html.escape(str(t['title']))}" for t in topics)
     chosen = arms()
@@ -262,7 +282,7 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
              [{"text": "✖ Not now", "callback_data": f"v2.openai:cancel {token}" if theirs else "v2.claude:"}]])
 
 
-def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int]:
+def confirmed(db: Any, token: str) -> tuple[ConfirmedTopics, int]:
     """What the confirmation stands for, used up; looked at again, since a cap or a sheet may have changed."""
     from .telegram_state import initialize, take
     _allowed()
@@ -271,10 +291,16 @@ def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int]:
     now = time.time()
     if (not isinstance(asked, dict) or not isinstance(asked.get("until"), (int, float))
             or not now < asked["until"] <= now + CONSENT_SECONDS or asked.get("terms") != comparison_terms(db)
-            or type(asked.get("limit")) is not int or asked["limit"] <= 0):
+            or type(asked.get("limit")) is not int or not 0 < asked["limit"] <= MOST_USD
+            or not isinstance(asked.get("topics"), list) or not 0 < len(asked["topics"]) <= MOST_TOPICS
+            or not all(isinstance(i, str) and i for i in asked["topics"])):
         raise Refusal("This confirmation was used or ran out; send "
                       f"/claude {'openai ' if _measures_openai() else ''}compare again")
-    return _ready(db, asked["topics"], asked["limit"]), int(asked["limit"])
+    ids, limit = asked["topics"], asked["limit"]
+    topics = ConfirmedTopics(db, _ready(db, ids, limit), ids, limit)
+    if topics.receipt != asked.get("receipt"):
+        raise Refusal("The comparison inputs changed. Review the topics and price again.")
+    return topics, limit
 
 
 def answer(db: Any, command: str, args: str, start: Callable[[list[dict[str, Any]], int], Any] | None
@@ -299,6 +325,11 @@ class Purse:
         self.db, self.like, self.limit = db, f"compare_{stamp}_%", limit
         self.why: Exception | None = None   # kept: a writer that swallows it is stopped again at once
         self.waited = 0.0                   # seconds a video went first
+        self.selection: ConfirmedTopics | None = None
+
+    def sheet(self, tid: str) -> dict[str, Any] | None:
+        from .fact_sheet import load
+        return copy.deepcopy(self.selection.sheets[tid]) if self.selection is not None else load(tid)
 
     def used(self) -> float:
         from . import openai_tier
@@ -379,7 +410,7 @@ def _provider_out(error: BaseException | None, words: str) -> bool:
 
 def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, purse: Purse) -> dict[str, Any]:
     """One script by one arm, and what it took. A script that failed its checks is a result too."""
-    from .fact_sheet import load, on_subject
+    from .fact_sheet import on_subject
     from .run_cost import run_context
     from .script_engine import ScriptEngine
     from . import openai_tier
@@ -389,7 +420,7 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     worker = copy.copy(coordinator)   # its own writer, stop and database: nothing of the bot's is touched
     worker.db, worker.script_engine, worker.progress_msg_id = _Unrecorded(coordinator.db), ScriptEngine(), None
     worker._check_cancel = lambda run_id: purse.between()
-    worker.script_engine._sheets[topic["id"]] = on_subject(load(topic["id"]) or {}, topic)   # the same for every arm
+    worker.script_engine._sheets[topic["id"]] = on_subject(purse.sheet(topic["id"]) or {}, topic)
     run_id = f"compare_{where.name}_{name}_{topic['id']}"
     began, waited, failed, out = time.perf_counter(), purse.waited, "", False
     alone = openai_tier.measuring(arm.writer) if arm.openai else contextlib.nullcontext()
@@ -469,13 +500,13 @@ def judge(texts: dict[str, dict[str, str]], judges: dict[str, list[str]], where:
           said: list[dict[str, Any]]) -> None:
     """Each topic's texts, by each judge in the order of their letters and in the reverse one, into `said` as they
     come. It is given letters and words, never whose they are; a reading with no whole verdict is named and left out."""
-    from .fact_sheet import as_prompt, load
+    from .fact_sheet import as_prompt
     from .llm import LLMError
     from .run_cost import run_context
     for tid, by_letter in texts.items():
         if len(by_letter) < 2:
             continue
-        facts = as_prompt(load(tid) or {"facts": []})
+        facts = as_prompt(purse.sheet(tid) or {"facts": []})
         for who in judges[tid]:
             for order in (sorted(by_letter), sorted(by_letter, reverse=True)):
                 prompt = f"<facts>\n{facts}\n</facts>\n\n" + "\n\n".join(
@@ -667,7 +698,8 @@ def job(coordinator: Any, topics: list[dict[str, Any]], limit: float,
     `chosen`: other arms than ARMS (openai_arms)."""
     def run() -> tuple[str, list[list[dict[str, str]]]]:
         with with_arms(chosen):
-            return _job(coordinator, topics, limit)
+            work = topics.recheck(coordinator.db, limit) if isinstance(topics, ConfirmedTopics) else topics
+            return _job(coordinator, work, limit)
     return contextvars.copy_context().run(run)
 
 
@@ -681,6 +713,7 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
         _write(where / "pass_mark.md", f"# The pass mark, fixed before the run ({stamp})\n\n{PASS_MARK}\n\n"
                + "\n".join(f"- {name}: {a.name}" for name, a in arms().items()) + "\n")
     purse = Purse(db, stamp, limit - _judging_usd() * len(topics))   # the judges' part is kept for them
+    purse.selection = topics if isinstance(topics, ConfirmedTopics) else None
     try:
         for topic in topics:
             for name in random.sample(list(arms()), len(arms())):   # no arm is always first, when a provider is fresh
@@ -697,7 +730,9 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
         raise
     texts = blind(where, rows)
     try:
-        judge(texts, judges_for(rows), where, Purse(db, stamp, limit), verdicts)
+        judging = Purse(db, stamp, limit)
+        judging.selection = purse.selection
+        judge(texts, judges_for(rows), where, judging, verdicts)
     except Spent as e:
         stopped = stopped or str(e)
     except JobCancelled:

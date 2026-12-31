@@ -668,8 +668,9 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         report = (free_llm.call(SYSTEM, content, QAReport, role="checker", effort="low", max_tokens=4000)
                   if free_llm.enabled() else structured_call(SYSTEM, content, QAReport, effort="low", max_tokens=4000))
         prompt_fence.check_reply(report, mark)   # FenceEchoed is an LLMError: the check did not run, said as such
+        from . import window_repeats
         report = drop_designed_backdrops(drop_reconstruction_aesthetic_findings(report, assets), assets)
-        return drop_source_label_findings(report)
+        return window_repeats.compare(drop_source_label_findings(report), frames, assets)
     except (LLMError, subprocess.SubprocessError, OSError, ValueError) as e:
         log.warning("Video QA could not run: %s", e)
         return None

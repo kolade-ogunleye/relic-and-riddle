@@ -1692,6 +1692,7 @@ class PipelineCoordinator:
                                  "research_and_rules": file_inputs([
                                      fact_sheet_path(tid), sheet_path(tid, deep=True), Path("src/script_engine.py"),
                                      Path("src/trace_check.py"), Path("src/unit_trace.py"),
+                                     Path("src/sentence_ends.py"), Path("src/line_policy.py"),
                                      Path("src/documentary_length.py")])}
                 package_path = run_dir / "verified_deep_dive.json"
                 if checkpoints.reusable("deep_script", script_inputs):

@@ -2047,7 +2047,7 @@ _NAME_RUN = re.compile(r"[A-Z][\w'’.\-]*(?:[ \t]+[A-Z][\w'’.\-]*)*")
 _NOT_NAMES = {"i", "bc", "bce", "ad", "ce", "b c", "a d", "b c e", "c e"}
 
 
-_LINE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+_LINE_BREAK = re.compile(sentence_ends.after_stop() + r"\s+|\n+")
 
 
 def _draft_names(text: str) -> list[str]:
@@ -2674,7 +2674,7 @@ def nominal_caption_words(narration: str) -> List[Dict[str, Any]]:
         span = _NOMINAL_PER_CHAR_S * len(re.sub(r"\W", "", token)) + _NOMINAL_BASE_S
         out.append({"word": token, "start": round(t, 3), "dur": round(span * 0.85, 3)})
         t += span
-        if re.search(r"[.!?][\"'”’)]*$", token) and not sentence_ends.inner_at(tokens, k):
+        if re.search(r"[.!?…][\"'”’)\]]*$", token) and not sentence_ends.inner_at(tokens, k):
             t += _NOMINAL_SENTENCE_PAUSE_S
         elif re.search(r"[,;:—–][\"'”’)]*$", token):
             t += _NOMINAL_CLAUSE_PAUSE_S
@@ -3382,7 +3382,8 @@ CAPTION_FIRST_LINE_MAX = 125   # what Instagram shows before "more"
 # or, with no full stop, after an emoji followed by a capital ("Rome's concrete heals itself 🏛️ Lime clasts ...").
 _EMOJI_RUN = "(?:[\U0001F300-\U0001FAFF☀-➿][︎️‍\U0001F3FB-\U0001F3FF]*)"
 _CAPTION_SENTENCE_END = re.compile(
-    r"(?:(?<=[.!?])[\"'”’)]*(?:\s*" + _EMOJI_RUN + r")*|(?<=\S)\s*" + _EMOJI_RUN + r"+(?=\s+[\"“‘(]?[A-Z]))(?=\s+\S)")
+    r"(?:(?<=[.!?…])[\"'”’)\]]*(?:\s*" + _EMOJI_RUN + r")*|(?<=\S)\s*" + _EMOJI_RUN
+    + r"+(?=\s+[\"“‘(]?[A-Z]))(?=\s+\S)")
 _TRAILING_HASHTAGS = re.compile(r"(?:\s+#\w+)+\s*$")
 
 

@@ -21,16 +21,34 @@ _OPENING, _CLOSING = "\"'“‘([", "\"'”’)]"
 
 def after_stop(marks: str = ".!?") -> str:
     """Match after a terminal mark or closing delimiter, preserving all closing punctuation."""
-    return rf"(?<=[{re.escape(marks + _CLOSING)}])"
+    return rf"(?<=[{re.escape(marks + '…' + _CLOSING)}])"
 
 
 BREAK = re.compile(after_stop() + r"\s+")
 
 
+_REPORTING = frozenset("""asked. said. replied. answered. added. wrote. whispered. shouted. continued.
+    explained. observed. wondered. exclaimed. recalled. remarked. insisted. warned. declared. responded.""".split())
+
+
+def _attribution(following: str) -> bool:
+    """A name and a short speech tag such as 'Dr. Lee asked.' A new fact after the verb stays separate."""
+    for i, word in enumerate(following.split(None, 6)[:6]):
+        if i and word in _REPORTING:
+            return True
+        if (not word[0].isupper() or word.lower() in _STARTERS
+                or word.endswith(".") and word[:-1].lower() not in _TITLES and len(word) != 2
+                or not all(c.isalpha() or c in ".-'’" for c in word)):
+            return False
+    return False
+
+
 def _continues(word: str, following: str) -> bool:
-    """A bare closing delimiter and a quotation followed by lowercase attribution both continue."""
+    """A closing delimiter can lead into a speaker's name, a lowercase attribution or a continuation."""
     bare = word.rstrip(_CLOSING)
-    return not bare.endswith((".", "?", "!", "…")) or following.lstrip(_OPENING)[:1].islower()
+    if not bare.endswith((".", "?", "!", "…")) or following.lstrip(_OPENING)[:1].islower():
+        return True
+    return any(c in "\"'”’" for c in word[len(bare):]) and _attribution(following)
 
 # Words that open a sentence and follow no initial or abbreviation as part of a name
 _STARTERS = frozenset("""the a an it its he she they his her their this that these those there then next now but and
@@ -59,7 +77,7 @@ def inner(word: str, after: str, before: str = "", opens: bool = False) -> bool:
     """Whether the full stop at the end of `word` stands inside a sentence that goes on with the word `after`.
     `before`: the word before it; `opens`: `word` is its sentence's first. Without a word after it a stop is an end."""
     last = word.strip()
-    if last.endswith(tuple(_CLOSING)):
+    if last.endswith(tuple(_CLOSING + "…")):
         return _continues(last, after.strip())
     core, nxt = word.strip().lstrip(_OPENING), after.strip().lstrip(_OPENING)
     if not nxt or not core.endswith(".") or core.endswith(".."):
@@ -111,6 +129,8 @@ def _at(words: Sequence[str], k: int) -> tuple[str, str, str, bool]:
 
 def inner_at(words: Sequence[str], k: int) -> bool:
     """`inner` for word k of a text's words."""
+    if words[k].rstrip().endswith(tuple(_CLOSING)):
+        return _continues(words[k].rstrip(), " ".join(words[k + 1:k + 7]))
     return inner(*_at(words, k))
 
 
@@ -133,8 +153,8 @@ def joined(words: Sequence[str]) -> set[int]:
 def is_inside(text: str, at: int, start: int = 0) -> bool:
     """Whether the stop before this position belongs inside the current sentence."""
     left = max(start, at - 80)
-    head, tail = text[left:at].rstrip(), text[at:at + 40]
-    if head.endswith(tuple(_CLOSING)):
+    head, tail = text[left:at].rstrip(), text[at:at + 160]
+    if head.endswith(tuple(_CLOSING + "…")):
         return _continues(head, tail.lstrip())
     if not head.endswith("."):
         return False

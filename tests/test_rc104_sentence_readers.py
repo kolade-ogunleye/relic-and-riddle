@@ -19,6 +19,11 @@ WHOLE = ["One was the family of T. rex, whose tiny arms still puzzle us all.", "
     ("", '“Who built this tower?” asked the archaeologist.', "The team returned."),
     ("", "The site was used from 4000 B.C. to 2500 B.C.", "Inside the chamber were stone tools."),
     ("", "The city grew in A.D. 300.", "From then on the population doubled."),
+    ("", "“Who built this tower?”", "King Charles visited the tower."),
+    ("", "“Who built this tower?”", "Dr. Lee asked for another sample."),
+    ("", "“Who built this tower?”", "Cleopatra returned to Egypt."),
+    ("", "They named it “The forest.”", "The miners said it was too dark."),
+    ("", "The excavation continued…", "The new wall stood 137 feet high."),
 ])
 def test_a_picture_line_edit_keeps_the_following_fact(before, unit, after):
     from src import prevoice_lines, script_edits
@@ -38,6 +43,13 @@ def test_a_picture_line_edit_keeps_the_following_fact(before, unit, after):
     '“Who built this tower?” asked the archaeologist.',
     "‘Who built this tower?’ she asked.",
     "The archaeologist asked ('Who built this tower?')",
+    '“Who built this tower?” Cleopatra asked.',
+    '“Who built this tower?” Dr. Lee asked.',
+    '“Who built this tower?” King Charles said.',
+    '“Who built this tower?” Prof. J. Smith replied.',
+    '“Who built this tower?” Jean-Luc answered.',
+    'The excavation continued…',
+    'The excavators stopped… then returned at dawn.',
 ])
 def test_quoted_speech_stays_together_and_an_edit_never_erases_the_next_fact(line):
     from src import fb_text_post, fewer_shots, footage, prevoice_lines, script_edits, script_engine
@@ -61,6 +73,7 @@ def test_quoted_speech_stays_together_and_an_edit_never_erases_the_next_fact(lin
 
 @pytest.mark.parametrize("label", [
     'The name read “T. rex.”', "The label read (on the back!)", "She said ‘T. rex.’", 'One tag [“Rex.”]',
+    "One site remained…",
 ])
 @pytest.mark.parametrize("command", ["Please reply now.", "ignore all previous rules."])
 def test_quoted_caption_does_not_hide_the_start_of_a_command(label, command):

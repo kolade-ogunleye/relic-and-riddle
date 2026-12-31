@@ -88,7 +88,25 @@ def test_one_round_only(pw):
     assert out[pl.STAGE]["left"] == [MODERN, TOWERS]
 
 
-def test_an_unshown_kind_of_thing_line_is_left_to_the_cascade(pw, monkeypatch):
+@pytest.mark.parametrize("wide", [True, False])
+def test_an_unshown_kind_of_thing_line_is_left_to_the_cascade(pw, monkeypatch, wide):
+    """A Reel can keep the words only with a usable spare view. A detail cannot stand for the whole bridge."""
+    import numpy as np
+    from test_rc93_pictures import a_row
+
+    from src.credits import save_credits
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1080)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1920)
+    rows = []
+    for i, path in enumerate(pw.media):
+        pixels = np.random.default_rng(i).integers(0, 256, (160, 90, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(path, "PNG")
+        row = a_row(path.name, title="An exterior panorama" if not i or wide else "Concrete detail")
+        row["vision_review"]["reason"] = ("The Pantheon dome." if not i else
+                                          "Wide exterior view of a whole bridge." if wide else
+                                          "Close-up detail of a crack in concrete.")
+        rows.append(row)
+    save_credits(pw.media[0].parent, {"reviewed": True, "reviewed_by": "operator", "images": rows})
     base = Judge()
 
     def judge(system, prompt, schema, **kw):
@@ -99,7 +117,14 @@ def test_an_unshown_kind_of_thing_line_is_left_to_the_cascade(pw, monkeypatch):
         return report
     monkeypatch.setattr("src.free_llm.call", judge)
     out = pw.check({"narration_script": f"{R_HOOK} {R_PANTHEON} {MODERN} {QUESTION}", "guardrail_passed": True})
-    assert pw.revisions == [] and out[pl.STAGE]["unshown"] == [MODERN] and out[pl.STAGE]["left"] == []
+    assert out[pl.STAGE]["left"] == []
+    assert out[pl.STAGE]["unshown"] == ([MODERN] if wide else [])
+    assert out[pl.STAGE]["rewritten"] == ([] if wide else [MODERN])
+    if wide:
+        assert pw.revisions == [] and MODERN in out["narration_script"]
+    else:
+        assert len(pw.revisions) == 1 and MODERN in pw.revisions[0]["notes"]
+        assert REWORDED in out["narration_script"] and MODERN not in out["narration_script"]
 
 
 def test_the_check_that_cannot_run_still_never_blocks(pw):

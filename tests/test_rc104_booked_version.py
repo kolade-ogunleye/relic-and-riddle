@@ -1279,6 +1279,74 @@ def test_a_separate_post_leaves_booked_undo_available(booked, monkeypatch, kind,
     assert [p["id"] for p in b.db.list_scheduled_posts((state,), run_id=run)] == [post]
 
 
+@pytest.mark.parametrize("problem", ["warning", "blocked", "healthy"])
+@pytest.mark.parametrize("change", ["during_upload", "already_selected", "claim", "preflight",
+                                    "request_id", "video_id", "content", "uncertain"])
+def test_private_short_before_first_replacement(booked, monkeypatch, problem, change):
+    import json
+    from contextlib import nullcontext
+    from src import booked_version, short_upload as shorts
+    from src.publisher import MetaPublisher
+
+    b = booked
+    now = b.due - timedelta(hours=1)
+    attempted, prepared, requests = [], [], []
+    monkeypatch.setattr(shorts, "switched_on", lambda: True)
+    pub = MetaPublisher.__new__(MetaPublisher)
+    monkeypatch.setattr(pub, "publishers", [], raising=False)
+    monkeypatch.setattr(pub, "short_action", lambda *a: nullcontext(True))
+    monkeypatch.setattr(pub, "voice_gate", lambda *a: {"blocked": False})
+    monkeypatch.setattr(rehearsal, "would_not_post",
+                        lambda db, pid: rehearsal._found(db, pid).get("problem", ""))
+
+    def prepare(run):
+        prepared.append(run)
+        if change == "during_upload":
+            attempted.append(b.c.prepare_new_version(run, expected=plan))
+        elif change not in ("already_selected", "claim"):
+            raise ValueError("preflight could not check this upload")
+        return {"run_id": run}
+
+    sender = shorts.PrivateShorts(b.db, pub, prepare, lambda run: True)
+    monkeypatch.setattr(sender, "simulate", lambda envelope: requests.append(envelope["run_id"]))
+    shorts.ensure_schema(b.db)
+    assert sender._booked(now) == [(b.due, OLD)]
+    if problem == "warning":
+        b.db.set_setting(rehearsal.FOUND + str(b.reel), json.dumps({"problem": "Fact check failed"}))
+    if problem == "blocked":
+        assert b.db.update_scheduled_post(b.reel, "blocked", expect="pending", owner=OLD,
+                                          detail={"reasons": ["Fact check failed"]})
+    before = _slots(b.db)
+    plan = booked_version.replacement(b.db, OLD)
+    assert plan
+    if change == "during_upload":
+        sender.upload(OLD, now)
+        assert len(attempted) == 1 and attempted[0] and _slots(b.db) == before
+        assert requests == [OLD] and b.db.get_run(OLD)["status"] == "scheduled"
+    elif change in ("already_selected", "claim"):
+        assert b.c.prepare_new_version(OLD, expected=plan) is None
+        if change == "claim":
+            assert not shorts._insert(b.db, OLD, "start", "stale", {}, at=now)
+        else:
+            assert sender.upload(OLD, now)["state"] == "busy"
+        assert not requests and not prepared and not shorts.copies(b.db, OLD)
+    else:
+        assert sender.upload(OLD, now)["state"] == "held"
+        assert not requests and prepared == [OLD] and len(shorts.copies(b.db, OLD)) == 1
+        if change == "preflight":
+            assert booked_version.replacement(b.db, OLD) == plan
+            assert b.c.prepare_new_version(OLD, expected=plan) is None
+        else:
+            with b.db._conn() as conn:
+                if change == "uncertain":
+                    conn.execute("UPDATE short_uploads SET state='unconfirmed' WHERE run_id=?", (OLD,))
+                else:
+                    assert change in ("request_id", "video_id", "content")
+                    conn.execute(f"UPDATE short_uploads SET {change}=? WHERE run_id=?", ("receipt", OLD))
+            assert not booked_version.replacement(b.db, OLD)
+            assert b.c.prepare_new_version(OLD, expected=plan) and _slots(b.db) == before
+
+
 def _current_cut(b, owner):
     _start(b)
     if owner == NEW:

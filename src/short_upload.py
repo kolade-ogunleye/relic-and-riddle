@@ -196,9 +196,11 @@ def _query(db: Any, where: str, args: tuple = ()) -> list[dict[str, Any]]:
 
 
 def has_upload_record(conn: sqlite3.Connection, run_id: str) -> bool:
-    """A replacement cannot inherit an earlier upload. Share the caller's transaction and never create a table."""
+    """A preflight hold has no upload. Protect all requests, copies and uncertain states."""
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='short_uploads'").fetchone()
-    return bool(exists and conn.execute("SELECT 1 FROM short_uploads WHERE run_id=?", (run_id,)).fetchone())
+    return bool(exists and conn.execute(
+        "SELECT 1 FROM short_uploads WHERE run_id=? AND (state IS NOT 'held' OR request_id IS NOT NULL "
+        "OR video_id IS NOT NULL OR content IS NOT NULL)", (run_id,)).fetchone())
 
 
 def copies(db: Any, run_id: str) -> list[dict[str, Any]]:

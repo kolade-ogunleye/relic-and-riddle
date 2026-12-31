@@ -3238,7 +3238,12 @@ class PipelineCoordinator:
             return booked_version.reserve(self.db, run_id, future)
         if not remedy:
             return booked_version.CHANGED
-        cancelled = self.db.cancel_reel_bookings(run_id, "replaced by a new version", replacement=remedy)
+        from src.publication_lock import exclusive
+        from src.short_upload import UPLOAD_LOCK
+        with exclusive(self.db.db_path, UPLOAD_LOCK) as free:
+            if not free:
+                return "A Short is being prepared. Try again when that upload has finished."
+            cancelled = self.db.cancel_reel_bookings(run_id, "replaced by a new version", replacement=remedy)
         if cancelled is None:
             return booked_version.CHANGED
         if cancelled:

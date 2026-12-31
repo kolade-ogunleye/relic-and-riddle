@@ -16,6 +16,7 @@ from typing import Any
 HOLD = "replacement-hold:"
 SOURCE = "replacement-source:"
 RETURNED = "replacement-returned:"
+REPLACED = "booking-replaced:"
 DECISION = "replacement-decision:"
 BOUND = "replacement-owner:"
 MOVED = "transferred-booking:"
@@ -348,6 +349,8 @@ def send_back(conn: sqlite3.Connection, run: str, plan: Row) -> None:
     prefix = "Blocked at its posting slot: " if blocked else "Held before posting: "
     note = prefix + "; ".join(map(str, reasons))[:500]
     now = datetime.now(UTC).isoformat()
+    # An early upload may already have selected this run and be waiting for its lock.
+    _set(conn, REPLACED + run, "1", now)
     _set(conn, "promoted:" + run, "", now)
     _set(conn, "decision_reason:" + run, json.dumps({
         "reason": "facts" if facts else "other", "decision": "regenerate", "text": "" if facts else note}), now)
@@ -430,7 +433,7 @@ def rebook_followers(conn: sqlite3.Connection, db: Any, run: str, due: str, now:
 def blocked(conn: sqlite3.Connection, run: str) -> bool:
     """Neither an old card nor a newer one can post directly during a replacement."""
     return (held(conn, run) or bool(_active_source(conn, run)) or bool(_get(conn, RETURNED + run))
-            or missed_reel(conn, run))
+            or bool(_get(conn, REPLACED + run)) or missed_reel(conn, run))
 
 
 def started(conn: sqlite3.Connection, parent: str, run: str, now: str) -> None:

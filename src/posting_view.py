@@ -2323,12 +2323,12 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
             f". Its Reel is not touched. {carousel_again(db, post['run_id']).rstrip('.')}")
     from . import booked_version
     stamp = booked_version.cancel_stamp(db, post)
-    yes = f"cancelpost:{post_id}" + (f":{stamp}" if stamp else "")
+    suffix = f":{stamp}" if stamp else ""
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
-            [[{"text": "✅ Yes, cancel it", "callback_data": yes}], *[[c] for c in cancels],
+            [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}{suffix}"}], *[[c] for c in cancels],
              [{"text": "✖ Keep it", "callback_data": (
                  f"cpost:{db.run_key(post['run_id'])}" if db.get_run(post["run_id"]) else "v2.week:")}]])
 

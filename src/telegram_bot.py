@@ -111,6 +111,7 @@ PHOTO_SET_ACTIONS = {"keep", "drop", "unkeep", "photoundo", "phundo"}
 DELETE_FIRST: set[str] = set()
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
 ONE_SHOT = {"mkeep", "cov", "rsn", "impok", "impno", "imprev",
+            "v2.keepbook", "v2.holdbook", "v2.keepbookno",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
             "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot", "shundo"}
 # Of those, the ones that upload the YouTube Short once their confirmation (<run>:<token>) is taken: Post Short now and

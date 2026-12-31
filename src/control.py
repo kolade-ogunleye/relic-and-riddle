@@ -5218,7 +5218,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))
             return text, buttons + [[HOME]]
-        if command in ("keepbookno", "keepbookask", "keepbook", "holdbook"):
+        if command in ("v2.keepbookno", "v2.keepbookask", "v2.keepbook", "v2.holdbook"):
             from . import booked_version
             return booked_version.keep(db, command, args.strip())
         if command == "newversionask":  # a blocked booking's new version replaces it: it asks first (QF-110)

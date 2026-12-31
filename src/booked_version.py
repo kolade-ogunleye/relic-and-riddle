@@ -508,7 +508,7 @@ def confirmation(db: Any, run: str, plan: Row) -> tuple[str, list[list[Row]]]:
             "If the attempt fails or you reject it, the original keeps its future slots. "
             "If a time passes, neither version goes out until you choose a new time.")
     return text, [[{"text": "Hold and make it", "callback_data": f"newversion:{key}:{token}"}],
-                  [{"text": "Keep the original", "callback_data": f"keepbookno:{key}:{token}"}]]
+                  [{"text": "Keep the original", "callback_data": f"v2.keepbookno:{key}:{token}"}]]
 
 
 def _choice(conn: sqlite3.Connection, root: str) -> Row | None:
@@ -534,7 +534,7 @@ def keep(db: Any, command: str, args: str) -> tuple[str, list[list[Row]]]:
     ref, _, token = args.partition(":")
     run = db.resolve_run(ref)
     back = [[{"text": "← Posting", "callback_data": "cposts:"}]]
-    if command == "keepbookno":
+    if command == "v2.keepbookno":
         # Dismiss only this invitation. A more recent screen keeps its own token.
         warning = take_consent(db, CONSENT, run, token, lambda: offer(db, run))
         return warning or "The original booking stays as it is.", back
@@ -543,16 +543,16 @@ def keep(db: Any, command: str, args: str) -> tuple[str, list[list[Row]]]:
     if not plan:
         return CHANGED, back
     namespace = "keep-booked-original"
-    if command == "keepbookask":
+    if command == "v2.keepbookask":
         token = issue_consent(db, namespace, run, plan, exclusive=True)
         if not token:
             return CHANGED, back
         text = ("Keep the original video and close the replacement review? This rejects only the new cut. "
                 "If the original slot has passed, choose Book again in Posting.")
-        return text, [[{"text": "Keep original and close review", "callback_data": f"keepbook:{key}:{token}"}],
-                      [{"text": "Leave on hold", "callback_data": f"holdbook:{key}:{token}"}]]
+        return text, [[{"text": "Keep original and close review", "callback_data": f"v2.keepbook:{key}:{token}"}],
+                      [{"text": "Leave on hold", "callback_data": f"v2.holdbook:{key}:{token}"}]]
     warning = take_consent(db, namespace, run, token, lambda: plan)
-    if warning or command != "keepbook":
+    if warning or command != "v2.keepbook":
         return warning or "The original booking remains on hold.", back
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -580,7 +580,8 @@ def status(db: Any, run: str) -> tuple[str, list[list[Row]]]:
     if child := data.get("child"):
         buttons.append([{"text": "Open the new version", "callback_data": f"chist:{db.run_key(child)}"}])
         if _current_choice(db, run):
-            buttons.append([{"text": "Keep the original instead", "callback_data": f"keepbookask:{db.run_key(run)}"}])
+            buttons.append([{"text": "Keep the original instead",
+                             "callback_data": f"v2.keepbookask:{db.run_key(run)}"}])
     buttons.append([{"text": "← Posting", "callback_data": "cposts:"}])
     return text, buttons
 

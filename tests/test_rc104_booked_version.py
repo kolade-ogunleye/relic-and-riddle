@@ -655,6 +655,54 @@ def test_a_late_starved_topic_receipt_leaves_the_approved_original_in_control(bo
     assert topic["last_run_id"] == OLD and topic["status"] == "scheduled"
 
 
+@pytest.mark.parametrize("button", ["keepbookask", "keepbook", "holdbook", "keepbookno"])
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_booking_button_reaches_the_handler_through_telegram(booked, monkeypatch, button, clean):
+    from tests.test_ui01a_notifications_panel import make_bot
+
+    from src import booked_version as hold, config, control, review_panel, telegram_bot, telegram_ui
+
+    b = booked
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", clean)
+    if button == "keepbookno":
+        _, rows = hold.confirmation(b.db, OLD, hold.offer(b.db, OLD))
+    else:
+        _start(b)
+        _new_cut(b, None)
+        _, rows = hold.status(b.db, OLD)
+        if button != "keepbookask":
+            invitation = next(cell["callback_data"] for row in rows for cell in row
+                              if "keepbookask:" in cell["callback_data"])
+            _, rows = hold.keep(b.db, *invitation.split(":", 1))
+    data = next(cell["callback_data"] for row in rows for cell in row
+                if cell["callback_data"].split(":", 1)[0].removeprefix("v2.") == button)
+    assert len(data.encode()) <= 64
+    bot, _ = make_bot(b.db, monkeypatch)
+    bot._chat_moved_at = 0.0
+    b.db.set_setting(review_panel.CHAT_MOVED, "0")
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "")
+    called = []
+
+    def dispatch(command, target):
+        called.append((command, target))
+        return handler(command, target)
+
+    bot._process_update({"update_id": 1, "callback_query": {
+        "id": "booking-tap", "data": data, "from": {"id": 7, "first_name": "Op"},
+        "message": {"message_id": 9000, "chat": {"id": 100}}}}, dispatch)
+    bot.drain()
+    assert tuple(data.split(":", 1)) in called
+    assert data.startswith("v2.") and not telegram_bot.old_button(data)
+    assert not telegram_ui.replayable(data)
+    assert telegram_ui.opens_only(data) == (button == "keepbookask")
+    assert (data.partition(":")[0] in telegram_ui.HELD_BACK) == (button != "keepbookask")
+    assert hold.paused(b.db, OLD) == (button in ("keepbookask", "holdbook"))
+    if button == "keepbook":
+        assert b.db.get_approval(NEW)["decision"] == "rejected"
+    if button == "holdbook":
+        assert b.db.get_approval(NEW)["decision"] == "pending"
+
+
 @pytest.mark.parametrize("action", ["keep", "resend", "leave", "approve"])
 def test_the_held_card_can_close_only_the_exact_pending_review(booked, action):
     from src import booked_version as hold, control
@@ -666,7 +714,7 @@ def test_the_held_card_can_close_only_the_exact_pending_review(booked, action):
     handler = control.make_command_handler(b.db, lambda: None, lambda: "")
     text, rows = hold.status(b.db, OLD)
     invitation = next(button["callback_data"] for row in rows for button in row
-                      if button["callback_data"].startswith("keepbookask:"))
+                      if button["callback_data"].startswith("v2.keepbookask:"))
     confirm = handler(*invitation.split(":", 1))
     assert isinstance(confirm, tuple)
     _, rows = confirm
@@ -741,7 +789,7 @@ def test_undo_requires_cancellation_of_the_booking_shown_on_the_review(booked, m
 def _keep_button(b):
     from src import booked_version as hold
 
-    _, rows = hold.keep(b.db, "keepbookask", b.db.run_key(OLD))
+    _, rows = hold.keep(b.db, "v2.keepbookask", b.db.run_key(OLD))
     return rows[0][0]["callback_data"].split(":", 1)
 
 

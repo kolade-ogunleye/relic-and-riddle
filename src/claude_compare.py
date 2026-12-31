@@ -326,6 +326,8 @@ class Purse:
         self.why: Exception | None = None   # kept: a writer that swallows it is stopped again at once
         self.waited = 0.0                   # seconds a video went first
         self.selection: ConfirmedTopics | None = None
+        self.writing_room = 0.0   # future OpenAI drafts in a writer comparison only
+        self.no_comparison = False
 
     def sheet(self, tid: str) -> dict[str, Any] | None:
         from .fact_sheet import load
@@ -340,10 +342,25 @@ class Purse:
                                    (self.like,)).fetchone()[0]
             return pending + float(charged)
 
+    def check_writers(self) -> None:
+        """A render takes priority. If it used the available balance, do not buy an unpaired draft."""
+        if self.writing_room:
+            from . import openai_tier
+            try:
+                enough = openai_tier.remaining(self.db) >= self.writing_room
+            except Refusal:
+                enough = False
+            if not enough:
+                self.no_comparison = True
+                self.why = Spent("OpenAI has too little verified room for the remaining writers")
+                raise self.why
+
     def before(self, most: float = 0.0) -> None:
         """Raises before a request that may cost `most` when the job was cancelled or it might pass the limit."""
         try:
             checkpoint()
+            if most > 0:
+                self.check_writers()
             if not math.isfinite(most) or most < 0 or not math.isfinite(self.limit) or self.used() + most >= self.limit:
                 raise Spent(f"the limit of ${self.limit:.2f}")
         except (JobCancelled, Spent) as e:
@@ -714,10 +731,15 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
                + "\n".join(f"- {name}: {a.name}" for name, a in arms().items()) + "\n")
     purse = Purse(db, stamp, limit - _judging_usd() * len(topics))   # the judges' part is kept for them
     purse.selection = topics if isinstance(topics, ConfirmedTopics) else None
+    purse.writing_room = len(topics) * sum(a.usd for a in arms().values() if a.openai)
     try:
         for topic in topics:
             for name in random.sample(list(arms()), len(arms())):   # no arm is always first, when a provider is fresh
                 purse.between()
+                purse.check_writers()   # after waiting, even if the first writer is Gemini or Claude
+                # The active writer has its own per-request reservation. Count only later drafts here.
+                if arms()[name].openai:
+                    purse.writing_room = max(0.0, round(purse.writing_room - arms()[name].usd, 6))
                 rows.append(write_one(coordinator, topic, name, where, purse))
                 _write(where / "rows.json", rows)
                 log.info("Comparison: %s by %s, $%.2f, %.1f min%s", topic["id"], name, rows[-1]["usd"],
@@ -729,6 +751,8 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
         finish(where, rows, [], "you cancelled it")
         raise
     texts = blind(where, rows)
+    if purse.no_comparison:
+        return finish(where, rows, verdicts, stopped), []
     try:
         judging = Purse(db, stamp, limit)
         judging.selection = purse.selection

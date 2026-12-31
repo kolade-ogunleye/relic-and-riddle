@@ -2169,3 +2169,55 @@ def test_each_pair_can_still_afford_openai_after_waiting_for_a_render(second, mo
     report, _ = openai_eval.job(None, db, *started[0])
     assert len(gemini) == len(second.openai.asked) == int(when == "next")
     assert "It stopped early" in report
+
+
+@pytest.mark.parametrize("order, after", [
+    ("gemini", 0), ("openai-top", 0), ("gemini", 1), ("openai-mid", 1), ("plain", 0), ("control", 0)])
+def test_a_render_cannot_leave_a_writer_trial_paying_only_the_other_providers(second, monkeypatch, order, after):
+    """Even after its worker started a comparison can lose its remaining OpenAI room to a real render."""
+    from src import fact_sheet
+
+    db = second.db
+    monkeypatch.setattr(compare, "_allowed", lambda: None)
+    monkeypatch.setattr(compare, "_ready", lambda db, ids, limit: [{"id": i, "title": i} for i in ids])
+    monkeypatch.setattr(fact_sheet, "load", lambda *a, **k: {"facts": ["a"]})
+    monkeypatch.setattr(compare.random, "sample", lambda arms, n: sorted(arms, key=lambda s: s != order))
+    monkeypatch.setattr(compare, "blind", lambda *a: {})
+    monkeypatch.setattr(compare, "judges_for", lambda *a: {})
+    monkeypatch.setattr(compare, "finish", lambda where, rows, verdicts, stopped: stopped)
+    seen, judges = [], []
+
+    def write(coordinator, topic, name, where, purse):
+        purse.before(.01)
+        seen.append(name)
+        return {"usd": .01, "minutes": 0, "failed": "", "mixed": ""}
+
+    monkeypatch.setattr(compare, "write_one", write)
+    monkeypatch.setattr(compare, "judge", lambda *a: judges.append(True))
+    original = compare.Purse.between
+    waits = []
+
+    def between(purse):
+        original(purse)
+        waits.append(True)
+        if len(waits) == after + 1 and order != "control":
+            amount = openai_tier.cap() - .01
+            db.set_setting(openai_tier.HOLD + "render", f"{amount}|2035-01-01T00:00:00+00:00")
+
+    monkeypatch.setattr(compare.Purse, "between", between)
+    coordinator = SimpleNamespace(db=db)
+    if order == "plain":
+        _, rows = compare.screen(db, "a max 15")
+        topics, limit = compare.confirmed(db, rows[0][0]["callback_data"].split(":", 1)[1])
+        result, _ = compare.job(coordinator, topics, limit)
+        assert len(seen) == 3 and judges and not result
+        return
+    started = []
+    _, rows = openai_eval.screen(db, "compare a max 15")
+    token = rows[0][0]["callback_data"].split(":", 1)[1]
+    openai_eval.answer(db, openai_eval.CONFIRM, token, lambda *a: started.append(a))
+    result, _ = openai_eval.job(coordinator, db, *started[0])
+    if order == "control":
+        assert len(seen) == 4 and judges and not result
+    else:
+        assert seen == [order] * after and not judges and "OpenAI" in result

@@ -1548,7 +1548,7 @@ class PipelineDatabase:
             if message_id is not None:   # an already delivered card, not the start of a capture
                 version_review.delivered(conn, run_id, _now())
             else:
-                version_review.current(conn, run_id)
+                version_review.recording(conn, run_id, row[0], _now())
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
             conn.execute("DELETE FROM settings WHERE key=?", (REVIEW_RESET_PREFIX + run_id,))

@@ -443,18 +443,34 @@ def current(conn: sqlite3.Connection, run: str) -> str | None:
     return source
 
 
-def undelivered(db: Any, run: str, revision: int) -> None:
-    """A failed capture or a failed panel write must leave a usable review."""
+def recording(conn: sqlite3.Connection, run: str, revision: int, now: str) -> None:
+    """Make an incomplete resend visible to restart recovery until this exact revision is delivered."""
+    current(conn, run)
+    if booked_version.replacing(conn, run):
+        # Keep the original capture marker until the first delivery. A resend has its own recovery action.
+        conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at "
+                     "WHERE settings.value LIKE 'resend:%'", (UNDELIVERED + run, f"resend:{revision}", now))
+        conn.execute("UPDATE runs SET updated_at=? WHERE run_id=? AND status='pending_approval'", (now, run))
+
+
+def undelivered(db: Any, run: str, revision: int) -> bool:
+    """Only report a failure while this revision still needs a card."""
     if not hasattr(db, "_conn"):
-        return
+        return True
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if booked_version.replacing(conn, run) and not conn.execute(
-                "SELECT 1 FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone():
-            return  # already delivered, even if nobody has opened the video yet
-        if conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
-                        (run, revision)).fetchone():
-            stopped(conn, run, datetime.now(UTC).isoformat())
+        if not conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
+                            (run, revision)).fetchone():
+            return False
+        if booked_version.replacing(conn, run):
+            marker = conn.execute("SELECT value FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone()
+            if not marker:
+                return False  # a late callback for a revision already delivered
+            if marker[0] == f"resend:{revision}":
+                return True  # the open Resend action owns recovery
+        stopped(conn, run, datetime.now(UTC).isoformat())
+        return True
 
 
 def delivered(conn: sqlite3.Connection, run: str, now: str) -> None:
@@ -522,10 +538,17 @@ def interrupted(db: Any, row: sqlite3.Row, error: str, progress: str, clear: boo
                              (worker_deadline.OWNER_PREFIX + run,)).fetchone()
         if (seen[0] if seen else "") != progress or (owner[0] if owner else None) != row["owner"]:
             return False
-        if expected == "pending_approval" and not conn.execute(
-                "SELECT 1 FROM settings WHERE key IN (?,?)",
-                (UNDELIVERED + run, REVIEW_RESET_PREFIX + run)).fetchone():
-            return False
+        if expected == "pending_approval":
+            marker = conn.execute("SELECT value FROM settings WHERE key IN (?,?)",
+                                  (UNDELIVERED + run, REVIEW_RESET_PREFIX + run)).fetchone()
+            if not marker:
+                return False
+            if (marker[0].startswith("resend:") and booked_version.replacing(conn, run)
+                    and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                     "AND name='notifications'").fetchone()
+                    and conn.execute("SELECT 1 FROM notifications WHERE dedupe_key IN (?,?) AND state='open'",
+                                     (f"undelivered:{run}", f"review-lost:{run}")).fetchone()):
+                return False  # a reported failure can still be retried from its live button
         now = datetime.now(UTC).isoformat()
         if not conn.execute("UPDATE runs SET status='failed', error=?, updated_at=? "
                             "WHERE run_id=? AND updated_at=? AND status=? AND NOT EXISTS "

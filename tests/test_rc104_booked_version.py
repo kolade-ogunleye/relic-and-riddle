@@ -204,6 +204,65 @@ def test_a_reserved_review_survives_only_after_delivery(booked, monkeypatch, eve
         assert booked_version.offer(b.db, OLD)
 
 
+@pytest.mark.parametrize("event", ["first", "late", "resend", "stale"])
+def test_a_failed_resend_keeps_the_booking_and_only_offers_the_current_review(booked, monkeypatch, event):
+    from src import booked_version, telegram_bot, version_review
+
+    b = booked
+    _start(b)
+    _new_cut(b, decision=None)
+    bot = telegram_bot.TelegramApprovalBot(db=b.db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    sent = []
+    monkeypatch.setattr(notifications, "say", lambda send, text, **kw: sent.append(kw))
+    monkeypatch.setattr(notifications, "has_open", lambda db, key: any(n["key"] == key for n in sent))
+    revision = b.db.get_approval(NEW)["revision"]
+    if event != "first":
+        with b.db._conn() as conn:
+            version_review.delivered(conn, NEW, datetime.now(UTC).isoformat())
+        if event in {"resend", "stale"}:
+            latest = b.db.record_approval(NEW, TOPIC, only_pending=True)
+            assert latest > revision
+            if event == "resend":
+                revision = latest
+    bot._review_undelivered(NEW, "capture error", revision=revision)
+    assert booked_version.paused(b.db, OLD) == (event != "first")
+    assert bot.review_undelivered(NEW) == (event == "resend")
+    if event == "resend":
+        assert sent[0]["buttons"][0]["callback_data"] == f"resend:{b.db.run_key(NEW)}"
+    elif event == "first":
+        assert sent[0]["actions"][0]["callback_data"] == f"cpost:{b.db.run_key(OLD)}"
+    else:
+        assert not sent
+
+
+@pytest.mark.parametrize("resolved", ["crash", "notified", "delivered"])
+def test_an_interrupted_resend_never_waits_on_the_previous_card(booked, monkeypatch, resolved):
+    from src import booked_version, version_review
+
+    b = booked
+    _start(b)
+    _new_cut(b, decision=None)
+    rev = b.db.get_approval(NEW)["revision"]
+    with b.db._conn() as conn:
+        version_review.delivered(conn, NEW, datetime.now(UTC).isoformat())
+    assert b.db.record_approval(NEW, TOPIC, only_pending=True) > rev
+    assert not b.db.waiting_reviews()
+    if resolved == "notified":
+        notifications.post(b.db, notifications.NEEDS, f"undelivered:{NEW}", "Review not ready", run=NEW,
+                           actions=[{"text": "Open it again", "callback_data": f"resend:{b.db.run_key(NEW)}"}])
+    elif resolved == "delivered":
+        with b.db._conn() as conn:
+            version_review.delivered(conn, NEW, datetime.now(UTC).isoformat())
+    monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+    main.reconcile_interrupted_runs(b.db)
+    assert not b.db.update_approval_decision(NEW, "approved", "telegram", revision=rev)
+    assert bool(b.db.waiting_reviews()) == (resolved == "delivered")
+    if resolved == "crash":
+        assert b.db.booking_open(b.reel, owner=OLD) and b.db.get_run(NEW)["status"] == "failed"
+    else:
+        assert booked_version.paused(b.db, OLD) and b.db.get_run(NEW)["status"] == "pending_approval"
+
+
 def test_stopping_a_reserved_worker_returns_the_booking_without_reopening_a_review(booked, monkeypatch):
     import json
 

@@ -3003,8 +3003,9 @@ class TelegramApprovalBot:
             if current.get("revision") != revision or current.get("decision") != "pending":
                 return
             from . import booked_version, version_review
-            version_review.undelivered(self.db, run_id, revision)
-            if booking := booked_version.recovery(self.db, run_id):
+            if not version_review.undelivered(self.db, run_id, revision):
+                return
+            if booked_version.returned(self.db, run_id) and (booking := booked_version.recovery(self.db, run_id)):
                 notes.say(self.notify, f"⚠️ <b>Review not ready</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                           + html.escape(booking[0]), group="needs", key=f"fail:{run_id}", run=run_id,
                           replace=True, actions=[booking[1]])

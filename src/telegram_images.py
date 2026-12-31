@@ -6,13 +6,14 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
 from .credits import (PHOTO_SIDECARS, SHARE_ALIKE_REFUSED, PoolBusy, license_allowed, load_credits, names_share_alike,
-                      pool_lock, save_credits, set_rows, write_contact_sheet)
+                      pool_lock, retired_licence, save_credits, set_rows, write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -246,9 +247,19 @@ def fetch_hold(topic_id):
         return f"Photo searches unreadable ({exc}): upload your own photos."
 
 
+class PartialFetch(NamedTuple):
+    """Saved photos from an incomplete search, in the same order as a complete Fetch."""
+    topic_id: str
+    count: int
+    licences: dict | None
+
+
 def fetch_images(db, assets_dir, ref):
     """(topic id, the set's photo count, what became of its photos held for a licence never confirmed at its source:
     fetch_commons_images.reconfirm_held's outcome, None when the set held none)."""
+    from . import commons_pause
+    if commons_pause.paused(db):
+        raise ValueError(commons_pause.PAUSED)
     topic = topic_for(db, ref)
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
@@ -267,6 +278,12 @@ def fetch_images(db, assets_dir, ref):
             held = rate_limit_hold()
             return (f"Wikimedia asked us to slow down (HTTP 429). Fetch again after {until_words(held)}."
                     if held else "")
+        def busy_words(seconds: int) -> str:
+            minutes = max(1, (seconds + 59) // 60)
+            unit = "minute" if minutes == 1 else "minutes"
+            return (f"Commons' picture search is too busy just now. What was found is kept. "
+                    f"Fetch again in about {minutes} {unit}.")
+
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
             raise NotNow(held)
 
@@ -285,25 +302,52 @@ def fetch_images(db, assets_dir, ref):
                 said += " The nights look for more by themselves."
             return said
 
+        if seconds := commons.search_rest_seconds():
+            raise NotNow(busy_words(seconds) + standing())
+
         def look() -> None:   # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             try:
                 from .image_review import screen_unchecked
                 screen_unchecked(topic, Path(assets_dir) / topic["id"])
             except Exception as e:
                 log.warning("New photos of %s not screened: %s", topic["id"], e)
+        count = 0
+        licences = None
+        token = commons_pause.SKIPPED.set(False)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
-        except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
+            if commons_pause.SKIPPED.get():
+                raise commons.requests.RequestException("Commons interrupted the picture search.")
+        except commons.requests.RequestException as e:   # including a 429 that expired during the museum fallback
             if held := held_words():
                 raise NotNow(held + standing()) from e
-            raise
-        except commons.requests.RequestException as e:
-            if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
+            if commons_pause.paused(db):
+                raise NotNow(commons_pause.PAUSED + standing()) from e
+            if seconds := commons.search_rest_seconds():
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
-                raise NotNow("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
-                             "about 10 minutes." + standing()) from e
+                raise NotNow(busy_words(seconds) + standing()) from e
+            if commons_pause.SKIPPED.get():
+                paused = commons_pause.paused(db)
+                if not count and not paused:
+                    # A short set or a missing essential re-raises the original error after
+                    # saving museum results. No return value reached the assignment above.
+                    saved = load_credits(Path(assets_dir) / topic["id"])
+                    count = sum(not retired_licence(row) for row in saved.get("images", []))
+                    if held := held_words():
+                        raise NotNow(held + standing()) from e
+                    paused = commons_pause.paused(db)
+                if count and not paused:
+                    # A fallback can fill even a whole set. The interruption still prevents
+                    # treating it as an exhaustive search, but the saved photos need verdicts.
+                    look()
+                    return PartialFetch(topic["id"], count, licences)
+                why = (commons_pause.PAUSED if paused
+                       else "The Commons search was interrupted. Saved photos are kept. Please fetch again.")
+                raise NotNow(why + standing()) from e
             raise
+        finally:
+            commons_pause.SKIPPED.reset(token)
         look()
         return topic["id"], count, licences
 

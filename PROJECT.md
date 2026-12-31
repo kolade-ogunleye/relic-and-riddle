@@ -112,6 +112,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
 | `src/commons.py` | Wikimedia Commons search and download with licence, relevance and resolution filters. |
+| `src/commons_pause.py` | Shares a pause for Commons picture requests across workers and keeps the manual switch separate from server holds. |
 | `src/content_ledger.py` | What has been posted or booked (caption, facts, photos) across runs and platforms, so a repeat is refused before it posts; fails open on its own errors. |
 | `src/config.py` | Centralized configuration for the Autonomous Meta Content Creation Pipeline. |
 | `src/control.py` | Operations over Telegram: slash commands, the daily heartbeat, and the dead-man's-switch ping. |

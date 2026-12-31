@@ -161,7 +161,7 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     `max_downloads` (--max-downloads; rc88, the documentary's nightly intake): at most that many pictures downloaded in
     all, said on commons.DOWNLOADS_LINE. `keep_approval` (--keep-approval; the nightly search for a set you approved):
     found pictures are only added, not looked at yet; the approval and every picture the set has stay as they are."""
-    from src import commons
+    from src import commons, commons_pause
     from src.museum_sources import fetch_session
     commons.begin_run()
     cuts: list[str] = []
@@ -171,18 +171,33 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     if keep_approval:
         mode["keep_approval"] = True
     museums = None
+    # The CLI or Telegram may already be tracking the entire request, including licence checks.
+    token = commons_pause.SKIPPED.set(False) if commons_pause.SKIPPED.get() is None else None
+    reported = commons_pause.REPORTED.set(False)
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, target_images, assets_dir, **mode)
-        if commons.search_rest_seconds():   # the category lookup reads a failed search as no category (find_categories)
+        # A missing category must not stop a healthy alternative. Only after all fallbacks have
+        # run do we tell Telegram and the worker that an empty result is inconclusive.
+        if commons_pause.REPORTED.get():
+            commons_pause.interrupted()
+        if commons.search_rest_seconds():
             cuts.append("Commons' search was too busy")
+        elif commons_pause.SKIPPED.get() and not cuts:
+            cuts.append("Commons' picture search was interrupted")
         if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
             cuts.append("the download cap was reached")
         if cuts:
             print(f"  {topic['id']}: the search was cut short ({'; '.join(dict.fromkeys(cuts))})")
         else:
             _note_complete(topic, assets_dir)
+    except requests.RequestException:
+        commons_pause.interrupted()
+        raise
     finally:
+        commons_pause.REPORTED.reset(reported)
+        if token is not None:
+            commons_pause.SKIPPED.reset(token)
         if museums and museums.counts:
             print(f"  {museums.summary()}")
         if "downloads" in mode:
@@ -207,6 +222,7 @@ def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
 
 def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
+    from src import commons_pause
     from src.image_review import HELD_MAX, full, not_again, portraits_full, says_portrait, taking_place
     credits = load_credits(topic_dir)
     images = credits["images"]
@@ -433,6 +449,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     continue
             except Exception as e:
                 if no_answer(e, cand["download_url"]):
+                    commons_pause.incomplete()
                     cuts.append("a picture was not answered for")
                 print(f"    skip {cand['title']}: {e}")
                 continue
@@ -478,6 +495,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 raise
             except requests.RequestException as e:
                 print(f"    a category was not listed: {e}")
+                commons_pause.incomplete()
                 cuts.append("a category was not listed")
                 return None
 
@@ -511,6 +529,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             except (commons.RateLimited, commons.ServerLag):
                 raise
             except requests.RequestException as e:
+                commons_pause.incomplete()
+                cuts.append("the subject search was not answered")
                 print(f"    the search for what the topic asks to see was not answered: {e}")
                 return
             print(f"    searched for what the topic asks to see: {query}: {len(hits)} candidates")
@@ -620,6 +640,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 raise
             except Exception as e:  # noqa: BLE001 - this step only chooses better: the categories are read as before it
                 print(f"    what the topic asks to see was not looked for: {type(e).__name__}: {e}")
+                commons_pause.incomplete()
                 cuts.append("what the topic asks to see was not looked for")
                 found.clear()
                 readers.update({name: commons.category_files(name) for name in names})
@@ -689,6 +710,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                             continue
                     except Exception as e:
                         if no_answer(e, cand["download_url"]):
+                            commons_pause.incomplete()
                             cuts.append("a picture was not answered for")
                         continue
                     cand["file"] = dest.name
@@ -701,6 +723,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     break
     except requests.RequestException as e:   # a 429 or no answer: raised again below, once The Met was asked and the set
         commons_error = e                    # saved. Commons is asked nothing more here (commons._get keeps its hold)
+        commons_pause.interrupted()
 
     # 3. The Met, for what Commons left short: the hand-written
     # searches, not the Wikidata identity ones, inside the topic's fetch session (once it fails it is not asked again).
@@ -763,11 +786,23 @@ def main() -> int:
     parser.add_argument("--keep-approval", action="store_true",
                         help="Only add pictures: the set's approval and its pictures stay as they are")
     parser.add_argument("--search-rests", type=int, default=0,
-                        help="Commons' search is too busy for this many seconds: only list the topic's categories")
+                        help="Leave Commons picture requests alone for this many seconds")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
+    parser.add_argument("--worker-attempt", default="", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    from src import commons_pause
 
+    token = commons_pause.WORKER.set(args.worker_attempt)
+    skipped = commons_pause.SKIPPED.set(False)
+    try:
+        return _search_topics(args)
+    finally:
+        commons_pause.SKIPPED.reset(skipped)
+        commons_pause.WORKER.reset(token)
+
+
+def _search_topics(args: argparse.Namespace) -> int:
     from src.topic_store import read_queries
     specs = read_queries(TOPICS_DIR / "image_queries.json")   # with this host's own topics' searches (QF-111)
     db = PipelineDatabase()
@@ -778,16 +813,18 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    from src import commons
-    from src.photo_queries import can_list
+    from src import commons, commons_pause
     if args.search_rests > 0:
         commons.rest_search(args.search_rests)
     short, busy = [], []
     for t in topics:
         if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
+            commons_pause.interrupted()
             break
         spec = specs.get(t["id"])
-        if commons.search_rest_seconds() and not can_list(t, spec):   # rc92: nor searched while the search is too busy
+        if commons_pause.SKIPPED.get() or commons_pause.paused() or commons.search_rest_seconds():
+            commons_pause.interrupted()
+            short.append(t["id"])
             continue
         if not spec:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")

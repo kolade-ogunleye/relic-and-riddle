@@ -594,6 +594,7 @@ def _begin(idea: dict[str, Any]) -> dict[str, Any]:
 
 def _pictures(db: Any, work: dict[str, Any]) -> str:
     from . import asset_pipeline as ap
+    from . import commons_pause
     from . import topic_intake
     from .photo_queries import with_categories
     from .topic_proposer import NotChecked, bank_topic, keep_spec, photo_spec
@@ -602,6 +603,8 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
     def enough() -> bool:
         seen = topic_intake.pictures(record["slug"])
         return seen.ready and not seen.pending
+    if commons_pause.paused(db) and not enough():
+        raise Later(commons_pause.PAUSED)
     if not work.get("spec"):
         spec = with_categories(photo_spec(record), {"commons_categories": work["idea"].get("categories") or []})
         if spec.get("subject_unresolved"):
@@ -613,7 +616,9 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
     if not enough():
         ap.ensure_pool(bank_topic(record), refresh=True)
     if not enough():
-        if ap.rate_limit_hold() or ap.search_rests():
+        if commons_pause.paused(db):
+            raise Later(commons_pause.PAUSED)
+        if ap.search_interrupted() or ap.rate_limit_hold() or ap.search_rests():
             raise Later("Wikimedia asked for a pause")
         seen = topic_intake.pictures(record["slug"])
         # rc97: enough pictures, none of what its question asks to see: that is the reason, not the number

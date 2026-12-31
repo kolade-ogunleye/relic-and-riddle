@@ -96,15 +96,17 @@ def maxlag_error(resp: requests.Response) -> dict | None:
 
 
 SEARCH_BUSY_REST = 600   # a search that stayed too busy is left alone this long: a run has some forty searches to make
-_search_rests_until: dict[str, float] = {}   # host -> time.monotonic(), for this process; other requests go on
+_search_rests_until: dict[str, float] = {}   # per-host local fallback, in addition to the shared pause
 
 
 SEARCH_RESTS_LINE = "Commons search too busy, seconds to rest: "   # the fetch script's word to the process it serves
 
 
 def search_rest_seconds(host: str = "commons.wikimedia.org") -> int:
-    """How much longer this process leaves the search of `host` (Commons) alone (0: it may be asked)."""
-    return max(0, math.ceil(_search_rests_until.get(host, 0) - time.monotonic()))
+    """How much longer this host rests, including a pause reported by another worker."""
+    from . import commons_pause
+    shared = commons_pause.remaining() if host == commons_pause.HOST else 0
+    return max(shared, math.ceil(_search_rests_until.get(host, 0) - time.monotonic()))
 
 
 def rest_search(seconds: float, host: str = "commons.wikimedia.org") -> None:
@@ -122,10 +124,12 @@ def busy_error(resp: requests.Response) -> dict | None:
     if "json" not in resp.headers.get("Content-Type", ""):
         return None
     try:
-        error = resp.json().get("error")
+        data = resp.json()
+        errors = data.get("errors")
+        candidates = [data.get("error"), *(errors if isinstance(errors, list) else [])]
     except (ValueError, AttributeError):
         return None
-    return error if isinstance(error, dict) and "too-busy" in str(error.get("code")) else None
+    return next((e for e in candidates if isinstance(e, dict) and "too-busy" in str(e.get("code"))), None)
 
 
 def _log_refusal(url: str, error: dict) -> None:
@@ -215,14 +219,29 @@ def wikimedia_hold_ends():
 def _shared_hold_ends():
     """The shared Wikimedia hold's end (share_holds), or None; a reader that fails holds nothing more."""
     from datetime import UTC, datetime
-    if _hold_reader is None:
-        return None
+    reader = _hold_reader
+    if reader is None:
+        from .asset_pipeline import _stored_hold
+        reader = _stored_hold
     try:
-        ends = _hold_reader()
+        ends = reader()
     except Exception as e:  # noqa: BLE001 - this process's own holds still apply
         log.warning("The shared rate limit hold could not be read: %s", e)
         return None
     return ends if ends is not None and ends > datetime.now(UTC) else None
+
+
+def _answered(resp: requests.Response, url: str, stream: bool) -> bool:
+    """A successful search can be empty. HTTP 200 with an API error is still a refusal."""
+    if not wikimedia_api(url):
+        return True
+    if stream:
+        return False
+    try:
+        data = resp.json()
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(data, dict) and "error" not in data and "errors" not in data and bool(data)
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
@@ -232,28 +251,59 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     maxlag refusals and a search that is too busy (busy_error).
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
-    A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
+    A Wikimedia 429 immediately holds its host (RateLimited). This process asks it
     nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88), at most
     RATE_LIMIT_HOLD_MAX (rc89: hold_seconds).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     host = (urlparse(str(url or "")).hostname or "").lower()
+    from . import commons_pause
     if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
+        if is_wikimedia(host):
+            commons_pause.interrupted()
         raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
-    if _searches(params) and time.monotonic() < _search_rests_until.get(host, 0):
-        raise requests.RequestException(f"{host}'s search was too busy a moment ago; it is not asked again yet.")
+    if commons_pause.SKIPPED.get() and is_wikimedia(host):
+        if search_rest_seconds():
+            raise requests.RequestException("Commons is too busy. Wait for the next picture search.")
+        raise requests.RequestException("This picture search was interrupted. Wait for the next pass.")
+    pictures = commons_pause.picture_request(host, urlparse(str(url or "")).path)
+    if not pictures and _searches(params) and search_rest_seconds(host):
+        raise requests.RequestException(f"{host}'s search was too busy a moment ago. Try again later.")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
+    prior = ""
     started = time.monotonic()
     if wikimedia_api(url):
         params = {"maxlag": MAXLAG, **(params or {})}   # a caller's own maxlag (a longer one for a batch) stands
     for attempt in range(5):
         time.sleep(1.0)
+        # Recheck even on a retry. The operator or another process may have paused while this request waited.
+        if pictures:
+            manual, shared, prior = commons_pause._shared()
+            if manual:
+                commons_pause.interrupted()
+                raise requests.RequestException(commons_pause.PAUSED)
+            if shared or time.monotonic() < _search_rests_until.get(commons_pause.HOST, 0):
+                commons_pause.interrupted()
+                raise requests.RequestException("Commons is too busy. No more picture requests during this pause.")
+        if is_wikimedia(host) and (host in held_hosts() or _shared_hold_ends() is not None):
+            commons_pause.interrupted()
+            raise RateLimited("Wikimedia asked for a pause (HTTP 429).")
         # the contact only for a Wikimedia host, decided per request (and so per redirect hop through url_guard)
         resp = requests.get(url, params=params, headers=headers_for(url), timeout=timeout, **hops,
                             **({"stream": True} if stream else {}))
         refusal = None if stream else maxlag_error(resp)
         busy = None if stream or refusal is not None or not wikimedia_api(url) else busy_error(resp)
+        if resp.status_code == 429 and is_wikimedia(host):
+            if stream:
+                resp.close()
+            break
+        if pictures and busy is not None:
+            delay = commons_pause.refused()
+            commons_pause.interrupted()
+            rest_search(delay)
+            log.warning("%s: Commons is too busy. Pausing picture requests for %d s.", host, delay)
+            raise requests.RequestException("Wikimedia's search is too busy. Try again later.")
         if refusal is not None:
             _log_refusal(url, refusal)
             if refusal.get("type") == QUERYSERVICE_LAG and params and "maxlag" in params:
@@ -266,6 +316,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
                 if stream:
                     resp.close()
                 raise
+            if prior and 200 <= resp.status_code < 300 and _answered(resp, url, stream):
+                commons_pause.answered(prior)
             return resp
         retry_after = resp.headers.get("Retry-After", "")
         if stream:
@@ -275,9 +327,9 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
             break  # don't hang for hours; re-run later (or set COMMONS_CONTACT)
         log.info("%s rate limited; waiting %ss as requested", urlparse(url).hostname or "Commons", wait)
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
-    if not stream and maxlag_error(resp) is not None:
+    if resp.status_code != 429 and not stream and maxlag_error(resp) is not None:
         raise ServerLag("Wikimedia asked automated clients to wait (maxlag); try again later.")
-    if not stream and wikimedia_api(url) and busy_error(resp) is not None:
+    if resp.status_code != 429 and not stream and wikimedia_api(url) and busy_error(resp) is not None:
         _search_rests_until[host] = time.monotonic() + SEARCH_BUSY_REST
         log.warning("%s: the search is too busy; asked again in %d min at the earliest", host, SEARCH_BUSY_REST // 60)
         raise requests.RequestException("Wikimedia's search is too busy; try again later.")
@@ -285,12 +337,17 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
         _held_until[host] = time.monotonic() + hold
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
-        if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
+        if is_wikimedia(host):
             from datetime import UTC, datetime, timedelta
+            store = _hold_store
+            if store is None:
+                from .asset_pipeline import _store_hold
+                store = _store_hold
             try:
-                _hold_store(datetime.now(UTC) + timedelta(seconds=hold))
+                store(datetime.now(UTC) + timedelta(seconds=hold))
             except Exception as e:  # noqa: BLE001 - this process still holds it
                 log.warning("The rate limit hold could not be shared: %s", e)
+            commons_pause.interrupted()
         raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp
@@ -492,7 +549,7 @@ def _listed(category: str, kind: str, **params) -> dict:
     data = _get(API, params={"action": "query", "format": "json", "generator": "categorymembers", "gcmtype": kind,
                              "gcmtitle": "Category:" + category.removeprefix("Category:").strip(),
                              "gcmlimit": LIST_BATCH, **params}, timeout=30).json()
-    if error := data.get("error"):   # never read as an empty category
+    if error := data.get("error") or data.get("errors"):   # never read as an empty category
         raise requests.RequestException(f"Commons did not list {category}: {str(error)[:200]}")
     return data
 
@@ -520,7 +577,7 @@ def category_names(category: str) -> tuple[list[str], list[str]]:
     data = _get(API, params={"action": "query", "format": "json", "list": "categorymembers", "cmprop": "title|type",
                              "cmtype": "file|subcat", "cmlimit": NAMES_BATCH,
                              "cmtitle": "Category:" + category.removeprefix("Category:").strip()}, timeout=30).json()
-    if error := data.get("error"):   # never read as an empty category
+    if error := data.get("error") or data.get("errors"):   # never read as an empty category
         raise requests.RequestException(f"Commons did not name what {category} holds: {str(error)[:200]}")
     members = (data.get("query") or {}).get("categorymembers") or []
     return ([m["title"] for m in members if m.get("type") == "file"],
@@ -543,7 +600,7 @@ def described(titles: list[str]) -> list:
     data = _get(API, params={"action": "query", "format": "json", "titles": "|".join(titles),
                              **FILE_PROPS, "prop": FILE_PROPS["prop"] + "|entityterms", "wbetterms": "label"},
                 timeout=30).json()
-    if error := data.get("error"):
+    if error := data.get("error") or data.get("errors"):
         raise requests.RequestException(f"Commons did not describe {len(titles)} files: {str(error)[:200]}")
     place = {title: n for n, title in enumerate(titles)}
     pages = [page | {"caption": " ".join((page.get("entityterms") or {}).get("label") or [])}
@@ -601,13 +658,27 @@ def varied(cands: list[dict]) -> list[dict]:
     return [cand for _, cand in sorted(zip(turns, cands, strict=True), key=lambda row: row[0])]
 
 
+def _picture_data(response: requests.Response) -> dict:
+    """A successful HTTP exchange can still contain a failed MediaWiki query."""
+    from . import commons_pause
+
+    try:
+        data = response.json()
+        if not isinstance(data, dict) or "error" in data or "errors" in data:
+            raise ValueError("no usable search result")
+        return data
+    except (TypeError, ValueError) as exc:
+        commons_pause.interrupted()
+        raise requests.RequestException("Commons did not return a complete picture search.") from exc
+
+
 def search(query: str, limit: int = 50, max_wait: int = 60) -> list:
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit, **FILE_PROPS,
     }
     resp = _get(API, params=params, timeout=30, max_wait=max_wait)
-    data = resp.json()
+    data = _picture_data(resp)
     # A deepcategory: over a large tree is applied to only some of it ("Deep category query returned too many
     # categories. Only a subset of categories has been applied."): said, so a widened search is not taken as whole.
     warning = str((data.get("warnings") or {}).get("search") or "")
@@ -674,7 +745,7 @@ def _files(categories: List[str], max_wait: int) -> dict:
     resp = _get(API, params={"action": "query", "format": "json", "prop": "categoryinfo",
                              "titles": "|".join(categories)}, timeout=20, max_wait=max_wait)
     out = {}
-    for page in (resp.json().get("query") or {}).get("pages", {}).values():
+    for page in (_picture_data(resp).get("query") or {}).get("pages", {}).values():
         info = page.get("categoryinfo") or {}
         out[page.get("title")] = (int(info.get("files") or 0), int(info.get("subcats") or 0))
     return out
@@ -765,6 +836,9 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
     texts = [_words(" ".join([str(im.get("title") or ""), str(im.get("description") or "")]
                              + [str(c) for c in im.get("categories") or []])) for im in photos or []]
     filed = [{normalize(str(c)) for c in im.get("categories") or []} for im in photos or []]
+    from . import commons_pause
+    # Beat lookups also need to distinguish a failed request from a confirmed empty category.
+    token = commons_pause.SKIPPED.set(False) if commons_pause.SKIPPED.get() is None else None
     scored = {}
     try:
         order = 0
@@ -807,14 +881,19 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
             found = {"kind": "category", "name": cat.split(":", 1)[-1], "deep": named}
             break
     except Exception as e:  # the anchor only widens a search: never a reason for the beat's search to fail
+        commons_pause.interrupted()
         log.info("Commons category of %s not looked up (%s).", topic.get("id"), e)
         return None   # not cached: asked again next time
+    finally:
+        skipped = commons_pause.SKIPPED.get()
+        if token is not None:
+            commons_pause.SKIPPED.reset(token)
     if found is None and not place:
         lat, lon = _float(loc.get("latitude")), _float(loc.get("longitude"))
         if lat is not None and lon is not None and (lat, lon) != (0.0, 0.0):
             found = {"kind": "near", "lat": lat, "lon": lon}
-    if found is None and search_rest_seconds():
-        return None   # the category search was too busy: asked again next time
+    if skipped or (found is None and search_rest_seconds()):
+        return None   # an interrupted search says nothing about the topic's categories
     _ANCHORS[key] = (time.monotonic(), found)
     return found
 
@@ -948,9 +1027,11 @@ def find_categories(topic_text: str, limit: int = 5, max_wait: int = 30) -> List
     }
     try:
         resp = _get(API, params=params, timeout=20, max_wait=max_wait)
-        results = resp.json().get("query", {}).get("search", [])
+        results = _picture_data(resp).get("query", {}).get("search", [])
         return [r["title"] for r in results if r.get("title")]
     except Exception:
+        from . import commons_pause
+        commons_pause.interrupted()
         return []
 
 

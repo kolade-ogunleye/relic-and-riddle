@@ -106,7 +106,8 @@ def test_a_topic_that_asks_to_see_nothing_in_particular_is_fetched_as_before(sho
     assert len(shop.asked) == 1 and shop.asked[0]["generator"] == "categorymembers"
 
 
-def test_requests_stay_within_a_topics_share_and_a_429_ends_them(shop):
+def test_requests_stay_within_a_topics_share_and_a_429_ends_them(answering):
+    shop = answering
     subs = {f"Color of Nemi {n}": 900 for n in range(20)}
     shop.subs = {"Nemi Tower": subs}
     shop.files = {name: [_file(1000 * k + n, "Nemi tower", licence="CC BY-SA 4.0") for n in range(900)]
@@ -114,8 +115,13 @@ def test_requests_stay_within_a_topics_share_and_a_429_ends_them(shop):
     commons.rest_search(600)
     with pytest.raises(requests.RequestException):
         shop.fetch(20, TOWER, SPEC)
-    assert len(shop.asked) == commons.LIST_REQUESTS and not shop.downloads
+    assert not shop.asked
+    shop.later()
+    assert shop.fetch(20, TOWER, SPEC) == 0
+    assert len([p for p in shop.asked if not commons._searches(p)]) == commons.LIST_REQUESTS
+    assert not shop.downloads
     shop.asked.clear()
+    shop.later()
     shop.fails = Answer({})
     shop.fails.status_code, shop.fails.headers = 429, {"Retry-After": "900"}
     with pytest.raises(commons.RateLimited):
@@ -123,7 +129,8 @@ def test_requests_stay_within_a_topics_share_and_a_429_ends_them(shop):
     assert len(shop.asked) == 1
 
 
-def test_a_set_held_for_it_takes_it_although_its_places_are_full(shop, monkeypatch):
+def test_a_set_held_for_it_takes_it_although_its_places_are_full(answering, monkeypatch):
+    shop = answering
     shop.files["Nemi Tower"] = [_file(n, "Nemi tower") for n in range(1, 60)]
     shop.fetch(20, TOWER, SPEC)
     before = shop.kept()
@@ -148,16 +155,17 @@ def test_a_set_held_for_it_takes_it_although_its_places_are_full(shop, monkeypat
 BOTH = {**TOWER, "commons_categories": ["Nemi Tower", "Colors of the Nemi Tower"]}
 
 
-def test_a_category_that_names_it_and_is_read_whole_is_not_read_again(shop):
-    """The review: KeyError, and the fetch ended with no picture."""
+def test_a_category_that_names_it_and_is_read_whole_is_not_read_again(answering):
+    """A completed search with no results still lets the remaining categories answer."""
+    shop = answering
     shop.files = {"Nemi Tower": [_file(n, "Nemi tower") for n in range(1, 8)],
                   "Colors of the Nemi Tower": [_file(n, "Bands") for n in range(50, 53)]}
-    with pytest.raises(requests.RequestException):
-        shop.fetch(20, BOTH, SPEC)                                  # short, and the search is too busy
+    assert shop.fetch(20, BOTH, SPEC) == 10
     assert len(shop.kept()) == 10
 
 
-def test_a_category_that_names_it_and_does_not_answer_costs_only_itself(shop, monkeypatch):
+def test_a_category_that_names_it_and_does_not_answer_costs_only_itself(answering, monkeypatch):
+    shop = answering
     shop.files["Nemi Tower"] = [_file(n, "Nemi tower") for n in range(1, 50)]
     listed = commons._listed
 
@@ -191,7 +199,7 @@ def test_no_shipped_topic_ends_its_fetch(shop, monkeypatch):
         tried += 1
         shop.files = {name: [_file(1000 * k + n, spec["keywords"][0]) for n in range(1, 5)]
                       for k, name in enumerate(spec["commons_categories"])}
-        commons._search_rests_until.clear()
+        shop.later()
         with pytest.raises(requests.RequestException):
             shop.fetch(20, {**topic, "id": f"t{tried}"}, {**spec, "museums": False})
     assert tried > 15
@@ -287,12 +295,18 @@ def test_names_that_say_it_need_no_search(answering):
 
 
 @pytest.mark.parametrize("rests", [True, False])
-def test_a_search_that_rests_or_is_busy_changes_nothing(shop, rests):
+def test_a_busy_or_resting_search_stops_the_remaining_categories(shop, rests):
     shop.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 60)]
     if rests:
         commons.rest_search(600)
-    assert shop.fetch(20, TOWER, PLAN) == 20                        # `shop`'s search is too busy
-    assert bool(shop.searches()) is not rests
+    with pytest.raises(requests.RequestException, match="busy"):
+        shop.fetch(20, TOWER, PLAN)
+    assert len(shop.searches()) == (0 if rests else 1)
+    if rests:
+        assert not shop.asked
+    else:
+        assert shop.asked[-1] == shop.searches()[0]
+    assert not shop.downloads
 
 
 ARTICLE = [_shot(n, f"Completion of the Nemi Tower, c. 1879, page {n}", artist="H. Searle") for n in range(1, 9)]

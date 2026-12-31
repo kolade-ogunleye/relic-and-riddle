@@ -36,7 +36,7 @@ ACTS = {
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
     "upd", "v2.srcset", "v2.srccheck", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekgo", "v2.weekskip",
     "v2.weekswap",
-    "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
+    "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.selfpics", "v2.timeok", "v2.timeundo",
     "v2.claudeon", "v2.done", "v2.undone", "v2.claudeset", "v2.claudecmp",
     "v2.factsok", "v2.factsundo",   # rc103: a file with checked topic records, and its Undo
     # the queue and the run slot

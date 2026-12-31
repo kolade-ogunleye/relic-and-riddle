@@ -64,6 +64,16 @@ def net(monkeypatch, tmp_path):
     monkeypatch.setattr(commons.time, "sleep", lambda s: None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_held_until", {})
+    from src import commons_pause
+    state.elapsed = 0
+    base = datetime.now(UTC)
+    monkeypatch.setattr(commons_pause, "_now", lambda: base + timedelta(seconds=state.elapsed))
+    monkeypatch.setattr(commons, "time", SimpleNamespace(sleep=lambda s: None, monotonic=lambda: state.elapsed))
+
+    def later():
+        state.elapsed += commons.search_rest_seconds() + 1
+        assert commons.search_rest_seconds() == 0
+    state.later = later
     monkeypatch.setattr(fetch, "download_jpeg", download)
     monkeypatch.setattr(fetch, "stored", lambda dest: dest)
     monkeypatch.setattr("src.photo_pool.signature", lambda path: {})
@@ -180,7 +190,12 @@ def test_a_topics_requests_are_bounded(net):
     commons.rest_search(600)
     with pytest.raises(requests.RequestException):
         net.fetch(topic=topic)
-    assert len(net.asked) == commons.LIST_REQUESTS and not net.downloads
+    assert not net.asked
+    net.later()
+    with pytest.raises(requests.RequestException):
+        net.fetch(topic=topic)
+    listed = [p for p in net.asked if not commons._searches(p)]
+    assert len(listed) == commons.LIST_REQUESTS and not net.downloads
 
 
 def test_an_answer_continued_with_more_about_the_same_files_is_merged(monkeypatch):
@@ -196,7 +211,10 @@ def test_an_answer_continued_with_more_about_the_same_files_is_merged(monkeypatc
 
 def test_an_error_is_never_an_empty_category_and_a_429_stops_everything(net):
     net.fails = Answer({"error": {"code": "internal_api_error"}})
-    assert net.fetch() == 0
+    # This fixture fails every request, including the ordinary fallback search.
+    # Neither the listing nor the fallback is evidence that the topic has no pictures.
+    with pytest.raises(requests.RequestException, match="complete picture search"):
+        net.fetch()
     assert ap.LISTED_AT not in net.credits() and not net.credits().get(ti.SEARCH_COMPLETE) and net.searches()
     net.fails = Answer({})
     net.fails.status_code, net.fails.headers = 429, {"Retry-After": "900"}
@@ -214,13 +232,14 @@ def test_a_full_category_gives_different_series_and_authors_first():
 
 
 def _listed_once(net, **k):
+    net.later()  # each attempt is a later pass, outside any preceding server hold
     with pytest.raises(requests.RequestException):
         net.fetch(**k)
     return ap.LISTED_AT in net.credits()
 
 
 def test_only_a_listing_that_ran_to_its_end_is_marked(net, monkeypatch):
-    """While the search rests the mark keeps a topic from being listed for a week."""
+    """A partial listing never suppresses the next eligible pass."""
     from src import photo_queries
     net.files["Nemi ships"] = [_file(n) for n in range(1, 4)]
     download = fetch.download_jpeg
@@ -234,6 +253,7 @@ def test_only_a_listing_that_ran_to_its_end_is_marked(net, monkeypatch):
     fails(commons.RateLimited("429"))
     assert not _listed_once(net)
     monkeypatch.setattr(fetch, "download_jpeg", download)
+    net.later()
     with pytest.raises(requests.RequestException):
         fetch.fetch_topic(TOPIC, SPEC, 9, net.tmp, max_downloads=2)                     # the documentary's cap
     assert ap.LISTED_AT not in net.credits()
@@ -254,10 +274,8 @@ def test_what_it_did_not_get_to_is_read_on_in_the_same_fetch(net):
 def test_a_fetch_whose_requests_ran_out_is_not_marked_while_it_still_adds(net):
     net.files["Nemi ships"] = [_file(n, "Nemi hull", artist="Ann") for n in range(1, 900)]
     assert not _listed_once(net) and net.credits()["images"]
-    commons._search_rests_until.clear()
-    for _ in range(3):                                                                  # nothing more to add: marked
+    for _ in range(3):  # nothing more to add: marked
         marked = _listed_once(net)
-        commons._search_rests_until.clear()
     assert marked
 
 
@@ -358,13 +376,18 @@ def _night(world, monkeypatch, found=0):
     return topics, commands
 
 
-def test_the_night_goes_on_listing_while_the_search_rests(world, monkeypatch):
+def test_the_night_resumes_with_the_first_category_only_after_the_pause(world, monkeypatch):
     topics, commands = _night(world, monkeypatch)
     monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
-    assert ti.look_for_pictures(topics) == ["t0", "t2"]                                 # each once
-    assert all(580 <= int(cmd[cmd.index("--search-rests") + 1]) <= 590 for cmd in commands[:1])
-    assert ti.look_for_pictures(topics) == []                                           # read to the end: not again yet
+    assert ti.look_for_pictures(topics) == [] and not commands
+    assert not ap.listing_due(topics[0], {})
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) - timedelta(seconds=1))
+    assert ti.look_for_pictures(topics) == ["t0"]  # its refusal also stops the remaining topics
+    assert len(commands) == 1 and "--search-rests" not in commands[0]
+    assert ti.look_for_pictures(topics) == []
     credits = load_credits(world.assets / "t0")
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    assert not ap.listing_due(topics[0], credits)
     assert ap.listing_due(topics[0], credits, datetime.now(UTC) + timedelta(days=ap.LIST_AGAIN_DAYS))
 
 
@@ -375,14 +398,14 @@ def test_a_429_still_stops_the_whole_night(world, monkeypatch):
     assert ti.look_for_pictures(topics) == [] and commands == []
 
 
-def test_the_script_told_that_the_search_rests_only_lists(net, monkeypatch, capsys):
+def test_the_script_told_that_the_search_rests_sends_no_listing_or_download(net, monkeypatch, capsys):
     net.files["Nemi ships"] = [_file(n) for n in range(1, 4)]
     monkeypatch.setattr(ap, "register_holds", lambda: None)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"t": SPEC})
     monkeypatch.setattr(fetch, "PipelineDatabase", lambda: SimpleNamespace(get_topic_by_id=lambda tid: TOPIC))
     monkeypatch.setattr(sys, "argv", ["fetch", "--topic-id", "t", "--out-dir", str(net.tmp), "--search-rests", "300"])
     assert fetch.main() == ap.FETCH_SHORT_EXIT
-    assert net.searches() == [] and len(net.credits()["images"]) == 3
+    assert not net.asked and not net.downloads and not net.credits().get("images")
     assert commons.SEARCH_RESTS_LINE in capsys.readouterr().out
 
 
@@ -399,7 +422,6 @@ def test_the_nights_order_is_by_chance_of_success(world):
 
 def test_a_listing_that_always_fails_gives_way_to_the_others(world, monkeypatch):
     topics, _ = _night(world, monkeypatch)
-    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
     monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: SimpleNamespace(
         returncode=ap.FETCH_SHORT_EXIT, stderr="", stdout=f"{commons.SEARCH_RESTS_LINE}500\n"))
     assert ti.look_for_pictures(topics[:1]) == ["t0"]
@@ -414,9 +436,8 @@ def test_a_read_out_listing_goes_after_one_never_tried(world):
     assert [t["id"] for t in ti.due_for_search(topics)] == ["t1", "t0"]
 
 
-def test_a_listing_that_added_pictures_is_read_on_in_the_next_pass(world, monkeypatch):
+def test_an_incomplete_listing_that_adds_photos_continues_only_after_the_pause(world, monkeypatch):
     topics, commands = _night(world, monkeypatch)
-    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
 
     def script(cmd, **k):
         commands.append(cmd)
@@ -427,7 +448,14 @@ def test_a_listing_that_added_pictures_is_read_on_in_the_next_pass(world, monkey
         return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="", stdout=f"{commons.SEARCH_RESTS_LINE}500\n")
     monkeypatch.setattr(ap.subprocess, "run", script)
     ap.ensure_pool(topics[0], world.assets, refresh=True)
-    assert len(commands) == 3 and all("--search-rests" in cmd for cmd in commands)
+    assert len(commands) == 1
+    ap.ensure_pool(topics[0], world.assets, refresh=True)
+    assert len(commands) == 1
+    for count in (2, 3):
+        monkeypatch.setattr(ap, "_search_rests_until", None)
+        ap.ensure_pool(topics[0], world.assets, refresh=True)
+        assert len(commands) == count
+    assert all("--search-rests" not in cmd for cmd in commands)
 
 
 def test_a_new_subject_page_is_listed_at_once(world):
@@ -447,18 +475,20 @@ def test_a_run_that_chooses_lists_for_fifteen_minutes_in_all(world, monkeypatch)
         def now(cls, tz=None):
             return datetime.now(tz) + clock["passed"]
     monkeypatch.setattr(ap, "datetime", Clock)
-    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(hours=9))
+    monkeypatch.setattr(ap, "_search_rests_until", None)
 
     def slow(cmd, timeout, **k):
         limits.append(timeout)
         clock["passed"] += timedelta(seconds=min(timeout, 240))
         answer = script(cmd)
-        answer.stdout = f"{commons.SEARCH_RESTS_LINE}30000\n"
+        answer.stdout = ""
         return answer
     monkeypatch.setattr(ap.subprocess, "run", slow)
     with ap.choosing():
-        assert ap.first_ready(topics, world.assets) is None
-        assert ap.first_ready(topics, world.assets) is None                             # the choice after a wait
+        for topic in topics:
+            if not ap.listing_due(topic, {}):
+                break
+            assert world.fetch(topic["id"], world.assets, listing=True)
     assert len(commands) == 4 and limits[-1] <= 180 and clock["passed"] <= ap.LISTING_LIMIT
     assert ap.listing_due(topics[40], {})                                               # the night has no such end
 
@@ -477,9 +507,11 @@ def test_a_listing_cut_by_the_clock_is_no_empty_search(world, monkeypatch):
     def slow(cmd, timeout, **k):
         raise ap.subprocess.TimeoutExpired(cmd, timeout)
     monkeypatch.setattr(ap.subprocess, "run", slow)
-    assert world.fetch("t0", world.assets) and not ap._fetch_rate_limited               # a whole search: as before
+    assert world.fetch("t0", world.assets) and not ap.search_interrupted()              # a whole search: as before
     monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
-    assert world.fetch("t0", world.assets, listing=True) and ap._fetch_rate_limited
+    assert not world.fetch("t0", world.assets, listing=True)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    assert world.fetch("t0", world.assets, listing=True) and ap.search_interrupted()
 
 
 def test_the_wait_for_the_search_counts_from_the_start_of_the_first_choice(busy_run, monkeypatch):

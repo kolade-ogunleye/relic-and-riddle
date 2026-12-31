@@ -43,7 +43,7 @@ def world(db, tmp_path, monkeypatch):
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
     monkeypatch.setattr(ap, "documentary_step_fits", lambda seconds, now=None: True)   # the night, whatever the clock
-    monkeypatch.setattr(ap, "_fetch_rate_limited", False)
+    ap._fetch_rate_limited.set(False)
     monkeypatch.setattr(ap, "_search_rests_until", None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_held_until", {})
@@ -275,7 +275,7 @@ def _night(world, monkeypatch, result="nothing"):
         if result == "complete":
             _edit(world, tid, **{ti.SEARCH_COMPLETE: datetime.now(UTC).isoformat()})
         elif result == "held":
-            ap._fetch_rate_limited = True
+            ap._fetch_rate_limited.set(True)
             monkeypatch.setattr(ap, "rate_limit_hold", lambda now=None: datetime.now(UTC) + timedelta(hours=1))
         return True
     monkeypatch.setattr(ap, "_fetch", fetch)

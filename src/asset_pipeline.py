@@ -198,16 +198,27 @@ def long_hold(db) -> datetime | None:
     return ends if (ends - since).total_seconds() > LONG_HOLD_SECONDS else None
 
 
-def _store_hold(until: datetime) -> None:
+def _store_hold(until: datetime, *, received: bool = True) -> None:
     """Keeps a Wikimedia hold's end for every process (RATE_LIMIT_SETTING; the later end wins) and in this one, at
     most commons.RATE_LIMIT_HOLD_MAX from now (a fetch script's line is read as it stands)."""
     global _held_until
     from .commons import RATE_LIMIT_HOLD_MAX
-    until = min(until, datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD_MAX))
-    until = max([until] + [t for t in (_stored_hold(), _held_until) if t is not None])
-    _held_until = until
+    from . import commons_pause
+    now = datetime.now(UTC)
+    until = min(until, now + timedelta(seconds=RATE_LIMIT_HOLD_MAX))
+    _held_until = max(until, _held_until or until)
     try:
-        _hold_database().set_setting(RATE_LIMIT_SETTING, until.isoformat())
+        with _hold_database()._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key=?", (RATE_LIMIT_SETTING,)).fetchone()
+            prior = _capped_hold(row[0], row[1], now) if row and row[0] else None
+            if received:
+                commons_pause.attribute(conn, rate_limited=True)
+            if prior and prior >= _held_until:
+                _held_until = prior
+            else:
+                conn.execute("INSERT OR REPLACE INTO settings (key,value,updated_at) VALUES (?,?,?)",
+                             (RATE_LIMIT_SETTING, _held_until.isoformat(), now.isoformat()))
     except Exception as e:  # noqa: BLE001 - this process still holds it (_held_until)
         log.warning("The rate limit hold could not be kept: %s", e)
 
@@ -251,14 +262,15 @@ def _reported_hold(out: str) -> datetime | None:
     return None
 
 
-_downloads_made = 0   # the pictures the last _fetch's search downloaded (its commons.DOWNLOADS_LINE), for the cap
-_fetch_rate_limited = False   # the last _fetch ended with RATE_LIMITED_EXIT, or met a search that was too busy
+# A different thread may fetch a different topic while this caller looks at its results.
+_downloads_made = contextvars.ContextVar("downloads_made", default=0)
+_fetch_rate_limited = contextvars.ContextVar("photo_fetch_interrupted", default=False)
 _search_rests_until: datetime | None = None   # rc92: Commons' search told a fetch it was too busy (commons.busy_error)
 
 
 def search_rests() -> datetime | None:
     """When Commons' search, too busy at its last question, may be asked again, or None: what a fetch subprocess
-    reported and what this process met itself. Shorter than a 429's hold, and only for searches."""
+    reported and the shared pause. Categories and downloads wait as well."""
     from .commons import search_rest_seconds
     now = datetime.now(UTC)
     own = now + timedelta(seconds=search_rest_seconds())
@@ -281,11 +293,14 @@ def _listing_left() -> timedelta | None:
 
 
 def listing_due(topic: dict[str, Any], credits: dict, now=None) -> bool:
-    """Whether the topic's pictures may be looked for while Commons' search rests: it has categories to list
+    """Whether the topic has categories to list when Commons is available
     (photo_queries.can_list) and they were not read to too little within LIST_AGAIN_DAYS. Never past a choosing run's
     LISTING_LIMIT."""
     from .photo_queries import can_list
     from .topic_store import read_queries
+    from . import commons_pause
+    if search_rests() or commons_pause.paused() or rate_limit_hold():
+        return False
     if (left := _listing_left()) is not None and left < LISTING_LEAST:
         return False
     listed = _fetched_at(credits, LISTED_AT)
@@ -314,6 +329,11 @@ def stop_when(asked: Callable[[], object]):
         _stop.reset(token)
 
 
+def search_interrupted() -> bool:
+    """An interruption in this caller's most recent search, even if its hold has since expired."""
+    return _fetch_rate_limited.get()
+
+
 def _run_fetch(cmd: list[str], limit: float) -> subprocess.CompletedProcess:
     """The fetch script, to its end, its time limit (TimeoutExpired) or stop_when's (SearchStopped)."""
     asked = _stop.get()
@@ -330,10 +350,14 @@ def _run_fetch(cmd: list[str], limit: float) -> subprocess.CompletedProcess:
             try:
                 out, err = proc.communicate(timeout=max(0.1, min(STOP_POLL_SECONDS, ends - time.monotonic())))
                 return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as exc:
                 if asked():
                     raise SearchStopped from None
                 if time.monotonic() >= ends:
+                    # On Windows the readers hand back stdout only once the child has exited.
+                    if proc.poll() is None:
+                        proc.kill()
+                    exc.output, _ = proc.communicate()
                     raise
     finally:
         if proc.poll() is None:   # stopped, out of time, or a fault: it never runs on alone
@@ -347,15 +371,23 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
     `max_downloads` caps the pictures it downloads. `keep_approval`: fetch_topic's.
-    `listing`: while Commons' search rests the topic's categories are listed all the same (listing_due)."""
-    global _held_until, _downloads_made, _fetch_rate_limited, _search_rests_until
+    `listing` is kept for callers with a shorter listing deadline. No mode skips a Commons pause."""
+    global _search_rests_until
     from .commons import DOWNLOADS_LINE, LISTED_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
-    _downloads_made, _fetch_rate_limited = 0, False
+    _downloads_made.set(0)
+    _fetch_rate_limited.set(False)
     if held := rate_limit_hold():
+        _fetch_rate_limited.set(True)
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
                  held.strftime("%d %b %H:%M"))
         return False
-    if (rests := search_rests()) and not listing:
+    from . import commons_pause
+    if commons_pause.paused():
+        _fetch_rate_limited.set(True)
+        log.info("Photo search for %s not made. %s", tid, commons_pause.PAUSED)
+        return False
+    if rests := search_rests():
+        _fetch_rate_limited.set(True)
         log.info("Photo search for %s not made: Commons' search is too busy; left alone until %s UTC.", tid,
                  rests.strftime("%H:%M"))
         return False
@@ -367,22 +399,24 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     if keep_approval:
         cmd += ["--keep-approval"]
-    if rests:
-        cmd += ["--search-rests", str(max(1, int((rests - datetime.now(UTC)).total_seconds())))]
+    if attempt := commons_pause.WORKER.get():
+        cmd += ["--worker-attempt", attempt]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
     limit, left = FETCH_TIMEOUT, _listing_left()
-    if rests and left is not None:
+    if listing and left is not None:
         limit = min(limit, max(1, left.total_seconds()))
     try:
         done = _run_fetch(cmd, limit)
     except SearchStopped:
         log.info("Fetching photos for %s was ended: something else goes first.", tid)
         raise
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         log.warning("Fetching photos for %s timed out.", tid)
-        _downloads_made = max_downloads or 0   # not known: counted as all it was allowed
-        _fetch_rate_limited = bool(rests)   # a listing cut short is no empty search
+        _downloads_made.set(max_downloads or 0)   # not known: counted as all it was allowed
+        out = exc.output.decode(errors="replace") if isinstance(exc.output, bytes) else exc.output or ""
+        _fetch_rate_limited.set(bool(listing or commons_pause.PAUSE_LINE in out.splitlines()
+                                     or search_rests() or rate_limit_hold() or commons_pause.paused()))
         return True
     out = str(getattr(done, "stdout", "") or "")
     # the pool fetch's museum summary (src/museum_sources.FetchSession.summary) and what became of the photos held
@@ -391,10 +425,12 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         if line.strip().startswith(("Museum sources for ", "Held photo licences for ", LISTED_LINE)):
             log.info("%s", line.strip())
         elif line.strip().startswith(DOWNLOADS_LINE) and line.strip()[len(DOWNLOADS_LINE):].isdigit():
-            _downloads_made = int(line.strip()[len(DOWNLOADS_LINE):])
+            _downloads_made.set(int(line.strip()[len(DOWNLOADS_LINE):]))
+        elif line.strip() == commons_pause.PAUSE_LINE:
+            _fetch_rate_limited.set(True)
         elif line.strip().startswith(SEARCH_RESTS_LINE) and line.strip()[len(SEARCH_RESTS_LINE):].isdigit():
             _search_rests_until = datetime.now(UTC) + timedelta(seconds=int(line.strip()[len(SEARCH_RESTS_LINE):]))
-            _fetch_rate_limited = True   # cut short: a search that added nothing is not an empty one
+            _fetch_rate_limited.set(True)   # cut short: a search that added nothing is not an empty one
     if done.returncode:
         meaning = {FETCH_SHORT_EXIT: " (short of images)", POOL_BUSY_EXIT: " (the photo set was busy)",
                    RATE_LIMITED_EXIT: " (rate limited: no photo search is made until the hold ends)"}
@@ -404,8 +440,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         log.warning("Fetching photos for %s ended with exit %s%s. Its last output:\n%s%s", tid, done.returncode,
                     meaning, tail or "(none)", f"\nstderr: {err[-300:]}" if err else "")
     if done.returncode == RATE_LIMITED_EXIT:
-        _fetch_rate_limited = True   # cut by a hold: a search that added nothing is not an empty search (round 4)
-        _store_hold(_reported_hold(out) or datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD))
+        _fetch_rate_limited.set(True)   # cut by a hold: a search that added nothing is not an empty search
+        _store_hold(_reported_hold(out) or datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD), received=False)
     return done.returncode != POOL_BUSY_EXIT
 
 
@@ -662,6 +698,7 @@ def ensure_pool(topic: dict[str, Any], assets_dir: Path | None = None, beats=Non
                 documentary: bool = False) -> bool:
     """See _ensure_pool. A pool another writer holds (a fetch, a screening) is not ready now: the topic is passed
     over, never the run failed (TG-G3 review R3: PoolBusy failed the scheduled run's topic selection)."""
+    _fetch_rate_limited.set(False)
     try:
         return _ensure_pool(topic, assets_dir, beats, refresh, documentary)
     except PoolBusy:
@@ -815,12 +852,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
             if yours:
                 mode["keep_approval"] = True
-            if search_rests() and listing_due(topic, credits):
-                mode["listing"] = True
             searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if held >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
-                doc_left -= _downloads_made
+                doc_left -= _downloads_made.get()
             recorded = False
             if fetched:   # a search not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
@@ -828,7 +863,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                     added = {image.get("source_sha256") or image.get("file") for image in credits.get("images", [])} - before
                     # cut by a Wikimedia hold with nothing added: not an empty search (searched_empty_recently would
                     # hold the pool for PHOTO_POOL_RETRY_HOURS after a 10-minute hold); the last record stands
-                    if added or not _fetch_rate_limited:
+                    if added or not search_interrupted():
                         # rc92: whether a search ran to its end is the fetch script's to say (topic_intake); one that
                         # was cut short, failed or timed out leaves the last complete one standing, or none
                         credits.setdefault(SEARCH_COMPLETE, searched.isoformat() if searched else "")
@@ -852,6 +887,11 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                      not_ready_reason(tid, assets_dir))
         credits = _load_pool(folder)
         images = credits.get("images", [])
+        if search_interrupted():
+            # A museum may have added photos after a refusal, even after the hold expired. Keep the pictures
+            # and finish this attempt. The next pass needs a fresh budget and its own request identity.
+            doc_cut = doc_cut or doc_due
+            break
         if doc_due:   # the documentary's extra passes look for its photos only, never for the Reel's shot quotas
             if pool_ready(tid, assets_dir, beats) and len(usable_photos(images)) >= doc_photos \
                     and (shot_quotas_met(images) or attempt + 1 >= reel_passes):
@@ -866,9 +906,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             break
         if search_rests():
             doc_cut = doc_cut or doc_due
-            if not (added and listing_due(topic, credits)):   # rc94: its categories may hold more
-                log.info("Commons' search is too busy; stopping the refill of %s.", tid)
-                break
+            log.info("Commons is too busy. Stopping the refill of %s.", tid)
+            break
         if not added:
             log.info("No fetch added photos for %s; stopping the refill.", tid)
             break

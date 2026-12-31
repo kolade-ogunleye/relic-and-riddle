@@ -530,13 +530,14 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             worked.append(t["id"])
         except Exception as e:  # noqa: BLE001 - one set's failure never ends the night
             log.warning("Waiting topic %s: its review failed: %s", t["id"], e)
+    from . import commons_pause
     left, again = searches, 1   # of the MISSED topics one a night
     for t in due_for_search(topics, assets_dir, now):
         if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
             break
+        if ap.search_rests() or commons_pause.paused():
+            break
         try:
-            if ap.search_rests() and not ap.listing_due(t, _record(t["id"], assets_dir), now):
-                continue
             if pictures(t["id"], assets_dir).kind == MISSED:
                 if not again:
                     continue

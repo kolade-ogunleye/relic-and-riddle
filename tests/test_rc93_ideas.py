@@ -412,6 +412,7 @@ def prover(world):
     w.found = 9
 
     def ensure_pool(topic, assets_dir=None, beats=None, refresh=False, documentary=False):
+        ap._fetch_rate_limited.set(False)   # the real entry point starts a new search, even on the same thread
         w.paid.append("pictures")
         _photo_set(w.assets / topic["id"], w.found)
         return w.found >= 9
@@ -509,6 +510,25 @@ def test_three_facts_and_wikipedia_alone_are_dropped(prover):
     assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "dropped"
     prover.facts_found, prover.sites = 6, ("en.wikipedia.org",)
     assert pool.prove(prover.db, _idea("Brass Lantern")) == ("dropped", "Wikipedia is its only source.")
+
+
+@pytest.mark.parametrize("found", [0, 5])
+def test_paused_picture_requests_do_not_put_an_idea_aside(prover, found):
+    from src import commons_pause
+
+    w = prover
+    w.found = found
+    idea = _idea("Amber Kettle")
+    w.listed(idea)
+    commons_pause.switch(w.db, True)
+    for _ in range(3):
+        result, why = pool.prove(w.db, idea)
+        assert result == "later" and "pause" in why.lower()
+        assert not pool.resting(pool.proving(w.db)[SLUG])
+    assert not w.paid
+    commons_pause.switch(w.db, False)
+    w.found = 9
+    assert pool.prove(w.db, pool.candidates(w.db)[0])[0] == "ready"
 
 
 def test_too_few_pictures_rest_ninety_days_or_until_a_new_source_then_only_they_are_looked_for(prover):

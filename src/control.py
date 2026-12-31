@@ -4817,15 +4817,24 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "fetchimages":
             if not args:
                 return handle("cimages", "")
-            from .telegram_images import fetch_images, held_licences_text
-            topic_id, count, licences = fetch_images(db, assets_dir, args)
+            from .telegram_images import PartialFetch, fetch_images, held_licences_text
+            result = fetch_images(db, assets_dir, args)
+            topic_id, count, licences = result
             args = topic_ref(topic_id)
             # its name, not its id
             name = (db.get_topic_by_id(topic_id) or {}).get("title") or topic_id.replace("_", " ")
             held = held_licences_text(licences)   # photos whose licence was read again at its source (rc87)
-            return (f"🖼 <b>Photos fetched</b>\n{count} eligible photo{'s' if count != 1 else ''} for "
-                    f"<b>{html.escape(name)}</b>; review {'it' if count == 1 else 'them'} before a video uses "
-                    f"{'it' if count == 1 else 'them'}." + (f"\n{html.escape(held)}" if held else ""),
+            if isinstance(result, PartialFetch):
+                from .topic_intake import pictures
+                seen = pictures(topic_id, Path(assets_dir))
+                message = (f"🖼 <b>Search incomplete</b>\nSome sources did not answer for "
+                           f"<b>{html.escape(name)}</b>.\n{count} saved · {seen.have} usable · {seen.need} needed"
+                           "\nReview the pictures before using them.")
+            else:
+                message = (f"🖼 <b>Photos fetched</b>\n{count} eligible photo{'s' if count != 1 else ''} for "
+                           f"<b>{html.escape(name)}</b>; review {'it' if count == 1 else 'them'} before a video uses "
+                           f"{'it' if count == 1 else 'them'}.")
+            return (message + (f"\n{html.escape(held)}" if held else ""),
                     [[{"text": "🖼 See its pictures", "style": "primary", "callback_data": f"v2.pics:{args}"}], [HOME]])
         if command == "cpause":
             handle("pause", "")
@@ -5063,10 +5072,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .fb_text_week import answer as week_answer
             text, buttons = week_answer(db, command, args)
             return text, buttons + [[HOME]]
-        if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock"):   # rc98: work by itself
+        if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.selfpics"):
             from . import autopilot
             if command == "v2.selfset" and args.strip() in ("on", "off"):
                 autopilot.switch(db, args.strip() == "on")
+            elif command == "v2.selfpics" and args.strip() in ("pause", "resume"):
+                from . import commons_pause
+                commons_pause.switch(db, args.strip() == "pause")
             elif command == "v2.selfstock":
                 from . import stock
                 stock.set_target(db, args.strip())

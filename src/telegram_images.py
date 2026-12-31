@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 from urllib.parse import urlparse
 
@@ -208,6 +209,13 @@ def fetch_hold(topic_id):
         return f"Photo searches unreadable ({exc}): upload your own photos."
 
 
+class PartialFetch(NamedTuple):
+    """Saved photos from an incomplete search, in the same order as a complete Fetch."""
+    topic_id: str
+    count: int
+    licences: dict | None
+
+
 def fetch_images(db, assets_dir, ref):
     """(topic id, the set's photo count, what became of its photos held for a licence never confirmed at its source:
     fetch_commons_images.reconfirm_held's outcome, None when the set held none)."""
@@ -264,6 +272,8 @@ def fetch_images(db, assets_dir, ref):
                 screen_unchecked(topic, Path(assets_dir) / topic["id"])
             except Exception as e:
                 log.warning("New photos of %s not screened: %s", topic["id"], e)
+        count = 0
+        licences = None
         token = commons_pause.SKIPPED.set(False)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
@@ -281,6 +291,11 @@ def fetch_images(db, assets_dir, ref):
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise NotNow(busy_words(seconds) + standing()) from e
             if commons_pause.SKIPPED.get():
+                if count and not commons_pause.paused(db):
+                    # A fallback can fill even a whole set. The interruption still prevents
+                    # treating it as an exhaustive search, but the saved photos need verdicts.
+                    look()
+                    return PartialFetch(topic["id"], count, licences)
                 why = (commons_pause.PAUSED if commons_pause.paused(db)
                        else "The Commons search was interrupted. Saved photos are kept. Please fetch again.")
                 raise NotNow(why + standing()) from e

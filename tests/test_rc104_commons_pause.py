@@ -41,6 +41,71 @@ def isolated(db, monkeypatch):
     return w
 
 
+@pytest.mark.parametrize("outcome", ["full", "short", "unrated", "error", "manual", "429", "busy", "none", "empty"])
+def test_telegram_reviews_saved_fallbacks_after_an_incomplete_search(isolated, monkeypatch, tmp_path, outcome):
+    from scripts import fetch_commons_images as child
+    from src import commons_pause, control, image_review, telegram_images, topic_intake
+    from src.operator_jobs import NotNow
+
+    w, tid = isolated, "01_topic"
+    topic = {"id": tid, "title": "Port & Harbour"}
+    saved = {"full": 20, "none": 0, "empty": 0}.get(outcome, 3)
+    checked = []
+    monkeypatch.setattr(commons_pause, "_now", lambda: w.at)
+    held = []
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: held[0] if held else None)
+    monkeypatch.setattr(commons, "search_rest_seconds", lambda: 0)
+    monkeypatch.setattr(w.db, "get_topic_by_id", lambda *a: topic)
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {tid: {"queries": ["Harbour"]}})
+    monkeypatch.setattr(telegram_images, "topic_for", lambda *a: topic)
+    monkeypatch.setattr(child, "reconfirm_held", lambda *a: {"confirmed": 1, "held": 0})
+
+    def fetch(*a, **kw):
+        if outcome != "empty":
+            commons_pause.interrupted()
+        if outcome == "manual":
+            commons_pause.switch(w.db, True)
+        elif outcome == "429":
+            held.append(w.at + timedelta(hours=1))
+        elif outcome == "busy":
+            monkeypatch.setattr(commons, "search_rest_seconds", lambda: 360)
+        return saved
+
+    def screen(subject, folder):
+        checked.append((subject, folder))
+        if outcome == "error":
+            raise OSError("test screening unavailable")
+        return 0 if outcome == "unrated" else saved
+
+    def pictures(*a):
+        have = (saved - 1) if checked and outcome in ("full", "short") else 0
+        return SimpleNamespace(have=have, need=9, kind=topic_intake.SHORT)
+
+    monkeypatch.setattr(child, "fetch_topic", fetch)
+    monkeypatch.setattr(image_review, "screen_unchecked", screen)
+    monkeypatch.setattr(topic_intake, "pictures", pictures)
+    monkeypatch.setattr(topic_intake, "search_from", lambda *a: None)
+    handle = control.make_command_handler(w.db, lambda: None, lambda: "", assets_dir=tmp_path)
+    ref = telegram_images.topic_ref(tid)
+    if outcome in ("none", "manual", "429", "busy"):
+        with pytest.raises(NotNow, match={"none": "interrupted", "manual": "paused",
+                                          "429": "429", "busy": "busy"}[outcome]):
+            handle("fetchimages", ref)
+        assert len(checked) == int(outcome == "busy")
+    else:
+        text, buttons = handle("fetchimages", ref)
+        assert checked == [(topic, tmp_path / tid)]
+        assert "Port &amp; Harbour" in text and "licence" in text.lower()
+        assert buttons[0][0]["callback_data"] == "v2.pics:" + ref
+        if outcome == "empty":
+            assert "0 eligible" in text
+        else:
+            assert "incomplete" in text.lower()
+            assert f"{saved} saved" in text and f"{pictures().have} usable" in text
+            assert "9 needed" in text and "eligible" not in text and "fetch again" not in text.lower()
+    assert commons_pause.SKIPPED.get() is None
+
+
 def _busy():
     with pytest.raises(requests.RequestException, match="too busy"):
         commons._get(API, SEARCH)

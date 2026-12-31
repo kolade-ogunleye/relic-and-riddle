@@ -183,7 +183,7 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
             commons_pause.interrupted()
         if commons.search_rest_seconds():
             cuts.append("Commons' search was too busy")
-        elif commons_pause.SKIPPED.get():
+        elif commons_pause.SKIPPED.get() and not cuts:
             cuts.append("Commons' picture search was interrupted")
         if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
             cuts.append("the download cap was reached")

@@ -183,8 +183,10 @@ def yours_to_send(db: Any, run: dict[str, Any]) -> bool:
     run_id, topic = str(run.get("run_id") or ""), str(run.get("topic_id") or "")
     if db.get_setting(POST_FAILED + run_id) or db.unanswered_upload(topic) == run_id:
         return True
-    if any(p["kind"] == "reel" for p in db.list_scheduled_posts(("failed",), run_id=run_id)):
-        return True
+    from . import version_review
+    with db._conn() as conn:
+        if version_review.posting(conn, run_id):
+            return True
     return any(p.get("status") not in ("simulated", "dry_run") and ":" not in str(p.get("channel") or "")
                and p.get("channel") not in ("dry-run", "youtube-shorts") for p in db.list_publications(run_id))
 
@@ -263,8 +265,12 @@ _FREE = ("NOT EXISTS (SELECT 1 FROM runs WHERE topic_id = topics.id AND status I
 def _put_back(db: Any, topic_id: str, run_id: str) -> bool:
     """The topic back in the queue, only while it stands where this failed run left it: never a published, booked or
     dropped one (db.requeue_topic would take them), nor one another run has now."""
+    from . import version_review
     from .db import _now
     with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if version_review.posting(conn, run_id):
+            return False
         done = conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND last_run_id = ? AND "
                             f"status IN ('failed', 'fact_starved') AND {_FREE} AND NOT {db._choice_holds()}",
                             (_now(), topic_id, run_id)).rowcount
@@ -341,6 +347,8 @@ def direct(db: Any, now: datetime) -> dict[str, Any] | None:
     for tid, row in sorted(records(db).items(), key=lambda x: str(x[1].get("at"))):
         held = bool(row.get("resume")) or db.outage_hold(tid) == row["run"]
         if not (held or row.get("version")) or not is_due(db, tid, row, now) or not _stands(db, tid, row["run"]):
+            continue
+        if yours_to_send(db, db.get_run(row["run"]) or {}):  # also check notes kept before the booking
             continue
         if (db.get_topic_by_id(tid) or {}).get("hold"):   # an editorial hold: nothing of the topic goes on by itself
             continue

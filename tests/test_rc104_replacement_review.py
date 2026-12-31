@@ -589,6 +589,65 @@ def test_cleanup_cannot_reassign_a_more_recent_run_and_revisits_a_deferred_revie
     assert (latest["status"], latest["last_run_id"]) == ("queued", "last")
 
 
+@pytest.mark.parametrize("cut,state", [("failed", "failed"), ("timed_out", "queued")])
+@pytest.mark.parametrize("kind", ["pending", "waiting", "unknown", "published", "cancelled", "expired"])
+@pytest.mark.parametrize("retry", ["version", "resume"])
+def test_a_retry_note_cannot_displace_a_booking_on_the_failed_attempt(db, cut, state, kind, retry):
+    """The booking and the retry note can be written in either order, including before an upgrade."""
+    from src.db import PipelineDatabase
+
+    db.create_run(SOURCE, TOPIC)
+    db.update_run(SOURCE, "regenerate")
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, cut, error="interrupted during handoff")
+    db.record_topic_status(TOPIC, state, NEXT)
+    now = datetime.now(UTC)
+    if kind in ("published", "unknown"):
+        db.record_publication(TOPIC, NEXT, "facebook", kind, {})
+    else:
+        db.add_scheduled_post(NEXT, "reel", (now + timedelta(days=2)).isoformat(), [], status=kind)
+    hold = kind not in ("cancelled", "expired")
+    row = {"run": NEXT, "state": recovery.AGAIN, "cause": recovery.CRASH,
+           "due": now.isoformat(), retry: SOURCE if retry == "version" else True}
+    recovery._keep(db, TOPIC, row)
+    db = PipelineDatabase(db.db_path)
+    assert not recovery.due_again(db, now)
+    expected = None if hold else {"topic": TOPIC, retry: SOURCE if retry == "version" else NEXT}
+    assert recovery.direct(db, now) == expected
+    recovery._keep(db, TOPIC, None)
+    if hold:
+        assert recovery.note(db, NEXT, now) is None
+        recovery.sweep(db, now)
+        assert not recovery.record(db, TOPIC)
+        assert not recovery.direct(db, now + timedelta(days=1))
+
+
+@pytest.mark.parametrize("kind", ["pending", "unknown", "cancelled"])
+def test_a_booking_arriving_after_retry_selection_blocks_the_late_version_claim(db, kind):
+    db.create_run(SOURCE, TOPIC)
+    db.update_run(SOURCE, "regenerate")
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed", error="stopped")
+    db.record_topic_status(TOPIC, "failed", NEXT)
+    now = datetime.now(UTC)
+    recovery._keep(db, TOPIC, {"run": NEXT, "state": recovery.AGAIN, "cause": recovery.CRASH,
+                               "due": now.isoformat(), "version": SOURCE})
+    assert recovery.direct(db, now) == {"topic": TOPIC, "version": SOURCE}
+    if kind == "unknown":
+        db.record_publication(TOPIC, NEXT, "facebook", kind, {})
+    else:
+        db.add_scheduled_post(NEXT, "reel", (now + timedelta(days=2)).isoformat(), [], status=kind)
+    if kind == "cancelled":
+        _version(db, "third", SOURCE)
+        assert db.get_run("third")["status"] == "producing"
+    else:
+        with pytest.raises(ValueError, match="Posting"):
+            _version(db, "third", SOURCE)
+        assert not db.get_run("third")
+        assert not db.get_setting("version-of:third")
+        assert db.get_topic_by_id(TOPIC)["last_run_id"] == NEXT
+
+
 def test_a_later_booking_still_blocks_restoration_if_its_run_is_marked_failed(db, original):
     _version(db, NEXT, SOURCE)
     db.create_run("sibling", TOPIC)

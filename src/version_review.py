@@ -63,6 +63,15 @@ def _committed(conn: sqlite3.Connection, source: str) -> bool:
                         (source, source)).fetchone() is not None
 
 
+def posting(conn: sqlite3.Connection, run: str) -> bool:
+    """Check the failed attempt and newer work on its topic, even during the interval before a status update."""
+    return conn.execute(
+        "SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
+        "WHERE start.run_id=? AND (EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
+        "AND p.status NOT IN ('cancelled','expired')) OR EXISTS (SELECT 1 FROM publications p "
+        "WHERE p.run_id=r.run_id AND p.status IN ('published','unknown'))) LIMIT 1", (run,)).fetchone() is not None
+
+
 def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
     """A new request owns the next attempt. Nothing historical is reopened at install."""
     prior = _ticket(conn, source)
@@ -73,6 +82,15 @@ def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
 
 
 def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
+    # A retry of a failed replacement uses the original source again. Its failed sibling can
+    # acquire a booking between automatic selection and creation of this new version.
+    previous = conn.execute(
+        "SELECT r.run_id FROM runs r JOIN runs fresh ON fresh.topic_id=r.topic_id AND fresh.rowid>r.rowid "
+        "JOIN settings s ON s.key=? || r.run_id AND s.value=? "
+        "WHERE fresh.run_id=? AND r.status IN ('failed','timed_out') ORDER BY r.rowid DESC LIMIT 1",
+        (VERSION, source, run)).fetchone()
+    if previous and posting(conn, previous[0]):
+        raise ValueError("That version has a booking or an upload. Check Posting before trying again.")
     ticket = _ticket(conn, source)
     if ticket is None:
         return

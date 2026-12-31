@@ -66,8 +66,11 @@ def test_the_run_is_refused_only_after_one_wait_and_its_search(db, monkeypatch, 
     monkeypatch.setattr(config, "VIDEO_WIDTH", 1080)
     monkeypatch.setattr(config, "VIDEO_HEIGHT", 1920)
     monkeypatch.setattr(filler.beat_images, "FIT_CACHE_FILE", tmp_path / "fit.json")
-    monkeypatch.setattr(filler.beat_images, "line_fit", lambda *a, **k: {"fits": False, "reason": "r", "cached": True})
     renders, _payload, run, asked = filler.loop(db, monkeypatch, tmp_path, [], placed=False)
+    # The opening and the closing shots have a photo. Only beat 3 needs a search.
+    monkeypatch.setattr(filler.beat_images, "picture_look", lambda p, q, **kw: {
+        "checked": True, "burned_in_text": False, "reason": "r", "shows": "bare line" not in q,
+        "intruder": "none", "line": "against" if "bare line" in q else "fits"})
     rests, waited = [600 if busy in ("before", "again") else 0], []
 
     def wait(self, _run, _title):
@@ -86,7 +89,7 @@ def test_the_run_is_refused_only_after_one_wait_and_its_search(db, monkeypatch, 
     monkeypatch.setattr(main.beat_images, "source_gaps", searching)
     with pytest.raises(MissingAssetsError, match="a photo shown again"):
         run()
-    assert (len(waited), len(asked), renders) == (waits, searches, [])
+    assert (len(waited), asked, renders) == (waits, [[3]] * searches, [])
 
 
 def test_no_wait_for_lines_searched_today(tmp_path):

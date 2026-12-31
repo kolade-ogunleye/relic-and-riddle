@@ -2246,10 +2246,12 @@ class PipelineDatabase:
             # a Short found public before its Reel ("early": short_upload) does not make the Reel posted, nor does work
             # on that Short: its cover, set while the Reel still waits
             from .topic_policy import UPKEEP_CHANNELS
+            independent = (*UPKEEP_CHANNELS, "upload-post:fb_text", "upload-post:fb_photo")
             if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown') "
-                            f"AND channel NOT IN ({','.join('?' * len(UPKEEP_CHANNELS))}) "
-                            "AND NOT (channel = 'youtube-shorts' AND COALESCE(response_payload_json, '') LIKE "
-                            "'%\"early\": true%')", (run_id, *UPKEEP_CHANNELS)).fetchone():
+                            f"AND COALESCE(channel, '') NOT IN ({','.join('?' * len(independent))}) "
+                            "AND NOT (COALESCE(channel, '') = 'youtube-shorts' AND "
+                            "COALESCE(response_payload_json, '') LIKE "
+                            "'%\"early\": true%')", (run_id, *independent)).fetchone():
                 return None
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():

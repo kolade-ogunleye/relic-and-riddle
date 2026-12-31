@@ -1103,6 +1103,63 @@ def test_a_separate_facebook_post_does_not_take_the_reviewers_immediate_undo(db,
     assert db.get_approval(run)["decision"] == ("pending" if expected else "rejected")
 
 
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo", "fb_text_archive", "carousel", "reel"])
+@pytest.mark.parametrize("state", ["published", "unknown", "failed"])
+def test_a_restored_booking_can_be_cancelled_despite_an_independent_post(booked, kind, state):
+    from src import control
+
+    b = booked
+    independent = kind in ("fb_photo", "fb_text")
+    post = b.db.add_scheduled_post(OLD, kind, b.due.isoformat(), []) if independent else None
+    _start(b)
+    if post:
+        assert b.db.update_scheduled_post(post, state, expect="pending")
+    if independent:
+        b.db.record_publication(TOPIC, OLD, f"upload-post:{kind}", state, {})
+    b.db.update_run(NEW, "failed")
+    assert b.db.booking_open(b.reel, owner=OLD)
+    if not independent:
+        channel = "upload-post" if kind == "reel" else f"upload-post:{kind}"
+        b.db.record_publication(TOPIC, OLD, channel, state, {})
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"cancelpost": b.c.cancel_post})
+    _, buttons = posting_view.confirm_cancel(b.db, b.reel)
+    handler(*buttons[0][0]["callback_data"].split(":", 1))
+    cancelled = independent or state == "failed"
+    assert b.db.booking_open(b.reel, owner=OLD) != cancelled
+    assert {p["id"] for p in b.db.list_scheduled_posts(("cancelled",))} == ({b.reel, b.slides} if cancelled else set())
+    if post:
+        assert post in {p["id"] for p in b.db.list_scheduled_posts((state,), run_id=OLD)}
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+@pytest.mark.parametrize("state", ["unknown", "published"])
+@pytest.mark.parametrize("transfer", [False, True])
+def test_a_separate_post_leaves_booked_undo_available(booked, monkeypatch, kind, state, transfer):
+    from src import control, review_panel
+
+    b = booked
+    _start(b)
+    if transfer:
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+    else:
+        b.db.update_run(NEW, "failed")
+    run = NEW if transfer else OLD
+    post = b.db.add_scheduled_post(run, kind, b.due.isoformat(), [], status=state)
+    b.db.record_publication(TOPIC, run, f"upload-post:{kind}", state, {})
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"cancelpost": b.c.cancel_post})
+    panel = review_panel.ReviewPanel(SimpleNamespace(db=b.db))
+    back = []
+    monkeypatch.setattr(panel, "_taken_back", back.append)
+    monkeypatch.setattr(panel, "_redraw_notes", lambda: None)
+    monkeypatch.setattr(panel, "redraw_decided", lambda *a: None)
+    undo = panel._undo_item(run, handler)
+    assert callable(undo)
+    undo()
+    assert back == [run] and not b.db.booking_open(b.reel)
+    assert [p["id"] for p in b.db.list_scheduled_posts((state,), run_id=run)] == [post]
+
+
 def _current_cut(b, owner):
     _start(b)
     if owner == NEW:

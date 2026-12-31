@@ -35,11 +35,9 @@ from .reconstruction import ReconstructionAssessment, prompt_fields
 
 log = logging.getLogger(__name__)
 
-VERSION = 5            # a reconstruction's structured cause and subject words (QF-60b)
-# Versions asked the same questions as VERSION but for the reconstruction's structured fields (QF-60b): a record of
-# one is still current unless it holds a reconstruction verdict without them (current_without_reconstruction), so
-# the version change re-asks only a record whose reconstruction answer it changes.
-RECONSTRUCTION_ONLY_VERSIONS = (4,)
+VERSION = 6            # specific subjects and events inside questions, dates and comparisons
+# Older records are reusable only where the stricter visual requirement cannot affect them (needs_new_plan).
+RECONSTRUCTION_ONLY_VERSIONS = (4, 5)
 # The structured fields of a reconstruction answer (QF-60b); a record whose reconstruction verdict lacks them (a
 # VERSION 4 record, or one of VERSION 5 written before the fields were asked for) is asked again for them alone.
 RECONSTRUCTION_FIELDS = ("reconstruction", "reconstruction_kind", "reconstruction_cause",
@@ -67,13 +65,13 @@ class LineReport(BaseModel):
 
 SYSTEM = """You check the narration of a short, fact-checked history documentary against the licensed photos its video can show, before the narration is recorded. You get the numbered sentences and a description of every photo. For each sentence answer:
 - "shown": it names something that can be seen (a place, building, object, material, person, event or process) and one of the photos shows that very thing; give the photo's number.
-- "abstract": it names nothing in particular to see: an idea, a number or date, a comparison, a question, a feeling or a conclusion. Our own graphics or any photo of the documentary's subject can carry it.
+- "abstract": there is no particular thing to see, only an idea, feeling, duration or conclusion. A question, number, comparison or date that names a visible object, event or feature is never abstract. A general picture of the topic cannot show a specific action.
 - "generable": it names an unphotographed historical scene (a 70 BC shipwreck, ancient tomb sealing), artisan craft/metallurgy (Roman furnace melting, casting), or microscopic/forensic science (embedded nanoparticles, chemical bonds, modern laboratory replication). Give modality ("historical_scene", "technical_schematic", or "modern_scientific"). Our Era Illustration and Schematic Engine will illustrate it.
 - "unshown": it names something that can be seen, no photo shows it, and it should NOT be illustrated: an irrelevant or out-of-context modern object or setting (modern highway/bridges when the video is about an ancient temple).
 Also give each sentence its planned visual, "visual":
-- "named_subject": it names one particular thing to see (a named place, building, object, person or document); only a real photo of that very thing is honest.
+- "named_subject": it names one particular thing to see, including a person, action, discovery, document or feature on an object. A picture of the site or another object alone cannot show it.
 - "kind_of_thing": it names a kind of thing to see (Roman harbour piers, lime lumps, a drill core, oil lamps) rather than one particular example; a real photo of the same kind and period is honest.
-- "abstract": a number, date or duration, a comparison, a question, an idea or a conclusion; a graphic or any photo of the documentary's subject carries it.
+- "abstract": use only if the sentence names nothing visible. If a photo is shown, it must show the actual thing named, even in a question or comparison. Similar objects and people of another era do not qualify.
 Judge from the descriptions only. A photo of the documentary's subject does not show a different thing the sentence names. reason: one short sentence.
 Also emit reconstruction (boolean), reconstruction_kind, reconstruction_cause, reconstruction_subject_words and
 reconstruction_reason for every sentence. Default reconstruction=false, reconstruction_kind=null,
@@ -197,7 +195,7 @@ def refresh_reconstruction(old: list[dict[str, Any]], new: list[dict[str, Any]])
 @llm_task("prevoice_lines")
 def judge(narration: str, photos: List[Dict[str, str]], subject: str) -> Optional[List[Dict[str, Any]]]:
     """[{"sentence", "kind", "photo", "reason"}] per sentence (one light, text-only call), or None when the model
-    could not run. A sentence the answer skips is "abstract": never sent back on no evidence."""
+    could not run. An incomplete report cannot make a sentence abstract or stamp the script as checked."""
     from . import free_llm
     from .llm import LLMError, verdict_reason
     lines = sentences(narration)
@@ -215,13 +213,20 @@ def judge(narration: str, photos: List[Dict[str, str]], subject: str) -> Optiona
         log.warning("Line-picture check before the voice could not run (%s); the script goes on as verified.", e)
         return None
     by = {v.index: v for v in report.lines}
+    if len(report.lines) != len(lines) or set(by) != set(range(1, len(lines) + 1)):
+        return None
     out = []
     for i, s in enumerate(lines, 1):
-        v = by.get(i)
-        out.append({"sentence": s, "kind": v.kind if v else "abstract", "reason": verdict_reason(v.reason) if v else "",
-                    "photo": v.photo if v and v.kind == "shown" else None,
-                    "modality": getattr(v, "modality", None) if v else None,
-                    "visual": plan_visual(v.kind if v else "abstract", getattr(v, "visual", None) if v else None),
+        v = by[i]
+        if v.kind == "shown" and (type(v.photo) is not int or not 1 <= v.photo <= len(photos)):
+            return None
+        kind = "unshown" if v.kind == "abstract" and _concrete(s) else v.kind
+        visual = plan_visual(kind, v.visual)
+        if visual == "abstract" and (kind != "abstract" or _concrete(s)):
+            visual = plan_visual(kind, None)
+        out.append({"sentence": s, "kind": kind, "reason": verdict_reason(v.reason),
+                    "photo": v.photo if kind == "shown" else None, "modality": v.modality,
+                    "visual": visual,
                     "reconstruction": v.reconstruction if v else False,
                     "reconstruction_kind": v.reconstruction_kind if v else None,
                     "reconstruction_cause": v.reconstruction_cause if v else None,
@@ -284,19 +289,51 @@ def made_mark(sentence: str, photos: list[dict[str, str]] | list[str], subject: 
     return ""
 
 
+# An event or a visible detail stays concrete in a dated line, comparison or question. This also protects
+# older plans whose abstract verdict never selected a particular picture.
+_VISIBLE = re.compile(
+    r"\b(?:uncover(?:ed|ing)|discover(?:ed|ing)|excavat(?:ed|ing)|unearthed|photographed|"
+    r"carved|inscribed|etched|engraved|drew|painted|sketched|constructed|demolished|"
+    r"dug|trenches?|cutting|buried|broken|burned|burnt|smashed|shattered|abandoned|"
+    r"fissures?|cracks?|fragments?|scars?|pupils?|eyes?|beards?|noses?|tools?|"
+    r"aircraft|planes?|astronauts?|flights?|crews?|workers?|soldiers?|troops?|"
+    r"bronzes?|artifacts?|artefacts?|masks?|obelisks?|statues?|sculptures?|cemeter(?:y|ies)|"
+    r"charts?|maps?|decrees?|photographs?|cartoons?|portraits?|inscriptions?|mountains?|"
+    r"stones?|blocks?|gears?|ships?|columns?|walls?|towers?|buildings?|"
+    r"temples?|tombs?|monuments?|documents?|paintings?)\b",
+    re.IGNORECASE)
+
+
+def _concrete(line: str) -> bool:
+    return bool(_VISIBLE.search(line))
+
+
+def needs_new_plan(key: dict[str, Any], rows: list[dict[str, Any]] | None) -> bool:
+    """Revisit an older abstract decision that could mask a visible event. Unchanged scripts can resume."""
+    if key.get("v") == VERSION or not rows:
+        return False
+    # Old sentence boundaries may split an era from its date or split a date range.
+    lines = [str(v.get("sentence") or "") for v in rows]
+    if any(re.search(r"\b(?:[A-Za-z]\.){2,}", line) for line in lines) and sentences(" ".join(lines)) != lines:
+        return True
+    return any((v.get("kind") == "abstract" or v.get("visual") == "abstract")
+               and _concrete(str(v.get("sentence") or "")) for v in rows)
+
+
 def planned_visual(verdict: dict[str, Any], photos: list[dict[str, str]] | list[str],
                    subject: str = "") -> dict[str, Any]:
-    """The verdict as the render plans it: an abstract one whose sentence names a made mark on a part of the topic
-    (made_mark) is planned as a named subject, with "visual_subject" (the words to locate) and "visual_was" (the
-    model's class) recorded; any other verdict as it is. The record before the voice is not rewritten (its kind,
-    and so the writer path, are the model's)."""
+    """Keep the original decision for the writer. Ask for a named picture when an abstract label hides a
+    visible event or a line the checker marked shown or unshown. Record the words to locate for a made mark."""
     from .picture_coverage import ABSTRACT, NAMED_SUBJECT
     if (verdict.get("visual") or plan_visual(str(verdict.get("kind") or ""), None)) != ABSTRACT:
         return verdict
-    mark = made_mark(str(verdict.get("sentence") or ""), photos, subject)
-    if not mark:
-        return verdict
-    return {**verdict, "visual": NAMED_SUBJECT, "visual_was": ABSTRACT, "visual_subject": mark}
+    line = str(verdict.get("sentence") or "")
+    mark = made_mark(line, photos, subject)
+    if mark:
+        return {**verdict, "visual": NAMED_SUBJECT, "visual_was": ABSTRACT, "visual_subject": mark}
+    if _concrete(line) or verdict.get("kind") in ("shown", "unshown"):
+        return {**verdict, "visual": NAMED_SUBJECT}
+    return verdict
 
 
 def needs_rewrite(verdicts: list[dict[str, Any]], payload: dict[str, Any] | None = None,

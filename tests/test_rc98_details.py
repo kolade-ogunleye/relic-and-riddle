@@ -24,7 +24,7 @@ def answering(monkeypatch, calls=None, **more):
 
 @pytest.mark.parametrize("answer, fits, grade, topic", [
     ({}, True, pc.GOOD, True),
-    ({"line": "neutral"}, True, pc.ALLOWED, True),
+    ({"line": "neutral"}, False, "", True),
     ({"line": "against"}, False, "", True),                      # another line may still have this photograph
     ({"cut_off": True}, False, "", True),
     ({"something_to_see": False}, False, pc.DULL, True),       # may stand where nothing else does
@@ -59,9 +59,10 @@ def test_the_look_asks_for_every_answer_in_the_one_call(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: sent.append(schema) or schema(
-        shows_subject=True, reason="A wall of stone.", something_to_see=True, line="neutral", cut_off=False))
+        shows_subject=True, reason="A wall of stone.", burned_in_text=False,
+        something_to_see=True, line="neutral", cut_off=False))
     got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
-    assert got["grade"] == pc.ALLOWED and sent == [beat_images.DetailVerdict]
+    assert not got["fits"] and got["grade"] == "" and sent == [beat_images.DetailVerdict]
     assert {"something_to_see", "line", "cut_off"} <= set(beat_images.DetailVerdict.model_json_schema()["required"])
     assert "something_to_see" not in beat_images.PictureVerdict.model_fields   # no other look answers more
 
@@ -76,22 +77,24 @@ def planned(tmp_path, monkeypatch, line_answer, seen="Shows the mortar."):
     def look(p, q, **k):
         crop = pc.DETAIL_DIR in p.parts
         return {"checked": True, "shows": crop or str(q).strip() != lines[2], "burned_in_text": False, "reason": "r",
-                "something_to_see": True, "line": line_answer, "cut_off": False}
+                "something_to_see": True, "line": line_answer if crop else (
+                    "against" if str(q).strip() == lines[2] else "fits"), "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "picture_fit.json")   # each case its own answers
     return scene_planner.fit_to_lines(beats, pool[:5], pool, "The healing mortar", work_dir=tmp_path / "run")
 
 
-def test_a_detail_that_is_only_allowed_gives_way_to_a_general_view_and_a_good_one_does_not(tmp_path, monkeypatch):
+def test_a_detail_showing_only_the_topic_is_refused_even_without_a_better_photo(tmp_path, monkeypatch):
     general = "Exterior view of the mortar works."
     out, report = planned(tmp_path / "a", monkeypatch, "neutral", general)
     assert not pc.is_detail_crop(out[2]) and [t["tier"] for t in report["tiers"]] == [pc.STAND_IN]
     assert report["stand_in"][0]["to"] == out[2].name and not list((tmp_path / "a").rglob("detail_crops/*/*.png"))
     out, report = planned(tmp_path / "b", monkeypatch, "fits", general)
     assert pc.is_detail_crop(out[2]) and "grade" not in report["tiers"][0]
-    out, report = planned(tmp_path / "c", monkeypatch, "neutral")          # no general view: it stands, and is marked
-    assert pc.is_detail_crop(out[2]) and report["tiers"][0]["grade"] == pc.ALLOWED
+    out, report = planned(tmp_path / "c", monkeypatch, "neutral")
+    assert not pc.is_detail_crop(out[2]) and 3 not in report["fits"]
+    assert all(r["answer"] == "no" for r in report["crop_check"] if r["beat"] == 3)
 
 
 def test_a_marked_detail_gives_its_time_to_the_photos_beside_it_where_they_have_it(tmp_path, monkeypatch, db):
@@ -124,7 +127,7 @@ def test_a_marked_detail_gives_its_time_to_the_photos_beside_it_where_they_have_
 def test_the_run_s_record_has_every_answer(tmp_path, monkeypatch):
     out, report = planned(tmp_path, monkeypatch, "neutral")
     row = next(r for r in report["crop_check"] if r["beat"] == 3)
-    assert row["grade"] == pc.ALLOWED and set(row["look"]) == {
+    assert row["grade"] == "" and row["answer"] == "no" and set(row["look"]) == {
         "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off"}
     assert (row["look"]["line"], row["look"]["something_to_see"], row["look"]["cut_off"]) == ("neutral", True, False)
 
@@ -194,10 +197,10 @@ def test_a_refused_plan_keeps_the_answers_too(db, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("given, fits, grade, recorded", [
-    ({}, True, pc.ALLOWED, ("missing", "missing", "missing")),             # not answered is no yes
+    ({}, False, "", ("missing", "missing", "missing")),
     ({"something_to_see": True, "line": "Against", "cut_off": False}, False, "", (True, "Against", False)),
     ({"something_to_see": True, "line": " FITS ", "cut_off": False}, True, pc.GOOD, (True, " FITS ", False)),
-    ({"something_to_see": True, "line": "perhaps", "cut_off": False}, True, pc.ALLOWED, (True, "perhaps", False))])
+    ({"something_to_see": True, "line": "perhaps", "cut_off": False}, False, "", (True, "perhaps", False))])
 def test_what_the_model_left_out_or_said_in_other_words(tmp_path, monkeypatch, given, fits, grade, recorded):
     from src import free_llm
     crop = tmp_path / "crop.png"
@@ -205,7 +208,7 @@ def test_what_the_model_left_out_or_said_in_other_words(tmp_path, monkeypatch, g
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: schema(
-        shows_subject=True, reason="A wall of stone.", **given))
+        shows_subject=True, reason="A wall of stone.", burned_in_text=False, **given))
     got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
     assert (got["fits"], got["grade"]) == (fits, grade)
     assert tuple(got["look"][k] for k in ("something_to_see", "line", "cut_off")) == recorded

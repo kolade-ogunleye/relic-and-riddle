@@ -75,7 +75,11 @@ def write_release_report(run, dry_run=False):
     report_path = master.parent / "release_report.json"
     eligible = None   # the sha256 this master is "gated before QF-10" for, decided before any measurement (QF-10b)
     try:
+        from . import picture_checks
         composition_record = _bound_composition(master)
+        match = picture_checks.release(master.parent, payload, composition_record)
+        if match is not None:
+            checks.append(match)
         eligible = _gated_before_qf10(composition_record, report_path)
         exempt = (composition_record or {}).get("full_image_spans") or []
         picture = (picture_qa.recorded(report_path, master, deep_dive=deep_dive, exempt_bars=exempt)
@@ -1118,6 +1122,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 # disagreeing values as agreeing: signed_figures_agree is "Signed-figures check", r5 review F3)
                 "picture_black": "Black-frame check", "picture_freeze": "Frozen-picture check",
                 "picture_bars": "Bars check", "picture_range": "Picture levels", "picture_flash": "Flash check",
+                "picture_sentences": "Pictures and narration",
                 "picture_colour": "Colour tags", "audio_dropout": "Sound dropout check",
                 "audio_phone": "Phone speaker sound", "ingest_picture": "Photo intake",
                 "graphic_colour_vision": "Colour vision"}

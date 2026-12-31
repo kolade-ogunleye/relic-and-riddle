@@ -67,7 +67,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
-        "checked": True, "shows": True, "burned_in_text": False, "reason": "shows it"})
+        "checked": True, "shows": True, "burned_in_text": False, "reason": "shows it", "line": "fits"})
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord, "_verify_final_copy", lambda *a: None)
     if not real_gate:
@@ -114,6 +114,8 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
 
     def start(payload, run_dir, run_id, topic=None):
+        from tests.stand_ins import recorded_lines
+        recorded_lines(run_dir, lines)
         return coord._render_approve_publish(topic or {"id": "01_topic", "title": "Nazca lines"}, run_id, run_dir,
                                              payload, list(photos), photos[0], tmp_path / "v.mp3",
                                              tmp_path / "bed.wav", [], 12.0, True, True, None)

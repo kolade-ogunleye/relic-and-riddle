@@ -959,7 +959,8 @@ FIT_NOTE_MAX_BEATS = 4   # beats named on the card; the rest are counted
 
 
 def _crop_looks_for(k: int, subject: str, cache: dict[str, Any], work_dir: Path | None, report: dict[str, Any],
-                    cancel=None, extra: int = 0, known_only: bool | None = None, line: str = ""):
+                    cancel=None, extra: int = 0, known_only: bool | None = None, line: str = "",
+                    context: str | None = None):
     """Beat k's detail-crop tier look (picture_coverage.crop_look): cached, within the run's cap (and `extra` beyond
     it), never a stop; `known_only` (by default once the checks stopped): only an answer already known. Each answer is
     recorded in report["crop_check"] (yes, no, no answer, the cap), with the crop used."""
@@ -970,7 +971,7 @@ def _crop_looks_for(k: int, subject: str, cache: dict[str, Any], work_dir: Path 
             return None
         if cancel is not None:
             cancel()
-        v = crop_look(crop, subject, cache, Path(work_dir), extra=extra, line=line,
+        v = crop_look(crop, subject, cache, Path(work_dir), extra=extra, line=line, context=context,
                       known_only=bool(report.get("stopped")) if known_only is None else known_only)
         if v is not None and not v.get("cached") and not v.get("failed"):
             report["crop_looks"] = report.get("crop_looks", 0) + 1
@@ -997,10 +998,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     """Each photo beat's picture judged against its own line before the render (render audit 2026-10-28), with a
     bounded repair. Returns (scenes, report).
 
-    Judged: every beat after the hook whose pick is a still. Not judged: the hook (the opening shot is the
-    topic's strongest picture whatever the first line says; a drawing there is, _check_drawn_opening),
-    our own graphics and real footage (clips: a
-    graphic is placed by the words it declares, src/graphic_match.py), and AI motion (made after this).
+    Every photograph and detail, including the opening, is judged against the whole sentence under it.
+    Graphics are placed by the words they declare. Film and labelled illustrations have their own checks.
+    The check follows the selected picture through swaps and holds.
     A picture that does not show what its line says is repaired, in order:
       1. another unused still from `pool` (what the planner chose from) that does show it, the photos found
          for that line first (`line_beat`: still -> 1-based beat it was fetched for), at most `swaps` tried, each
@@ -1067,7 +1067,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     # from the check before the voice, the run's fact sheet and its per-run call budget.
     ictx = _illustration_context(beats, topic, work_dir, durations, pool)
     from .picture_coverage import (ABSTRACT, DETAIL_CROP, GRAPHIC, KEPT_TIERS, NAMED_SUBJECT, SAME_KIND, STAND_IN,
-                                   line_key, refused_sources)
+                                   is_detail_crop, line_key, refused_sources)
     # A line the plan reads as naming a made mark (rc92 A, prevoice_lines.planned_visual) keeps the model's class for
     # every rule here, so no plan is stricter than today's; it only tries a crop located on that mark first.
     visual_of = [((v or {}).get("visual_was") or (v or {}).get("visual")
@@ -1095,29 +1095,17 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         from .picture_coverage import GRAPHIC, MAP
         return MAP if _is_map(Path(g)) else GRAPHIC
 
-    def still(p: Path) -> bool:
-        return not is_video(p) and Path(p).is_file()
+    from .picture_checks import Checks, lines_for, still_kind
+    full = lines_for(work_dir, beats, ictx["verdicts"])
+    checks = Checks(report, cache, full, subject, work_dir, max_calls, cancel, plan=ictx["verdicts"])
 
-    def verdict(p: Path, line: str) -> Optional[Dict[str, Any]]:
-        if report["stopped"]:
-            return None
-        key_known = beat_images.fit_key(_digest(p), line) in cache
-        if not key_known:
-            if report["judged"] >= max_calls:
-                report["stopped"] = f"call budget ({max_calls}) reached"
-                log.info("Picture-line check: %s; the remaining beats keep the plan.", report["stopped"])
-                return None
-            if cancel is not None:
-                cancel()
-        v = beat_images.line_fit(p, line, subject, cache)
-        if v is None:
-            if not key_known:
-                report["stopped"] = "the picture check could not run"
-                log.warning("Picture-line check stopped: %s; the plan is kept (the video check still looks).",
-                            report["stopped"])
-            return None
-        report["cached" if v["cached"] else "judged"] += 1
-        return v
+    def still(p: Path) -> bool:
+        return bool(still_kind(p) and Path(p).is_file())
+
+    def unverified(end: int) -> int:
+        """Keep enough checks for earlier stand-ins and holds before searching for more photos."""
+        return sum(1 for j in range(end) if full[j] and still(out[j]) and not is_detail_crop(out[j])
+                   and not checks.cached(j, out[j]))
 
     def guarded(k: int, slack: int = 0):
         """verdict for a look beyond beat k's own: a new look is taken only while the run keeps one for every later
@@ -1128,20 +1116,22 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         verdict costs nothing. With the run's looks all spent, verdict says so (the checks stop), as before."""
         in_use = {picture_id(p) for p in out}
         fetched = {n for p, n in line_beat.items() if picture_id(p) not in in_use}
-        later = 0
+        later, backups = 0, 0
         for j in range(k + 1, min(len(out), len(beats))):
             said = (beats[j].get("text") or "").strip()
             if not (said and still(out[j])):
                 continue
-            hit = cache.get(beat_images.fit_key(_digest(out[j]), said))
-            if not (isinstance(hit, dict) and hit.get("fits")):
-                later += 1 + (j + 1 in fetched)
-        limit = max_calls - later - (slack if later else 0)
+            hit = checks.cached(j, out[j])
+            if not (hit and hit.get("fits")):
+                later += 1 + (not hit and j + 1 in fetched)
+                backups += int(not hit and j + 1 not in fetched)
+        limit = max_calls - later - unverified(k) - (slack if later else 0)
 
         def look(p: Path, line: str) -> dict[str, Any] | None:
-            if limit <= report["judged"] < max_calls and beat_images.fit_key(_digest(p), line) not in cache:
-                return None
-            return verdict(p, line)
+            # A search may fail. Leave a look for the replacement that remains on screen.
+            # Use that look on a photo already fetched for this sentence, ahead of a generic spare.
+            spare_limit = limit if line_beat.get(p) == k + 1 else limit - backups - int(k > 0)
+            return checks.look(k, p, known_only=spare_limit <= report["judged"] < max_calls)
         return look
 
     # the kept pictures are placed, and their crop regions reserved, before any beat is judged (rc92 review 4)
@@ -1160,8 +1150,15 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                   "fallback": "related" if tier == SAME_KIND else tier, "filled_by": out[k].name})
         log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name, tier)
     try:
-        if out and beats and not storyboard and still(out[0]) and picture_id(out[0]) not in passed:
-            _check_drawn_opening(beats, out, pool, set(held_kept), report, verdict, swaps)
+        if out and beats and still(out[0]):
+            opening = checks.look(0, out[0])
+            if opening and opening["fits"]:
+                fits_at[0] = True
+            elif (opening and not storyboard and 0 not in held_kept
+                  and not (visual_of[0] == ABSTRACT and opening.get("topic") and opening.get("line") == "neutral")):
+                options = [Path(p) for p in pool if allowed(Path(p))]
+                if _replace_opening(out, options, full[0], report, guarded(0), swaps):
+                    fits_at[0] = True
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
             if k in held_kept:
@@ -1170,7 +1167,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             if not line or not still(pick):
                 continue
             skip = demoted.get(line_key(line), set())
-            first = verdict(pick, line)
+            first = checks.look(k, pick)
             if first is None:
                 if report["stopped"]:
                     break
@@ -1178,16 +1175,21 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             if first["fits"]:
                 fits_at[k] = True
                 continue
-            log.info("Beat %d: %s does not show its line %r (%s).", k + 1, pick.name, clip(line), first["reason"])
+            if first.get("topic") and first.get("line") == "neutral" and visual_of[k] == ABSTRACT:
+                tiered(k, STAND_IN, pick, cascade=False)
+                continue
+            if storyboard:
+                continue
+            log.info("Beat %d: %s does not show its line %r (%s).", k + 1, pick.name, clip(full[k]), first["reason"])
             # 1. another unused still that shows the line: those fetched for this line first, then pool order
             in_use = {picture_id(p) for p in out}   # a cropped copy of a placed photo is that photo
             spare = [Path(p) for p in pool if still(Path(p)) and picture_id(Path(p)) not in in_use]
             spare.sort(key=lambda p: 0 if line_beat.get(p) == k + 1 else 1)  # stable: pool order otherwise
             swapped = None
             tried = {picture_id(c) for c in spare[:swaps]}   # asked about for this line (_search_unused skips them)
-            spare_look = guarded(k)   # one look kept for each later photo beat's own picture
+            check_spare = guarded(k)   # one look kept for each later photo beat's own picture
             for cand in spare[:swaps]:
-                v = spare_look(cand, line)
+                v = check_spare(cand, line)
                 if v is None:
                     if report["stopped"]:
                         break
@@ -1208,7 +1210,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # thing that is fit to show (size, no text or watermark, it shows what the line says) is SHOWN, as the
             # exact tier: a reference fit for the screen is never redrawn.
             if named and work_dir is not None:
-                shown = _show_reference(k, line, out, pool, topic, ictx, report, spare_look, in_use, Path(work_dir))
+                shown = _show_reference(k, line, out, pool, topic, ictx, report, check_spare, in_use, Path(work_dir))
                 if shown is not None:
                     out[k], fits_at[k] = shown, True
                     report["swapped"].append({"beat": k + 1, "from": pick.name, "to": shown.name, "reference": True})
@@ -1261,7 +1263,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                         named=visual_of[k] == NAMED_SUBJECT, skip=skip, beat=beats[k],
                                         allowed=allowed):
                 skip = set()   # rc92 review 3: nothing below the failed rung; it is drawn on again, never left bare
-            related = (related_shot(line, [p for p in spare_all if allowed(p)], cache)
+            related = (related_shot(full[k], [p for p in spare_all if allowed(p)], cache, subject, work_dir,
+                                    checks.contexts[k])
                        if visual_of[k] != NAMED_SUBJECT and SAME_KIND not in skip else None)
             if related is not None:
                 out[k], entry["fallback"], entry["related"] = related, "related", related.name
@@ -1285,7 +1288,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                        only=("located_crop", "archive_film") if named else (
                                            MARKED_TIERS if mark_of[k] else None),
                                        subject=mark_of[k] or " ".join(_subject_terms(line, topic)),
-                                       look=_crop_looks_for(k, subject, cache, work_dir, report, cancel, line=line),
+                                       look=_crop_looks_for(k, subject, cache, work_dir, report, cancel, line=full[k],
+                                                            context=checks.contexts[k]),
                                        skip=skip, grades=grades,
                                        beat=beats[k], marked=bool(mark_of[k]), allowed=allowed, failed=failed,
                                        proven=last, title=subject,
@@ -1303,7 +1307,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     better = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
                                            only=("archive_film", "map"), skip=skip, beat=beats[k], allowed=allowed)
                     if better is None:
-                        view = _stand_in(k, line, out, pool, reserve, visual_of[k], cache, subject, places,
+                        view = _stand_in(k, full[k], out, pool, reserve, visual_of[k], cache, subject, places,
+                                         folder=work_dir, context=checks.contexts[k],
                                          kept_for={Path(p) for p, b in line_beat.items() if b != k + 1},
                                          never=failed_at.get(line_key(line)) or (),
                                          doubtful=failed | refused_sources(work_dir))
@@ -1353,14 +1358,19 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # stand-in (2026-12-18, below); without one the 2026-10-29 rule stands (the shot is held) and the gate may
             # stop the run. rc93: never to the beat's own photo, also one found for this very line (QF-58b kept that
             # one): a look refused it for the line.
-            if holds or (still(prev) and related_before(k, out, fits_at, report)):
+            withheld = set(failed_at.get(line_key(line)) or ()) | {picture_id(out[j]) for j in held_kept}
+            can_hold = still(prev) and picture_id(prev) not in withheld
+            holds = holds and can_hold
+            if holds or (can_hold and related_before(k, out, fits_at, report)):
                 target = prev
             else:
                 # the opening, else the still shown last before it, else (only clips so far) the next one planned
-                target = next((p for p in [out[0], *out[k - 1:0:-1], *out[k + 1:]] if still(p)), None)
+                target = next((p for p in [out[0], *out[k - 1:0:-1], *out[k + 1:]]
+                               if still(p) and picture_id(p) not in withheld), None)
             refused = target is not None and _hold_refused(out, durations, k, Path(target), pool, reserve)
             why: dict[str, int] = {}   # why no unused photo stood in (_stand_in), for the gate's message
-            stand_in = _stand_in(k, line, out, pool, reserve, visual_of[k], cache, subject, places,
+            stand_in = _stand_in(k, full[k], out, pool, reserve, visual_of[k], cache, subject, places,
+                                 folder=work_dir, context=checks.contexts[k],
                                  kept_for={Path(p) for p, b in line_beat.items() if b != k + 1}, why=why,
                                  never=failed_at.get(line_key(line)) or (),
                                  doubtful=failed | refused_sources(work_dir)) if refused else None
@@ -1384,7 +1394,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 held.add(k)
                 report["held"].append({"beat": k + 1, "from": pick.name, "to": prev.name})
                 log.info("Beat %d: no picture shows its line; the previous shot (%s) is held.", k + 1, prev.name)
-            elif still(prev) and related_before(k, out, fits_at, report) and _held_run(out, durations, k) <= HELD_SHOT_MAX:
+            elif can_hold and related_before(k, out, fits_at, report) and _held_run(out, durations, k) <= HELD_SHOT_MAX:
                 # 5. the previous related shot held longer (the opening, a shot judged right for its line, or one
                 # chosen above as related), within HELD_SHOT_MAX on screen: a picture held on is never a claim,
                 # and a photo of something else under the words is (operator, 2026-10-29).
@@ -1393,7 +1403,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 report["held"].append({"beat": k + 1, "from": pick.name, "to": prev.name, "longer": True})
                 log.info("Beat %d: no picture shows its line; the previous related shot (%s) is held on rather than %s.",
                          k + 1, prev.name, pick.name)
-            elif still(prev) and related_before(k, out, fits_at, report):
+            elif can_hold and related_before(k, out, fits_at, report):
                 # 6. Pre-render asset quarantine: when the planned picture contradicts its line, holding
                 # the previous related shot past HELD_SHOT_MAX is strictly preferred over asserting a contradictory
                 # photograph on screen (which triggers major QA gate blocks).
@@ -1424,23 +1434,22 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             report["unshown"].append(entry)
         if not report["stopped"] and not storyboard:   # an approved storyboard's photos stay on their beats
 
-            def spare_look(photo: Path, said: str, known_only: bool = False) -> dict[str, Any] | None:
-                """A verdict from what the run's looks have left; never the one that would stop the checks."""
-                if (known_only or report["judged"] >= max_calls) and (
-                        beat_images.fit_key(_digest(photo), said) not in cache):
-                    return None
-                return verdict(photo, said)
+            spendable = max_calls - unverified(min(len(full), len(out)))
+
+            def spare_look(photo: Path, j: int, known_only: bool = False) -> dict[str, Any] | None:
+                """Use the remaining allowance without stopping later cache hits."""
+                return checks.look(j, photo, known_only=known_only or report["judged"] >= spendable)
 
             def general_view(j: int, plan: list[Path], left: list[Path]) -> Path | None:
                 said = str(beats[j].get("text") or "").strip()
-                return _stand_in(j, said, plan, left, None, ABSTRACT, cache, subject, places,
-                                 never=failed_at.get(line_key(said)) or (),
+                return _stand_in(j, full[j], plan, left, None, ABSTRACT, cache, subject, places, folder=work_dir,
+                                 context=checks.contexts[j], never=failed_at.get(line_key(said)) or (),
                                  doubtful=failed | refused_sources(work_dir))
             _spread_photos(beats, out, durations, [p for p in [*pool, *(reserve or [])] if picture_id(p) not in failed],
                            visual_of, set(held_kept), failed_at, _cited_photos(work_dir, ictx["verdicts"]), subject,
                            fits_at, report, spare_look, general_view, passed)
+        checks.finish(out)
     finally:
-        report["fits"] = sorted(k + 1 for k, ok in fits_at.items() if ok)   # beats whose picture was judged right
         if report.get("crop_check") is not None or work_dir is not None and any(
                 r.get("tier") == DETAIL_CROP for r in report["tiers"]):
             report["crop_summary"] = _crop_summary(report, out, work_dir)
@@ -1478,35 +1487,19 @@ def _drawing(p: Path) -> bool:
     return ((_photo_entry(p) or {}).get("vision_review") or {}).get("depiction") == "drawing"
 
 
-def _check_drawn_opening(beats: list[dict[str, Any]], out: list[Path], pool: list[Path], kept: set[int],
-                         report: dict[str, Any], look, tries: int) -> None:
-    """A drawing that opens the video is judged against the first line, in `out` (rc97: an old print of the Sphinx with
-    its nose whole, under "How did the nose break off?"). A photograph is not: the opening is the topic's strongest
-    view whatever the line says (2026-10-28), and shows the thing as it is. A drawing the look refuses gives way to one
-    of the topic's strong photographs (strong_shot), the widest first: the first of `tries` a look finds right for the
-    line, else the first; an unused one, or a later beat's, which then takes the drawing and is judged in its turn."""
-    line = str(beats[0].get("text") or "").strip()
-    if not line or not _drawing(out[0]):
-        return
-    first = look(out[0], line)
-    if first is None or first["fits"]:
-        return
-    shown = [picture_id(p) for p in out]
-    able = [p for p in _each_once(pool) if strong_shot(p) and p.is_file() and not _drawing(p)
-            and _shot_kind(p) == "photo" and shown.count(picture_id(p)) < 2
-            and not any(picture_id(out[j]) == picture_id(p) for j in kept)]
-    able.sort(key=lambda p: (picture_id(p) in shown, -(scale_score(_photo_entry(p)) or 0.0)))
-    if not able:
-        log.info("Beat 1: the drawing %s does not show its line; no photograph can open instead.", out[0].name)
-        return
-    best = next((p for p in able[:tries] if (v := look(p, line)) and v["fits"]), able[0])
-    drawing = out[0]
-    if picture_id(best) in shown:
-        out[shown.index(picture_id(best))] = drawing
-    out[0] = best
-    report["swapped"].append({"beat": 1, "from": drawing.name, "to": best.name, "opening": True})
-    log.info("Beat 1: the drawing %s does not show its line (%s); %s opens instead.", drawing.name, first["reason"],
-             best.name)
+def _replace_opening(out: list[Path], pool: list[Path], line: str, report: dict[str, Any], look, tries: int) -> bool:
+    """Keep the opening strong. Replace it only with an unused photo checked against the entire question."""
+    shown = {picture_id(p) for p in out}
+    able = [p for p in _each_once(pool) if p.is_file() and strong_shot(p) and not _drawing(p)
+            and _shot_kind(p) == "photo" and picture_id(p) not in shown]
+    able.sort(key=lambda p: -(scale_score(_photo_entry(p)) or 0.0))
+    for candidate in able[:max(tries, 0)]:
+        answer = look(candidate, line)
+        if answer and answer["fits"]:
+            report["swapped"].append({"beat": 1, "from": out[0].name, "to": candidate.name, "opening": True})
+            out[0] = candidate
+            return True
+    return False
 
 
 def _hold_refused(out: list[Path], durations: list[float], k: int, target: Path, pool: list[Path],
@@ -1575,9 +1568,9 @@ def card_ground(work_dir: Path | None, said: str, pool: Sequence[Path], shown: S
     unless a beat already shows it (`shown`: the pictures of the other beats). None is the card's plain ground: the
     words lie in no sentence or in two, the check named no photo for it, the photo is not among the run's screened
     pictures, or the video shows it elsewhere."""
-    from .picture_coverage import _norm, _record_verdicts
+    from .picture_sentence import _norm, read_plan
     words = _norm(said)
-    verdicts = (_record_verdicts(Path(work_dir)) or []) if work_dir and words else []
+    verdicts = read_plan(Path(work_dir))[0] if work_dir and words else []
     # whole words: "13 feet" is not said by a sentence that says "113 feet"
     own = [v for v in verdicts if f" {words} " in f" {_norm(v.get('sentence'))} "]
     if len(own) != 1 or own[0].get("kind") != "shown":
@@ -1694,7 +1687,7 @@ def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list
         def shows(photo: Path, b: int, before: int = before) -> bool:
             if report["stopped"] or picture_id(photo) in never[b]:   # refused under this line by the video check
                 return False
-            v = look(photo, lines[b], known_only=report["judged"] - before >= SPREAD_LOOKS)
+            v = look(photo, b, known_only=report["judged"] - before >= SPREAD_LOOKS)
             return bool(v and v["fits"])
 
         def chain(b: int, depth: int, used: tuple[int, ...], spare: list[Path] = spare, donors: list[int] = donors,
@@ -2304,7 +2297,8 @@ STAND_IN_REFUSALS = {
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
               visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "",
               kept_for: set[Path] | frozenset = frozenset(), why: dict[str, int] | None = None,
-              never: Any = (), doubtful: Any = ()) -> Path | None:
+              never: Any = (), doubtful: Any = (), folder: Path | None = None,
+              context: str | None = None) -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
     held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
     usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
@@ -2395,7 +2389,8 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         else:
             closest = (view != "plan", -(scale_score(entry) or 0.0))
         # an inside view for a named subject only after every exterior view and plan (rc88)
-        rank = (source in doubtful, not kind and view == "interior", _judged_wrong(cand, line, cache), *closest, order)
+        rank = (source in doubtful, not kind and view == "interior",
+                _judged_wrong(cand, line, cache, subject, folder, context), *closest, order)
         if best is None or rank < best[0]:
             best = (rank, cand)
     return best[1] if best else None
@@ -2585,6 +2580,10 @@ def _show_reference(k: int, line: str, out: list[Path], pool: list[Path], topic:
             notes.append(f"{path.name}: the picture check could not run")
             if report["stopped"]:
                 break
+            continue
+        if v.get("screen_blocked"):
+            unfit.append("screen")
+            notes.append(f"{path.name}: text or a watermark burned in")
             continue
         if not v["fits"]:
             unfit.append("line")
@@ -3038,17 +3037,19 @@ def _known_text(p: Path, cache: Optional[Dict[str, Any]] = None) -> str:
     return " ".join(x for x in parts if x)
 
 
-def _judged_wrong(p: Path, line: str, cache: Optional[Dict[str, Any]]) -> bool:
+def _judged_wrong(p: Path, line: str, cache: Optional[Dict[str, Any]], subject: str,
+                  folder: Path | None = None, context: str | None = None) -> bool:
     """Whether a cached look already found this photo wrong for this very line."""
-    from . import beat_images
+    from .picture_checks import known
     try:
-        hit = (cache or {}).get(beat_images.fit_key(_digest(p), line))
+        hit = known(cache or {}, p, line, subject, folder, _digest(p), context)
     except OSError:
         return False
     return isinstance(hit, dict) and hit.get("fits") is False
 
 
-def related_shot(line: str, candidates: List[Path], cache: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+def related_shot(line: str, candidates: List[Path], cache: Optional[Dict[str, Any]] = None,
+                 subject: str = "", folder: Path | None = None, context: str | None = None) -> Optional[Path]:
     """The candidate still whose recorded descriptions name the most of what `line` names (subject_words), at least
     one word; a photo a cached look found wrong for this line is never one. None when none names anything the line
     does. Ties keep the candidates' order (the planner's pool order: the topic's own photos first)."""
@@ -3060,7 +3061,7 @@ def related_shot(line: str, candidates: List[Path], cache: Optional[Dict[str, An
         if is_video(Path(cand)):
             continue
         named = len(words & graphic_match.tokens(_known_text(Path(cand), cache)))
-        if named > score and not _judged_wrong(Path(cand), line, cache):
+        if named > score and not _judged_wrong(Path(cand), line, cache, subject, folder, context):
             best, score = Path(cand), named
     return best
 
@@ -3960,6 +3961,11 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         worse = len(after["long_holds"]) > len(gate["long_holds"]) or kinds(after) - kinds(gate)   # a new kind too
         return after if len(shared(after)) < len(shared(gate)) and not worse else None
 
+    from .picture_checks import lines_for
+    plan = pc.beat_verdicts(work_dir, beats, subject)
+    sentences = lines_for(work_dir, beats, plan)
+    contexts = [(row or {}).get("identification") for row in plan]
+
     def filled(step: str, k: int, visual: str | None) -> tuple[str, Path] | None:
         """(tier, picture) for beat k from 1 or 2."""
         line = str(beats[k].get("text") or "").strip()
@@ -3967,8 +3973,9 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         kept_for = {p for p, b in (line_beat or {}).items() if b != k + 1}
         refused = pc.refused_sources(work_dir)
         if step == "stand_in":
-            view = _stand_in(k, line, scenes, pool, reserve, visual, cache, subject, places, kept_for=kept_for,
-                             never=never, doubtful=failed | refused)
+            view = _stand_in(k, sentences[k], scenes, pool, reserve, visual, cache, subject, places,
+                             kept_for=kept_for, folder=work_dir, context=contexts[k], never=never,
+                             doubtful=failed | refused)
             return (pc.STAND_IN, view) if view is not None else None
         sources = [p for p in map(Path, [*pool, *(reserve or [])]) if picture_id(p) not in failed | refused]
         if step == "recut" and visual == pc.NAMED_SUBJECT:
@@ -3979,7 +3986,8 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         if visual == pc.NAMED_SUBJECT:
             views: list[Path] = []
             while sources:   # each general view of the set, one after the other, those on screen included
-                view = _stand_in(0, line, [sources[0]], sources, None, visual, cache, subject, places)
+                view = _stand_in(0, sentences[k], [sources[0]], sources, None, visual, cache, subject, places,
+                                 folder=work_dir, context=contexts[k])
                 if view is None:
                     break
                 views.append(view)
@@ -3989,8 +3997,10 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         for j, p in enumerate(scenes):
             if j != k and (box := _crop_box(p)) is not None:   # the crop being replaced leaves its place
                 regions.setdefault(picture_id(p), []).append(box)
+        if not sentences[k]:
+            return None
         look = _crop_looks_for(k, subject, cache, work_dir, fit, cancel, extra=pc.LAST_CROP_LOOKS, known_only=down,
-                               line=line)
+                               line=sentences[k], context=contexts[k])
         got = _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
                             grades=grades, dull=step == "dull",
                             look=look, proven=step != "recut" or not (down or fit.get("stopped")), title=subject,
@@ -4226,6 +4236,15 @@ def coverage_refusal(gate: dict[str, Any], fit: dict[str, Any] | None = None,
 
 def _what_to_do(gate: dict[str, Any], lines: list[str], storyboard: bool) -> str:
     """The steps that settle a plan the gate refused, in plain words, for coverage_refusal."""
+    if gate.get("missing_plan"):
+        return "rebuild the shot list to match the narration."
+    if any(row.get("match") == "unjudged" for row in gate.get("picture_lines") or []):
+        return "check the saved narration, timing and picture check before trying again."
+    if gate.get("picture_lines"):
+        if storyboard:
+            return "edit the approved storyboard to show the detail in each complete sentence."
+        return ("add a photo in /photos showing the detail or event in the complete sentence, "
+                "or reword that sentence with Regenerate.")
     if storyboard:
         return "edit the approved storyboard so no photo is shown twice or stays longer than the limit."
     said = [f"“{clip(line, 60)}”" for line in lines if line.strip()]

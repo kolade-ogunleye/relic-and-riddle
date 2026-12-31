@@ -544,7 +544,7 @@ THEN_NOW = own("the named place of the topic's record and two photos")
 # call by call for rc104 and its review. A function that is not here, or asks more often than its row says, fails
 # the gate: read the new call, fence what it quotes, then name it.
 SITES = {
-    "beat_images.picture_look": (3, BEATS),
+    "beat_images.picture_look": (3, fence("fit_question")),
     "beat_images.crop_choice": (2, BEATS),
     "beat_images.plan_queries": (2, BEATS),
     "beat_images.plan_gap_queries": (2, BEATS),

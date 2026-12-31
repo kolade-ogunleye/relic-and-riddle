@@ -140,7 +140,8 @@ def test_the_run_goes_on_and_the_card_says_what_the_line_shows(tmp_path, monkeyp
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
-        "checked": True, "shows": pc.DETAIL_DIR not in Path(p).parts, "burned_in_text": False, "reason": "stub"})
+        "checked": True, "shows": pc.DETAIL_DIR not in Path(p).parts, "burned_in_text": False, "reason": "stub",
+        "line": "against" if pc.DETAIL_DIR in Path(p).parts else "fits", "something_to_see": True, "cut_off": False})
     beats, scenes, durations, words = plan(tmp_path, "island_of_california", ISLAND)
     beats[9]["visual"] = pc.NAMED_SUBJECT
     line = beats[9]["text"]
@@ -179,7 +180,8 @@ def test_the_photos_beside_it_come_before_a_detail_and_a_detail_where_they_have_
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
-        "checked": True, "shows": True, "burned_in_text": False, "reason": "stub"})
+        "checked": True, "shows": True, "burned_in_text": False, "reason": "stub", "line": "fits",
+        "something_to_see": True, "cut_off": False})
     for topic, shown, gone in (("toxic_rivers_first_emperor", RIVERS, 5),
                                ("borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6], 3)):
         beats, scenes, durations, words = plan(tmp_path / topic, topic, shown)
@@ -217,6 +219,8 @@ def test_the_real_render_loop_renders_the_plan_it_would_have_refused(tmp_path, m
     monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
         plan_of(media, feedback), [b["end"] - b["start"] for b in beats_], "n"))
     payload = {"title": "T", "caption": "Story.", "narration": " ".join(lines)}
+    from tests.stand_ins import recorded_lines
+    recorded_lines(tmp_path / "run", [*lines[:2], "A bare line here that goes on.", "And it holds quite fast."], words)
     db.create_run("r_cut", "01_topic")
     coord._render_approve_publish({"id": "01_topic", "title": "The site"}, "r_cut", tmp_path / "run", payload,
                                   list(pool), pool[0], tmp_path / "v.mp3", tmp_path / "bed.wav", words,

@@ -238,7 +238,8 @@ def world(tmp_path, monkeypatch):
 
     def look(path, query, size=512, ask=None, **_k):
         bad = "unseen" in query.lower() or "bronze" in query.lower() or "marble" in query.lower()
-        return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it"}
+        return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it",
+                "line": "against" if bad else "fits"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     made = []
@@ -279,9 +280,12 @@ def _voice(run: Path, lines):
     (run / "words.json").write_text(json.dumps(words), encoding="utf-8")
 
 
-def _record(run: Path, verdicts):
+def _record(run: Path, lines, verdicts):
     run.mkdir(parents=True, exist_ok=True)
-    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": verdicts}), encoding="utf-8")
+    known = {v["sentence"]: v for v in verdicts}
+    rows = [known.get(s) or {"sentence": s, "kind": "shown", "visual": pc.NAMED_SUBJECT} for s in lines]
+    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": rows}), encoding="utf-8")
+    _voice(run, lines)
 
 
 FILL = [f"The harbour wall stood firm in year {i}." for i in range(20)]
@@ -290,7 +294,7 @@ FILL = [f"The harbour wall stood firm in year {i}." for i in range(20)]
 def test_a_generated_beat_is_unshown_and_never_held_as_exact(world):
     run = world.tmp / "run"
     lines = ["The aqueduct strides across the valley."] + [GEARS, "An unseen chamber lay below."] + FILL[:9]
-    _record(run, [{"sentence": GEARS, "kind": "unshown", "visual": pc.KIND_OF_THING},
+    _record(run, lines, [{"sentence": GEARS, "kind": "unshown", "visual": pc.KIND_OF_THING},
                   {"sentence": "An unseen chamber lay below.", "kind": "unshown", "visual": pc.KIND_OF_THING}])
     photos = _photos(world.tmp / "x", len(lines))
     out, report = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Antikythera", work_dir=run)
@@ -303,10 +307,10 @@ def test_a_generated_beat_is_unshown_and_never_held_as_exact(world):
 
 def test_abstract_never_generates_and_named_subject_without_evidence_does_not(world, monkeypatch):
     run = world.tmp / "run"
-    q = "How many bronze gears were there?"
+    q = "How can we be sure?"
     named = "The unseen Pharos of Alexandria rose over the harbour."
     lines = ["The aqueduct strides across the valley.", q, FILL[0], named] + FILL[1:9]
-    _record(run, [{"sentence": q, "kind": "unshown", "visual": pc.ABSTRACT},
+    _record(run, lines, [{"sentence": q, "kind": "abstract", "visual": pc.ABSTRACT},
                   {"sentence": named, "kind": "unshown", "visual": pc.NAMED_SUBJECT}])
     related = []
     monkeypatch.setattr(scene_planner, "related_shot", lambda *a, **k: related.append(a[0]) or None)
@@ -339,8 +343,7 @@ def test_named_subject_with_descriptors_is_illustrated_before_the_map(world, mon
                   "reconstruction": True, "reconstruction_kind": "mechanism_in_use",
                   "reconstruction_reason": "Only ancient fragments survive.",
                   "reconstruction_cause": "no_longer_operating", "reconstruction_subject_words": "bronze gears"}
-    _record(run, [assessment])
-    _voice(run, lines)
+    _record(run, lines, [assessment])
     monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([], "no reference"))
     out, _ = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Antikythera", work_dir=run)
     assert not out[1].name.startswith("gap_gen_") and world.made == []
@@ -351,8 +354,7 @@ def test_named_subject_with_descriptors_is_illustrated_before_the_map(world, mon
     one = {"path": str(ref), "title": "Antikythera mechanism fragment", "licence": "CC0", "sha256": "abc"}
     monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([one], ""))
     run2 = world.tmp / "run2"
-    _record(run2, [assessment])
-    _voice(run2, lines)
+    _record(run2, lines, [assessment])
     out, report = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Antikythera", work_dir=run2)
     assert out[1].name.startswith("gap_gen_") and world.made == [GEARS]
     assert got[-1]["refs"] == [one] and got[-1]["reason"] == image_gen.RECONSTRUCTION_REASON
@@ -362,7 +364,7 @@ def test_named_subject_with_descriptors_is_illustrated_before_the_map(world, mon
 def test_no_generation_once_the_checks_stopped(world):
     run = world.tmp / "run"
     lines = ["The aqueduct strides across the valley.", FILL[0], GEARS] + FILL[1:9]
-    _record(run, [{"sentence": GEARS, "kind": "unshown", "visual": pc.KIND_OF_THING}])
+    _record(run, lines, [{"sentence": GEARS, "kind": "unshown", "visual": pc.KIND_OF_THING}])
     photos = _photos(world.tmp / "x", len(lines))
     reserve = _photos(world.tmp / "r", 1)
     _, report = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Antikythera", work_dir=run,

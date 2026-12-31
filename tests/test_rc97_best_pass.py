@@ -49,7 +49,8 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
             monkeypatch.setattr(coord, "_decide_review", lambda *a, **k: (None, None))   # the review waits
             monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: Path(shutil.copy2(m, o)))
             monkeypatch.setattr(coord.telegram_bot, "send_approval_request", lambda *a: self.sent.append(a))
-            self.run.mkdir(exist_ok=True)
+            from tests.stand_ins import recorded_lines
+            recorded_lines(self.run, [b["text"] for b in main.segment_beats()])
             covers = [Path(shutil.copy2(photos[0], self.run / n)) for n in ("thumbnail_cover.jpg", "grid.jpg")]
             monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: covers)
             (tmp_path / "v.mp3").write_bytes(b"sound")

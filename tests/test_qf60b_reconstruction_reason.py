@@ -628,10 +628,10 @@ def test_the_judge_keeps_the_structured_answer_verbatim_and_it_grants(monkeypatc
 
 # The pre-voice prompt asks for the structure (VERSION 5): the cause list and the table come from the code, and the
 # echoable stock phrases of round 3 are gone.
-def test_the_pre_voice_prompt_asks_for_the_cause_and_the_subject_words_and_is_version_5():
+def test_the_pre_voice_prompt_still_asks_for_the_cause_and_the_subject_words_in_version_6():
     from src import prevoice_lines
     system = " ".join(prevoice_lines.SYSTEM.split())
-    assert prevoice_lines.VERSION == 5 and prevoice_lines.keys("A line.", [])["v"] == 5
+    assert prevoice_lines.VERSION == 6 and prevoice_lines.keys("A line.", [])["v"] == 6
     assert "reconstruction_cause: exactly one of:" in system
     for cause in CAUSES:
         assert cause in system
@@ -733,7 +733,7 @@ def test_a_record_with_an_unstructured_reconstruction_is_asked_once_for_that_ans
     monkeypatch.setattr("src.free_llm.call", judge_v5)
     out = world.check(first)
     assert len(world.judge.calls) == calls + 1 and world.revisions == []  # one light call, no rewording
-    assert out["narration_script"] == FINE and out[pl.STAGE]["v"] == 5
+    assert out["narration_script"] == FINE and out[pl.STAGE]["v"] == pl.VERSION
     after = json.loads((world.run_dir / pl.RECORD_FILE).read_text(encoding="utf-8"))["verdicts"]
     assert ([{k: v for k, v in a.items() if k not in RECONSTRUCTION_FIELDS} for a in after]
             == [{k: v for k, v in b.items() if k not in RECONSTRUCTION_FIELDS} for b in before])  # nothing else

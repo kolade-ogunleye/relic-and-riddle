@@ -327,11 +327,11 @@ def looks(monkeypatch, fits):
     import main
     asked = []
 
-    def line_fit(path, line, subject, cache, digest=None):
+    def picture_look(path, line, **kwargs):
         asked.append((Path(path).name, line))
-        cache[beat_images.fit_key(digest, line)] = {"fits": fits(Path(path).name)}
-        return {"fits": fits(Path(path).name), "reason": "r", "cached": False}
-    monkeypatch.setattr(main.beat_images, "line_fit", line_fit)
+        return {"checked": True, "shows": True, "line": "fits" if fits(Path(path).name) else "against",
+                "burned_in_text": False, "reason": "r"}
+    monkeypatch.setattr(main.beat_images, "picture_look", picture_look)
     return asked
 
 
@@ -453,6 +453,8 @@ def loop_stage(db, monkeypatch, tmp_path, pool, reports=(), map_beat=3):
     monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
         plan_of([Path(m) for m in media], feedback), [b["end"] - b["start"] for b in beats_], "n"))
     payload = {"title": "T", "caption": "Story.", "narration": " ".join(w["word"] for w in words)}
+    from tests.stand_ins import recorded_lines
+    recorded_lines(tmp_path / "run", [b["text"] for b in beats], words)
     db.create_run("r_hold", "01_topic")
 
     def run():
@@ -520,10 +522,15 @@ def test_the_render_loop_places_nothing_nobody_judged(db, monkeypatch, tmp_path,
         monkeypatch.setattr(main.PipelineCoordinator, "HELD_CHECK_CALLS", 0)
     with pytest.raises(MissingAssetsError) as refusal:
         run()
-    assert str(refusal.value) == ("Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. "
-                                  "What to do: shorten the line said over that photo with Regenerate (Re-render "
-                                  "keeps the script as it is), or add a photo in /photos that shows the end of the "
-                                  "line. Then make the video again.")
+    cause = "Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s"
+    if state == "the vision check is off":
+        assert str(refusal.value).startswith(cause + "; beat 1, 01_commons.jpg: has no confirmed match")
+        assert "check the saved narration, timing and picture check" in str(refusal.value)
+        assert [b["beat"] for b in payload["photo_coverage_gate"]["picture_lines"]] == [1, 2, 4]
+    else:
+        assert str(refusal.value) == (cause + ". What to do: shorten the line said over that photo with "
+                                      "Regenerate (Re-render keeps the script as it is), or add a photo in "
+                                      "/photos that shows the end of the line. Then make the video again.")
     assert renders == [] and payload["photo_coverage_gate"]["holds_repaired"] == []
     assert not (tmp_path / "run" / pc.DETAIL_DIR).exists() and "self_healing_actions" not in payload
 

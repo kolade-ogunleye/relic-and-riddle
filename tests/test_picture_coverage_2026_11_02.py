@@ -144,7 +144,8 @@ def _approved(folder: Path, *names: str) -> None:
 def _judge(monkeypatch, wrong=lambda name, line: "modern" in line.lower()):
     def look(path, query, size=512, ask=None, **_k):
         bad = wrong(Path(path).name, query)
-        return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it"}
+        return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it",
+                "something_to_see": True, "line": "against" if bad else "fits", "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
 
@@ -160,6 +161,12 @@ def test_a_detail_crop_of_a_strong_approved_photo_fills_the_beat_before_a_held_s
     pantheon, lime = _photo(tmp_path / "x", "pantheon.jpg"), _photo(tmp_path / "x", "lime.jpg")
     run = tmp_path / "run"
     beats = _beats(HOOK, PANTHEON, LIME, MODERN_LINE)
+    # Record neighbours before judging, so the opening and cuts are checked in their spoken context.
+    run.mkdir()
+    # The modern bridges are a class of objects. Unlike the Pantheon, no particular bridge is named.
+    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": [
+        {"sentence": b["text"], "visual": pc.KIND_OF_THING if b["text"] == MODERN_LINE else pc.NAMED_SUBJECT,
+         "kind": "shown"} for b in beats]}), encoding="utf-8")
     out, report = scene_planner.fit_to_lines(beats, [hook, pantheon, lime, pantheon], [hook, pantheon, lime],
                                              "Roman concrete", work_dir=run)
     crop = out[3]
@@ -170,10 +177,12 @@ def test_a_detail_crop_of_a_strong_approved_photo_fills_the_beat_before_a_held_s
     with Image.open(crop) as im:
         assert im.width >= config.DETAIL_CROP_MIN_WIDTH and abs(im.width / im.height - 1080 / 1920) < 0.02
     assert "a detail of one of the topic's photos" in scene_planner.fit_note(report)
-    record = pc.write(run, beats, out, report)
+    record = pc.write(run, beats, out, report, "Roman concrete")
     tiers = {r["beat"]: (r["tier"], r["cascade"]) for r in record["beats"]}
-    assert tiers == {1: (pc.UNJUDGED, False), 2: (pc.EXACT, False), 3: (pc.EXACT, False), 4: (pc.DETAIL_CROP, True)}
-    assert pc.load(run)["summary"] == {pc.EXACT: 2, pc.DETAIL_CROP: 1, pc.UNJUDGED: 1}
+    assert tiers == {1: (pc.EXACT, False), 2: (pc.EXACT, False), 3: (pc.EXACT, False), 4: (pc.DETAIL_CROP, True)}
+    assert record["beats"][3]["match"] == "fits" and record["beats"][3]["sentence"] == MODERN_LINE
+    assert pc.load(run)["summary"] == {pc.EXACT: 3, pc.DETAIL_CROP: 1}
+    assert not pc.sentence_problems(record)
     assert pc.cascade_beats(pc.load(run)) == {4: pc.DETAIL_CROP}
 
 

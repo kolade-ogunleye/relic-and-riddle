@@ -297,7 +297,8 @@ def opening(tmp_path, monkeypatch, shows, depictions, scenes=(0, 1, 2), **more):
     def look(path, query, size=512, ask=None, **_k):
         asked.append((int(Path(path).name[:2]) - 1, lines.index(query.strip())))
         ok = asked[-1][1] > 0 or asked[-1][0] in shows
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "the nose is whole"}
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "the nose is whole",
+                "line": "fits" if ok else "against"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     beats = [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
     out, fit = scene_planner.fit_to_lines(beats, [pool[i] for i in scenes], pool, "The monument",
@@ -310,18 +311,19 @@ def test_a_drawing_its_first_line_does_not_fit_gives_the_opening_to_a_photograph
     assert order == [4, 1, 2] and asked[0] == (0, 0)                          # the unused photograph that shows it
     assert [r for r in fit["swapped"] if r.get("opening")] == [{"beat": 1, "from": "01_commons.jpg",
                                                                 "to": "05_commons.jpg", "opening": True}]
-    order, _, _ = opening(tmp_path / "none", monkeypatch, set(), ["drawing", "original", "original", "original"])
-    assert order[0] == 3                                                       # none shows it: still a photograph
-    order, _, _ = opening(tmp_path / "later", monkeypatch, set(), ["drawing", "original", "original"])
-    assert order[0] == 1 and order[1] == 0                                     # a later beat's; it takes the drawing
+    order, failed, _ = opening(tmp_path / "none", monkeypatch, set(), ["drawing", "original", "original", "original"])
+    assert order == [0, 1, 2] and 1 not in failed["fits"]      # no unverified substitute
+    order, failed, _ = opening(tmp_path / "later", monkeypatch, set(), ["drawing", "original", "original"])
+    assert order == [0, 1, 2] and 1 not in failed["fits"]      # never steal a later beat's photo
 
 
 def test_a_fitting_drawing_a_photograph_and_a_storyboard_s_opening_stay(tmp_path, monkeypatch):
     order, _, _ = opening(tmp_path / "fits", monkeypatch, {0}, ["drawing", "original", "original", "original"])
     assert order[0] == 0
-    order, _, asked = opening(tmp_path / "photo", monkeypatch, set(), ["original"] * 4)
-    assert order[0] == 0 and not any(beat == 0 for _, beat in asked)
-    order, _, asked = opening(tmp_path / "board", monkeypatch, set(), ["drawing", *["original"] * 3], storyboard=True)
-    assert order[0] == 0 and not any(beat == 0 for _, beat in asked)
+    order, failed, asked = opening(tmp_path / "photo", monkeypatch, set(), ["original"] * 4)
+    assert order[0] == 0 and asked[0] == (0, 0) and 1 not in failed["fits"]
+    order, failed, asked = opening(tmp_path / "board", monkeypatch, set(), ["drawing", *["original"] * 3],
+                                   storyboard=True)
+    assert order[0] == 0 and [p for p, beat in asked if beat == 0] == [0] and 1 not in failed["fits"]
     order, _, _ = opening(tmp_path / "drawn", monkeypatch, set(), ["drawing"] * 4)
     assert order[0] == 0                                                       # nothing else to open with

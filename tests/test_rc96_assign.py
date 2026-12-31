@@ -4,6 +4,7 @@ A dev run ended after 35 minutes of work: one line ("tools detached the nose") h
 shot before was held for 9.8 s and the Reel gate refused it, while photos of the damaged face stood under lines another
 photo shows as well. No model and no network: every look is a stub."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,8 @@ class World:
             name, beat = Path(path).name, LINES.index(str(query).strip()) + 1
             self.asked.append((int(name[:2]), beat))
             ok = beat in shows.get(int(name[:2]), ())
-            return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+            return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that",
+                    "line": "fits" if ok else "against", "something_to_see": True, "cut_off": False}
         monkeypatch.setattr(beat_images, "picture_look", look)
 
     def plan(self, **more):
@@ -61,7 +63,7 @@ class World:
         return scene_planner.reel_photo_coverage([self.pool[n - 1] for n in order], [4.8] * 5)
 
 
-OWN = {2: {2}, 3: {3}, 5: {5}}   # each photo shows its own beat's line; 4 none
+OWN = {1: {1}, 2: {2}, 3: {3}, 5: {5}}   # each photo shows its own beat's line; 4 none
 
 
 def merged(*maps):
@@ -79,7 +81,7 @@ def test_a_photo_of_another_beat_that_shows_the_line_moves_and_every_line_is_sti
     w = World(tmp_path, monkeypatch, merged(OWN, {3: {4}, 6: {3}}))
     order, fit = w.plan()
     assert order == [1, 2, 6, 3, 5] and w.gate(order)["repeats"] == []
-    assert fit["fits"] == [2, 3, 4, 5] and fit["unshown"] == [] and fit["held"] == [] and not fit.get("macro_drifts")
+    assert fit["fits"] == [1, 2, 3, 4, 5] and fit["unshown"] == [] and fit["held"] == [] and not fit.get("macro_drifts")
     assert [(r["beat"], r["to"], r["moved"]) for r in fit["swapped"]] == [(3, "06_commons.jpg", True),
                                                                           (4, "03_commons.jpg", True)]
     out = [w.pool[n - 1] for n in order]
@@ -89,7 +91,7 @@ def test_a_photo_of_another_beat_that_shows_the_line_moves_and_every_line_is_sti
 def test_a_chain_over_two_beats_is_found_and_the_shortest_is_taken(tmp_path, monkeypatch):
     """5 shows beat 4; 2 shows beat 5; the unused 6 shows beat 2 only: three moves, each line shown."""
     order, fit = World(tmp_path, monkeypatch, merged(OWN, {5: {4}, 2: {5}, 6: {2}})).plan()
-    assert order == [1, 6, 3, 5, 2] and fit["fits"] == [2, 3, 4, 5]
+    assert order == [1, 6, 3, 5, 2] and fit["fits"] == [1, 2, 3, 4, 5]
     order, _ = World(tmp_path / "short", monkeypatch, merged(OWN, {5: {4}, 2: {5}, 3: {4}, 6: {2, 3}})).plan()
     assert order == [1, 2, 6, 3, 5]
 
@@ -162,7 +164,7 @@ def test_an_abstract_line_takes_a_general_view_and_gives_the_photo_a_named_line_
     monkeypatch.setattr(scene_planner, "_names_a_feature", lambda *a, **k: True)     # none may stand in under beat 4
     order, fit = w.plan()
     assert order == [1, 2, 3, 5, 6] and w.gate(order)["repeats"] == []
-    assert fit["fits"] == [2, 3, 4]
+    assert fit["fits"] == [1, 2, 3, 4]
     assert [(r["beat"], r["to"]) for r in fit["stand_in"]] == [(5, "06_commons.jpg")]
     assert [(u["beat"], u["fallback"]) for u in fit["unshown"]] == [(5, "stand_in")]
     w = World(tmp_path / "named", monkeypatch, merged(OWN, {5: {4}}), records=records)      # beat 5 of unknown class
@@ -200,19 +202,27 @@ def test_only_a_line_that_names_no_person_event_or_thing_gives_its_photo(tmp_pat
 def test_the_cited_photo_is_asked_first_and_a_beat_spends_ten_looks_at_most(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, merged(OWN, {5: {4}, 6: {5}}))
     w.run.mkdir()
-    (w.run / "picture_lines.json").write_text(
-        '{"verdicts": [{"sentence": "Tools detached the nose.", "kind": "shown", "visual": "named_subject",'
-        ' "photo": 1}],'
-        ' "photos": [{"file": "05_commons.jpg", "text": "the nose"}]}', encoding="utf-8")
+    verdicts = [{"sentence": s, "kind": "shown", "visual": pc.NAMED_SUBJECT} for s in LINES]
+    verdicts[3]["photo"] = 1
+    (w.run / "picture_lines.json").write_text(json.dumps({
+        "verdicts": verdicts, "photos": [{"file": "05_commons.jpg", "text": "the nose"}]}), encoding="utf-8")
     order, _ = w.plan()
     assert order == [1, 2, 3, 5, 6]
     assert [a for a in w.asked if a[1] == 4][:3] == [(4, 4), (6, 4), (5, 4)]   # its pick, unused, cited
     many = World(tmp_path / "many", monkeypatch, {n: {n, 4} for n in (2, 3, 5)}, n=14)
     calls = []
     real = scene_planner._spread_photos
-    monkeypatch.setattr(scene_planner, "_spread_photos", lambda *a: calls.append(len(many.asked)) or real(*a))
-    many.plan()
-    assert len(many.asked) - calls[0] == scene_planner.SPREAD_LOOKS
+    def spread(*args):
+        calls.append(len(many.asked))
+        real(*args)
+        calls.append(len(many.asked))
+
+    monkeypatch.setattr(scene_planner, "_spread_photos", spread)
+    order, report = many.plan(max_calls=30)
+    assert calls[1] - calls[0] == scene_planner.SPREAD_LOOKS
+    # A final look outside that search can only check a photo actually selected for the resulting shot.
+    assert all(order[beat - 1] == photo for photo, beat in many.asked[calls[1]:])
+    assert report["judged"] == len(many.asked) <= 30
 
 
 def test_with_the_runs_looks_spent_only_known_answers_are_read_and_the_checks_do_not_stop(tmp_path, monkeypatch):

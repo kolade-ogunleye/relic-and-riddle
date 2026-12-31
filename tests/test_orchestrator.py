@@ -210,7 +210,12 @@ def test_render_adds_beat_images_and_replans_once_on_picture_mismatch(db, monkey
         first = [beat_img] + topic_photos[1:]
         return (first if len(plans) == 1 else [topic_photos[0], beat_img] + topic_photos[2:]), [3.0] * 9, "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
-    fixed_beats(monkeypatch, [{"start": i * 3, "end": (i + 1) * 3, "text": "A door."} for i in range(9)])
+    from tests.stand_ins import checked_photos
+    lines = ["A door."] * 9
+    words = [{"word": w} for w in " ".join(lines).split()]
+    checked_photos(monkeypatch, tmp_path, lines, words)
+    fixed_beats(monkeypatch, [{"start": i * 3, "end": (i + 1) * 3, "text": t, "word_span": [2 * i, 2 * i + 2]}
+                             for i, t in enumerate(lines)])
     monkeypatch.setattr(main, "render_parallax", lambda *a: None)
     reports = iter([QAReport(summary="", issues=[QAIssue(beat=1, severity="major", issue="Image shows a beach")]),
                     QAReport(summary="", issues=[])])

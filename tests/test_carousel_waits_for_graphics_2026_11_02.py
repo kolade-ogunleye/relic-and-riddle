@@ -5,8 +5,7 @@ from tests.stand_ins import fixed_beats
 
 
 def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, curated_payload):
-    """The diagram slide re-lays a graphic poster, so no carousel copy is drawn before graphics.make_all ends
-    (QF-81: none is drawn while the run is made)."""
+    """The dry run draws the review carousel once, after its graphic posters are ready."""
     import threading
     import time
 
@@ -17,6 +16,11 @@ def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, 
     # One synthetic beat isolates graphics/carousel ordering, not photo coverage.
     monkeypatch.setattr("src.scene_planner.reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
     topic_img, beat_img = tmp_path / "t.jpg", tmp_path / "b.jpg"
+    from PIL import Image
+    from tests.stand_ins import checked_photos
+    for photo, color in ((beat_img, "brown"), (topic_img, "gray")):
+        Image.new("RGB", (64, 80), color).save(photo)
+    checked_photos(monkeypatch, tmp_path, ["A door."])
     monkeypatch.setattr(main, "ensure_all", lambda paths: (paths, 0))
     monkeypatch.setattr(main, "ensure_resolution", lambda p: p)
     monkeypatch.setattr(main, "load_credits", lambda d: {"images": []})
@@ -60,9 +64,8 @@ def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, 
     coord._render_approve_publish({"id": "01_topic"}, "r9", tmp_path, payload, [topic_img], topic_img,
                                   tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, True, None)
 
-    # QF-81: the run draws no carousel copy at all (only the episode that takes a carousel slot is drawn, at that
-    # slot, when the graphics posters have long been made); it records the photos the carousel will use.
+    # The review drawing uses the production slot's path (F2). Its diagram needs the completed poster.
     from src import carousel_lazy
-    assert seen == [] and carousel_lazy.planned(tmp_path)
+    assert seen == [True] and carousel_lazy.planned(tmp_path)
 
 

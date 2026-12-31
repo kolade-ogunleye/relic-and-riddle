@@ -64,7 +64,11 @@ def test_an_abstract_verdict_naming_a_made_mark_is_planned_as_a_named_subject():
     assert got["visual"] == pc.NAMED_SUBJECT and got["visual_was"] == pc.ABSTRACT
     assert got["visual_subject"].startswith("verses carved onto the statue") and got["kind"] == "abstract"
     assert v["visual"] == pc.ABSTRACT                                  # the record itself is not rewritten
-    other = {"sentence": OTHERS[1], "kind": "abstract", "visual": pc.ABSTRACT}
+    # An earthquake shattering a statue is a visible event but does not name an inscription.
+    event = {"sentence": OTHERS[1], "kind": "abstract", "visual": pc.ABSTRACT}
+    assert pl.planned_visual(event, PHOTOS) == {**event, "visual": pc.NAMED_SUBJECT}
+    assert event["visual"] == pc.ABSTRACT
+    other = {"sentence": "The reason remains a mystery.", "kind": "abstract", "visual": pc.ABSTRACT}
     assert pl.planned_visual(other, PHOTOS) is other
     shown = {"sentence": LINE, "kind": "shown", "visual": pc.KIND_OF_THING}
     assert pl.planned_visual(shown, PHOTOS) is shown                  # only an abstract class is overridden
@@ -131,7 +135,7 @@ def _source(p: Path) -> str:
 # (empty ground and a tree) were flagged by the video check, the crop of 07 (the statue's base) passed it. The crop
 # tier's own question ("a recognisable part of the topic?") is faked to answer as those pictures show.
 CROP_LOOK = {"12_commons.jpg": False, "06_commons.jpg": False, "07_commons.jpg": True}
-UNSHOWN = {BEAT7, BEAT7.replace("verses", "names")}
+UNSHOWN = {BEAT7, LINE, BEAT7.replace("verses", "names"), LINE.replace("verses", "names")}
 
 
 def _looks(monkeypatch, calls: list, crop=None, fail=()):
@@ -147,7 +151,8 @@ def _looks(monkeypatch, calls: list, crop=None, fail=()):
             ok = crop.get(_source(Path(path)), True)
         else:
             ok = is_crop if query.strip() in UNSHOWN else True   # no whole photo shows it (rc96 asks all of them)
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that",
+                "something_to_see": ok, "line": "fits" if ok else "against", "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
 
@@ -197,7 +202,8 @@ def test_a_crop_with_words_in_the_photo_itself_does_not_pass(tmp_path, monkeypat
     crop = tmp_path / "crop.png"
     Image.new("RGB", (60, 80)).save(crop)
     monkeypatch.setattr(beat_images, "picture_look", lambda *a, **k: {
-        "checked": True, "shows": True, "burned_in_text": True, "reason": "a caption"})
+        "checked": True, "shows": True, "burned_in_text": True, "reason": "a caption", "line": "fits",
+        "cut_off": False, "something_to_see": True})
     cache: dict = {}
     assert pc.crop_look(crop, "The crater", cache, tmp_path)["fits"] is False
     assert [v["fits"] for v in cache.values()] == [False]
@@ -483,7 +489,8 @@ def test_an_ordinary_named_subject_locates_its_crop_outside_the_cap(tmp_path, mo
     asked: list = []
     monkeypatch.setattr(pc, "locate_feature", lambda photo, subject, line="": asked.append(subject) or None)
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
-        "checked": True, "shows": "Osiris" not in query, "burned_in_text": False, "reason": "r"})
+        "checked": True, "shows": "Osiris" not in query, "burned_in_text": False, "reason": "r",
+        "line": "against" if "Osiris" in query else "fits"})
     scene_planner.fit_to_lines(beats, list(plan), pool, "Karnak", work_dir=run)
     assert len(asked) == scene_planner.LOCATE_TRIES and pc._crop_looks(run) == 6   # as in base, never counted
 

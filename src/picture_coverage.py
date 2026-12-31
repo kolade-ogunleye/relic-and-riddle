@@ -42,12 +42,18 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import picture_sentence
+from .picture_sentence import WORDS_FILE as WORDS_FILE
+from .picture_sentence import _norm as _norm
+from .picture_sentence import _voice_to_script as _voice_to_script
+from .picture_sentence import _voice_words as _voice_words
+
 log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ the per-line visual plan (before the voice)
 NAMED_SUBJECT = "named_subject"   # needs a real photo of that very thing
 KIND_OF_THING = "kind_of_thing"   # a photo of the same kind and period is honest
-ABSTRACT = "abstract"             # a number, time, comparison or question: a graphic or any topic photo
+ABSTRACT = "abstract"             # nothing visible to identify: a graphic or a clearly identified topic photo
 VISUAL_CLASSES = (NAMED_SUBJECT, KIND_OF_THING, ABSTRACT)
 
 # ------------------------------------------------------------------ the fallback cascade (at the render)
@@ -64,7 +70,7 @@ STAND_IN = "stand_in"
 TIERS = (EXACT, SAME_KIND, DETAIL_CROP, ARCHIVE_FILM, MAP, GRAPHIC, RECONSTRUCTION, STAND_IN)
 LOWER_TIERS = TIERS[1:]
 HELD = "held"            # beyond the cascade: the previous shot held on
-UNJUDGED = "unjudged"    # a still the planner placed that no look judged against its line (the hook, a stopped check)
+UNJUDGED = "unjudged"    # no reliable decision for this frame against this sentence
 COVERAGE_FILE = "beat_coverage.json"
 DETAIL_OPERATION = "detail_crop"
 DETAIL_DIR = "detail_crops"
@@ -387,7 +393,7 @@ def note_crop_answer(run_dir: Path, source: str, fits: bool) -> None:
 # look answers three things more: whether there is something to see, whether it goes with the line, whether something
 # is cut off. Its own cache key, beside the picture-line verdicts (beat_images' fit cache); an answer to the older
 # question is not read, and asked for anew when its crop is.
-CROP_QUESTION_KEY = "crop-tier v2|"
+CROP_QUESTION_KEY = "crop-tier v3|"
 GOOD, ALLOWED, DULL = "good", "allowed", "dull"   # goes with its line; only not against it; nothing clear to see
 # What a DULL detail may do. "note" (the first release, to measure the model's answers): the first to give way to
 # anything better, else it stands and the card says so. "refuse": only one a video, before its plan would be refused.
@@ -395,19 +401,13 @@ GOOD, ALLOWED, DULL = "good", "allowed", "dull"   # goes with its line; only not
 DULL_DETAILS = "note"
 
 
-def crop_question(subject: str, line: str = "") -> str:
-    return (f"This is a close-up cut from a photo, on screen for a few seconds in a short documentary about "
-            f"{subject or 'history'}" + (f" while the narrator says: \"{line}\"" if line else "") + ". Judge the "
-            f"picture itself.\nshows_subject: is its main content a recognisable part of {subject or 'the subject'} "
-            "itself (its stone, carving, figure, wall or structure)? False when most of it is a scan's margin or "
-            "border, a colour chart or calibration strip, bare ground, sand, sky, water, plants or trees, a crowd or "
-            "street, a modern obstruction (a post, wire, fence, vehicle) or a blur.\n"
-            "something_to_see: does a viewer see one clear thing at once? False when it is dark, faint or soft, or "
-            "mostly a bare surface, empty ground, open sea on a map, a blank wall or glare.\n"
-            "line: \"fits\" when it shows what the words speak of; \"against\" when a viewer would take it for the "
-            "thing the words name and it is another, or it shows the contrary; else \"neutral\".\n"
-            "cut_off: true when the edge cuts off a head, or the very part the words name, or leaves only a corner of "
-            "the object; a detail that fills the picture on purpose is not cut off.")
+def crop_question(subject: str, line: str = "", evidence: str = "", mark: str = "", context: str = "") -> str:
+    from . import beat_images
+    return (beat_images.fit_question(line, subject, evidence, mark, context)
+            + "\nThis is a close-up. Judge this crop alone, never infer that what its parent shows is visible. "
+            "A margin, a chart, bare ground, an obstruction or a blur does not show the subject. "
+            "something_to_see: does the viewer see one clear thing at once? False for a blank, dark or soft area. "
+            "cut_off: true if an edge cuts off a head or the part the words name, or leaves only a corner.")
 
 
 def note_dull(run_dir: Path, source: str) -> None:
@@ -420,51 +420,61 @@ def note_dull(run_dir: Path, source: str) -> None:
 
 
 def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, extra: int = 0,
-              known_only: bool = False, line: str = "") -> dict[str, Any] | None:
+              known_only: bool = False, line: str = "", context: str | None = None) -> dict[str, Any] | None:
     """{"fits", "grade", "topic", "reason", "look", "cached"} for a detail crop against crop_question under `line`, from
     `cache` when known (free, whatever the cap); else one light look counted against the run's cap (and `extra` beyond
     it): None when the cap is spent or only a known answer is asked for (`known_only`: the checks stopped),
     {"failed": True} when the model could not look (never cached; the caller skips the crop, the check goes on).
     `grade`: GOOD or ALLOWED for one that fits, DULL for one refused only for showing little; `topic`: whether the
     photograph may be cut for another line; `look`: every answer as it was given, for the run's record."""
-    from . import beat_images, own_lettering
+    from . import beat_images, own_lettering, picture_match, prompt_fence
     from .credits import sha256_file
     digest = sha256_file(Path(crop))
-    if not digest:
+    evidence = picture_match.record(Path(crop))
+    if not digest or evidence is None:
         return {"failed": True}
-    own = own_lettering.of_file(Path(crop), subject)   # a map's own names; asked anew where the older rule refused them
-    asked = CROP_QUESTION_KEY + ("own|" if own else "") + (subject or "") + (f"|{line}" if line else "")
-    key = beat_images.fit_key(digest, asked)
+    own = own_lettering.of_file(Path(crop), subject)
+    if context is None:
+        context = picture_sentence.identify(run_dir, line)
+    key = beat_images.fit_key(digest, line, subject, evidence, CROP_QUESTION_KEY + own, context)
     hit = cache.get(key)
-    if isinstance(hit, dict) and "fits" in hit:
-        return {"fits": bool(hit["fits"]), "grade": str(hit.get("grade") or ""),
-                "topic": bool(hit.get("topic", hit["fits"])), "reason": str(hit.get("reason") or ""),
-                "look": dict(hit.get("look") or {}), "cached": True}
+    if (isinstance(hit, dict) and hit.get("v") == beat_images.FIT_VERSION and hit.get("key") == key
+            and isinstance(hit.get("look"), dict) and isinstance(hit.get("reason"), str)
+            and type(hit.get("fits")) is bool and type(hit.get("topic")) is bool):
+        saved = _detail_answer({**hit["look"], "checked": True})
+        if all(hit.get(k) == saved.get(k) for k in ("fits", "grade", "topic", "reason")) and not saved.get("failed"):
+            return {**saved, "key": key, "cached": True}
     if known_only or not crop_looks_left(run_dir, extra=extra):
         return None
     count_crop_look(run_dir)
+    mark = prompt_fence.new_token()
     try:
-        look = beat_images.picture_look(Path(crop), subject, ask=crop_question(subject, line),
-                                        **({"own": own} if own else {}), schema=beat_images.DetailVerdict)
+        ask = crop_question(subject, line, evidence, mark, context)
+        look = beat_images.picture_look(Path(crop), subject, ask=ask,
+                                        own=own, schema=beat_images.DetailVerdict, mark=mark)
     except (OSError, ValueError):
         return {"failed": True}
-    if not look.get("checked"):
-        return {"failed": True}
-    words = str(look.get("line", "fits") or "").strip().lower()   # anything but the three words says nothing for it
-    words = words if words in ("fits", "against") else "neutral"
+    answer = _detail_answer(look)
+    if answer.get("failed"):
+        return answer
+    cache[key] = {**answer, "key": key, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
+    return {**answer, "key": key, "cached": False}
+
+
+def _detail_answer(look: dict[str, Any]) -> dict[str, Any]:
+    from .picture_match import decision
+    words = decision(look, detail=True)
+    fields = {k: "missing" if look.get(k) is None else look[k] for k in (
+        "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off")}
+    if words is None:
+        return {"failed": True, "fits": False, "grade": "", "topic": False, "look": fields}
     wrong = [said for bad, said in (
-        (not look["shows"], "no part of the topic"), (look.get("burned_in_text"), "text in the photo"),
-        (look.get("something_to_see") is False, "nothing clear to see"),
-        (words == "against", "it goes against its line"), (look.get("cut_off"), "cut off")) if bad]
-    grade = (DULL if wrong == ["nothing clear to see"] else "") if wrong else (
-        ALLOWED if words == "neutral" else GOOD)
-    answer = {"fits": not wrong, "grade": grade, "topic": bool(look["shows"] and not look.get("burned_in_text")),
-              "reason": "; ".join([*wrong, str(look.get("reason") or "")]),
-              "look": {k: "missing" if look.get(k) is None else look[k] for k in (
-                  "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off")}}
-    if not look.get("invalid"):
-        cache[key] = {**answer, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
-    return {**answer, "cached": False}
+        (not look["shows"], "no part of the topic"), (look["burned_in_text"], "text in the photo"),
+        (not look["something_to_see"], "nothing clear to see"), (words == "neutral", "only the topic"),
+        (words == "against", "it goes against its line"), (look["cut_off"], "cut off")) if bad]
+    grade = (DULL if wrong == ["nothing clear to see"] else "") if wrong else GOOD
+    return {"fits": not wrong, "grade": grade, "topic": look["shows"] and not look["burned_in_text"],
+            "reason": "; ".join([*wrong, str(look.get("reason") or "")]), "look": fields}
 
 
 def count_crop_look(run_dir: Path) -> None:
@@ -508,144 +518,68 @@ def _by_asset(p: Path) -> str:
     return UNJUDGED
 
 
-def _norm(text: str) -> str:
-    return " ".join("".join(c.lower() if c.isalnum() else " " for c in str(text or "")).split())
+# Only placed_verdicts may grant the reconstruction exception, by literal word position (QF-60).
+PLACEMENT_KEY = "placement"
+PLACEMENT_BY = "word_position"
+
+
+def _across_cut(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep the strictest visual requirement. No single photo or reconstruction claim covers a cut."""
+    if len(rows) == 1:
+        return rows[0]
+    from .prevoice_lines import plan_visual
+    classes = {plan_visual(str(v.get("kind") or ""), v.get("visual")) for v in rows}
+    strongest = next((key for key in VISUAL_CLASSES if key in classes), NAMED_SUBJECT)
+    combined: dict[str, Any] = {"sentence": " ".join(v["sentence"] for v in rows), "visual": strongest,
+                                "protected": any(v.get("protected") for v in rows)}
+    marks = [str(v["visual_subject"]) for v in rows if v.get("visual_subject")]
+    if marks:
+        combined["visual_subject"] = " ".join(marks)
+    return combined
 
 
 def beat_verdicts(run_dir: Path | None, beats: list[dict[str, Any]], subject: str = "") -> list[dict[str, Any] | None]:
-    """Each beat's verdict from the check before the voice (prevoice_lines.RECORD_FILE): the verdict of the sentence
-    that carries the beat's words (the sentence the beat starts in), with its planned visual class and whether it
-    is a protected line ("protected", prevoice_lines.protect); None when unknown. An abstract verdict whose sentence
-    names a made mark on a part of the topic its photos show is planned as a named subject (rc92,
-    prevoice_lines.planned_visual, judged against the record's own photo descriptions and the topic's `subject`,
-    so a line whose own photo was refused (its licence) and left the descriptions is still found)."""
+    """The complete sentences under each shot, with pre-voice decisions belonging to that exact script."""
     if run_dir is None:
         return [None] * len(beats)
-    try:
-        from .prevoice_lines import RECORD_FILE, planned_visual
-        record = json.loads((Path(run_dir) / RECORD_FILE).read_text(encoding="utf-8"))
-        verdicts = [v for v in record.get("verdicts") or [] if isinstance(v, dict)]
-        photos = [p for p in record.get("photos") or [] if isinstance(p, dict)]
-    except (OSError, ValueError, AttributeError):
+    from .prevoice_lines import planned_visual
+
+    rows, photos = picture_sentence.read_plan(Path(run_dir))
+    if not rows:
         return [None] * len(beats)
-    # A placement is only ever made by placed_verdicts (word position); one in the record itself is dropped.
-    verdicts = [planned_visual({k: x for k, x in v.items() if k != PLACEMENT_KEY} if PLACEMENT_KEY in v else v, photos,
-                               subject) for v in verdicts]
-    sentences = [(_norm(v.get("sentence")), v) for v in verdicts]
-    out: list[dict[str, Any] | None] = []
-    for b in beats:
-        words = _norm(b.get("text"))
-        head = " ".join(words.split()[:4])
-        out.append(next((v for sent, v in sentences if words and (words in sent or (head and head in sent))), None))
-    return out
+    clean = [planned_visual({k: x for k, x in v.items() if k != PLACEMENT_KEY}, photos, subject) for v in rows]
+    lines = [" ".join(r["sentence"].split()) for r in rows]
+    owners = picture_sentence.positions(lines, _voice_words(Path(run_dir)) or [], beats, for_picture=True)
+    # The same words can name a different object the second time they occur. Only a placed span
+    # identifies the right neighbours. Never use a context field supplied by a saved verdict.
+    return [{**_across_cut([clean[i] for i in ids]),
+             "identification": picture_sentence.neighbors(lines, ids[0], ids[-1] + 1)} if ids else None
+            for ids in owners]
 
 
-# A beat's own sentence by POSITION (QF-60): the reconstruction exception may only come from the verdict of the
-# sentence the beat is spoken in. beat_verdicts above finds the first sentence containing the beat's words, which a
-# short beat ("the sands.") can share with another sentence; it serves the visual class and protected flag only.
-PLACEMENT_KEY = "placement"
-PLACEMENT_BY = "word_position"
-WORDS_FILE = "words.json"     # the voiceover's word timeline (segment_beats' input)
-
-
-def _record_verdicts(run_dir: Path) -> list[dict[str, Any]] | None:
-    try:
-        from .prevoice_lines import RECORD_FILE
-        record = json.loads((Path(run_dir) / RECORD_FILE).read_text(encoding="utf-8"))
-        verdicts = record.get("verdicts")
-    except (OSError, ValueError, AttributeError):
-        return None
-    if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
-        return None
-    return verdicts
-
-
-def _voice_words(run_dir: Path) -> list[str] | None:
-    try:
-        words = json.loads((Path(run_dir) / WORDS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(words, list) or not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in words):
-        return None
-    return [w["word"] for w in words]
-
-
-def _occurrences(seq: list[str], part: list[str]) -> int:
-    n = len(part)
-    return sum(seq[i:i + n] == part for i in range(len(seq) - n + 1)) if n else 0
-
-
-def _voice_to_script(script: list[str], voice: list[str]) -> dict[int, int]:
-    """Voice token position -> script token position, only where the alignment is certain: the identity when the
-    two token streams are equal; otherwise only inside matching blocks whose tokens occur exactly once in each
-    stream (a dropped or respoken word, e.g. a number the voice timeline leaves out, leaves its neighbourhood
-    unplaced: no guess)."""
-    if script == voice:
-        return {i: i for i in range(len(voice))}
-    from difflib import SequenceMatcher
-    out: dict[int, int] = {}
-    for a, b, size in SequenceMatcher(None, script, voice, autojunk=False).get_matching_blocks():
-        part = script[a:a + size]
-        if size and _occurrences(script, part) == 1 and _occurrences(voice, part) == 1:
-            out.update({b + i: a + i for i in range(size)})
-    return out
+def _literal_positions(run_dir: Path, rows: list[dict[str, Any]], beats: list[dict[str, Any]]) -> list[int | None]:
+    words = _voice_words(run_dir)
+    if not rows or not words or any(row.get("script_only") for row in rows):
+        return [None] * len(beats)
+    owners = picture_sentence.positions([v["sentence"] for v in rows], words, beats, for_picture=False)
+    return [ids[0] if len(ids) == 1 else None for ids in owners]
 
 
 def beat_sentences(run_dir: Path | None, beats: list[dict[str, Any]]) -> list[int | None]:
-    """Each beat's sentence by word position: the 0-based index into the pre-voice record's verdicts (one per
-    script sentence, prevoice_lines.sentences, in narration order) of the sentence the beat's words are spoken in.
-    The beat's word offsets ("word_span", from scene_planner.segment_beats) index the voiceover's word timeline
-    (WORDS_FILE); the timeline's tokens are aligned with the record sentences' tokens (the beat_verdicts
-    normalisation). None (unplaced: no exception may come from it) when the record or the timeline is missing,
-    the beat has no valid word span, its text is not the timeline's words at that span, any of its words has no
-    certain place in the script, its words are not consecutive in the script, or they lie in two sentences."""
+    """Index of the single pre-voice sentence at this literal word span, never a guess or a cross-cut."""
     if run_dir is None:
         return [None] * len(beats)
-    verdicts, words = _record_verdicts(Path(run_dir)), _voice_words(Path(run_dir))
-    if not verdicts or not words:
-        return [None] * len(beats)
-    script: list[str] = []
-    sentence_of: list[int] = []
-    for i, v in enumerate(verdicts):
-        tokens = _norm(v.get("sentence")).split()
-        script += tokens
-        sentence_of += [i] * len(tokens)
-    voice: list[str] = []
-    offset = [0]
-    for w in words:
-        voice += _norm(w).split()
-        offset.append(len(voice))
-    to_script = _voice_to_script(script, voice)
-    out: list[int | None] = []
-    for b in beats:
-        span = b.get("word_span") if isinstance(b, dict) else None
-        if not (isinstance(span, (list, tuple)) and len(span) == 2
-                and all(isinstance(x, int) and not isinstance(x, bool) for x in span)
-                and 0 <= span[0] < span[1] <= len(words)):
-            out.append(None)
-            continue
-        lo, hi = offset[span[0]], offset[span[1]]
-        if lo >= hi or voice[lo:hi] != _norm(b.get("text")).split():
-            out.append(None)
-            continue
-        at = [to_script.get(p) for p in range(lo, hi)]
-        if any(p is None for p in at) or at != list(range(at[0], at[0] + len(at))):
-            out.append(None)
-            continue
-        owners = {sentence_of[p] for p in at}
-        out.append(owners.pop() if len(owners) == 1 else None)
-    return out
+    rows, _ = picture_sentence.read_plan(Path(run_dir))
+    return _literal_positions(Path(run_dir), rows, beats)
 
 
 def placed_verdicts(run_dir: Path | None, beats: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
-    """Each beat's verdict by word position (beat_sentences): a copy of its own sentence's verdict carrying the
-    placement {"by": PLACEMENT_BY, "sentence_index", "beat"} that src/reconstruction.approved requires; None when
-    the beat cannot be placed. The only source of a reconstruction exception's verdict."""
+    """A reconstruction may use only its own sentence's verdict placed by the voice timeline."""
     if run_dir is None:
         return [None] * len(beats)
-    verdicts = _record_verdicts(Path(run_dir)) or []
+    verdicts, _ = picture_sentence.read_plan(Path(run_dir))
     out: list[dict[str, Any] | None] = []
-    for b, i in zip(beats, beat_sentences(run_dir, beats)):
+    for b, i in zip(beats, _literal_positions(Path(run_dir), verdicts, beats)):
         if i is None:
             out.append(None)
             continue
@@ -804,12 +738,43 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
+def sentence_problems(record: dict[str, Any]) -> list[int]:
+    """Unproven photos and details, including the opening. A topic view suffices only for an abstract line."""
+    from .picture_checks import context
+    problems = []
+    for n, row in enumerate(record.get("beats") or [], 1):
+        if not isinstance(row, dict):
+            problems.append(n)
+            continue
+        if row.get("tier") in (MAP, GRAPHIC, ARCHIVE_FILM, RECONSTRUCTION) and not row.get("image"):
+            continue
+        valid = (row.get("beat") == n and row.get("image") in ("photo", "detail")
+                 and row.get("planned_visual") in VISUAL_CLASSES
+                 and isinstance(row.get("sentence"), str) and row["sentence"].strip()
+                 and all(isinstance(row.get(field), str) and len(row[field]) == 64 for field in ("sha256", "match_key"))
+                 and row.get("topic") is True)
+        grade = row.get("tier")
+        if not (valid and (row.get("match") == "fits" or (context(row) and grade != EXACT))
+                and grade in (EXACT, STAND_IN, HELD, DETAIL_CROP, SAME_KIND)
+                and (grade == DETAIL_CROP) == (row.get("image") == "detail")):
+            problems.append(n)
+    return problems
+
+
+def assessed(run_dir: Path, beats: list[dict[str, Any]], scenes: list[Path],
+             fit: dict[str, Any] | None, subject: str = "") -> dict[str, Any]:
+    """The final decisions for this cut, reconstructed without a model request."""
+    from . import beat_images, picture_checks
+    rows = coverage(beats, scenes, fit, planned_visuals(run_dir, beats, subject))
+    picture_checks.record(run_dir, beats, scenes, fit or {}, subject, rows)
+    return {"tiers": list(TIERS), "beats": rows, "summary": summary(rows), "match_version": beat_images.FIT_VERSION}
+
+
 def write(run_dir: Path, beats: list[dict[str, Any]], scenes: list[Path],
           fit: dict[str, Any] | None, subject: str = "") -> dict[str, Any]:
-    """Records the beats' coverage in run_dir/COVERAGE_FILE and returns it ({"beats", "summary"}). Never raises:
+    """Records the decisions for this exact plan in run_dir/COVERAGE_FILE and returns them. On an I/O error,
     a record that cannot be written is logged and still returned."""
-    rows = coverage(beats, scenes, fit, planned_visuals(run_dir, beats, subject))   # the plan's class (rc92)
-    record = {"tiers": list(TIERS), "beats": rows, "summary": summary(rows)}
+    record = assessed(run_dir, beats, scenes, fit, subject)
     try:
         from .atomic_files import write_json
         write_json(Path(run_dir) / COVERAGE_FILE, record)

@@ -242,7 +242,8 @@ def planner(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PICTURE_CASCADE", True, raising=False)
     scene_planner._folder_credits.cache_clear()
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
-        "checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r"})
+        "checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r",
+        "line": "against" if "unseen" in query.lower() else "fits", "something_to_see": True, "cut_off": False})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([], "no reference"))
     monkeypatch.setattr(image_gen, "illustrate_beat", lambda *a, **k: (None, {"reason": "no reference", "calls": 0}))
@@ -263,9 +264,10 @@ FILL = [f"The harbour wall stood firm in year {i}." for i in range(12)]
 def _plan(planner, visual):
     run = planner.tmp / f"run_{visual}"
     run.mkdir(parents=True, exist_ok=True)
-    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": [
-        {"sentence": UNSEEN, "kind": "unshown", "visual": visual}]}), encoding="utf-8")
     lines = ["The aqueduct strides across the valley.", UNSEEN] + FILL[:8]
+    verdicts = [{"sentence": s, "kind": "unshown" if s == UNSEEN else "shown",
+                 "visual": visual if s == UNSEEN else pc.NAMED_SUBJECT} for s in lines]
+    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": verdicts}), encoding="utf-8")
     photos = [_photo(planner.tmp / "x" / f"p{i}.jpg", size=(48, 48), colour=(20 * i % 255, 90, 40))
               for i in range(len(lines))]
     pool = photos + [planner.graphic]

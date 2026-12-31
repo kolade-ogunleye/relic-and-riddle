@@ -167,10 +167,12 @@ def judged(monkeypatch):
     monkeypatch.setattr(beat_images, "load_fit_cache", lambda: {})
     monkeypatch.setattr(beat_images, "save_fit_cache", lambda cache: None)
 
-    def fit(path, line, subject, cache, digest=None):
+    def look(path, query, **kwargs):
         words = set(Path(path).stem.lower().split("_"))
-        return {"fits": any(w in line.lower() for w in words if len(w) > 3), "reason": "judged", "cached": False}
-    monkeypatch.setattr(beat_images, "line_fit", fit)
+        shown = "hook" in words or any(w in query.lower() for w in words if len(w) > 3)
+        return {"checked": True, "shows": shown, "burned_in_text": False,
+                "line": "fits" if shown else "against", "reason": "judged"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
 
 
 def _beats(*lines):
@@ -534,7 +536,7 @@ def test_the_filler_graphic_is_not_placed_once_the_checks_stopped(tmp_path, judg
     record_graphic(numbers, code, {"builder": "numbers", "payload": {"stat_cards": [{"value": "18", "label": "levels"}]}})
     spare = _photo(tmp_path, "spare.jpg", 150)
     beats = _beats("A city underground.", "Air came down the shaft.", "A chapel was carved below.")
-    # Three new looks: beats 2 and 3, then the spare photo; the next look hits the budget and the checks stop.
+    # Three new looks: opening and beats 2 and 3; the next look hits the budget and the checks stop.
     out, report = scene_planner.fit_to_lines(beats, [hook, shaft, stable], [hook, shaft, stable, spare, spare, numbers],
                                              "Derinkuyu", durations=[3.0, 3.0, 9.0], max_calls=3)
     assert report["stopped"] and numbers not in out

@@ -118,6 +118,7 @@ def screen(monkeypatch, text, why, edge="inside", box=(100, 100, 900, 900)):
     def look(path, query, size=512, ask=None, own="", **_k):
         seen.append((Path(path).name, own))
         return {"checked": True, "shows": True, "burned_in_text": text, "reason": "the map", "text_reason": why,
+                "line": "fits" if own else "against", "cut_off": False, "something_to_see": True,
                 "text_edge": edge if text else "none", "text_box": list(box) if text else []}
     monkeypatch.setattr(beat_images.config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(beat_images, "picture_look", look)
@@ -200,6 +201,7 @@ def test_a_detail_of_the_map_keeps_its_names_and_an_older_refusal_is_not_read(tm
     palace = {beat_images.fit_key(beat_images_digest(photo), picture_coverage.CROP_QUESTION_KEY + PALACE["title"]): {
         "fits": False, "reason": NAMES}}
     assert picture_coverage.crop_look(photo, PALACE["title"], palace, tmp_path / "run")["fits"] is False
+    assert seen[-1] == (photo.name, "")  # a separate, fresh decision about this map as a palace picture
 
 
 def beat_images_digest(path):

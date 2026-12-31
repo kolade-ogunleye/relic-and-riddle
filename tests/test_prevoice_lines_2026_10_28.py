@@ -186,7 +186,7 @@ def test_abstract_sentences_are_never_sent_back(world):
 def test_a_sentence_the_model_skips_is_not_sent_back(world, monkeypatch):
     monkeypatch.setattr("src.free_llm.call", lambda *a, **k: prevoice_lines.LineReport(lines=[]))
     out = world.check(_payload())
-    assert world.revisions == [] and out[prevoice_lines.STAGE]["unshown"] == []
+    assert world.revisions == [] and prevoice_lines.STAGE not in out   # an incomplete answer cannot be reused
 
 
 def test_no_verdict_means_the_verified_script_goes_on_unstamped(world):

@@ -109,7 +109,9 @@ def looks(monkeypatch, line: str, shown_by: set[str]):
     def look(path, query, size=512, ask=None, **_k):
         asked.append(Path(path).name)
         ok = line not in str(query) or Path(path).name in shown_by
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False,
+                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     return asked
 
@@ -518,7 +520,9 @@ def test_fruitless_beats_never_leave_a_later_beat_unjudged(tmp_path, monkeypatch
         line = next((b["text"] for b in beats if b["text"] in str(query)), "")
         asked.add((Path(path).name, line))
         ok = (Path(path).name, line) in fits
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False,
+                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     out, report = scene_planner.fit_to_lines(beats, list(paths[:12]), list(paths), "the site", line_beat=line_beat,
                                              max_calls=30, swaps=3, work_dir=tmp_path / "run")
@@ -626,7 +630,9 @@ def test_a_second_pass_still_repairs_the_later_beats(tmp_path, monkeypatch, widt
     def look(path, query, size=512, ask=None, **_k):
         line = next((b["text"] for b in beats if b["text"] in str(query)), "")
         ok = (Path(path).name, line) in fits
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False,
+                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     scene_planner.fit_to_lines(beats, list(scenes), list(scenes) + spare, "the site", work_dir=tmp_path / "run1")
     line_beat = {fetched[k - 4]: k + 1 for k in range(4, n)}

@@ -296,8 +296,9 @@ def fit(tmp_path, monkeypatch):
     def look(path, query, size=512, ask=None, **_k):
         name = Path(path).name
         looks.append((name, query))
-        shows = (name == "shaft.jpg" and "shafts" in query)
-        return {"checked": True, "shows": shows, "burned_in_text": False, "reason": f"{name} does not show it"}
+        shows = (name == "shaft.jpg" and "shafts" in query) or (name == "hook.jpg" and query == HOOK)
+        return {"checked": True, "shows": shows, "burned_in_text": False, "line": "fits" if shows else "against",
+                "reason": f"{name} does not show it"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     yield SimpleNamespace(p=lambda n: folder / n, looks=looks)
     scene_planner._folder_credits.cache_clear()
@@ -307,18 +308,22 @@ def _beats(*lines):
     return [{"start": 3.0 * i, "end": 3.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
 
 
-def test_an_unrelated_pick_gives_way_to_a_related_shot_from_what_is_known(fit):
+@pytest.mark.parametrize("allowance", [4, 7])
+def test_an_unrelated_pick_gives_way_to_a_related_shot_from_what_is_known(fit, allowance):
     p = fit.p
-    # Stand-in lane (2026-12-18): step 1 now asks about every unused photo while the run has looks to spare; here the
-    # last one is kept for beat 4 (its own line, not yet judged), so the stable is not asked about and the related tier
-    # reads what is known (with a look to spare, the stable is asked first, and a photo a look judged wrong is never
-    # the related one, as below).
+    # Four looks cover the opening and three planned shots. Seven also cover a spare and both
+    # remaining fallbacks. A related shot still needs its own positive look to earn a fit.
     beats = _beats(HOOK, SHAFT, STORES, "Its shafts reach down eight levels.")
     out, report = scene_planner.fit_to_lines(beats, [p("hook.jpg"), p("shaft.jpg"), p("panel.jpg"), p("shaft.jpg")],
                                              [p(n) for n in ("hook.jpg", "shaft.jpg", "panel.jpg", "rock.jpg", "stable.jpg")],
-                                             "A rock-cut city", swaps=1, max_calls=4)
-    assert out[2] == p("stable.jpg")                         # its record names the livestock; no look was asked of it
-    assert ("stable.jpg", STORES) not in fit.looks and ("rock.jpg", STORES) in fit.looks
+                                             "A rock-cut city", swaps=1, max_calls=allowance)
+    assert out[2] == p("stable.jpg")   # its record names the livestock
+    assert 3 not in report["fits"] and report["judged"] <= allowance
+    if allowance == 4:
+        assert ("stable.jpg", STORES) not in fit.looks and report["stopped"].startswith("call budget")
+    else:
+        assert fit.looks.index(("rock.jpg", STORES)) < fit.looks.index(("stable.jpg", STORES))
+        assert not report["stopped"] and report["match_keys"][2]
     [entry] = report["unshown"]
     assert entry["fallback"] == "related" and report["related"] == [{"beat": 3, "from": "panel.jpg", "to": "stable.jpg"}]
     assert "a related photo of what it names is shown instead" in scene_planner.fit_note(report)

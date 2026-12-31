@@ -237,7 +237,10 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
 | `src/picture_card.py` | A topic's pictures in the navigator: on and off by tapping, questions one at a time (rc93). |
 | `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
+| `src/picture_checks.py` | Checks each planned still against all the words spoken over it and records the decision for that file. |
+| `src/picture_match.py` | Checks the archive description and photo review for the precise frame shown under a sentence. |
 | `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
+| `src/picture_sentence.py` | Finds the complete spoken sentences under each picture using the recorded word offsets. |
 | `src/picture_set.py` | A topic's pictures and the state of each: used, off, a question, not usable (rc93). |
 | `src/platform_copy.py` | Each platform's own caption for one post, derived from the reviewed one; identical texts across platforms are not sent (release, 2026-12-05). |
 | `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |

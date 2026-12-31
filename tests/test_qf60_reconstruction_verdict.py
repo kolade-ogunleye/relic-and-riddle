@@ -264,7 +264,7 @@ def _planner_world(tmp_path, monkeypatch, cap):
     monkeypatch.setattr(config, "MAX_GAP_IMAGES_PER_RUN", cap, raising=False)
     scene_planner._folder_credits.cache_clear()
     monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
-        "checked": True, "shows": False, "burned_in_text": False, "reason": "not that"})
+        "checked": True, "shows": False, "burned_in_text": False, "line": "against", "reason": "not that"})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: {"facts": []})
     monkeypatch.setattr(image_gen, "spec_from_facts", lambda line, *a, **k: (
         {"era": "classical_antiquity", "required": ["bronze gears"], "fact_ids": ["F1"], "line": line}, ""))
@@ -317,6 +317,9 @@ def _fit(tmp_path, monkeypatch, beats, run):
     out: dict = {}
     for s in seen:
         out[s["line"]] = out.get(s["line"], False) or s["granted"]
+    if not (run / "words.json").is_file():
+        assert not seen    # No verified placement, so do not even ask for reconstruction.
+        return {}
     assert set(out) == {b["text"] for b in beats[1:]}, "every beat after the hook is asked"
     return out
 
@@ -333,7 +336,8 @@ def test_fit_to_lines_illustrates_a_real_beat_split_as_a_reconstruction(tmp_path
     sentences = (aqueduct, RECONSTRUCTED, *fill)
     run, beats, mapped = _split(tmp_path, *sentences, verdicts=[
         {"sentence": aqueduct, "kind": "shown", "visual": pc.NAMED_SUBJECT},
-        {**verdict(RECONSTRUCTED), "kind": "unshown"}])
+        {**verdict(RECONSTRUCTED), "kind": "unshown"},
+        *({"sentence": s, "kind": "unshown", "visual": pc.NAMED_SUBJECT} for s in fill)])
     inside = [k for k, o in enumerate(_owners(beats, *sentences)) if o == {1}]
     assert len(inside) >= 2 and all(beats[k]["text"] != RECONSTRUCTED for k in inside)
     assert all(mapped[k]["placement"]["sentence_index"] == 1 for k in inside)

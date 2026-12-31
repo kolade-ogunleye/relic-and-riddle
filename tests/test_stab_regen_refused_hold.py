@@ -54,7 +54,9 @@ def looks(monkeypatch, shown_by: set[str]):
     def look(path, query, size=512, ask=None, **_k):
         asked.append(Path(path).name)
         ok = UNSHOWN not in str(query) or Path(path).name in shown_by
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False,
+                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     return asked
 
@@ -151,7 +153,9 @@ def test_a_fruitless_search_leaves_a_look_for_every_later_photo_beat(tmp_path, m
             ok = Path(path).name == pool[9].name
         else:
             ok = True
-        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+        return {"checked": True, "shows": ok, "burned_in_text": False,
+                "reason": "it" if ok else "not that", "line": "fits" if ok else "against",
+                "something_to_see": True, "cut_off": False}
     monkeypatch.setattr(beat_images, "picture_look", look)
     beats = beats_for(9, 2)
     beats[5]["text"] = wrong

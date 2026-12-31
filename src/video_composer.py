@@ -8734,6 +8734,7 @@ class VideoComposer:
         act_cuts: list[float] | None = None,
         opening_card: Path | None = None,
         caption_offset_s: float = 0.0,
+        picture_sentences: dict[str, Any] | None = None,
     ) -> Path:
         """
         end_card: non-empty ends a Reel on the loop bridge after the narration (src/end_card.py loop_bridge,
@@ -9168,6 +9169,8 @@ class VideoComposer:
             shown.append([str(scene_images[-1]), start, past])
             if not opening_card:
                 shown.append([str(scene_images[0]), start + incoming, past])
+        if picture_sentences is not None:
+            manifest["picture_sentences"] = picture_sentences
         manifest["scene_frames"] = shown
         # the clips shorter than their time on screen (a frozen last frame; release.clip_length_check)
         manifest["clips_frozen"] = [

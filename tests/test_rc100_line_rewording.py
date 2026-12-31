@@ -82,6 +82,20 @@ def test_the_log_names_the_photo_that_was_refused_for_the_words_it_would_take(tm
 
 
 # ------------------------------------------------------------------ which line, and which sentence
+@pytest.mark.parametrize("fault", [
+    {"missing_plan": True},
+    {"picture_lines": [{"beat": 3, "match": "against", "sentence": "A different claim."}]},
+    {"picture_lines": [{"beat": 6, "match": "unjudged", "sentence": "A complete sentence."}]},
+    {"picture_lines": [{"beat": 6, "match": "neutral", "sentence": ""}]},
+])
+def test_no_second_script_or_voice_while_another_picture_problem_remains(tmp_path, fault):
+    beats, scenes, durations, _words, pool = _plan(tmp_path)
+    gate = _judge(beats, scenes, durations)
+    assert lw.asked_line({**gate, **fault}, beats, scenes, pool) is None
+    alone = {"beat": 6, "match": "against", "sentence": "A complete sentence."}
+    assert lw.asked_line({**gate, "picture_lines": [alone]}, beats, scenes, pool)["beat"] == 6
+
+
 def test_the_one_line_and_the_photos_the_video_does_not_show(tmp_path):
     beats, scenes, durations, _words, pool = _plan(tmp_path)
     asked = lw.asked_line(_judge(beats, scenes, durations), beats, scenes, [*pool, scenes[1]])
@@ -439,6 +453,8 @@ def test_the_real_plan_gate_names_the_line(tmp_path, monkeypatch, db):
     monkeypatch.setattr(main, "segment_beats", lambda *a, **k: [dict(b) for b in beats])
     monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
         plan_of(media, feedback), [b["end"] - b["start"] for b in beats_], "n"))
+    from tests.stand_ins import recorded_lines
+    recorded_lines(tmp_path / "run", lines, words)
     db.create_run("r_gate", "01_topic")
     with pytest.raises(MissingAssetsError) as refused:
         coord._render_approve_publish({"id": "01_topic", "title": "The site"}, "r_gate", tmp_path / "run",

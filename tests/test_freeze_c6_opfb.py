@@ -378,6 +378,8 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
     db.create_run("fu1", "01_topic")
     run_dir.mkdir(parents=True, exist_ok=True)
     payload = dict(curated_payload, caption="Story.")
+    from tests.stand_ins import checked_photos
+    checked_photos(monkeypatch, run_dir, ["A door."])
     coord._render_approve_publish({"id": "01_topic"}, "fu1", run_dir, payload, [topic_img, beat_img], topic_img,
                                   tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, dry_run, None)
     return run_dir, payload

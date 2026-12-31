@@ -599,7 +599,7 @@ def test_the_render_stage_asks_the_line_check_within_a_run_budget(db, monkeypatc
     monkeypatch.setattr(main.beat_images, "save_fit_cache", lambda cache: saved.append(dict(cache)))
     asked = []
 
-    def line_fit(path, line, subject, cache, digest=None):
+    def line_fit(path, line, subject, cache, digest=None, **kwargs):
         asked.append((Path(path).name, line))
         assert digest                                     # hashed once, by the caller
         return {"fits": Path(path).name == "c.jpg", "reason": "r", "cached": False}

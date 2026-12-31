@@ -54,7 +54,8 @@ class Looks:
         if self.down:
             return {"checked": False, "shows": False, "burned_in_text": False, "reason": "unavailable"}
         ok = source(path) not in self.bad if crop else str(query).strip() not in self.unshown
-        return {"checked": True, "shows": ok, "burned_in_text": False,
+        return {"checked": True, "shows": ok, "burned_in_text": False, "something_to_see": True,
+                "line": "fits" if ok else "against", "cut_off": False,
                 "reason": "it" if ok else "a crowd with umbrellas on a wet modern street"}
 
 
@@ -539,8 +540,9 @@ def test_the_run_settles_after_the_hold(tmp_path, monkeypatch, db):
 
 
 def test_the_render_loop_passes_the_rounds_and_the_last_round_on():
+    import re
     source_text = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
-    assert source_text.count("judged=judged, last=attempt == 3,") == 2          # the plan and the caption re-plan
+    assert len(re.findall(r"judged=judged,\s+last=attempt == 3,", source_text)) == 2  # the plan and the caption re-plan
     assert source_text.count("settle=settle(candidates, ") == 2
     assert "planned_on(where, origin)" in source_text and "once=True)" in source_text
     assert "said_by[k]: planned[k]" in source_text
@@ -582,6 +584,8 @@ def loop(db, monkeypatch, tmp_path, found, placed=True):
         return list(found), credits
     monkeypatch.setattr(main.beat_images, "source_gaps", search)
     payload = {"title": "T", "caption": "Story.", "narration": " ".join(lines)}
+    from tests.stand_ins import recorded_lines
+    recorded_lines(tmp_path / "run", lines, words)
     db.create_run("r_gap", "01_topic")
 
     def run():
@@ -609,8 +613,10 @@ def test_nothing_found_or_used_ends_the_run_as_before_after_one_search(db, monke
     new = tmp_path / "found" / "gap03_1.jpg"
     new.parent.mkdir()
     Image.effect_noise((90, 120), 90).convert("RGB").save(new)
-    monkeypatch.setattr(beat_images, "line_fit", lambda *a, **k: {"fits": False, "reason": "r", "cached": True})
     renders, _payload, run, searches = loop(db, monkeypatch, tmp_path, [new] if found else [], placed=False)
+    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, **kw: {
+        "checked": True, "burned_in_text": False, "reason": "r", "shows": "bare line" not in q,
+        "line": "against" if "bare line" in q else "fits"})
     with pytest.raises(MissingAssetsError, match="a photo shown again: beat 3 repeats beat 1.*What to do: "):
         run()
     assert renders == [] and len(searches) == 1

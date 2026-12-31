@@ -38,6 +38,10 @@ def asked_line(gate: Mapping[str, Any], beats: Sequence[Mapping[str, Any]], scen
     if len(again) != 1:
         return None
     beat = next(iter(again))
+    if gate.get("missing_plan") or any(
+            not isinstance(r, dict) or r.get("beat") != beat or r.get("match") not in ("neutral", "against")
+            or not r.get("sentence") for r in gate.get("picture_lines") or []):
+        return None
     if any(beat not in h or len(h) < 2 for h in holds) or not 1 < beat <= len(beats):   # never the hook
         return None
     shown = {picture_id(Path(p)) for p in scenes}

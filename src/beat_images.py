@@ -24,6 +24,7 @@ from . import commons
 from . import config
 from . import museum_sources
 from . import photo_pool
+from . import picture_match, prompt_fence
 from .llm import LLMError, degenerate_reason, structured_call, task as llm_task, verdict_reason
 from .models import BeatQueries
 
@@ -80,11 +81,17 @@ class PictureVerdict(BaseModel):
                                     f"{REASON_WORDS} words.")
 
 
-class DetailVerdict(PictureVerdict):
+class LineVerdict(PictureVerdict):
+    """A photo may show the topic yet fail to show the words spoken over it."""
+    shows_subject: bool = Field(strict=True)
+    burned_in_text: bool = Field(strict=True)
+    line: str = Field(json_schema_extra={"enum": list(picture_match.DECISIONS)})
+
+
+class DetailVerdict(LineVerdict):
     """What the look at a detail crop answers beside the usual (rc98, picture_coverage.crop_question)."""
-    something_to_see: bool = True
-    line: str = Field("fits", json_schema_extra={"enum": ["fits", "neutral", "against"]})
-    cut_off: bool = False
+    something_to_see: bool = Field(strict=True)
+    cut_off: bool = Field(strict=True)
 
 
 PICTURE_SYSTEM = ("You judge whether a photograph shows the subject a documentary beat was looking for. Judge the picture "
@@ -154,7 +161,7 @@ def _text_fields(verdict: "PictureVerdict") -> Dict[str, Any]:
 
 @llm_task("picture_check")   # the run's call log and timings name these calls (they were "other")
 def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "",
-                 schema: type[PictureVerdict] = PictureVerdict) -> dict[str, Any]:
+                 schema: type[PictureVerdict] = PictureVerdict, mark: str = "") -> dict[str, Any]:
     """One look at the pixels: {"checked", "shows", "burned_in_text", "reason", "text_reason", "text_edge",
     "text_box", "edge_object", "object_edge", "object_box"}, the picture sent at `size` px on its long side. A
     check that fails is asked once more (not when the billed key has already been tried twice: the same wait
@@ -204,6 +211,11 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
                 continue
             log.warning("Picture check for %s could not run (%s); the picture is not used.", path.name, e)
             return {"checked": False, "shows": False, "burned_in_text": False, "reason": UNAVAILABLE}
+        if mark:
+            try:
+                prompt_fence.check_reply(answer, mark)
+            except prompt_fence.FenceEchoed:
+                return {"checked": False, "shows": False, "reason": "repeated the picture record marker"}
         mine = ""
         if own and answer.burned_in_text and own_lettering.only_own(answer.text_reason):
             # the map's place names, the page's writing: told not to be text, and said to be it all the same
@@ -311,28 +323,69 @@ OBJECT_PREFIX = "foreign object along an edge: "
 # repair after the render picked the Pantheon again. The same light-model look as above, asked about the line.
 # Each verdict is kept by the photo's hash and the line's words, so a resume, a re-render or a regeneration
 # that keeps the script pays nothing again. FIT_VERSION changes when the question does.
-FIT_VERSION = 1
+FIT_VERSION = 4
 FIT_CACHE_FILE = config.BASE_DIR / "cache" / "picture_fit.json"
 _fit_lock = threading.Lock()
 
 
-def fit_question(line: str, subject: str) -> str:
-    """What the light model is asked about a photo and its line: what the line says, not merely the topic."""
-    return (f"Narration line of a short documentary about {subject or 'history'}: \"{line.strip()}\"\n"
-            "Does this picture show what this line says? A line that names something that can be seen (a place, "
-            "building, object, material, event or process) needs a picture of that thing itself; a picture of the "
-            "documentary's subject is not enough, and a different building, place or era than the one the line names "
-            "does not show it (shows_subject false). A line about an idea, a number or a question, with nothing named "
-            "to see, is shown by a picture of the documentary's subject. Judge the picture, not its title.")
+def fit_question(line: str, subject: str, evidence: str = "", mark: str = "", context: str = "") -> str:
+    """The file record helps identify an object or event. It cannot make an invisible detail visible."""
+    mark = mark or prompt_fence.new_token()
+    return "\n".join((
+        prompt_fence.fence_note(mark),
+        prompt_fence.fence("documentary_topic", subject or "history", mark),
+        prompt_fence.fence("narration", line.strip(), mark),
+        prompt_fence.fence("archive_record", evidence or "(none)", mark),
+        prompt_fence.fence("identification_only", context, mark) if context else "",
+        "Use neighboring sentences only to identify a reference such as 'this stone' or 'the photographs'. "
+        "Require that same object, even if it is named only in the next sentence. Judge only the narration "
+        "over this picture. Do not require a picture of what happens before or after it.",
+        "Judge only the visible frame. Use the record and readable labels as evidence of which object, event, "
+        "date and place it shows. A title or earlier review cannot supply a missing detail. Compare dates in "
+        "context. A photograph made earlier can be shown later. A different flight is a different event.",
+        "Read the complete sentence or sentences. Questions, numbers and comparisons can name something visible. "
+        "When the words name an object, part, action or event, a picture of the documentary's subject is not enough. "
+        "Check the particular object and distinctive details, or the stated kind and period for a general example. "
+        "A mask and a sculpted head are different. A view of a site alone does not show a discovery there.",
+        "shows_subject: does the image show the topic or what the narration names? "
+        "line: fits if it visibly shows what the words name, neutral if it shows only the topic, "
+        "against if it is unrelated, another object or contradicts the words. For a purely abstract line "
+        "with nothing visible to identify, a clear view of the subject is neutral. "
+        "Never report fits for a different object, even another part of the same site.",
+    ))
 
 
 def _line_words(line: str) -> str:
     return " ".join((line or "").lower().split())
 
 
-def fit_key(digest: str, line: str) -> str:
-    import hashlib
-    return hashlib.sha256(f"{FIT_VERSION}|{digest}|{_line_words(line)}".encode("utf-8")).hexdigest()
+def fit_key(digest: str, line: str, subject: str = "", evidence: str = "", view: str = "photo",
+            context: str = "") -> str:
+    return picture_match.key(FIT_VERSION, digest, line, subject, evidence, view, context)
+
+
+def fit_record(cache: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """An incomplete, incompatible or contradictory cache row is a miss, even under a current key."""
+    row = cache.get(key)
+    if (not isinstance(row, dict) or row.get("v") != FIT_VERSION or row.get("key") != key
+            or row.get("line_fit") not in picture_match.DECISIONS or type(row.get("topic")) is not bool
+            or type(row.get("screen_blocked")) is not bool
+            or type(row.get("fits")) is not bool or not isinstance(row.get("reason"), str)):
+        return None
+    if row["screen_blocked"] and (row["topic"] or row["line_fit"] != "fits"):
+        return None
+    if row["fits"] != (row["topic"] and row["line_fit"] == "fits"):
+        return None
+    return {"fits": row["fits"], "line": row["line_fit"], "reason": row["reason"], "topic": row["topic"],
+            "key": key, "cached": True, "screen_blocked": row.get("screen_blocked") is True}
+
+
+def cached_fit(cache: dict[str, Any], path: Path, digest: str, line: str, subject: str,
+               context: str = "") -> dict[str, Any] | None:
+    evidence = picture_match.record(path)
+    if not digest or evidence is None:
+        return None
+    return fit_record(cache, fit_key(digest, line, subject, evidence, context=context))
 
 
 def load_fit_cache() -> Dict[str, Any]:
@@ -356,31 +409,36 @@ def save_fit_cache(cache: Dict[str, Any]) -> None:
 
 
 def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
-             digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """{"fits", "reason", "cached"} for a photo under a narration line, or None when nobody could look (the check
-    is off, or the light model could not run: the caller keeps its plan, and the judge after the render still
-    looks). A verdict in `cache` costs nothing; a new one is one light-model call, added to `cache`. `digest`: the
-    photo's sha256 when the caller already has it."""
+             digest: Optional[str] = None, *, context: str = "") -> Optional[Dict[str, Any]]:
+    """Only an explicit fit on the actual frame and sentence earns exact. Neutral means topic only."""
     from .credits import sha256_file
     digest = digest or sha256_file(path)
-    if not digest:
+    evidence = picture_match.record(Path(path))
+    if not digest or not line.strip() or evidence is None:
         return None
-    key = fit_key(digest, line)
-    hit = cache.get(key)
-    if isinstance(hit, dict) and "fits" in hit:
-        return {"fits": bool(hit["fits"]), "reason": verdict_reason(hit.get("reason")), "cached": True}
+    key = fit_key(digest, line, subject, evidence, context=context)
+    hit = fit_record(cache, key)
+    if hit:
+        return hit
+    mark = prompt_fence.new_token()
     try:
-        look = picture_look(Path(path), line, ask=fit_question(line, subject))
-    except (OSError, ValueError) as e:  # an unreadable picture: not looked at
+        look = picture_look(Path(path), line, ask=fit_question(line, subject, evidence, mark, context),
+                            schema=LineVerdict, mark=mark)
+    except (OSError, ValueError) as e:
         log.info("Picture %s could not be looked at against its line (%s).", Path(path).name, e)
         return None
-    if not look.get("checked"):
+    answer = picture_match.decision(look)
+    if answer is None:
         return None
-    reason = str(look.get("reason") or "")
-    if not look.get("invalid"):   # an answer that could not stand is used once, never kept (picture_look)
-        cache[key] = {"fits": bool(look["shows"]), "reason": reason, "file": Path(path).name,
-                      "line": _line_words(line)[:160], "v": FIT_VERSION}
-    return {"fits": bool(look["shows"]), "reason": reason, "cached": False}
+    topic = look["shows"] and not look["burned_in_text"]
+    reason = verdict_reason(str(look.get("reason") or ""))
+    fit = topic and answer == "fits"
+    blocked = bool(look["shows"] and look["burned_in_text"] and answer == "fits")
+    cache[key] = {"fits": fit, "topic": topic, "line_fit": answer, "reason": reason, "file": Path(path).name,
+                  "screen_blocked": blocked,
+                  "line": _line_words(line)[:160], "v": FIT_VERSION, "key": key}
+    return {"fits": fit, "line": answer, "reason": reason, "topic": topic,
+            "key": key, "cached": False, "screen_blocked": blocked}
 
 
 # The 9:16 window a wide photo is shown through (Q-01, lander ruling 2026-12-08): the Reel's centred crop cut the sign

@@ -72,6 +72,8 @@ def test_making_a_run_draws_its_carousel_for_review_only_and_records_its_photos(
     run_dir = tmp_path / "run"
     (run_dir / "carousel").mkdir(parents=True)
     (run_dir / "carousel" / "carousel_slide_01.jpg").write_bytes(b"an earlier make of this run")
+    from tests.stand_ins import checked_photos
+    checked_photos(monkeypatch, run_dir, ["A door."])
     payload = dict(curated_payload, caption="Story.")
 
     monkeypatch.setattr(main.QualityAuditor, "audit_carousel_slides", lambda self, d, payload=None: {"issues": []})

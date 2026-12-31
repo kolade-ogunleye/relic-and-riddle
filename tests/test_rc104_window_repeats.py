@@ -141,8 +141,24 @@ def test_measured_repeats_ignore_drawings_and_broken_lineage_without_losing_othe
     assert beat_images.mismatched_beats(report) == [1, 4]
 
 
-def test_separate_matching_border_text_does_not_make_two_pictures_the_same(tmp_path, monkeypatch):
+@pytest.mark.parametrize("edges", ["sides", "top_bottom"])
+def test_separate_matching_border_text_does_not_make_two_pictures_the_same(tmp_path, monkeypatch, edges):
     a, b = _texture(20), _texture(21)
-    b[:60] = a[:60]
-    b[-60:] = a[-60:]
+    if edges == "sides":
+        b[:, :16] = a[:, :16]
+        b[:, -16:] = a[:, -16:]
+    else:
+        b[:60] = a[:60]
+        b[-60:] = a[-60:]
     assert not _review(tmp_path, monkeypatch, [a, b]).issues
+
+
+@pytest.mark.parametrize("description", [
+    "a generic photo of repeated columns", "a generic photo showing identical arches",
+])
+def test_repeated_architectural_details_are_not_a_repeated_shot(description):
+    issue = QAIssue(beat=2, severity="minor", issue=description)
+    assert not beat_images.mismatched_beats(QAReport(issues=[issue], summary=""))
+    assert not beat_images.shown_again(description)
+    assert video_qa._downgradable(issue.model_dump(), "same_kind", None)
+    assert beat_images.shown_again(f"{description} repeats the frame from beat 1.")

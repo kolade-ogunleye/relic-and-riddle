@@ -1085,9 +1085,15 @@ _REPEAT = re.compile(r"\b(?:re-?us(?:e|ed|es|ing)|repeat\w*|identical|duplicat\w
                      r"|same (?:\w+ )?(?:shot|image|photo|photograph|picture|footage|frame|view|still|clip))\b", re.I)
 
 
+# A pattern visible within a single shot does not say that the shot was reused.
+_PATTERN_IN_VIEW = re.compile(
+    r"\b(?:of|shows?|showing|depicts?|depicting|with)\s+(?:repeated|repeating|identical|duplicated)\s+"
+    r"(?=arches|columns|pillars|tiles|patterns|motifs|windows|rows|shapes|lines|symbols)\b", re.I)
+
+
 def repeat_finding(text: str) -> bool:
     """True when a video-check finding says a picture is shown again (a repeat), whatever else it says."""
-    return bool(_REPEAT.search(text or ""))
+    return bool(_REPEAT.search(_PATTERN_IN_VIEW.sub(" ", text or "")))
 
 
 def shown_again(text: str) -> bool:

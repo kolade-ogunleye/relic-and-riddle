@@ -50,9 +50,12 @@ def _same_view(first: Features, later: Features) -> bool:
     for points_in_view in (left[aligned], right[aligned]):
         if cv2.contourArea(cv2.convexHull(points_in_view)) < .10 * AREA:
             return False
-        # Matching headers and footers can span the frame but leave no evidence inside it.
-        if sum(HEIGHT * .20 < y < HEIGHT * .80 for y in points_in_view[:, 1]) < 3:
-            return False
+    # Matching borders can span both frames. Require corresponding points in the interior of both.
+    inside = aligned.copy()
+    for x, y in (left.T, right.T):
+        inside &= (x > WIDTH * .15) & (x < WIDTH * .85) & (y > HEIGHT * .20) & (y < HEIGHT * .80)
+    if inside.sum() < 3:
+        return False
     corners = np.float32([[0, 0], [WIDTH, 0], [WIDTH, HEIGHT], [0, HEIGHT]])
     mapped = cv2.transform(corners[None], matrix)[0]
     common = cv2.intersectConvexConvex(corners, mapped)[0]

@@ -3821,7 +3821,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         expires instead (K1). False when a waiter for it already runs in this process."""
         from contextlib import ExitStack
 
-        from .credits import UNDO_KEPT_EXPIRED, kept_photo_undo_deadline
+        from .credits import kept_photo_undo_deadline
         from .publication_lock import publication_lock
         key = f"photo:{topic_dir.name}:{revision}"
         if not claim(key):
@@ -3835,7 +3835,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .asset_pipeline import pool_busy
             expired = clock.time() >= kept_photo_undo_deadline(topic_dir, revision)
             if pool_busy(topic_dir):
-                return UNDO_KEPT_EXPIRED if expired else None   # marker and archive go at the next drop or tap
+                return None   # expire the marker and archive under the pool lock before reporting completion
             with ExitStack() as stack:
                 try:   # held for a moment by a run starting or a photo tap: tried again
                     stack.enter_context(publication_lock(db.db_path, "topic-images:" + topic_dir.name))
@@ -3846,7 +3846,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 try:
                     return undo_photo_drop(topic_dir, revision, wait=0)   # past its cap this only expires it
                 except PoolBusy:   # a fetch took the pool since the check above
-                    return UNDO_KEPT_EXPIRED if expired else None
+                    return None
 
         def run_later():
             try:

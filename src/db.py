@@ -746,10 +746,10 @@ class PipelineDatabase:
 
     def record_topic_status(self, topic_id: str, status: str, run_id: Optional[str] = None):
         with self._conn() as conn:
-            if run_id and status in ("failed", "rejected", "queued", "cancelled", "fact_starved"):
+            if run_id:
                 from . import booked_version
                 conn.execute("BEGIN IMMEDIATE")
-                if booked_version.restored(conn, topic_id, run_id):
+                if booked_version.discarded(conn, run_id):
                     return
             cur = conn.execute("""
             UPDATE topics
@@ -996,7 +996,7 @@ class PipelineDatabase:
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
             from . import booked_version
-            if status == "producing" and booked_version._get(conn, booked_version.RETURNED + run_id):
+            if status == "producing" and booked_version.discarded(conn, run_id):
                 # Roll the update back before any worker can claim or change the discarded cut.
                 raise booked_version.DiscardedCut(booked_version.DISCARDED)
             if status in booked_version.STOPPED:
@@ -1016,7 +1016,7 @@ class PipelineDatabase:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
             from . import booked_version
-            if booked_version.blocked(conn, run_id):
+            if booked_version.blocked(conn, run_id) or not booked_version.approved(conn, self, run_id):
                 return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))
@@ -2179,6 +2179,11 @@ class PipelineDatabase:
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
+            if row["kind"] == "reel" and row["status"] == "blocked" and status == "pending":
+                if not booked_version.approved(conn, self, row["run_id"]):
+                    return False
+                if expired and not booked_version.rebooking(row, status, due_at):
+                    return False
             cur = conn.execute("""
             UPDATE scheduled_posts SET status = ?, due_at = COALESCE(?, due_at),
                    detail_json = COALESCE(?, detail_json), files_json = COALESCE(?, files_json),

@@ -42,9 +42,9 @@ def booked(db, tmp_path, monkeypatch):
     return SimpleNamespace(c=c, db=db, due=due, reel=reel, slides=slides, root=tmp_path)
 
 
-def _start(b):
+def _start(b, run=NEW):
     assert b.c.prepare_new_version(OLD) is None
-    b.db.create_run(NEW, TOPIC, settings={f"version-of:{NEW}": OLD, f"run_mode:{NEW}": "live"})
+    b.db.create_run(run, TOPIC, settings={f"version-of:{run}": OLD, f"run_mode:{run}": "live"})
 
 
 def _slots(db):
@@ -81,10 +81,10 @@ CAPTION = ("On the far side of the quarry, an unfinished monument still lies in 
            "where workers began to carve it from the bedrock.")
 
 
-def _new_cut(b, decision: str | None = "approved", master=None, actor="operator"):
+def _new_cut(b, decision: str | None = "approved", master=None, actor="operator", run=NEW):
     from PIL import Image
 
-    folder = b.root / NEW
+    folder = b.root / run
     folder.mkdir()
     if not master:
         master = folder / "new-master.mp4"
@@ -93,11 +93,11 @@ def _new_cut(b, decision: str | None = "approved", master=None, actor="operator"
     deck.mkdir()
     for n in range(1, 8):
         Image.new("RGB", (54, 96), (40, n * 20, 80)).save(deck / f"carousel_slide_{n:02d}.jpg")
-    b.db.update_run(NEW, "pending_approval", master_video_path=master,
+    b.db.update_run(run, "pending_approval", master_video_path=master,
                     script_payload={"caption": CAPTION, "carousel_caption": "The unfinished monument in seven photos."})
-    b.db.record_approval(NEW, TOPIC)
+    b.db.record_approval(run, TOPIC)
     if decision:
-        assert b.db.update_approval_decision(NEW, decision, actor)
+        assert b.db.update_approval_decision(run, decision, actor)
     return folder
 
 
@@ -837,6 +837,91 @@ def test_a_resume_that_passed_its_first_check_before_reversion_cannot_claim_a_di
         b.db.update_run(NEW, "producing")
     assert b.db.get_run(NEW)["status"] == "timed_out"
     assert b.db.get_topic_by_id(TOPIC)["last_run_id"] == OLD
+
+
+@pytest.mark.parametrize("stage", ["working", "scheduled"])
+@pytest.mark.parametrize("late", ["failed", "rejected", "queued", "cancelled", "fact_starved", "in_production"])
+def test_a_discarded_cut_cannot_write_over_a_later_owner(booked, stage, late):
+    b = booked
+    _start(b)
+    b.db.update_run(NEW, "failed")
+    later = "later_cut"
+    _start(b, run=later)
+    b.db.record_topic_status(TOPIC, "in_production", later)
+    _new_cut(b, run=later)
+    if stage == "scheduled":
+        b.c.schedule_run(later)
+    before = b.db.get_topic_by_id(TOPIC)
+    b.db.record_topic_status(TOPIC, late, NEW)
+    assert b.db.get_topic_by_id(TOPIC) == before
+    if stage == "working":
+        b.c.schedule_run(later)
+    assert {p["run_id"] for p in b.db.list_scheduled_posts()} == {later}
+    assert b.db.booking_open(b.reel, owner=later)
+    assert TOPIC not in {t["id"] for t in b.db.ranked_topics()}
+
+
+def _damage_approval(db, owner, damage):
+    if damage == "reset":
+        db.reset_approval(owner)
+    else:
+        with db._conn() as conn:
+            if damage == "missing":
+                conn.execute("DELETE FROM approvals WHERE run_id=?", (owner,))
+            if damage == "rejected":
+                conn.execute("UPDATE approvals SET decision='rejected' WHERE run_id=?", (owner,))
+            if damage == "revision":
+                conn.execute("UPDATE approvals SET revision=revision+1 WHERE run_id=?", (owner,))
+
+
+@pytest.mark.parametrize("damage", ["reset", "missing", "rejected", "revision", "cover", "unchanged"])
+def test_book_again_rechecks_the_approval_after_building_the_envelope(booked, monkeypatch, damage):
+    from src import booked_version as hold, telegram_state
+
+    b = booked
+    _start(b)
+    with b.db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        assert hold.stopped(conn, NEW, (b.due + timedelta(hours=1)).isoformat())
+    slot = b.due + timedelta(days=4)
+    checks = []
+
+    def build(*args, **kw):
+        checks.append(OLD)
+        _damage_approval(b.db, OLD, damage)
+
+    def approval(db, run, *, require_approval=False):
+        if damage == "cover" and checks and require_approval:
+            return "The cover changed."
+        return None
+
+    monkeypatch.setattr(telegram_state, "publication_problem", approval)
+    monkeypatch.setattr(b.c, "publisher", SimpleNamespace(build_envelope=build), raising=False)
+    monkeypatch.setattr(b.c, "_reel_slot", lambda *a: slot)
+    monkeypatch.setattr(b.c, "_booked_reel_days", lambda *a: set())
+    monkeypatch.setattr(b.c, "_rebook_tiktok", lambda *a: [])
+    b.c.move_post(b.reel)
+    assert checks == [OLD]
+    if damage == "unchanged":
+        assert b.db.booking_open(b.reel, due=slot.isoformat())
+    else:
+        assert len(b.db.list_scheduled_posts(("blocked",))) == 2
+        assert not b.db.update_scheduled_post(b.reel, "pending", due_at=slot.isoformat(), owner=OLD, expect="blocked")
+        assert not b.db.claim_publication(OLD, booking=b.reel, due=slot.isoformat())
+
+
+@pytest.mark.parametrize("owner", [OLD, NEW])
+@pytest.mark.parametrize("damage", ["reset", "missing", "rejected", "revision", "unchanged"])
+def test_an_appointment_alone_cannot_authorize_an_upload_after_the_decision_changes(booked, owner, damage):
+    b = booked
+    _start(b)
+    if owner == NEW:
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+    else:
+        b.db.update_run(NEW, "failed")
+    _damage_approval(b.db, owner, damage)
+    assert b.db.claim_publication(owner, booking=b.reel, due=b.due.isoformat()) == (damage == "unchanged")
 
 
 def test_the_actual_rehearsal_reaches_a_post_for_each_linked_slot_without_changing_the_original(booked, monkeypatch):

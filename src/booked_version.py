@@ -16,6 +16,7 @@ from typing import Any
 HOLD = "replacement-hold:"
 SOURCE = "replacement-source:"
 RETURNED = "replacement-returned:"
+DECISION = "replacement-decision:"
 MOVED = "transferred-booking:"
 VERSION = "version-of:"
 CONSENT = "replacement-consent"
@@ -356,6 +357,10 @@ def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None
     old = ticket["old"]
     root = old["run_id"]
     conn.execute("DELETE FROM settings WHERE key=?", (HOLD + root,))
+    proof = _approval(conn, owner)
+    if not proof:
+        raise ValueError(CHANGED)
+    _set(conn, DECISION + owner, proof, now)
     _set(conn, "decision_reason:" + root, ticket["reason"], now)
     conn.execute("UPDATE runs SET status='scheduled', updated_at=? WHERE run_id=?", (now, owner))
     conn.execute("UPDATE topics SET status='scheduled', last_run_id=?, updated_at=? WHERE id=?",
@@ -396,11 +401,26 @@ def unstarted(db: Any, root: str) -> bool:
         return bool(ticket and not ticket["child"] and _restore(conn, root, ticket, datetime.now(UTC).isoformat()))
 
 
-def restored(conn: sqlite3.Connection, topic: str, run: str) -> bool:
-    """A failure callback for the discarded run must not put its scheduled topic back in the queue."""
-    return bool(_get(conn, RETURNED + run) and conn.execute(
-        "SELECT 1 FROM topics WHERE id=? AND status='scheduled' AND last_run_id=?",
-        (topic, _get(conn, RETURNED + run))).fetchone())
+def discarded(conn: sqlite3.Connection, run: str) -> bool:
+    """The surviving owner can change again. A discarded version never owns the topic again."""
+    return bool(_get(conn, RETURNED + run))
+
+
+def _approval(conn: sqlite3.Connection, run: str) -> str:
+    """Keep the precise decision that allowed the original or its approved successor to own the appointments."""
+    row = conn.execute("SELECT a.topic_id, a.revision, a.decision_timestamp, a.decided_by, a.telegram_message_id "
+                       "FROM approvals a JOIN runs r ON r.run_id=a.run_id AND r.topic_id=a.topic_id "
+                       "WHERE a.run_id=? AND a.decision='approved'", (run,)).fetchone()
+    return json.dumps(list(row)) if row else ""
+
+
+def approved(conn: sqlite3.Connection, db: Any, run: str) -> bool:
+    """Asked inside the rebooking and claim transactions. Do not infer consent from a run's status."""
+    from .telegram_state import publication_problem
+
+    saved = _get(conn, DECISION + run)
+    return not saved or (saved == _approval(conn, run)
+                         and not publication_problem(db, run, require_approval=True))
 
 
 def owner(db: Any, run: str) -> str:

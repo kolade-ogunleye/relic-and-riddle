@@ -3350,6 +3350,9 @@ class PipelineCoordinator:
         with self._choosing_a_slot():
             slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
                 post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or "", post["run_id"]))
+            # Building the envelope and allocating the slot can take time. Check the current files again.
+            if problem := self._binding_problem(post["run_id"], require_approval=True):
+                return f"⏭ Not booked again: {html.escape(problem)}"
             written = _write_booking(self.db, post, "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
                                      expect="blocked", expect_due=post["due_at"],   # QF-69, QF-197: booked once
                                      detail={"rebooked_from": "blocked", "was": post.get("detail") or {}})
@@ -3393,7 +3396,7 @@ class PipelineCoordinator:
                 or {"unknown", "publishing"} & set(last.values())):
             return ("its Reel has posted, or its upload's outcome is not known yet, so booking it again could post "
                     "it twice: see its Posting page")
-        broken = self._binding_problem(post["run_id"])
+        broken = self._binding_problem(post["run_id"], require_approval=True)
         if broken:
             return broken
         try:

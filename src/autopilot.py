@@ -458,6 +458,12 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
     if on and active(db):
         rows.append([{"text": ("✅ " if n == most else "") + (f"{n} ahead" if n else "One a day"),
                       "callback_data": f"v2.selfstock:{n}"} for n in stock.TARGETS])
+    from . import commons_pause
+    if commons_pause.paused(db):
+        lines += ["", "Picture searches paused. Saved photos and scheduled posts are unaffected."]
+        rows.append([{"text": "Resume picture searches", "callback_data": "v2.selfpics:resume"}])
+    else:
+        rows.append([{"text": "Pause picture searches", "callback_data": "v2.selfpics:pause"}])
     if stop:
         rows.insert(0, [{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}])
     if on and active(db) and (again := _tried_again(db)):

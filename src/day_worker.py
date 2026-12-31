@@ -159,14 +159,13 @@ def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | 
     """The next waiting topic pictures are looked for, in the night's order."""
     from . import asset_pipeline as ap
     from . import topic_intake
-    rests = ap.search_rests()
-
-    def may(topic: dict[str, Any]) -> bool:
-        return not rests or ap.listing_due(topic, topic_intake._record(topic["id"], None), now)
+    from . import commons_pause
+    if ap.rate_limit_hold() or ap.search_rests() or commons_pause.paused(db) or day.get("over"):
+        return None
     for topic in topic_intake.due_for_search(_waiting(db), None, now):
         if day.get("missed") and topic_intake.pictures(topic["id"]).kind == topic_intake.MISSED:
             continue   # one a day of those without the picture their question asks for, as in a night
-        if day["searched"].get(topic["id"], 0) < TIMES and may(topic):
+        if day["searched"].get(topic["id"], 0) < TIMES:
             return topic
     return None
 
@@ -201,8 +200,12 @@ def _search(db: Any, now: datetime) -> str:
     except Exception as e:  # noqa: BLE001 - one topic's failure never ends the day
         log.warning("Waiting topic %s: the search for its pictures failed: %s", tid, e)
         found = "the search failed"
-    if ap.search_rests():   # cut short by a busy Commons: no search of the day's share (TIMES still holds)
-        _keep(db, now, searches=day["searches"])
+    if ap.search_rests():   # keep the attempt in today's count, even without a result
+        from .commons_pause import WORKER_LIMIT
+        refusals = day.get("refusals", 0) + 1
+        _keep(db, now, refusals=refusals)
+        if refusals >= WORKER_LIMIT:
+            _keep(db, now, over=f"Commons was too busy {refusals} times. No more background work today")
     if ap.rate_limit_hold():   # a 429: no more searches today, whenever the hold ends
         _keep(db, now, over="Wikimedia asked for a pause today")
     return f"looked for pictures of {_name(topic)}: {found}"

@@ -52,7 +52,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.feedplan": ("📘", "Facebook posts a week", "cslots:"),
     "v2.self": ("🤖", "Work by itself", "cstat:"), "v2.selfset": ("🤖", "Work by itself", "cstat:"),   # rc98
     "v2.selfgo": ("🤖", "Work by itself", "cstat:"), "v2.selfleave": ("🤖", "Work by itself", "cstat:"),
-    "v2.selfstock": ("🤖", "Work by itself", "cstat:"),
+    "v2.selfstock": ("🤖", "Work by itself", "cstat:"), "v2.selfpics": ("🤖", "Work by itself", "cstat:"),
     "v2.claude": ("🧠", "Claude first", "cstat:"), "v2.claudeask": ("🧠", "Claude first", "cstat:"),   # rc102
     "v2.claudeon": ("🧠", "Claude first", "cstat:"), "v2.claudeset": ("🧠", "Claude first", "cstat:"),
     "v2.claudecmp": ("⚖️", "Compare", "v2.claude:"),
@@ -196,7 +196,7 @@ DECIDES = frozenset({
     "v2.front", "v2.out", "v2.back", "qbump", "qdrop", "pickbump", "pickdrop", "v2.factsok", "v2.factsundo",
     "ptadd", "ptskip", "tadd", "tskip", "impok", "impno", "imprev", "v2.ideano", "v2.ideaback", "v2.idealeave",
     "v2.ideaall", "v2.ideabest", "v2.ideafill", "v2.idealimit",
-    "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.claudeset",
+    "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.selfpics", "v2.claudeset",
     "v2.srcset", "v2.slideset", "v2.slidedraw", "v2.slidekeep",
     "v2.say", "v2.use", "phundo", "photoundo", "filmundo", "footundo", "fetchimages", "filmfind", "mfetch",
     "mkeep", "mdel", "covlock", "uploadcancel", "uploadlic", "uploadown", "uploadnew"})
@@ -224,7 +224,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "v2.weekswap",
                   "v2.slidetype", "v2.slideset", "v2.slidedraw", "v2.slidedeck", "v2.slideuse", "v2.slidekeep",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
-                  "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
+                  "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.selfpics",
                   "v2.done", "v2.undone", "v2.claudeask", "v2.claudeon", "v2.claudeset", "v2.claudecmp",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
                   "v2.ideago", "v2.idealimit"}

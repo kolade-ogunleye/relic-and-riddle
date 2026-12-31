@@ -258,7 +258,7 @@ _search_rests_until: datetime | None = None   # rc92: Commons' search told a fet
 
 def search_rests() -> datetime | None:
     """When Commons' search, too busy at its last question, may be asked again, or None: what a fetch subprocess
-    reported and what this process met itself. Shorter than a 429's hold, and only for searches."""
+    reported and the shared pause. Categories and downloads wait as well."""
     from .commons import search_rest_seconds
     now = datetime.now(UTC)
     own = now + timedelta(seconds=search_rest_seconds())
@@ -281,11 +281,14 @@ def _listing_left() -> timedelta | None:
 
 
 def listing_due(topic: dict[str, Any], credits: dict, now=None) -> bool:
-    """Whether the topic's pictures may be looked for while Commons' search rests: it has categories to list
+    """Whether the topic has categories to list when Commons is available
     (photo_queries.can_list) and they were not read to too little within LIST_AGAIN_DAYS. Never past a choosing run's
     LISTING_LIMIT."""
     from .photo_queries import can_list
     from .topic_store import read_queries
+    from . import commons_pause
+    if search_rests() or commons_pause.paused() or rate_limit_hold():
+        return False
     if (left := _listing_left()) is not None and left < LISTING_LEAST:
         return False
     listed = _fetched_at(credits, LISTED_AT)
@@ -347,7 +350,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
     `max_downloads` caps the pictures it downloads. `keep_approval`: fetch_topic's.
-    `listing`: while Commons' search rests the topic's categories are listed all the same (listing_due)."""
+    `listing` is kept for callers with a shorter listing deadline. No mode skips a Commons pause."""
     global _held_until, _downloads_made, _fetch_rate_limited, _search_rests_until
     from .commons import DOWNLOADS_LINE, LISTED_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
     _downloads_made, _fetch_rate_limited = 0, False
@@ -355,7 +358,11 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
                  held.strftime("%d %b %H:%M"))
         return False
-    if (rests := search_rests()) and not listing:
+    from . import commons_pause
+    if commons_pause.paused():
+        log.info("Photo search for %s not made. %s", tid, commons_pause.PAUSED)
+        return False
+    if rests := search_rests():
         log.info("Photo search for %s not made: Commons' search is too busy; left alone until %s UTC.", tid,
                  rests.strftime("%H:%M"))
         return False
@@ -367,12 +374,10 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     if keep_approval:
         cmd += ["--keep-approval"]
-    if rests:
-        cmd += ["--search-rests", str(max(1, int((rests - datetime.now(UTC)).total_seconds())))]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
     limit, left = FETCH_TIMEOUT, _listing_left()
-    if rests and left is not None:
+    if listing and left is not None:
         limit = min(limit, max(1, left.total_seconds()))
     try:
         done = _run_fetch(cmd, limit)
@@ -382,7 +387,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         _downloads_made = max_downloads or 0   # not known: counted as all it was allowed
-        _fetch_rate_limited = bool(rests)   # a listing cut short is no empty search
+        _fetch_rate_limited = bool(listing or search_rests())   # a partial search is no empty search
         return True
     out = str(getattr(done, "stdout", "") or "")
     # the pool fetch's museum summary (src/museum_sources.FetchSession.summary) and what became of the photos held
@@ -815,8 +820,6 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
             if yours:
                 mode["keep_approval"] = True
-            if search_rests() and listing_due(topic, credits):
-                mode["listing"] = True
             searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if held >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
@@ -866,9 +869,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             break
         if search_rests():
             doc_cut = doc_cut or doc_due
-            if not (added and listing_due(topic, credits)):   # rc94: its categories may hold more
-                log.info("Commons' search is too busy; stopping the refill of %s.", tid)
-                break
+            log.info("Commons is too busy. Stopping the refill of %s.", tid)
+            break
         if not added:
             log.info("No fetch added photos for %s; stopping the refill.", tid)
             break

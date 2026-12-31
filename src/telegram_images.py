@@ -211,6 +211,9 @@ def fetch_hold(topic_id):
 def fetch_images(db, assets_dir, ref):
     """(topic id, the set's photo count, what became of its photos held for a licence never confirmed at its source:
     fetch_commons_images.reconfirm_held's outcome, None when the set held none)."""
+    from . import commons_pause
+    if commons_pause.paused(db):
+        raise ValueError(commons_pause.PAUSED)
     topic = topic_for(db, ref)
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:

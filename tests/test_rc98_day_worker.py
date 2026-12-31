@@ -119,12 +119,12 @@ def test_a_week_makes_topics_ready_until_there_are_enough(world):
         assert minutes >= 420 or minutes <= 50 or 195 <= minutes <= 290, at
 
 
-def test_a_day_on_which_commons_is_busy_costs_no_share_and_the_next_day_goes_on(world):
+def test_a_busy_day_costs_its_share_and_categories_cannot_bypass_the_pause(world):
     world.busy = lambda: MONDAY <= world.now < MONDAY + timedelta(days=1)
-    world.lists = {"t10", "t11"}   # these name categories, which can be listed all the same
+    world.lists = {"t10", "t11"}
     w = world.play(3)
     monday = [t for at, t in w.asked if (at - MONDAY).days == 0]
-    assert {"t10", "t11"} <= set(monday)
+    assert 0 < len(monday) <= 3 and not world.lists.intersection(monday)
     assert max(Counter(monday).values()) <= day_worker.TIMES
     gaps = [b - a for (a, x), (b, y) in zip(w.asked, w.asked[1:], strict=False)
             if (b - MONDAY).days == 0 and x not in w.lists and y not in w.lists]

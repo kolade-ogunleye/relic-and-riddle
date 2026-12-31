@@ -778,8 +778,7 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    from src import commons
-    from src.photo_queries import can_list
+    from src import commons, commons_pause
     if args.search_rests > 0:
         commons.rest_search(args.search_rests)
     short, busy = [], []
@@ -787,7 +786,8 @@ def main() -> int:
         if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
             break
         spec = specs.get(t["id"])
-        if commons.search_rest_seconds() and not can_list(t, spec):   # rc92: nor searched while the search is too busy
+        if commons.search_rest_seconds() or commons_pause.paused():
+            short.append(t["id"])
             continue
         if not spec:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")

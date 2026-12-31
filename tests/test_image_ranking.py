@@ -78,20 +78,24 @@ def test_a_search_that_is_too_busy_never_says_that_nothing_was_found(monkeypatch
     monkeypatch.setattr(commons.requests, "get", lambda *a, **k: asked.append(k["params"]) or replies.pop(0))
     monkeypatch.setattr(commons.time, "sleep", lambda s: None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
-    assert [p["title"] for p in commons.search("Lalibela")] == ["File:A.jpg"]           # waited, and asked again
+    from datetime import UTC, datetime, timedelta
+    from src import commons_pause
 
-    replies[:] = [busy] * 9
+    now = datetime.now(UTC)
+    monkeypatch.setattr(commons_pause, "_now", lambda: now)
     with pytest.raises(commons.requests.RequestException, match="too busy"):
         commons.search("Lalibela")
-    asked.clear()
-    with pytest.raises(commons.requests.RequestException, match="not asked again yet"):
-        commons.search("Petra")                                                         # a run is not held up by each
-    assert asked == []
+    assert len(asked) == 1 and len(replies) == 1
+    with pytest.raises(commons.requests.RequestException, match="busy"):
+        commons.search("Petra")
+    with pytest.raises(commons.requests.RequestException, match="busy"):
+        commons._get(commons.API, params={"action": "query", "titles": "File:A.jpg"})
+    assert len(asked) == 1
+    now += timedelta(minutes=10)
+    monkeypatch.setattr(commons, "_search_rests_until", {})  # fresh process
+    assert [p["title"] for p in commons.search("Lalibela")] == ["File:A.jpg"]
     replies[:] = [_Resp(body={"query": {}})]
-    commons._get(commons.API, params={"action": "query", "titles": "File:A.jpg"})       # only the search rests
-    monkeypatch.setattr(commons, "_search_rests_until", {})
-    replies[:] = [_Resp(body={"query": {}})]
-    assert commons.search("Nowhere") == []                                              # a real "nothing found" stays
+    assert commons.search("Nowhere") == []
 
 
 def test_downloads_take_the_original_unless_it_is_huge():

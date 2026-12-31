@@ -1180,6 +1180,97 @@ def test_a_booking_arriving_after_retry_selection_blocks_the_late_version_claim(
         assert db.get_topic_by_id(TOPIC)["last_run_id"] == NEXT
 
 
+@pytest.mark.parametrize("late", ["pending", "unknown", "published", "cancelled", "fb_photo", "fb_text"])
+@pytest.mark.parametrize("where", ["sibling", "ancestor"])
+def test_late_activity_on_an_earlier_attempt_stays_with_the_replacement(db, original, tmp_path, late, where):
+    from src import version_review
+
+    _version(db, NEXT, SOURCE)
+    if where == "sibling":
+        db.update_run(NEXT, "failed")
+        source, earlier = SOURCE, NEXT
+    else:
+        _master(db, tmp_path, NEXT)
+        db.record_approval(NEXT, TOPIC, 901)
+        source, earlier = NEXT, SOURCE
+    assert db.update_approval_decision(source, "regenerate", "operator")
+    db.update_run(source, "regenerate")
+    _version(db, "third", source)
+    if late in ("pending", "cancelled"):
+        db.add_scheduled_post(earlier, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [], status=late)
+    elif late.startswith("fb_"):
+        db.record_publication(TOPIC, earlier, "upload-post:" + late, "published", {})
+    else:
+        db.record_publication(TOPIC, earlier, "facebook", late, {})
+    blocked = late in ("pending", "unknown", "published")
+    with db._conn() as conn:
+        assert version_review.queue_posting(conn, "third") == blocked
+        assert version_review.posting(conn, "third") == blocked
+        if blocked:
+            assert not version_review.return_topic(conn, TOPIC, "third", datetime.now(UTC).isoformat())
+    if blocked:
+        with pytest.raises(ValueError):
+            db.record_approval("third", TOPIC, 903)
+        assert not db.get_approval("third")
+    db.update_run("third", "failed")
+    assert bool(version_review.review_button(db, "third")) != blocked
+    assert (db.get_run(source)["status"] == "pending_approval") != blocked
+    if blocked:
+        assert db.made_again(source) == earlier
+        assert db.begin_resume("third") == version_review.POSTING
+        assert db.get_run("third")["status"] == "failed"
+
+
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("event", ["none", "pending", "unknown", "published", "cancelled", "stale", "auto", "photo"])
+def test_explicit_remake_after_rejection_rechecks_the_choice_and_receipts(
+        db, tmp_path, monkeypatch, restored, event):
+    import main
+    from src import version_review
+
+    _first_panel(db, tmp_path)
+    if restored:
+        assert db.update_approval_decision(SOURCE, "regenerate", "operator")
+        db.update_run(SOURCE, "regenerate")
+        _version(db, NEXT, SOURCE)
+        db.update_run(NEXT, "failed")
+    assert db.update_approval_decision(SOURCE, "rejected", "operator")
+    db.update_run(SOURCE, "rejected")
+    db.record_topic_status(TOPIC, "rejected", SOURCE)
+    before = db.get_approval(SOURCE)
+    (tmp_path / SOURCE).mkdir(exist_ok=True)
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "new_version_short", lambda *a: "")
+    monkeypatch.setattr(main, "research_wait_words", lambda *a: "")
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    assert not coord.rerender_refusal(SOURCE)
+    offered = coord.remake_args(SOURCE)
+    if event in ("pending", "cancelled"):
+        db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [], status=event)
+    elif event in ("published", "unknown", "photo"):
+        db.record_publication(TOPIC, SOURCE, "upload-post:fb_photo" if event == "photo" else "instagram",
+                              "published" if event == "photo" else event, {})
+    options = {}
+    if "--rejected-revision" in offered and event != "auto":
+        rev = int(offered[offered.index("--rejected-revision") + 1])
+        assert rev == before["revision"]
+        options["rejected_revision"] = rev + int(event == "stale")
+    if event in ("pending", "unknown", "published", "stale", "auto"):
+        with pytest.raises(ValueError):
+            db.create_run("fresh", TOPIC, settings={"version-of:fresh": SOURCE}, **options)
+        assert not db.get_run("fresh") and not db.get_setting("version-of:fresh")
+        if event not in ("stale", "auto"):
+            assert coord.rerender_refusal(SOURCE) == version_review.POSTING
+    else:
+        db.create_run("fresh", TOPIC, settings={"version-of:fresh": SOURCE}, **options)
+        assert db.get_run("fresh")["status"] == "producing"
+        db.update_run("fresh", "failed")
+        assert not db.waiting_reviews()
+    assert db.get_approval(SOURCE) == before
+    assert not db.claim_publication(SOURCE)
+
+
 def test_a_later_booking_still_blocks_restoration_if_its_run_is_marked_failed(db, original):
     _version(db, NEXT, SOURCE)
     db.create_run("sibling", TOPIC)

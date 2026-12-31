@@ -199,14 +199,19 @@ def _queue_posting(conn: sqlite3.Connection, run: str) -> bool:
     return False
 
 
+def _root(conn: sqlite3.Connection, run: str) -> str:
+    """Each link goes to a smaller rowid on the same topic. Include intervening failed attempts."""
+    while source := _original(conn, run):
+        run = source
+    return run
+
+
 def queue_posting(conn: sqlite3.Connection, run: str) -> bool:
-    """The ordinary queue follows the current attempt's chain, not an unrelated older episode."""
-    current: str | None = run
-    while current:
-        if _queue_posting(conn, current):
-            return True
-        current = _original(conn, current)
-    return False
+    """Keep the current version, its ancestors and siblings separate from an older, unrelated episode."""
+    rows = conn.execute("SELECT r.run_id FROM runs r JOIN runs a ON r.topic_id=a.topic_id "
+                        "JOIN runs b ON r.topic_id=b.topic_id WHERE a.run_id=? AND b.run_id=? "
+                        "AND r.rowid BETWEEN a.rowid AND b.rowid", (_root(conn, run), run))
+    return any(_queue_posting(conn, row[0]) for row in rows)
 
 
 POSTING = "This video or its earlier version has a booking or an upload. Check Posting before trying again."
@@ -215,16 +220,9 @@ POSTING = "This video or its earlier version has a booking or an upload. Check P
 def posting(conn: sqlite3.Connection, run: str, *, retry: bool = False) -> bool:
     """Check the current and later attempts and the linked original. Only a new retry also checks failed sends."""
     predicate = f"({_COMMITTED} OR {_FAILED_SEND})" if retry else _COMMITTED
-    if conn.execute("SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
-                    f"WHERE start.run_id=? AND {predicate} LIMIT 1", (run,)).fetchone():
-        return True
-    # _original follows same-topic links to strictly smaller rowids, including a replacement of a replacement.
-    source = _original(conn, run)
-    while source:
-        if _committed(conn, source, retry=retry):
-            return True
-        source = _original(conn, source)
-    return False
+    return conn.execute(
+        "SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
+        f"WHERE start.run_id=? AND {predicate} LIMIT 1", (_root(conn, run),)).fetchone() is not None
 
 
 def resume_problem(conn: sqlite3.Connection, run: str) -> str:
@@ -249,7 +247,8 @@ def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
         _save(conn, source, "starting", now)
 
 
-def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
+def started(conn: sqlite3.Connection, source: str, run: str, now: str, *,
+            rejected_revision: int | None = None) -> None:
     # A retry of a failed replacement uses the original source again. Its failed sibling can
     # acquire a booking between automatic selection and creation of this new version.
     previous = conn.execute(
@@ -260,6 +259,20 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
     if previous and posting(conn, previous[0], retry=True):
         raise ValueError(POSTING)
     ticket = _ticket(conn, source)
+    rejected = conn.execute(
+        "SELECT a.revision FROM runs r LEFT JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
+        "WHERE r.run_id=? AND r.status='rejected' AND (a.run_id IS NULL OR a.decision='rejected')",
+        (source,)).fetchone()
+    if rejected_revision is not None or rejected:
+        if posting(conn, source, retry=True):
+            raise ValueError(POSTING)
+        # A retry chosen before the rejection has no new instruction from the reviewer.
+        if (not rejected or _original(conn, run) != source or rejected["revision"] != rejected_revision
+                or (ticket and not ticket.startswith("restored:"))):
+            raise ValueError("That review changed. Open History and choose Make again.")
+        if ticket:
+            _save(conn, source, "remade:" + run, now)
+        return
     if ticket is None:
         if _sent_back(conn, source) and posting(conn, source, retry=True):
             raise ValueError(POSTING)
@@ -302,7 +315,7 @@ def _reopen_panel(conn: sqlite3.Connection, run: str, revision: int) -> None:
 
 def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
     expected = ("making:" + run, "retry:" + run) if run else ("starting",)
-    if _ticket(conn, source) not in expected or _committed(conn, source):
+    if _ticket(conn, source) not in expected or posting(conn, source):
         return False
     row = _sent_back(conn, source)
     if not row or not row["master_video_path"]:
@@ -314,11 +327,10 @@ def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
     except (OSError, ValueError):
         return False
     newer = conn.execute(
-        "SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid WHERE r.topic_id=? AND ("
-        "r.status NOT IN ('failed','cancelled','timed_out','waiting_research') OR "
-        f"{_COMMITTED})",
+        "SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid WHERE r.topic_id=? AND "
+        "r.status NOT IN ('failed','cancelled','timed_out','waiting_research')",
         (run or source, row["topic_id"])).fetchone()
-    if newer or (run and _committed(conn, run)):
+    if newer:
         return False
     expires = datetime.fromisoformat(now).timestamp() + _window(row)
     conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
@@ -435,6 +447,8 @@ def review_button(db: Any, run: str) -> dict[str, str] | None:
                 "JOIN runs r ON r.run_id=a.run_id WHERE s.value=? AND a.decision='pending' "
                 "AND r.status='pending_approval' AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? || a.run_id)",
                 (PREFIX, "restored:" + run, REVIEW_STALE_PREFIX)).fetchone()
+            if row and posting(conn, row["run_id"]):
+                return None
         if row:
             return {"text": "Open previous review", "callback_data": f"rvshow:{db.run_key(row['run_id'])}"}
     except (OSError, sqlite3.Error, AttributeError, KeyError, ValueError):

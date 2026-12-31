@@ -830,6 +830,9 @@ class PipelineDatabase:
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
                 f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
+                "EXISTS (SELECT 1 FROM scheduled_posts b WHERE b.run_id=n.run_id AND "
+                "COALESCE(b.kind,'') NOT IN ('fb_text','fb_photo') AND "
+                "b.status IN ('pending','waiting','blocked','posting','unknown')) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
                 "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
@@ -982,6 +985,7 @@ class PipelineDatabase:
         *,
         settings: dict[str, str] | None = None,
         check_queue: bool = False,
+        rejected_revision: int | None = None,
     ):
         """The run and the context required to resume it become visible together."""
         now = _now()
@@ -1003,7 +1007,7 @@ class PipelineDatabase:
                                  [(key, meta_tokens(value), now) for key, value in settings.items()])
                 from . import version_review
                 if source := settings.get(version_review.VERSION + run_id):
-                    version_review.started(conn, source, run_id, now)
+                    version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision)
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""

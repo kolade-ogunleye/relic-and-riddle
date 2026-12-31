@@ -777,8 +777,9 @@ class PipelineCoordinator:
             if _regenerations:
                 settings[REGENERATIONS_PREFIX + run_id] = str(_regenerations)
             picked = topic_id is None or advancing or topic.get("status") == "queued"
+            remake = {"rejected_revision": feedback["rejected_revision"]} if "rejected_revision" in feedback else {}
             self.db.create_run(run_id, tid, content_format="reel", settings=settings,
-                               check_queue=bool(picked and not source))
+                               check_queue=bool(picked and not source), **remake)
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
@@ -3082,6 +3083,11 @@ class PipelineCoordinator:
             return "That run is no longer recorded."
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
+        if run["status"] == "rejected":
+            from src import version_review
+            with self.db._conn() as conn:
+                if version_review.posting(conn, run_id, retry=True):
+                    return version_review.POSTING
         if run["status"] in ("failed", "timed_out", "producing"):
             from src import version_review
             with self.db._conn() as conn:
@@ -3114,7 +3120,12 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if run.get("status") not in ("rejected", "regenerate"):
             return []
-        return ["--regenerate-from", run_id, "--topic-id", str(run.get("topic_id") or "")]
+        args = ["--regenerate-from", run_id, "--topic-id", str(run.get("topic_id") or "")]
+        if run["status"] == "rejected":
+            decision = self.db.get_approval(run_id) or {}
+            if decision.get("decision") == "rejected":
+                args.extend(["--rejected-revision", str(decision["revision"])])
+        return args
 
     # ------------------------------------------------------------ posting a dry-run result for real
     def post_now(self, run_id: str) -> str:
@@ -12685,6 +12696,7 @@ def main(argv=None) -> int:
     run_p.add_argument("--background-polling", action="store_true", help="Tell bot that supervisor is polling getUpdates")
     run_p.add_argument("--result-file", help="Write the outcome here as JSON (the daemon's worker contract)")
     run_p.add_argument("--regenerate-from", help="A run whose review asked to Regenerate: its reason guides this run")
+    run_p.add_argument("--rejected-revision", type=int, help=argparse.SUPPRESS)
     _reuse_options(run_p)
     run_p.add_argument("--paid-voice", action="store_true",
                        help="With --dry-run: voice with ElevenLabs anyway (spends credits); real runs always may")
@@ -12795,6 +12807,8 @@ def main(argv=None) -> int:
             if previous:  # a Regenerate decided outside a running cycle (Resend, or after a restart)
                 coordinator._operator_feedback = coordinator._await_reason(
                     previous, wait_seconds=reason_window(coordinator.db, previous, 120))
+                if args.rejected_revision is not None:
+                    coordinator._operator_feedback["rejected_revision"] = args.rejected_revision
                 # The same topic as the run it replaces, never the next one in the queue: a Kailasa
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)

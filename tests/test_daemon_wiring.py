@@ -229,9 +229,89 @@ def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: cleared.append(db) or ["run_x"])
     coordinator = main.PipelineCoordinator()
     coordinator.telegram_bot.notify = lambda text, *a, **k: notes.append(text)
+    coordinator.db.get_setting = lambda key, default=None: default
     daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     daily(content_format="dual")
     return calls, notes, cleared
+
+
+@pytest.mark.parametrize("pause, expected", [("making", 1), ("all", 0)])
+def test_making_pause_keeps_the_due_booking_and_one_manual_render_independent(
+        daemon_env, db, monkeypatch, pause, expected):
+    from datetime import UTC, datetime, timedelta
+
+    from src import autopilot, cadence, control, day_worker, env_sync, stock, today
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    db.set_setting("making_paused" if pause == "making" else "scheduler_paused", "true")
+    db.create_run("finished", "01_topic")
+    db.update_run("finished", "scheduled")
+    due = datetime.now(UTC) - timedelta(minutes=1)
+    booking = db.add_scheduled_post("finished", "reel", due.isoformat(), [])
+    posts, started, background = [], [], []
+
+    def post_due():
+        for post in db.list_scheduled_posts(("pending",)):
+            if datetime.fromisoformat(post["due_at"]) <= datetime.now(UTC):
+                posts.append(post["id"])
+
+    coord.post_due = post_due
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "is_paused", control.is_paused)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(main, "not_started", lambda *a: None)
+    from src import asset_pipeline, idea_pool, topic_intake
+
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(asset_pipeline, "documentary_space_notice", lambda *a: None)
+    monkeypatch.setattr(topic_intake, "choose", lambda *a: ([], {}))
+    monkeypatch.setattr(asset_pipeline, "documentary_refresh_pick", lambda *a: None)
+    monkeypatch.setattr(topic_intake, "say_rule", lambda *a: None)
+    monkeypatch.setattr(idea_pool, "auto", lambda db: True)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A pause must prevent automatic background work")
+
+    monkeypatch.setattr(topic_intake, "look_for_pictures", forbidden)
+    monkeypatch.setattr(asset_pipeline, "ensure_pool", forbidden)
+    monkeypatch.setattr(main, "look_for_a_line", forbidden)
+    monkeypatch.setattr(main, "ideas_job", forbidden)
+    monkeypatch.setattr(cadence, "check", forbidden)
+    monkeypatch.setattr(main, "prebuild_sheets", lambda *a, **k: background.append("night"))
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "target", lambda *a: 0)
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    monkeypatch.setattr(today, "waiting", lambda *a: None)
+    monkeypatch.setattr(autopilot, "active", lambda db: True)
+    monkeypatch.setattr(autopilot, "tend", lambda *a: None)
+    monkeypatch.setattr(day_worker, "step", lambda *a: background.append("day"))
+    monkeypatch.setattr(cadence, "plan_second", lambda *a: background.append("second"))
+    monkeypatch.setattr(autopilot, "next_start", lambda *a: (background.append("own"), ""))
+
+    def worker(fmt, **kw):
+        started.append((fmt, kw.get("extra")))
+        return {"status": "simulated"}
+
+    monkeypatch.setattr(main, "run_in_worker", worker)
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = {getattr(job, "__name__", ""): job for job, _, _ in FakeScheduler.instances[-1].jobs}
+    jobs["post_due"]()
+    assert posts == [booking] * expected
+    jobs["production_run"]()
+    jobs["production_run"](waited=True)
+    jobs["own_start"]()
+    jobs["day_work"]()
+    jobs["second_episode"]()
+    assert started == [] and not background
+    jobs["prebuild_fact_sheets"]()
+    jobs["check_ideas"]()
+    assert not background
+    args = ["--topic-id", "02_topic"]
+    jobs["production_run"](manual=True, extra=args)
+    assert started == [("reel", args)] and not db.get_setting(autopilot.LOG)
+    assert db.get_run("finished")["status"] == "scheduled"
 
 
 @pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual", "preview"])

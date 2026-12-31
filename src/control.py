@@ -41,6 +41,8 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True) -> Dict[str, 
 log = logging.getLogger(__name__)
 
 PAUSED_KEY = "scheduler_paused"
+MAKING_PAUSED_KEY = "making_paused"
+MAKING_HELD = "Automatic video making is paused. Scheduled posts stay on."
 COLLAPSE_OVER = 280  # characters: longer text starts collapsed (Telegram's chevron), shorter stays plain
 
 
@@ -640,6 +642,17 @@ def is_paused(db: PipelineDatabase) -> bool:
     return db.get_setting(PAUSED_KEY, "false") == "true"
 
 
+def making_paused(db: PipelineDatabase) -> bool:
+    """Single manual requests still run. Automatic work and batches obey either pause."""
+    return is_paused(db) or db.get_setting(MAKING_PAUSED_KEY, "false") == "true"
+
+
+def resume_button(db: PipelineDatabase) -> dict[str, str]:
+    if is_paused(db):
+        return {"text": "▶️ Resume", "callback_data": "cresume:"}
+    return {"text": "▶️ Resume making", "callback_data": "cresume:making"}
+
+
 def ping_healthcheck(suffix: str = "") -> None:
     """Pings the dead-man's-switch URL (suffix '/fail' reports a failure). Never raises."""
     if not is_configured(HEALTHCHECK_PING_URL):
@@ -1065,14 +1078,15 @@ def batch_expired(db) -> bool:
 def batch_waits(db) -> str:
     """rc102: "2 more videos wait: production is paused" while the pause holds a /produce batch's next episode
     (queue_wait_reason), else "": it waited for ever and nothing said so."""
-    if not is_paused(db):
+    if not making_paused(db):
         return ""
     try:
         held = sum(bool(entry.get("batch")) for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
     except (AttributeError, TypeError, ValueError):
         return ""
     n = held + batch_remaining(db) if held else 0
-    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: production is paused" if n else ""
+    reason = "production is paused" if is_paused(db) else "making is paused"
+    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: {reason}" if n else ""
 
 
 def batch_remaining(db) -> int:
@@ -1186,7 +1200,7 @@ def queue_wait_reason(db, entry: dict[str, Any] | None = None) -> str | None:
     release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json), or,
     for a /produce batch's next episode, paused. A Regenerate, a Re-render or a Render is the operator's own run and
     starts while paused, as /render does (item 6, 2026-12-09: run #57's Regenerate sat queued with the slot free)."""
-    if (entry or {}).get("batch") and is_paused(db):
+    if (entry or {}).get("batch") and making_paused(db):
         return "paused (/resume starts it)"
     import os
     receipt = os.environ.get("RELIC_RELEASE_RECEIPT")
@@ -1668,6 +1682,8 @@ def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, 
         return "▶️ On demand · no schedule in this process", "on demand (Render or /produce)"
     if is_paused(db):
         return "⏸ Schedule paused", "none while paused"
+    if making_paused(db):
+        return "⏸ Making paused · posting on", "no automatic runs until you resume making"
     return "▶️ Schedule active", next_run or "not scheduled"
 
 
@@ -4669,10 +4685,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("cstat", "status"):
             # The health of the whole, and the doors to its records (the 2026-10-25 overhaul): audience,
             # accounts, alerts, activity, the digest and the jobs all live here.
-            offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
+            offer = None if making_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
-            way_out = ({"text": "▶️ Resume", "callback_data": "cresume:"} if is_paused(db) else
+            way_out = (resume_button(db) if making_paused(db) else
                        offer_button(offer, number, "🎬 Make")
                        if offer and number and not db.get_active_progress() else None)
             from . import status_page
@@ -4828,13 +4844,33 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"{'it' if count == 1 else 'them'}." + (f"\n{html.escape(held)}" if held else ""),
                     [[{"text": "🖼 See its pictures", "style": "primary", "callback_data": f"v2.pics:{args}"}], [HOME]])
         if command == "cpause":
-            handle("pause", "")
-            dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
-            return dash_text, dash_buttons   # its first lines say that all is paused
+            if not args and not is_paused(db):
+                lines = ["<b>What should pause?</b>", "A video already in progress can finish."]
+                choices = []
+                if not making_paused(db):
+                    lines.append("Stop making keeps scheduled posts on. You can still ask for a video with /render.")
+                    choices.append([{"text": "⏸ Stop making", "callback_data": "cpause:making"}])
+                else:
+                    lines.append(MAKING_HELD)
+                lines.append("Stop everything also pauses scheduled posts.")
+                return "\n\n".join(lines), [*choices, [{"text": "⏸ Stop everything", "callback_data": "cpause:all"}],
+                                             [HOME]]
+            if args == "all":
+                handle("pause", "")
+            elif args == "making" and not is_paused(db):
+                db.set_setting(MAKING_PAUSED_KEY, "true")
+            return dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
         if command == "cresume":
-            handle("resume", "")
+            if args == "making" and not is_paused(db) and making_paused(db):
+                db.set_setting(MAKING_PAUSED_KEY, "false")
+                message = "▶️ <b>Making resumed.</b> Scheduled posting stayed on."
+            elif not args and is_paused(db):
+                handle("resume", "")
+                message = "▶️ <b>Resumed</b>. Scheduled runs and posts are back on."
+            else:
+                return dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
-            return f"▶️ <b>Resumed</b>: scheduled runs and posts are back on.\n\n{dash_text}", dash_buttons
+            return f"{message}\n\n{dash_text}", dash_buttons
         if command == "images":
             action, _, ref = args.partition(" ")
             if action in {"fetch", "upload", "review"}:
@@ -5305,11 +5341,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
                         "many queued topics back to back, each to review. Nothing was started.")
-            if is_paused(db):   # rc102: its first video was made, and the next ones waited without a word
+            if making_paused(db):   # rc102: a batch needs permission to start each video
                 from .notifications import Outcome
-                return (Outcome("⏸ <b>Production is paused, so nothing was started.</b>\n\nWhile paused, only a single "
+                reason = "Production is paused" if is_paused(db) else "Making is paused"
+                return (Outcome(f"⏸ <b>{reason}, so nothing was started.</b>\n\nWhile paused, only a single "
                                 f"video can be made, with /render. Resume, then send /produce {n} again.", done=False),
-                        [[{"text": "▶️ Resume", "callback_data": "cresume:"}], [HOME]])
+                        [[resume_button(db)], [HOME]])
             try:
                 current = next_topic(db, assets_dir)
             except Exception:
@@ -5402,6 +5439,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "deploy":
             return request_deploy(db), [[HOME]]
         if command == "resume":
+            if db.get_setting(MAKING_PAUSED_KEY) == "true":
+                db.set_setting(MAKING_PAUSED_KEY, "false")
             db.set_setting(PAUSED_KEY, "false")
             return f"▶️ Scheduled runs and posts resumed. Next: {html.escape(next_run() or 'not scheduled')}"
         if command in ("filmlist", "filmfind", "filmuse", "filmreal", "filmdrop", "filmundo"):

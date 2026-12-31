@@ -209,6 +209,7 @@ def refused_since(db, day_start: float, due: datetime | None = None) -> str:
 
 PAUSED_THEN = ("Production is paused", "Everything was paused")   # a start the pause refused (the first: before rc103)
 WAS_PAUSED = "Everything was paused when it was due."
+MAKING_WAS_PAUSED = "Making was paused when it was due."
 
 
 def rested(db) -> str:
@@ -233,7 +234,7 @@ def plain_reason(text: str) -> str:
 
 def video(db, now: float | None = None) -> Today:
     """Today's video in one line, and why there is none."""
-    from .control import is_paused
+    from .control import MAKING_HELD, is_paused, making_paused
     from .local_time import local, show
     now = time.time() if now is None else now
     day_start = local(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -265,19 +266,23 @@ def video(db, now: float | None = None) -> Today:
     at = datetime.fromtimestamp(now, UTC)
     automatic = latest_run(db, at, previews=True)
     stopped = automatic if automatic.get("status") in STOPPED else None
-    if _enough(db, now) and not is_paused(db) and not stopped:   # a run that failed since is the day's news
+    if _enough(db, now) and not making_paused(db) and not stopped:   # a run that failed since is the day's news
         return Today(True, rested(db), "📦")
-    if waiting(db) and not is_paused(db):
+    if waiting(db) and not making_paused(db):
         return Today(True, "Today's video waits for the run that is still going", "🗓")
     if is_paused(db):
         return Today(False, "<b>No video today.</b> Everything is paused.", "⏸", "Everything is paused.")
+    if making_paused(db):
+        return Today(False, MAKING_HELD, "⏸", MAKING_HELD)
     if stopped:
         how = "was cancelled" if stopped["status"] == "cancelled" else "stopped before it was finished"
         why = f"{db.run_name(stopped['run_id'])} {how}."
     else:
         why = refused_since(db, day_start)
         why = WAS_PAUSED if why.startswith(PAUSED_THEN) else why
-    if not stopped and due and now < (due + START_GRACE).timestamp():
+        if why.startswith("Making was paused"):
+            why = MAKING_WAS_PAUSED
+    if not stopped and why != MAKING_WAS_PAUSED and due and now < (due + START_GRACE).timestamp():
         return Today(True, f"Today's video starts at {html.escape(show(due.timestamp(), '%H:%M %Z'))}", "🗓")
     waiting_for = holds_back(db, at)
     if not why and waiting_for:
@@ -303,10 +308,12 @@ def line(db, now: float | None = None) -> str:
 
 def not_in_order(db, now: float | None = None) -> str:
     """Why nothing may say "all in order" now: everything is paused, or today has no video. "" when neither is so."""
-    from .control import is_paused
+    from .control import MAKING_HELD, is_paused, making_paused
     try:
         if is_paused(db):
             return "⏸ <b>Paused.</b> Nothing is made or posted."
+        if making_paused(db):
+            return "⏸ " + MAKING_HELD
         said = video(db, now)
     except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
         return "⚠️ Today's video could not be looked up."

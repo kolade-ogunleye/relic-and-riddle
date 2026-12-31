@@ -972,6 +972,8 @@ def test_the_card_follows_a_review_within_seconds(bench, monkeypatch):
 
 def test_resumed_leaves_when_a_pause_comes_from_elsewhere(bench):
     bench.tap("cpause:", bench.home())
+    assert not bench.db.get_setting("scheduler_paused") == "true"
+    bench.tap("cpause:all", bench.home())
     bench.tap("cresume:", bench.home())
     assert "Resumed" in bench.text()
     bench.db.set_setting("scheduler_paused", "true")

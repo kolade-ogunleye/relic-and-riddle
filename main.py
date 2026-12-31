@@ -45,7 +45,7 @@ from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_D
 from src.credits import caption_credit_line, generate_provenance_ledger, load_credits
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty, short_title
 from src.telegram_bot import HANDED_OFF
-from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
+from src.control import clip_words, is_paused, make_command_handler, making_paused, ping_healthcheck, record_run_mode
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
@@ -709,9 +709,9 @@ class PipelineCoordinator:
                         if topic is not None or rests is None or rests > give_up:
                             break
                         _wait_for_search(self, rests)
-                        if self.scheduled and is_paused(self.db):
+                        if self.scheduled and making_paused(self.db):
                             return {"status": "paused", "topic_id": None, "reason": (
-                                "production was paused while the daily run waited for Commons; nothing was made")}
+                                "making was paused while the daily run waited for Commons. Nothing was made.")}
                         held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
                         asked = set(notifications.version_waits(self.db).values())
                         ranked, intake = topic_intake.choose(topic_intake.for_today([
@@ -12179,7 +12179,7 @@ def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> 
     Never fails the launcher."""
     try:
         db = coordinator.db
-        if said_by_its_run(db, since) or (daily and is_paused(db)):
+        if said_by_its_run(db, since) or (daily and making_paused(db)):
             return
         why = re.sub(r"^\w+(?:Error|Exception): ", "", why.strip())[:300]
         why = why or "It ended before it began, with no reason given."
@@ -13325,7 +13325,8 @@ def main(argv=None) -> int:
         def daily_due_soon() -> bool:
             """The daily run starts within the hand-off window: the slot is kept for it (round 2, F2)."""
             when = getattr(daily, "next_run_time", None)
-            return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
+            return (bool(when) and not making_paused(coordinator.db)
+                    and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF)
 
         def end_daily_wait(lost: datetime | None = None) -> None:
             """The daily run no longer waits, and its line on the pinned card goes with it. `lost`: its turn never came,
@@ -13348,7 +13349,7 @@ def main(argv=None) -> int:
             from src.control import queue_wait_reason
             db = coordinator.db
             due = today.waiting(db)
-            if due is None or is_paused(db):
+            if due is None or making_paused(db):
                 return False
             late = datetime.now(due.tzinfo) > today.start_until(db, due)
             if run_lock.locked() and (not late or today.making(db, due)):
@@ -13388,14 +13389,23 @@ def main(argv=None) -> int:
             # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             from src import today
-            if not manual and is_paused(coordinator.db):
+            if (not manual or batch) and making_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
+                if batch:
+                    batch_starting.clear()
+                    if not queued:
+                        queue_manual_run(coordinator.db, {"content_format": content_format, "extra": extra,
+                                                           "resume": resume, "batch": True})
+                    return
+                if own or second:
+                    return
                 if waited:
                     return   # it waits on: after Resume it starts, or rings when that is too late
-                not_started(coordinator, "Daily run", "skipped: everything was paused when it was due.")
+                scope = "everything" if is_paused(coordinator.db) else "making"
+                not_started(coordinator, "Daily run", f"skipped: {scope} was paused when it was due.")
                 if by_itself and not second and not own:   # rc103: a day whose run would have rested is no lost one
                     stock_full()
-                bot.notify("⏸ Daily run left out: everything was paused at its time.",
+                bot.notify(f"⏸ Daily run left out: {scope} was paused at its time.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
             acquired = run_lock.acquire(blocking=False)
@@ -13586,8 +13596,11 @@ def main(argv=None) -> int:
             from src import today
             from src.control import release_waits
             db = coordinator.db
-            return not (run_lock.locked() or batch_starting.is_set() or is_paused(db) or daily_due_soon()
-                        or today.waiting(db) or queue_wait_reason(db) or release_waits() or queued_run_ids(db)
+            if run_lock.locked() or is_paused(db) or release_waits() or queue_wait_reason(db):
+                return False
+            if making_paused(db):  # posting rehearsals can run while automatic production and batches wait
+                return not startable_manual_run(db)
+            return not (batch_starting.is_set() or daily_due_soon() or today.waiting(db) or queued_run_ids(db)
                         or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
                         or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
 
@@ -13613,7 +13626,7 @@ def main(argv=None) -> int:
                 if not autopilot.active(db):
                     return
                 autopilot.tend(db, bot.notify)
-                if not nothing_waits():
+                if making_paused(db) or not nothing_waits():
                     return
                 voice = coordinator.audio_engine
                 quota = voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
@@ -13817,7 +13830,7 @@ def main(argv=None) -> int:
             from src import stock
             if today.waiting(coordinator.db) or stock.target(coordinator.db):   # the first goes first
                 return
-            if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
+            if (run_lock.locked() or batch_starting.is_set() or making_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)
                     or (int(coordinator.db.get_setting("produce_remaining") or 0) and batch_live(coordinator.db))):
                 return
@@ -14024,6 +14037,8 @@ def main(argv=None) -> int:
         def prebuild_fact_sheets():
             """Nightly: verified fact sheets for the next queued topics, so research (and any trouble with
             it) happens well before the daily run, not at 9:00."""
+            if making_paused(coordinator.db):
+                return
             with busy_lease(coordinator.db, "the nightly fact-sheet build"):
                 _prebuild_fact_sheets()
 
@@ -14058,6 +14073,8 @@ def main(argv=None) -> int:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
+            if making_paused(coordinator.db):
+                return
             prebuild_sheets(coordinator.db, bot, sheets)
             if not args.dry_run:   # rc93: after the queue's own topics
                 from src import idea_pool
@@ -14072,7 +14089,7 @@ def main(argv=None) -> int:
         def check_ideas():
             """rc93: the evening's part of the ideas' checks; it ends before the nightly pass."""
             from src import idea_pool
-            if idea_pool.auto(coordinator.db):
+            if not making_paused(coordinator.db) and idea_pool.auto(coordinator.db):
                 with busy_lease(coordinator.db, "the evening check of ideas"):
                     ideas_job(bot, coordinator.db, lambda: idea_pool.evening(coordinator.db))
         def rehearse_posts():

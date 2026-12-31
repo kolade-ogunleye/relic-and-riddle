@@ -776,11 +776,11 @@ def _may_start(db: Any, step: str, clock: Clock, by_itself: bool) -> None:
 
 def _goes_first(db: Any, by_itself: bool) -> str:
     """What ends the work on ideas at once, a picture search included, or ""."""
-    from .control import is_paused, release_waits
+    from .control import is_paused, making_paused, release_waits
     if by_itself and not auto(db):
         return "Keep the queue full is off"
-    if by_itself and is_paused(db):
-        return "everything is paused"
+    if by_itself and making_paused(db):
+        return "everything is paused" if is_paused(db) else "making is paused"
     if release_waits():
         return "a new version waits to be installed"
     return "a video is being made" if db.get_active_progress() or _run_begins(db) else ""

@@ -299,7 +299,8 @@ def page(
     # button was: the second half of a double tap started a run
     buttons: list[list[dict[str, str]]] = [[undo]] if undo else []
     if held:
-        buttons.append([{"text": "▶️ Resume", "callback_data": "cresume:"}])
+        from .control import resume_button
+        buttons.append([resume_button(db)])
     if busy:
         buttons.append([{"text": "⏳ Show the progress", "callback_data": "cprog:"}])
     numbers = [

@@ -18,6 +18,7 @@ BUTTON_LIMIT = 28  # characters a button shows whole on a phone; longer labels a
 # in its callback (v2.pics:<topic>, cpost:<run>) names the parent screen; the button carries no argument.
 SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdash": ("🏛️", "Home", None),
+    "cpause": ("⏸", "Pause", HOME_CB),
     "cprog": ("⏳", "Progress", HOME_CB),
     "qrefresh": ("📋", "Queue", HOME_CB), "qpage": ("📋", "Queue", HOME_CB),
     # rc93: a topic's page and what is done with it (each answers with the queue), the topics set aside
@@ -214,7 +215,7 @@ SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
-NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
+NOT_REPLAYABLE = {"cpause", "runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "photosubject", "v2.front", "v2.out", "v2.back", "v2.make", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",

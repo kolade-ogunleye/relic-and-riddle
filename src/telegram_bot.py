@@ -1685,8 +1685,9 @@ class TelegramApprovalBot:
     def _home_facts(self) -> tuple:
         """What changes Home at once, read in a few queries: reviews, what else needs you, the run's step, pause."""
         from . import notifications
-        from .control import is_paused, reviews_waiting_count
+        from .control import is_paused, making_paused, reviews_waiting_count
         return (reviews_waiting_count(self.db), notifications.revision(self.db), is_paused(self.db),
+                making_paused(self.db),
                 self.db.active_progress_step() if hasattr(self.db, "active_progress_step") else None)
 
     def draw_reviews_dashboard(self, now: float | None = None) -> bool:

@@ -174,7 +174,8 @@ def latest_run(db: Any, now: datetime, *, previews: bool = False) -> dict[str, A
                  if _midnight(datetime.fromtimestamp(r["attempt_at"], UTC)) == first), {})
 
 
-AS_USUAL = ("it is switched off", "everything is paused", "the daily run comes first", "today has its video",
+AS_USUAL = ("it is switched off", "everything is paused", "making is paused", "the daily run comes first",
+            "today has its video",
             "enough finished videos are ahead", "a run is on record as being made",
             "runs kept failing for one reason")   # no news: the plan itself, or said by a line of its own
 
@@ -333,10 +334,10 @@ def say_stopped(db: Any, notify: Callable[..., Any], stop: dict[str, str] | None
 # ------------------------------------------------------------------ what starts next
 def tend(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
     """The records brought up to date: failures noted, what is due put back, a stop said. Costs nothing."""
-    from .control import is_paused
+    from .control import making_paused
     now = now or datetime.now(UTC)
     recovery.sweep(db, now)
-    if not is_paused(db):
+    if not making_paused(db):
         recovery.due_again(db, now)
     say_stopped(db, notify, stopped(db, now))
 
@@ -345,11 +346,11 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     """(the run that starts now, "") or (None, why not). {"what": "again"}: the next topic, for a day without a video;
     "resume" or "version": one that names its run (recovery.direct). Asked while nothing runs or waits to run."""
     from . import today
-    from .control import is_paused
+    from .control import is_paused, making_paused
     if not active(db):
         return None, "it is switched off"
-    if is_paused(db):
-        return None, "everything is paused"
+    if making_paused(db):
+        return None, "everything is paused" if is_paused(db) else "making is paused"
     if stopped(db, now):
         return None, "runs kept failing for one reason"
     log_ = day(db, now)
@@ -395,13 +396,15 @@ def after_cancel(db: Any, run_id: str, now: datetime | None = None) -> str:
     """What still starts by itself today once this run is cancelled, as one sentence; "" when nothing is known of it.
     Only the extra runs end with a cancelled one (next_start): the daily run asks for the pause and the stock alone."""
     from . import stock, today
-    from .control import is_paused
+    from .control import MAKING_HELD, is_paused, making_paused
     from .local_time import show
     now = now or datetime.now(UTC)
     if not active(db):
         return ""
     if is_paused(db):
         return "Everything is paused, so no other video is started by itself until you resume."
+    if making_paused(db):
+        return MAKING_HELD
     due = today.due_time(db, now.timestamp())
     if due is None:
         return ""

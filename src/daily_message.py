@@ -127,11 +127,13 @@ def _next(db: Any, now: datetime) -> list[str]:
 
 def text(db: Any, now: datetime | None = None, since: datetime | None = None) -> str:
     now = now or datetime.now(UTC)
-    from .control import is_paused
+    from .control import MAKING_HELD, is_paused, making_paused
     from .local_time import show
     lines = [f"☀️ <b>{show(now.timestamp(), '%A %d %b')}</b>"]
     if is_paused(db):
         lines += ["", "⏸ Everything is paused."]
+    elif making_paused(db):
+        lines += ["", "⏸ " + MAKING_HELD]
     lines += ["", *_part("Made since yesterday", made(db, now, since) or ["nothing"])]
     open_ = waits(db)
     lines += ["", *_part(f"Waits for you: {len(open_)}", open_)] if open_ else ["", "<b>Waits for you:</b> nothing"]

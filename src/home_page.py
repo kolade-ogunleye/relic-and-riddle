@@ -214,15 +214,18 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         count_wait,
         intakes,
         is_paused,
+        making_paused,
         offer_button,
         render_offer,
         rerenderable,
+        resume_button,
         run_mode_label,
         version_wait,
     )
     from .db import QueueEmpty
 
-    paused = is_paused(db)
+    paused = making_paused(db)
+    all_paused = is_paused(db)
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
@@ -235,12 +238,14 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     waiting = queue_page.waits(db, queued, states, holds, assets_dir)
     looks, pages = (sum(w == kind for w in waiting.values()) for kind in queue_page.YOURS)
     # first what needs you and what goes out, then what is made and what comes after it
-    stopped, said, wrong = (
-        "\n".join(x for x in ("⏸ <b>Paused.</b> " + (
-            "The video being made is finished; nothing is posted" if active else "Nothing new is made or posted"),
-            batch_waits(db)) if x) if paused else "",
-        *_today(db, active, paused),
-    )
+    if all_paused:
+        stop = "⏸ <b>Paused.</b> " + (
+            "The video being made can finish. Nothing is posted" if active else "Nothing new is made or posted")
+    else:
+        stop = "⏸ <b>Making paused.</b> Scheduled posts stay on. " + (
+            "The current video can finish." if active else "You can still use /render.")
+    stopped = "\n".join(x for x in (stop, batch_waits(db)) if x) if paused else ""
+    said, wrong = _today(db, active, paused)
     reviews, review_said = _review_button(db)
     blocks = [
         "\n".join(
@@ -263,7 +268,7 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
 
     top: list[list[dict[str, str]]] = []
     if paused:
-        top.append([{"text": "▶️ Resume", "callback_data": "cresume:"}])
+        top.append([resume_button(db)])
     if reviews:
         top.append([reviews])
     if not clean:
@@ -299,7 +304,7 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         top[0] = [{**b, "style": "primary"} if n == 0 else b for n, b in enumerate(top[0])]
     grid = [("🖼 Pictures", "cimages:"), ("📋 Queue", "qrefresh:"), ("🗓 Posting", "cposts:"), ("📊 Status", "cstat:")]
     last = [{"text": "❓ Help", "callback_data": "chelp:Everyday"}]
-    if not paused:  # beside Help, never alone in a row: a double tap on it paused the whole channel
+    if not all_paused:  # while making is paused, the operator can still stop posting
         last.insert(0, {"text": "⏸ Pause", "callback_data": "cpause:"})
     rows = [[{"text": t, "callback_data": c} for t, c in grid[k : k + 2]] for k in (0, 2)]
     # Make stands under the pages' buttons, never where Resume or a review's button was: the second half of a double

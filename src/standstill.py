@@ -64,10 +64,12 @@ def decided_at(db: Any) -> datetime | None:
 
 def _paused_matter(db: Any, now: datetime) -> str:
     """One matter for PAUSE_AGAIN days of the same pause: "paused <when it began> <the day it last rang>"."""
-    from .control import PAUSED_KEY
+    from .control import MAKING_PAUSED_KEY, PAUSED_KEY, is_paused
+    pause = PAUSED_KEY if is_paused(db) else MAKING_PAUSED_KEY
     today = autopilot._midnight(now).date()
     with db._conn() as conn:
-        began = str(conn.execute("SELECT updated_at FROM settings WHERE key = ?", (PAUSED_KEY,)).fetchone()[0])
+        row = conn.execute("SELECT updated_at FROM settings WHERE key = ?", (pause,)).fetchone()
+        began = str(row[0]) if row else now.isoformat()
     kept = str(db.get_setting(KEY) or "").split(" ")
     if len(kept) == 3 and kept[:2] == ["paused", began] and (
             today - date.fromisoformat(kept[2])).days < PAUSE_AGAIN:
@@ -79,15 +81,16 @@ def check(db: Any, now: datetime) -> dict[str, Any] | None:
     """{"slot", "why", "actions", "matter", "waits"} while it stands still, else None. `waits`: for you."""
     if not autopilot.active(db) or (slot := open_slot(db, now)) is None:
         return None
-    from .control import is_paused
+    from .control import MAKING_HELD, is_paused, making_paused, resume_button
     last, said = autopilot.finished_at(db), decided_at(db)
     old = waiting(db, now) if said is None or now - said >= UNDECIDED else []
     none_made = last is None or now - last >= NO_VIDEO
     if not old and not none_made:
         return None
-    if is_paused(db):
-        return {"slot": slot, "why": "Everything is paused", "matter": _paused_matter(db, now), "waits": True,
-                "actions": [{"text": "▶️ Resume", "callback_data": "cresume:"}]}
+    if making_paused(db):
+        reason = "Everything is paused" if is_paused(db) else MAKING_HELD
+        return {"slot": slot, "why": reason, "matter": _paused_matter(db, now), "waits": True,
+                "actions": [resume_button(db)]}
     day = autopilot._midnight(now).date().isoformat()
     fault = _fault(db, now, last) if none_made else None
     if old:

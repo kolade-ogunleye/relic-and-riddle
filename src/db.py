@@ -42,7 +42,9 @@ OUTAGE_HOLD_PREFIX = "outage-hold:"
 # Why production will not pick a queued topic now (PipelineDatabase.topic_holds): its review timed out, its review is
 # undecided, a provider outage stopped its run, or an editorial hold or sensitive spacing (topic_policy.topic_problem)
 HOLD_TIMEOUT, HOLD_REVIEW, HOLD_OUTAGE, HOLD_EDITORIAL = "timeout", "review", "outage", "editorial"
-HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review closed undecided · it stands under Older reviews",
+HOLD_POSTING = "posting"
+HOLD_WORDS = {HOLD_POSTING: "Held for Posting. Check the booking or upload before making another version.",
+              HOLD_TIMEOUT: "Held: its review closed undecided · it stands under Older reviews",
               HOLD_REVIEW: "Held: its review waits for your decision (Reviews)",
               HOLD_OUTAGE: "Waits for 🔁 Try again on its stopped run (Notifications)"}
 # A review decision the worker is about to act on (its decision time), and the decisions a card's Undo may reopen
@@ -54,6 +56,7 @@ UNDONE_BY = "undone"   # decided_by of a review an Undo reopened: the worker's w
 # decision or a new delivery of its card; the setting holds when it went stale.
 AGENT_SESSION = "agent_session"   # rc92: until when an agent works in the operator's chat (epoch seconds; "" none)
 REVIEW_STALE_PREFIX = "review-stale:"
+REVIEW_RESET_PREFIX = "awaiting-new-cut:"
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +149,8 @@ def calculate_vps(topic: Dict[str, Any]) -> float:
 # The reviews waiting for a decision (D-03's one count), shared by the lists and count_reviews_waiting: a pending
 # approval that is not stale (one parameter, REVIEW_STALE_PREFIX; a stale one is timed out) ...
 _PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WHERE a.decision = 'pending' "
+                    "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'replacement-awaiting-panel:' || a.run_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'awaiting-new-cut:' || a.run_id) "
                     "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)")
 # ... and one that closed undecided (Older reviews): a stale one (QF-70), or one recorded "timeout" before that, within
 # TIMEOUT_HOLD_DAYS (parameters: _timed_out_params()).
@@ -504,6 +509,30 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
+        # A decision on a fresh or restored panel can precede the worker settling the
+        # queued run. Keep it reserved through settlement and any new version request.
+        from . import version_review
+        for r in conn.execute(
+                "SELECT r.topic_id FROM runs r LEFT JOIN settings x ON x.key=? || r.run_id "
+                "JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
+                "WHERE (r.status IN ('pending_approval','approved') AND a.decision IN "
+                "('approved','rejected','regenerate') AND (x.value LIKE 'restored:%' OR "
+                "r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=r.topic_id))) OR "
+                "(r.status='regenerate' AND a.decision='regenerate' AND x.value='starting')",
+                (version_review.PREFIX,)):
+            if r[0] in ids:
+                holds.setdefault(r[0], HOLD_REVIEW)
+        # A dead worker's topic is selectable again after six hours. A live booking or a receipt
+        # on that attempt must outlast the stale-worker timer, including after a restart.
+        for r in conn.execute(
+                "SELECT t.id, r.run_id FROM topics t JOIN runs r ON r.topic_id=t.id "
+                "WHERE t.status IN ('queued','in_production') "
+                "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
+                "AND (t.status='in_production' OR r.status IN "
+                "('timed_out','failed','waiting_research','cancelled','regenerate',"
+                "'publishing','publish_unknown','scheduled','rejected'))"):
+            if r[0] in ids and version_review.queue_posting(conn, r[1]):
+                holds[r[0]] = HOLD_POSTING
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
                 "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
@@ -614,6 +643,8 @@ class PipelineDatabase:
             if kinds & {HOLD_EDITORIAL}:
                 raise QueueEmpty("Every topic left is on an editorial hold or waits for a clear day between sensitive "
                                  "topics (reconcile any unconfirmed publication).")
+            if HOLD_POSTING in kinds:
+                raise QueueEmpty("No topic can start. Check Posting for an existing booking or upload.")
             if kinds == {HOLD_OUTAGE}:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")
@@ -791,18 +822,23 @@ class PipelineDatabase:
         out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
         alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
         older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
-        gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || n.run_id "
-                "AND s.value < ?))")
+        gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
+                "(s.key = ? || n.run_id AND s.value < ?) OR s.key = 'replacement-awaiting-panel:' || n.run_id))")
         film = "AND n.status <> 'producing' " if video else ""
+        from . import version_review
         with self._conn() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
                 f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
+                "AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo') "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
                 (run_id, *_timed_out_params()[:2])).fetchone()
-        return row["run_id"] if row else None
+            if row:
+                return row["run_id"]
+            return version_review.other_commitment(conn, run_id, at_slot=posting)
 
     def bump_topic(self, topic_id: str) -> bool:
         """Promotes a topic to highest priority in the queue."""
@@ -818,6 +854,9 @@ class PipelineDatabase:
                                    f"WHERE id = ? AND status IN ('archived', 'rejected', 'failed') "
                                    f"AND NOT {self._choice_holds()}",
                                    (max_p + 1, _now(), topic_id))
+                if cur.rowcount:
+                    from . import version_review
+                    version_review.requested_again(conn, topic_id, _now())
             else:
                 cur = conn.execute("UPDATE topics SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                                    (max_p + 1, _now(), topic_id))
@@ -895,6 +934,9 @@ class PipelineDatabase:
                 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))
                 AND NOT {self._choice_holds()}""",
                                (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
+            if cur.rowcount and not stale:
+                from . import version_review
+                version_review.requested_again(conn, topic_id, _now())
         self._end_version_waits(topic_id)
         return cur.rowcount == 1
 
@@ -943,10 +985,21 @@ class PipelineDatabase:
         content_format: str = "reel",
         *,
         settings: dict[str, str] | None = None,
+        check_queue: bool = False,
+        rejected_revision: int | None = None,
+        rejected_after: str = "",
     ):
         """The run and the context required to resume it become visible together."""
         now = _now()
         with self._conn() as conn:
+            if check_queue:
+                # Selection can precede slow picture checks. The last read and the insert must agree.
+                conn.execute("BEGIN IMMEDIATE")
+                stale = (datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
+                picked = conn.execute("SELECT * FROM topics WHERE id=? AND (status='queued' OR "
+                                      "(status='in_production' AND updated_at < ?))", (topic_id, stale)).fetchone()
+                if picked is None or topic_id in self._topic_holds(conn, [picked]):
+                    raise ValueError("That topic is no longer ready. Check Queue, Reviews and Posting.")
             conn.execute(
                 "INSERT INTO runs (run_id, topic_id, status, parent_run_id, content_format, created_at, updated_at) VALUES (?, ?, 'producing', ?, ?, ?, ?)",
                 (run_id, topic_id, parent_run_id, content_format, now, now),
@@ -954,6 +1007,10 @@ class PipelineDatabase:
             if settings:
                 conn.executemany("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, meta_tokens(value), now) for key, value in settings.items()])
+                from . import version_review
+                if source := settings.get(version_review.VERSION + run_id):
+                    version_review.started(conn, source, run_id, now, rejected_revision=rejected_revision,
+                                           rejected_after=rejected_after)
 
     def earlier_version(self, run_id: str, source: str) -> bool:
         """A saved version link must point backwards within the same topic, as for newer_run."""
@@ -981,6 +1038,11 @@ class PipelineDatabase:
             cur = conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE run_id = ?", values)
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
+            from . import version_review
+            if status == "regenerate":
+                version_review.remember(conn, run_id, _now())
+            elif status in version_review.STOPPED:
+                version_review.stopped(conn, run_id, _now())
 
     def claim_publication(self, run_id: str, booking: int | None = None,
                           settings: dict[str, str] | None = None, due: str | None = None) -> bool:
@@ -995,6 +1057,9 @@ class PipelineDatabase:
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
+            from . import version_review
+            if version_review.refuses_claim(conn, run_id, at_slot=booking is not None):
+                return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))
                 if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
@@ -1259,6 +1324,8 @@ class PipelineDatabase:
             conn.execute("UPDATE publications SET status = 'failed' WHERE run_id = ? AND channel = 'reel-retry' "
                          "AND status = 'unknown'", (run_id,))
         if to == self.CHOICE_REQUEUED:
+            from . import version_review
+            version_review.record_return(conn, run_id, now)
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             conn.execute("UPDATE runs SET error = ?, updated_at = ? WHERE run_id = ?",
                          ("Not posted (you said so); back to the queue", now, run_id))
@@ -1456,8 +1523,14 @@ class PipelineDatabase:
             """, (run_id, topic_id, message_id, _now(), UNDONE_BY, only_pending)).fetchone()
             if row is None:
                 return None
+            from . import version_review
+            if message_id is not None:   # an already delivered card, not the start of a capture
+                version_review.delivered(conn, run_id, _now())
+            else:
+                version_review.current(conn, run_id)
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
+            conn.execute("DELETE FROM settings WHERE key=?", (REVIEW_RESET_PREFIX + run_id,))
             return row[0]
 
     def bind_review_message(self, run_id: str, revision: int, message_id: int | None, *, conn) -> bool:
@@ -1506,7 +1579,8 @@ class PipelineDatabase:
                                 "kind = 'reel' AND scheduled_posts.status = 'cancelled' AND runs.status = 'simulated'",
                                 (run_id,)).fetchone() is not None
 
-    def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
+    def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None, *,
+                                 revision: int | None = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""
         with self._conn() as conn:
             if decision == "approved":
@@ -1518,7 +1592,14 @@ class PipelineDatabase:
             cur = conn.execute("""
             UPDATE approvals SET decision = ?, decision_timestamp = ?, decided_by = ?
             WHERE run_id = ? AND decision = 'pending'
-            """, (decision, _now(), decided_by, run_id))
+              AND NOT EXISTS (SELECT 1 FROM settings WHERE key=?)
+              AND (? IS NULL OR revision=?)
+            """, (decision, _now(), decided_by, run_id, REVIEW_RESET_PREFIX + run_id, revision, revision))
+            # Explicit CLI decisions can precede a panel. The normal review sweep must see every one.
+            if cur.rowcount and (decision == "approved" or (
+                    decided_by == "cli" and decision in ("rejected", "regenerate"))):
+                from . import version_review
+                version_review.delivered(conn, run_id, _now())
             return cur.rowcount == 1
 
     def decide_telegram_review(self, run_id, message_id, decision, actor, *, revision=None, until=None, conn=None):
@@ -1581,9 +1662,11 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
+                                AND COALESCE(kind,'') NOT IN ('fb_text', 'fb_photo')
                                 AND status IN ('pending', 'gallery', 'waiting', 'blocked', 'posting', 'published',
                                                'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
+                                AND COALESCE(channel,'') NOT IN ('upload-post:fb_text', 'upload-post:fb_photo')
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
                  REVIEW_CLAIM_PREFIX + run_id))
@@ -1623,6 +1706,9 @@ class PipelineDatabase:
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """, (key, value, _now()))
+            if value and key.startswith("post-failed-run:"):
+                from . import version_review
+                version_review.later_failure(conn, key.removeprefix("post-failed-run:"))
 
     def request_run_cancel(self, run_id):
         """Accept only while producing; never cancel an upload or infer its outcome."""
@@ -1989,8 +2075,34 @@ class PipelineDatabase:
         """A run made again needs a new decision: the earlier one was for the version it replaces
         (2026-10-24: a re-render read the earlier Approve 8 ms after its new card was sent)."""
         with self._conn() as conn:
-            conn.execute("UPDATE approvals SET decision = 'pending', decision_timestamp = NULL, decided_by = NULL "
-                         "WHERE run_id = ?", (run_id,))
+            self._reset_approval(conn, run_id)
+
+    def _reset_approval(self, conn: sqlite3.Connection, run_id: str) -> None:
+        reset = conn.execute("UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=NULL, "
+                             "revision=revision+1, telegram_message_id=NULL, expires_at=NULL WHERE run_id=?",
+                             (run_id,))
+        if reset.rowcount:
+            conn.execute("DELETE FROM settings WHERE key IN (?,?)",
+                         (REVIEW_STALE_PREFIX + run_id, REVIEW_CLAIM_PREFIX + run_id))
+            conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         (REVIEW_RESET_PREFIX + run_id, "waiting", _now()))
+
+    def begin_resume(self, run_id: str) -> str:
+        """Recheck under the write lock before clearing a decision. Return a reason if the worker lost the race."""
+        from . import version_review
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if problem := version_review.resume_problem(conn, run_id):
+                return problem
+            claimed = conn.execute(
+                "UPDATE runs SET status='producing', updated_at=?, error=NULL WHERE run_id=? "
+                "AND status IN ('failed','timed_out','producing') AND NOT EXISTS ("
+                "SELECT 1 FROM runs n WHERE n.topic_id=runs.topic_id AND n.rowid>runs.rowid "
+                "AND n.status<>'waiting_research')", (_now(), run_id))
+            if not claimed.rowcount:
+                return "This run changed before it could resume. Open the current video."
+            self._reset_approval(conn, run_id)
+            return ""
 
     def get_approval(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:
@@ -2031,6 +2143,12 @@ class PipelineDatabase:
         with self._conn() as conn:
             conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
                          (status, meta_tokens(json.dumps(response_payload, default=str)), receipt))
+            if status == "failed":
+                retry = conn.execute("SELECT run_id FROM publications WHERE id=? AND channel='reel-retry'",
+                                     (receipt,)).fetchone()
+                if retry:
+                    from . import version_review
+                    version_review.later_failure(conn, retry["run_id"])
 
     def record_upkeep(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: dict[str, Any]):
         """The receipt of work on a post that is already out: its cover, its captions, its thumbnail. `channel` is one
@@ -2120,6 +2238,9 @@ class PipelineDatabase:
             INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, self._as_kept(kind, status), json.dumps(files),
                                                  json.dumps(detail) if detail else None, now, now))
+            if kind == "reel" and status == "failed":
+                from . import version_review
+                version_review.later_failure(conn, run_id)
             return cur.lastrowid
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
@@ -2151,6 +2272,9 @@ class PipelineDatabase:
                          (self._as_kept(row["kind"], status), due_at,
                           json.dumps(detail, default=str) if detail is not None else None,
                           json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
+            if cur.rowcount == 1 and row["kind"] == "reel" and status == "failed":
+                from . import version_review
+                version_review.later_failure(conn, row["run_id"])
             if settings and cur.rowcount == 1:
                 conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, value, _now()) for key, value in settings.items()])

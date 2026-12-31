@@ -3001,6 +3001,8 @@ class TelegramApprovalBot:
             current = self.db.get_approval(run_id) or {}
             if current.get("revision") != revision or current.get("decision") != "pending":
                 return
+            from . import version_review
+            version_review.undelivered(self.db, run_id, revision)
         notes.say(self.notify, f"⚠️ <b>Review not ready</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                   "It cannot be approved: its video could not be checked.\n" + html.escape(plain_reason(reason, 300)),
                   group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
@@ -3042,6 +3044,8 @@ class TelegramApprovalBot:
         if delivery_revision is None:
             return None
         if not self.is_configured():
+            from . import version_review
+            version_review.undelivered(self.db, run_id, delivery_revision)
             log.warning("Telegram not configured. Review with: python main.py review approve|reject %s", run_id)
             return None
         run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
@@ -4390,7 +4394,16 @@ class TelegramApprovalBot:
         label = self.db.run_label(run_id)
         cancelled = run.get("status") == "cancelled"
         outage = notes.outage_of(self.db, run_id) if run.get("status") == "failed" else ""
-        if cancelled:
+        from . import version_review
+        if button := version_review.review_button(self.db, run_id):
+            from .control import failed_heading, short_reason
+            notes.post(self.db, notes.INFO if cancelled else notes.NEEDS,
+                       f"cancel:{run_id}" if cancelled else f"fail:{run_id}",
+                       "You cancelled this run" if cancelled else failed_heading(self.db, run_id),
+                       f"{html.escape(short_reason(error, 1000))}\n{version_review.RESTORED}",
+                       emoji="⏹️" if cancelled else "❌", subject=label, run=run_id, replace=True,
+                       actions=[button, {"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}])
+        elif cancelled:
             notes.post(self.db, notes.INFO, f"cancel:{run_id}", "You cancelled this run", emoji="⏹️", subject=label,
                        run=run_id, body="Work already made is kept. "   # its topic as committed (QF-194)
                             + html.escape(topic_disposition(self.db, run_id)),

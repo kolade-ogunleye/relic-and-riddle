@@ -776,7 +776,10 @@ class PipelineCoordinator:
                 settings[VERSION_OF_PREFIX + run_id] = source
             if _regenerations:
                 settings[REGENERATIONS_PREFIX + run_id] = str(_regenerations)
-            self.db.create_run(run_id, tid, content_format="reel", settings=settings)
+            picked = topic_id is None or advancing or topic.get("status") == "queued"
+            remake = {k: feedback[k] for k in ("rejected_revision", "rejected_after") if k in feedback}
+            self.db.create_run(run_id, tid, content_format="reel", settings=settings,
+                               check_queue=bool(picked and not source), **remake)
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: a file may have changed it since it was chosen
@@ -1051,6 +1054,9 @@ class PipelineCoordinator:
                                    "WHERE run_id = ? AND status = 'producing'",
                                    (reason + " and stopped at a stage boundary.", datetime.now(UTC).isoformat(),
                                     run_id)).rowcount
+            if stopped:
+                from src import version_review
+                version_review.stopped(conn, run_id, datetime.now(UTC).isoformat())
         if not stopped:
             return
         worker_deadline.mark_stopped(run_id)
@@ -1060,7 +1066,7 @@ class PipelineCoordinator:
         label = self.db.run_label(run_id)
         self._finish_progress(label, run_id, False, reason)
         worker_deadline.notice_once(self.db, run_id, worker_deadline.deadline_notice(
-            label, minutes, worker_deadline.kept_line(run_id, run), requeued=requeued), self._alert)
+            label, minutes, worker_deadline.kept_line(run_id, run, self.db), requeued=requeued), self._alert)
         raise worker_deadline.RunDeadlineExceeded(reason)
 
     def _progress_note(self, run_id: str, title: str, step: int, text: str) -> None:
@@ -1211,6 +1217,9 @@ class PipelineCoordinator:
         the topic set aside."""
         head = (f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                 f"<blockquote expandable>{html.escape(str(error)[:600])}</blockquote>\n")
+        from src import version_review
+        if version_review.review_button(self.db, run_id):
+            return head + version_review.RESTORED
         if outage:
             from src.resume_points import kept_phrase, worth_resuming
             run = self.db.get_run(run_id) or {}
@@ -2918,9 +2927,9 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         from src.topic_updates import as_claimed
         with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
-            self.db.update_run(run_id, "producing")
+            if problem := self.db.begin_resume(run_id):
+                raise ResumeRefused(problem)
             claim_run(self.db, run_id)
-            self.db.reset_approval(run_id)  # the new version waits for its own decision
             self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
             topic = as_claimed(self.topic_engine, topic)   # rc103: as run_cycle's
         self._outage_records_at_start(run_id, topic["id"])
@@ -3074,6 +3083,17 @@ class PipelineCoordinator:
             return "That run is no longer recorded."
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
+        if run["status"] == "rejected":
+            from src import version_review
+            with self.db._conn() as conn:
+                problem, _ = version_review.rejected_attempts(conn, run_id)
+                if problem:
+                    return problem
+        if run["status"] in ("failed", "timed_out", "producing"):
+            from src import version_review
+            with self.db._conn() as conn:
+                if problem := version_review.resume_problem(conn, run_id):
+                    return problem
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
             # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
             return regeneration_limit_refusal(self.db, run_id)
@@ -3101,7 +3121,19 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if run.get("status") not in ("rejected", "regenerate"):
             return []
-        return ["--regenerate-from", run_id, "--topic-id", str(run.get("topic_id") or "")]
+        args = ["--regenerate-from", run_id, "--topic-id", str(run.get("topic_id") or "")]
+        if run["status"] == "rejected":
+            from src import version_review
+            with self.db._conn() as conn:
+                conn.execute("BEGIN")
+                _, last = version_review.rejected_attempts(conn, run_id)
+                decision = conn.execute("SELECT revision FROM approvals WHERE run_id=? AND decision='rejected'",
+                                        (run_id,)).fetchone()
+            if decision:
+                args.extend(["--rejected-revision", str(decision["revision"])])
+            if last:
+                args.extend(["--rejected-after", last])
+        return args
 
     # ------------------------------------------------------------ posting a dry-run result for real
     def post_now(self, run_id: str) -> str:
@@ -11655,12 +11687,22 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
     production it would also have kept a dead run's progress on the dashboard. A run whose process is
     alive or can't be checked, or one too young to have a progress record, is left alone."""
     from src.process_state import identity
+    from src.publication_lock import exclusive
+    from src import version_review
+
+    progress = db.get_setting("active_progress") or ""
     try:
-        record = json.loads(db.get_setting("active_progress") or "{}")
+        record = json.loads(progress or "{}")
     except ValueError:
         record = {}
     with db._conn() as conn:
-        rows = conn.execute("SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'producing'").fetchall()
+        rows = conn.execute(
+            "SELECT run_id, topic_id, updated_at, status, "
+            "(SELECT value FROM settings WHERE key='run_owner:' || runs.run_id) AS owner "
+            "FROM runs WHERE status='producing' OR "
+            "(status='pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE "
+            "s.key IN ('replacement-awaiting-panel:' || runs.run_id, 'awaiting-new-cut:' || runs.run_id))) "
+            "ORDER BY rowid DESC").fetchall()
     done = []
     for row in rows:
         run_id = row["run_id"]
@@ -11677,13 +11719,19 @@ def reconcile_interrupted_runs(db: PipelineDatabase, topic_engine=None) -> List[
             if (datetime.now(timezone.utc) - started).total_seconds() < INTERRUPTED_GRACE_SECONDS:
                 continue
         from src.telegram_bot import INTERRUPTED_ERROR
-        db.update_run(run_id, "failed", error=INTERRUPTED_ERROR)
-        db.clear_active_progress(run_id)
-        if topic_engine is not None and row["topic_id"]:
-            topic_engine.record_status(row["topic_id"], "queued", run_id=run_id)
-        worker_deadline.forget(db, run_id)  # its process cannot release it any more (QF-74)
-        log.warning("Run %s was interrupted (its process ended); marked failed, topic back in the queue.", run_id)
+        if run_owned_elsewhere(db, run_id):
+            continue
+        # Starting a retry takes this same topic lock. It cannot claim a new attempt halfway through cleanup.
+        with exclusive(db.db_path, "topic-images:" + str(row["topic_id"])) as acquired:
+            clear = record.get("run_id") == run_id
+            if not acquired or not version_review.interrupted(
+                    db, row, INTERRUPTED_ERROR, progress, clear, requeue=topic_engine is not None):
+                continue
+            if clear:
+                progress, record = "", {}
+        log.warning("Run %s was interrupted (its process ended) and was marked failed.", run_id)
         done.append(run_id)
+    version_review.reconcile(db)
     return done
 
 
@@ -11698,9 +11746,7 @@ def claim_run(db, run_id: str) -> None:
     now = datetime.now(timezone.utc).isoformat()
     try:
         # attempt: the supervisor that launched this worker finds its runs by it (worker_deadline.owned_runs)
-        db.set_setting(RUN_OWNER_PREFIX + run_id, json.dumps({"pid": os.getpid(), "identity": identity(os.getpid()),
-                                                              "attempt": config.WORKER_ATTEMPT_ID, "at": now}))
-        db.set_setting(worker_deadline.STARTED_PREFIX + run_id, now)  # the slot it was made for (missed_slot_notice)
+        worker_deadline.claim(db, run_id, identity(os.getpid()), now)
     except Exception as e:  # never fails the run; the review lock still guards the act itself
         log.warning("Could not record the owner of %s: %s", run_id, e)
 
@@ -11708,10 +11754,7 @@ def claim_run(db, run_id: str) -> None:
 def release_run(db, run_id: str) -> None:
     """Clears the owner record, only when it is this process's."""
     try:
-        record = json.loads(db.get_setting(RUN_OWNER_PREFIX + run_id) or "{}")
-        if record.get("pid") == os.getpid():
-            db.set_setting(RUN_OWNER_PREFIX + run_id, "")
-            worker_deadline.release(db, run_id)  # its deadline bookkeeping ends with the run (QF-74)
+        worker_deadline.release_owned(db, run_id)
     except Exception as e:
         log.debug("Could not release the owner of %s: %s", run_id, e)
 
@@ -11771,6 +11814,9 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         at_once = run.get("content_format") == config.LONG_RUN or not getattr(coordinator, "schedule_posts", False)
         found = getattr(coordinator, "_second_check_of", lambda _: None)(run) if decided_only and at_once else None
         return found is not None and second_check.state(*found) == second_check.MISSING
+    if decided_only:
+        from src import version_review
+        version_review.reconcile(coordinator.db)
     if not decided_only:   # at startup: approvals recorded before the posting copy's digest (TG G1 F2), once
         try:
             from src.publishable import stamp_legacy_review_copies
@@ -11781,6 +11827,8 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         except Exception as e:  # noqa: BLE001 - never stops startup; an unstamped approval stays held, with its reason
             log.warning("Could not check posting copies recorded before their digest: %s", e)
     query = ("SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.status = 'pending_approval'"
+             " AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key IN "
+             "('replacement-awaiting-panel:' || r.run_id, 'awaiting-new-cut:' || r.run_id))"
              + (" AND a.decision NOT IN ('pending', 'timeout')" if decided_only else ""))
     try:
         with coordinator.db._conn() as conn:
@@ -11837,6 +11885,17 @@ def release_unstarted_regenerations(db) -> list[str]:
         log.info("Topic %s is back in the queue: its new version never started.", topic_id)
         released.append(topic_id)
     return released
+
+
+def _manual_review_sweep(coordinator, bot, follow, waiting) -> None:
+    """An idle manual bot retries a dead worker that was too young or had a busy topic at startup."""
+    try:
+        stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
+        if stale:
+            say_interrupted(coordinator.db, bot, stale)
+    except Exception as exc:  # the ordinary decisions must still be acted on
+        log.warning("Could not reconcile interrupted runs: %s", exc)
+    resume_reviews(coordinator, follow, waiting, decided_only=True)
 
 
 def _report_interrupted(coordinator, bot) -> None:
@@ -12715,6 +12774,8 @@ def main(argv=None) -> int:
     run_p.add_argument("--background-polling", action="store_true", help="Tell bot that supervisor is polling getUpdates")
     run_p.add_argument("--result-file", help="Write the outcome here as JSON (the daemon's worker contract)")
     run_p.add_argument("--regenerate-from", help="A run whose review asked to Regenerate: its reason guides this run")
+    run_p.add_argument("--rejected-revision", type=int, help=argparse.SUPPRESS)
+    run_p.add_argument("--rejected-after", help=argparse.SUPPRESS)
     _reuse_options(run_p)
     run_p.add_argument("--paid-voice", action="store_true",
                        help="With --dry-run: voice with ElevenLabs anyway (spends credits); real runs always may")
@@ -12825,6 +12886,10 @@ def main(argv=None) -> int:
             if previous:  # a Regenerate decided outside a running cycle (Resend, or after a restart)
                 coordinator._operator_feedback = coordinator._await_reason(
                     previous, wait_seconds=reason_window(coordinator.db, previous, 120))
+                if args.rejected_revision is not None:
+                    coordinator._operator_feedback["rejected_revision"] = args.rejected_revision
+                if args.rejected_after:
+                    coordinator._operator_feedback["rejected_after"] = args.rejected_after
                 # The same topic as the run it replaces, never the next one in the queue: a Kailasa
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)
@@ -13258,8 +13323,8 @@ def main(argv=None) -> int:
                 while not services.wait(120):
                     try:
                         claude_first.announce(db, bot)   # rc102: who writes now and why (the daemon has its own job)
-                        if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
-                            resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
+                        if not run_lock.locked() and (worker_proc is None or worker_proc.poll() is not None):
+                            _manual_review_sweep(coordinator, bot, follow_review, review_waits)
                         drain_queue()   # a queue held by a pause or an install starts once that ends
                     except Exception as e:
                         log.debug("Review sweep failed: %s", e)
@@ -14400,7 +14465,9 @@ def main(argv=None) -> int:
                 print(f"Refusing: {args.run_id} is blocked at the release gate, so it is not approved:\n  - "
                       + "\n  - ".join(blocked) + "\nThe review stays open: edit, regenerate or reject it.")
                 return 1
-            if db.update_approval_decision(args.run_id, decision, decided_by="cli"):
+            revision = appr.get("revision")
+            if (appr.get("decision") == "pending" and isinstance(revision, int)
+                    and db.update_approval_decision(args.run_id, decision, decided_by="cli", revision=revision)):
                 if decision != "approved":
                     from src import improve
                     improve.record_reason(db, args.run_id, args.reason, decision, args.note)

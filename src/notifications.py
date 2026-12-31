@@ -1446,6 +1446,9 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
         key = db.run_key(run_id) if run else run_id
     except Exception:  # noqa: BLE001
         run, late, key = {}, False, run_id
+    from . import version_review
+    if button := version_review.review_button(db, run_id):
+        return [button, {"text": "Details", "callback_data": f"chist:{key}"}]
     out = []
     if run.get("status") == "publish_unknown":
         # QF-187: an upload of unknown outcome (stopped at its deadline mid-upload) asks the one question that

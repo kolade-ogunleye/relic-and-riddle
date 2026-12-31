@@ -101,12 +101,13 @@ production voices with ElevenLabs itself. Rules:
   1. OpenAI no longer takes every call in the last position. A call with a picture in it, a task whose limits were
      set on Gemini's answers, a task that searches the web and any task that is not on its list of text tasks
      (`src/openai_tier.py`, `ALLOWED` and `LAST_TIER_ONLY`) end with the error of the tiers before it.
-  2. The most a request may cost is set aside against `OPENAI_MONTHLY_BUDGET_USD` before it is sent, together with
-     the requests under way. One that might pass the cap is not sent; rc103 sent requests until the cap was spent
-     and could pass it. A cap below what one large request is set aside at (about $1.64 and its input for the
-     default model) therefore sends none of them: the OpenAI page says so with a warning. A request whose process
-     died is counted at the most it may have cost, an answer that told no usage at its input, and when the spending
-     record cannot be written the request is not sent.
+  2. Before sending each request, the pipeline reserves its maximum estimated cost against
+     `OPENAI_MONTHLY_BUDGET_USD`. It counts requests already in progress. If the reservation does not fit or
+     cannot be recorded, the request stops. The OpenAI page warns when the cap cannot cover a large request.
+     A valid usage report replaces the reservation with the actual charge in one transaction. Missing or
+     inconsistent usage leaves the full amount reserved. On expiry that amount counts as a charge against
+     the same job. A comparison or evaluation also counts its own pending requests against its agreed limit.
+     Changing the selected models or prices requires a new confirmation.
   3. An `OPENAI_MODEL` that `src/openai_llm.PRICES` has no price for is not asked; rc103 asked it and counted the
      dearest price.
   4. A job's own stop (a cancel, its limit of money or time) is asked before an OpenAI request, as before a Claude

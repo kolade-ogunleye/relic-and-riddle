@@ -13,8 +13,8 @@ Off at install. OPENAI_FALLBACK in the settings allows it, and the bot's switch 
   2. `hold`: the most a request may cost is set aside against the month's cap before it is sent, together with the
      requests under way, and one that might pass the cap is not sent (rc103 sent until the cap was spent, and could
      pass it). A cap below one request's hold serves no such request: the page says so (`lines`). With it: a hold
-     whose process died is booked at the most, an answer that told no usage at its input, and a ledger that cannot
-     be written keeps the request unsent.
+     whose process died or whose answer lacks trustworthy usage is booked at the full reservation.
+     An unreadable spending record blocks further paid requests.
   3. An OPENAI_MODEL the price table does not know is not asked (rc103 asked it and counted the dearest price).
   4. A job's own stop (a cancel, its limit of money or time: llm.before_request) is asked before the request.
   5. A script any OpenAI model wrote is not checked by OpenAI (openai_llm.wrote; rc103 looked at OPENAI_MODEL only).
@@ -230,7 +230,7 @@ def _db() -> Any:
 def allowed() -> bool:
     """The settings allow it: OPENAI_FALLBACK, a key, a top model and a cap above zero."""
     from .openai_llm import available
-    return bool(config.OPENAI_FALLBACK and config.OPENAI_MONTHLY_BUDGET_USD > 0 and config.OPENAI_MODEL
+    return bool(config.OPENAI_FALLBACK and cap() > 0 and config.OPENAI_MODEL
                 and available())
 
 
@@ -308,7 +308,7 @@ def comparison_folder() -> Path:
 PASS_RECORD = "pass_mark.json"           # in a comparison's folder: each OpenAI arm against the pass mark
 # A comparison's folder is named by its UTC start (claude_compare.job), so the newest sorts last. Any other folder
 # beside them (a copy, a backup) is no record: by its name it would sort wherever its letters put it.
-RECORD_FOLDER = re.compile(r"\d{8}T\d{6}Z")
+RECORD_FOLDER = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 
 
 def _dated(folder: str) -> bool:
@@ -355,21 +355,26 @@ def may_switch_on(db: Any = None) -> str:
     if not allowed():
         return ("The settings do not allow it: OPENAI_FALLBACK must be true, with OPENAI_API_KEY and "
                 "OPENAI_MONTHLY_BUDGET_USD above 0. Then restart.")
+    if brake(db) <= 0:
+        return "The daily brake is invalid. Set a whole number from 2 to 50 in OpenAI."
     if unknown := unknown_models():
         return f"No price is known for {', '.join(unknown)}."
     return writer_pass()
 
 
 def cap() -> float:
-    return float(config.OPENAI_MONTHLY_BUDGET_USD)
+    amount = float(config.OPENAI_MONTHLY_BUDGET_USD)
+    return amount if math.isfinite(amount) and amount > 0 else 0.0
 
 
 def brake(db: Any = None) -> float:
-    start = min(max(float(config.OPENAI_DAILY_BRAKE_USD), BRAKE_RANGE[0]), BRAKE_RANGE[1])
+    """A damaged override may not silently raise the operator's spending limit."""
+    saved = (db or _db()).get_setting(BRAKE)
     try:
-        return float((db or _db()).get_setting(BRAKE) or 0) or start
-    except ValueError:
-        return start
+        value = float(config.OPENAI_DAILY_BRAKE_USD if saved is None else saved)
+    except (ValueError, TypeError, OverflowError):
+        return 0.0
+    return value if value.is_integer() and BRAKE_RANGE[0] <= value <= BRAKE_RANGE[1] else 0.0
 
 
 # ------------------------------------------------------------------ the money
@@ -413,21 +418,47 @@ def _amount(key: str, value: Any) -> tuple[float, str]:
         raise NotAsked(f"OpenAI is not asked: a hold in its ledger cannot be read ({key}).") from None
 
 
-def _held(conn: sqlite3.Connection, now: datetime) -> float:
-    """What the requests now under way may cost. One whose process died is booked at the most it may have cost."""
+def _reservations(conn: sqlite3.Connection) -> Iterator[tuple[str, float, str, str]]:
+    """Older keys contain only the UUID. New keys carry the owner even after the process stops."""
+    for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
+        amount, until = _amount(key, value)
+        yield key, amount, until, key[len(HOLD):].partition(":")[2]
+
+
+def remaining(db: Any) -> float:
+    """Read the monthly balance including outstanding requests before any provider is asked."""
+    from .operator_jobs import Refusal
+    try:
+        with db._conn() as conn:
+            conn.execute("BEGIN")
+            held = sum(amount for _, amount, _, _ in _reservations(conn))
+            return max(0.0, cap() - _spent_month(conn, datetime.now(UTC)) - held)
+    except (NotAsked, sqlite3.Error) as exc:
+        raise Refusal("The OpenAI spending ledger cannot be read. No comparison was started.") from exc
+
+
+def job_reservations(conn: sqlite3.Connection, prefix: str) -> float:
+    """Include pending calls in the comparison that made them, even when the response omitted usage."""
+    rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall()
+    return sum(_amount(k, value)[0] for k, value in rows if k[len(HOLD):].partition(":")[2].startswith(prefix))
+
+
+def _held(conn: sqlite3.Connection, now: datetime) -> tuple[float, float]:
+    """Count reservations once. An expired one keeps its job when it becomes a booked cost."""
     from .cost_ledger import account
     from .openai_llm import TASK_PREFIX
-    total = 0.0
-    for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
-        usd, until = _amount(key, value)
+    total = day = 0.0
+    for key, usd, until, owner in _reservations(conn):
         if until > now.isoformat():
             total += usd
+            if not owner.startswith(("compare_", "eval_")):
+                day += usd
             continue
         conn.execute("INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, "
-                     "task, account) VALUES ('gpt (OpenAI, never told its cost)', 0, 0, 0, ?, ?, ?, ?)",
-                     (usd, now.isoformat(), f"{TASK_PREFIX}:heavy", account("gpt")))
+                     "task, account, run_id) VALUES ('gpt (OpenAI, never told its cost)', 0, 0, 0, ?, ?, ?, ?, ?)",
+                     (usd, now.isoformat(), f"{TASK_PREFIX}:heavy", account("gpt"), owner or None))
         conn.execute("DELETE FROM settings WHERE key = ?", (key,))
-    return total
+    return total, day
 
 
 class OpenAIBudgetExceeded(BudgetExceeded):
@@ -456,17 +487,21 @@ def hold(usd: float) -> str:
     switch nobody set has the month's cap alone, as rc103. 0: only asks."""
     if not math.isfinite(usd) or usd < 0:
         raise NotAsked("The request has no valid cost.")
+    from .run_cost import current_run_id
+
     db, now = _db(), datetime.now(UTC)
     limit, day_limit, key, by_day = cap(), brake(db), HOLD + uuid.uuid4().hex, limited(db)
+    if owner := current_run_id():
+        key += ":" + owner
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        under_way = _held(conn, now)   # before the sums: it may book one
+        under_way, day = _held(conn, now)   # before the sums: it may book one
         used, today = _spent_month(conn, now), _spent_today(conn, now)
         fits = used + under_way + usd <= limit and used < limit
-        braked = by_day and (today + under_way + usd > day_limit or today >= day_limit)
+        braked = by_day and (today + day + usd > day_limit or today >= day_limit)
         if fits and not braked and usd:
             conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                         (key, f"{usd:.6f}|{(now + timedelta(minutes=HOLD_MINUTES)).isoformat()}", now.isoformat()))
+                         (key, f"{usd:.12g}|{(now + timedelta(minutes=HOLD_MINUTES)).isoformat()}", now.isoformat()))
     if not fits:   # raised after the commit, so what was booked stays booked
         raise _full(used, limit, "cap for this month")
     if braked:
@@ -621,6 +656,8 @@ def not_now(kind: str = HEAVY, db: Any = None) -> str:
             return f"the ${cap():.2f} monthly cap is spent"
         if not limited(db):
             return ""
+        if brake(db) <= 0:
+            return "the daily brake is invalid. Set a whole number from 2 to 50 in OpenAI"
         if today >= brake(db):
             return f"today's brake of ${brake(db):.2f} is reached"
         if cause := resting(kind, db):
@@ -660,13 +697,12 @@ def _room(db: Any, now: datetime | None) -> tuple[int, int | None]:
     one = writing_hold()
     with db._conn() as conn:
         month, today = _spent_month(conn, now), _spent_today(conn, now)
-        under_way = 0.0
-        for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (HOLD + "%",)).fetchall():
-            under_way += _amount(key, value)[0]
+        pending = list(_reservations(conn))
 
-    def fit(limit: float, used: float) -> int:
-        return max(int((limit - used - under_way + 1e-9) // one), 0) if one > 0 and used < limit else 0
-    return fit(cap(), month), fit(brake(db), today) if limited(db) else None
+    def fit(limit: float, used: float, daily: bool = False) -> int:
+        held = sum(v for _, v, _, run in pending if not daily or not run.startswith(("compare_", "eval_")))
+        return max(int((limit - used - held + 1e-9) // one), 0) if one > 0 and used < limit else 0
+    return fit(cap(), month), fit(brake(db), today, True) if limited(db) else None
 
 
 def lines(db: Any, now: datetime | None = None) -> list[str]:
@@ -804,9 +840,7 @@ def ask(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
 
 
 def _set(db: Any, key: str, value: str, words: str) -> None:
-    from .telegram_state import drop, initialize
-    initialize(db)
-    drop(db, "openai-switch", "pending")
+    _dismiss(db)
     db.set_setting(key, value)
     with _changing(db) as state:   # a new switch or amount: OpenAI is asked again at once
         for old in ("all", LIGHT, HEAVY, *(k for k in list(state) if k.startswith(MODEL))):
@@ -817,10 +851,20 @@ def _set(db: Any, key: str, value: str, words: str) -> None:
     log.info("OpenAI: %s.", words)
 
 
+def _dismiss(db: Any) -> None:
+    from .telegram_state import drop, initialize
+    initialize(db)
+    drop(db, "openai-switch", "pending")
+
+
 def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     """The screen, its question and its settings (control.make_command_handler): /claude openai · on (asks first) ·
     off · last · brake N."""
     what, _, number = args.strip().lower().partition(" ")
+    if command == "v2.openai" and what == "cancel":
+        from . import openai_eval
+        openai_eval.dismiss(db, args.partition(" ")[2])
+        return screen(db)
     if command == "v2.openai" and what == "dismiss":
         _confirmed(db, number)
         return screen(db)
@@ -842,12 +886,14 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
         return screen(db)
     if what == "off":
         if switch(db) == "off":
+            _dismiss(db)
             return screen(db, "Already off.")
         _set(db, SWITCH, "off", "off")
         return screen(db, "⏹ Turned off. No call of a run goes to OpenAI from now on. A measurement you start on the "
                           "test bot still asks it, inside its own limit and the monthly cap.")
     if what == "last":
         if not switch(db):
+            _dismiss(db)
             return screen(db, "Already so. Nothing changed.")
         _set(db, SWITCH, "", "the last tier only")
         return screen(db, "↩️ Set: OpenAI is the last tier only, asked when Gemini and Claude both failed.")

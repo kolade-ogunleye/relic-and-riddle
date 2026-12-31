@@ -160,7 +160,7 @@ def _dev_only() -> None:
 
 
 def _room(db: Any, usd: float) -> None:
-    left = openai_tier.cap() - openai_tier.spent(db)[0]
+    left = openai_tier.remaining(db)
     if left < usd:
         raise Refusal(f"OpenAI's cap leaves ${max(0.0, left):.2f} this month, less than the ${usd:.2f} this may "
                       "take. Name fewer, set a lower max, or raise OPENAI_MONTHLY_BUDGET_USD")
@@ -216,6 +216,8 @@ def limit_for(kind: str, typed: float | None, usd: float, asked_models: list[str
 
 
 def _affords_first(kind: str, limit: float, asked_models: list[str]) -> None:
+    if not math.isfinite(limit) or limit <= 0:
+        raise Refusal("A measurement needs a positive, finite limit.")
     first = first_request(kind, asked_models)
     if limit <= first:
         raise Refusal(f"A limit of ${limit:.2f} cannot pay for the first request: one is held at up to ${first:.2f} "
@@ -513,6 +515,8 @@ def run_facts(db: Any, asked: dict[str, Any], purse: claude_compare.Purse, where
     from . import free_llm, gemini, openai_llm
     from .llm import LLMError
     questions, waiting = load_questions()
+    if "questions" in asked and _digest(questions) != asked["questions"]:
+        raise Refusal("The checked questions changed. Review the measurement again.")
     rows: list[dict[str, Any]] = []
     stopped = ""
 
@@ -660,13 +664,32 @@ def latest(kind: str) -> str:
 
 
 # ------------------------------------------------------------------ the question, and the job
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _agreement(db: Any, kind: str, work: dict[str, Any], limit: float) -> dict[str, Any]:
+    """Bind the queue entry to the work, prices and ceiling shown before it started."""
+    if kind == "compare":
+        terms = claude_compare.comparison_terms(db)
+        selection = {"ids": [t["id"] for t in work["topics"]]}
+    else:
+        selection = {k: v for k, v in work.items() if k != "confirmed"}
+        marks = {"pictures": PICTURES_MARK, "facts": FACTS_MARK, "checker": CHECKER_MARK}
+        terms = {"tier": openai_tier._terms(db), "rule": marks[kind],
+                 "search": _search_price_note() if kind == "facts" else "",
+                 "first": first_request(kind, work["models"])}
+    return {"kind": kind, "work": _digest(selection), "terms": terms, "limit": limit}
+
+
 def _question(db: Any, kind: str, asked: dict[str, Any], limit: float, what: str, mark: str, usd: float
               ) -> tuple[str, list[list[dict[str, str]]]]:
     from .telegram_state import initialize, put
     _room(db, min(limit, usd))
     token = secrets.token_urlsafe(6)
     initialize(db)
-    put(db, ASKED, token, {"kind": kind, "asked": asked, "limit": limit, "until": time.time() + CONSENT_SECONDS})
+    put(db, ASKED, token, {"kind": kind, "asked": asked, "limit": limit, "until": time.time() + CONSENT_SECONDS,
+                           "terms": _agreement(db, kind, asked, limit)})
     first = first_request(kind, asked["models"])
     return (f"⚖️ <b>{TITLES[kind]}?</b>\n\n{what}\n\nAt most <b>${usd:.2f}</b>: that is every request at what it is "
             f"held at before it is sent (up to ${first:.2f} each: its input, all the output it may use and the "
@@ -677,7 +700,7 @@ def _question(db: Any, kind: str, asked: dict[str, Any], limit: float, what: str
             f"{html.escape(mark, quote=False)}\n\nNothing is switched on by it, and no run, topic or verdict changes. "
             "You can cancel it in Jobs.",
             [[{"text": f"✅ Start, at most ${limit:.2f}", "callback_data": f"{CONFIRM}:{kind}.{token}"}],
-             [{"text": "✖ Not now", "callback_data": "v2.openai:"}]])
+             [{"text": "✖ Not now", "callback_data": f"v2.openai:cancel {kind}.{token}"}]])
 
 
 def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
@@ -724,7 +747,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
         what = (f"{len(questions)} fact questions with known answers, each through Gemini's Google Search and "
                 f"through the web search of {' and '.join(models())}."
                 + (f" {waiting} not checked yet." * bool(waiting)))
-        return _question(db, kind, {"models": models()}, limit, what, FACTS_MARK, usd)
+        return _question(db, kind, {"models": models(), "questions": _digest(questions)},
+                         limit, what, FACTS_MARK, usd)
     if kind == "checker":
         rest, typed = _limit(rest)
         number, _, named = rest.partition(" ")
@@ -742,6 +766,14 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     raise Refusal("Not understood. After /claude openai: compare, pictures, facts, checker or result")
 
 
+def dismiss(db: Any, action: str) -> None:
+    """Consume only the specific comparison or measurement the operator declined."""
+    from .telegram_state import initialize, drop
+    initialize(db)
+    kind, dot, token = action.partition(".")
+    drop(db, ASKED if dot else claude_compare.ASKED, token if dot else kind)
+
+
 def answer(db: Any, command: str, args: str, start: Callable[..., Any] | None
            ) -> tuple[str, list[list[dict[str, str]]]] | None:
     """/claude openai <measurement>, its confirmation and its result. None: the job draws its own screen."""
@@ -754,16 +786,21 @@ def answer(db: Any, command: str, args: str, start: Callable[..., Any] | None
     if not dot:   # the comparison's own confirmation (claude_compare.screen)
         with claude_compare.with_arms(claude_compare.openai_arms()):
             topics, limit = claude_compare.confirmed(db, args.strip())
-        start("compare", {"topics": topics}, limit)
+            terms = _agreement(db, "compare", {"topics": topics}, limit)
+        start("compare", {"topics": topics, "confirmed": terms}, limit)
         return None
     _dev_only()
     initialize(db)
     asked = take(db, ASKED, token) if token else None
-    if not isinstance(asked, dict) or asked.get("kind") != kind or time.time() >= float(asked.get("until") or 0):
+    now = time.time()
+    if (not isinstance(asked, dict) or kind not in {"facts", "pictures", "checker"} or asked.get("kind") != kind
+            or type(asked.get("until")) not in (float, int) or not now < asked["until"] <= now + CONSENT_SECONDS
+            or not isinstance(asked.get("asked"), dict) or type(asked.get("limit")) not in (int, float)
+            or asked.get("terms") != _agreement(db, kind, asked["asked"], asked["limit"])):
         raise Refusal(f"This confirmation was used or ran out; send /claude openai {kind} again")
     _affords_first(kind, float(asked["limit"]), asked["asked"]["models"])
     _room(db, first_request(kind, asked["asked"]["models"]))   # the cap must still leave its first request
-    start(kind, asked["asked"], float(asked["limit"]))
+    start(kind, {**asked["asked"], "confirmed": asked["terms"]}, float(asked["limit"]))
     return None
 
 
@@ -771,7 +808,16 @@ def job(coordinator: Any, db: Any, kind: str, asked: dict[str, Any], limit: floa
         ) -> tuple[str, list[list[dict[str, str]]]]:
     """A measurement, on the job's own thread and in a context of its own."""
     if kind == "compare":
-        return claude_compare.job(coordinator, asked["topics"], limit, claude_compare.openai_arms())
+        chosen = claude_compare.openai_arms()
+        with claude_compare.with_arms(chosen):
+            claude_compare._allowed()
+            if asked.get("confirmed") != _agreement(db, kind, asked, limit):
+                raise Refusal("The comparison changed. Review its models and cost again.")
+            topics = claude_compare._ready(db, [t["id"] for t in asked["topics"]], limit)
+        return claude_compare.job(coordinator, topics, limit, chosen)
+    _dev_only()
+    if not asked.get("confirmed") or asked["confirmed"] != _agreement(db, kind, asked, limit):
+        raise Refusal("The measurement changed. Review its models and cost again.")
     return contextvars.copy_context().run(_job, db, kind, asked, limit)
 
 
@@ -786,6 +832,7 @@ class _Purse(claude_compare.Purse):
 def _job(db: Any, kind: str, asked: dict[str, Any], limit: float) -> tuple[str, list[list[dict[str, str]]]]:
     from .run_cost import run_context
     _affords_first(kind, limit, asked["models"])   # before anything is asked or spent, Gemini included
+    _room(db, first_request(kind, asked["models"]))
     if kind == "pictures":   # read once for the whole job: what is compared, recorded and asked is one reading
         cases, left, digest = read_set([Path(p) for p in asked["folders"]])
         if asked.get("set_sha256") not in (None, digest):

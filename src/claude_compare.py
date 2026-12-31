@@ -189,7 +189,7 @@ def _ready(db: Any, ids: list[str], limit: float) -> list[dict[str, Any]]:
     if any(a.openai for a in arms().values()):
         from . import openai_tier
         theirs = len(ids) * sum(a.usd for a in arms().values() if a.openai)
-        left = openai_tier.cap() - openai_tier.spent(db)[0]
+        left = openai_tier.remaining(db)
         if left < theirs:
             raise Refusal(f"OpenAI's cap leaves ${max(0.0, left):.2f} this month, less than the ${theirs:.0f} its "
                           "scripts may take. Name fewer topics or raise OPENAI_MONTHLY_BUDGET_USD")
@@ -222,6 +222,14 @@ def _judging_usd() -> float:
     return JUDGING_USD * max(1.0, len(arms()) / 3)
 
 
+def comparison_terms(db: Any) -> dict[str, Any]:
+    """A plain comparison and an OpenAI comparison cannot share a start button."""
+    from . import openai_tier
+    return {"arms": {k: [arm.name, arm.claude, arm.writer, arm.usd, arm.openai] for k, arm in arms().items()},
+            "openai": openai_tier._terms(db) if _measures_openai() else None,
+            "judges": [CLAUDE_JUDGE, config.FREE_CHECKER_MODEL], "rule": PASS_MARK}
+
+
 def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     """The question: what is written and judged, and what it costs. Nothing is asked of a model before its button."""
     from .telegram_state import initialize, put
@@ -230,7 +238,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     topics = _ready(db, ids, limit)
     token, costs = secrets.token_urlsafe(6), estimate(len(ids))
     initialize(db)
-    put(db, ASKED, token, {"topics": ids, "limit": limit, "until": time.time() + CONSENT_SECONDS})
+    put(db, ASKED, token, {"topics": ids, "limit": limit, "until": time.time() + CONSENT_SECONDS,
+                           "terms": comparison_terms(db)})
     hours, minutes = divmod(round(costs["minutes"] / 10) * 10, 60)
     lines = "\n".join(f"• {html.escape(str(t['title']))}" for t in topics)
     chosen = arms()
@@ -250,7 +259,7 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
             + claude_first.counts_here(),
             [[{"text": f"✅ Start, at most ${limit}",
                "callback_data": f"{'v2.openaigo' if theirs else CONFIRM}:{token}"}],
-             [{"text": "✖ Not now", "callback_data": "v2.openai:" if theirs else "v2.claude:"}]])
+             [{"text": "✖ Not now", "callback_data": f"v2.openai:cancel {token}" if theirs else "v2.claude:"}]])
 
 
 def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int]:
@@ -259,7 +268,10 @@ def confirmed(db: Any, token: str) -> tuple[list[dict[str, Any]], int]:
     _allowed()
     initialize(db)
     asked = take(db, ASKED, token) if token else None
-    if not isinstance(asked, dict) or time.time() >= float(asked.get("until") or 0):
+    now = time.time()
+    if (not isinstance(asked, dict) or not isinstance(asked.get("until"), (int, float))
+            or not now < asked["until"] <= now + CONSENT_SECONDS or asked.get("terms") != comparison_terms(db)
+            or type(asked.get("limit")) is not int or asked["limit"] <= 0):
         raise Refusal("This confirmation was used or ran out; send "
                       f"/claude {'openai ' if _measures_openai() else ''}compare again")
     return _ready(db, asked["topics"], asked["limit"]), int(asked["limit"])
@@ -289,15 +301,19 @@ class Purse:
         self.waited = 0.0                   # seconds a video went first
 
     def used(self) -> float:
+        from . import openai_tier
         with self.db._conn() as conn:
-            return float(conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_usage WHERE run_id LIKE ?",
-                                      (self.like,)).fetchone()[0])
+            conn.execute("BEGIN")
+            pending = openai_tier.job_reservations(conn, self.like.removesuffix("%"))
+            charged = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_usage WHERE run_id LIKE ?",
+                                   (self.like,)).fetchone()[0]
+            return pending + float(charged)
 
     def before(self, most: float = 0.0) -> None:
         """Raises before a request that may cost `most` when the job was cancelled or it might pass the limit."""
         try:
             checkpoint()
-            if self.used() + most >= self.limit:
+            if not math.isfinite(most) or most < 0 or not math.isfinite(self.limit) or self.used() + most >= self.limit:
                 raise Spent(f"the limit of ${self.limit:.2f}")
         except (JobCancelled, Spent) as e:
             self.why = e

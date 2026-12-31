@@ -196,10 +196,17 @@ def _prices(model: str, tokens_in: int) -> tuple:
 def _counts(usage: Any, *, allow_empty: bool = False) -> tuple[int, int] | None:
     """An incomplete reply cannot settle an outstanding reservation at zero."""
     sent, received = getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None)
-    if type(sent) is int and type(received) is int and sent >= 0 and received >= 0:
-        if sent > 0 or (allow_empty and received == 0):
-            return sent, received
-    return None
+    if type(sent) is not int or type(received) is not int or sent < 0 or received < 0:
+        return None
+    total = getattr(usage, "total_tokens", None)
+    reasoning = getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None)
+    if total is not None and (type(total) is not int or total != sent + received):
+        return None
+    if reasoning is not None and (type(reasoning) is not int or not 0 <= reasoning <= received):
+        return None
+    if not allow_empty and (not sent or not received):
+        return None
+    return sent, received
 
 
 def _cache_count(data: Any, name: str) -> int:
@@ -378,35 +385,30 @@ def _answer(response, schema: type[T]) -> T:
         raise LLMError(f"OpenAI's structured answer did not validate: {str(e)[:200]}") from e
 
 
-def _record_spend(model: str, usage, task_class: str, searches: int = 0) -> bool:
-    """Writes a served request's cost. False when it could not be written: its hold then stays (_request)."""
-    if _counts(usage) is None:
+def _record_spend(model: str, usage, task_class: str, searches: int, held: str) -> None:
+    """Record the response and remove its reservation in one transaction, or keep the whole reservation."""
+    counts = _counts(usage)
+    if counts is None:
         log.warning("The OpenAI answer lacks valid usage. Its full reservation stays in the ledger.")
-        return False
+        return
     try:
         cost = call_cost(model, usage) + searches * UNVERIFIED_WEB_SEARCH_PRICE
-        _db().record_llm_usage(f"{model} (OpenAI fallback)", int(getattr(usage, "input_tokens", 0) or 0),
-                               int(getattr(usage, "output_tokens", 0) or 0), searches, round(cost, 6),
-                               task=f"{TASK_PREFIX}:{task_class}")
+        _db().record_llm_usages([(f"{model} (OpenAI fallback)", *counts, searches, round(cost, 6))],
+                                task=f"{TASK_PREFIX}:{task_class}", ends=held)
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record OpenAI usage (%s): its hold stays until it runs out, and is then booked at the "
                     "most the request may have cost.", type(e).__name__)
-        return False
-    return True
 
 
-def _record_estimate(model: str, tokens_in: int, task_class: str) -> bool:
-    """A timed-out request's input at the input rate, recorded against the cap as a conservative estimate. False when
-    it could not be written: its hold then stays (_request)."""
+def _record_estimate(model: str, tokens_in: int, task_class: str, held: str) -> None:
+    """A timed-out request's input at the input rate. Its hold stays if the estimate cannot be written."""
     try:
         cost = tokens_in * _prices(model, tokens_in)[0] / 1e6
-        _db().record_llm_usage(f"{model} (OpenAI fallback, timed out: estimate)", tokens_in, 0, 0, round(cost, 6),
-                               task=f"{TASK_PREFIX}:{task_class}")
+        row = (f"{model} (OpenAI fallback, timed out: estimate)", tokens_in, 0, 0, round(cost, 6))
+        _db().record_llm_usages([row], task=f"{TASK_PREFIX}:{task_class}", ends=held)
     except Exception as e:  # noqa: BLE001 - accounting never breaks a run
         log.warning("Could not record OpenAI usage (%s): its hold stays until it runs out, and is then booked at the "
                     "most the request may have cost.", type(e).__name__)
-        return False
-    return True
 
 
 def _searches(response) -> int:
@@ -432,7 +434,7 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
     model, room = kwargs["model"], int(kwargs["max_output_tokens"])
     kind = kind or (openai_tier.LIGHT if task_class == "light" else openai_tier.HEAVY)
     started, sent_at = time.perf_counter(), time.time()
-    response, status, held, booked = None, "ok", "", True
+    response, status, held, chargeable = None, "ok", "", False
 
     def recorded(outcome: str = "ok") -> None:
         usage = getattr(response, "usage", None)
@@ -466,13 +468,14 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
         except Exception as e:  # noqa: BLE001 - the SDK's errors become the pipeline's (_translate)
             status = _status(e)
             if status == "timeout":   # possibly billed: its input counted against the cap (lander ruling)
-                booked = _record_estimate(model, estimated_input_tokens(system, prompt), task_class)
+                chargeable = True
+                _record_estimate(model, estimated_input_tokens(system, prompt), task_class, held)
             translated = _translate(e, model)
             if isinstance(translated, ProviderUnavailable | CreditExhausted):
                 raise translated from e
             raise translated from None   # a rejected key's message is not chained into the traceback
-        usage = getattr(response, "usage", None)
-        booked = _record_spend(model, usage, task_class, _searches(response))
+        chargeable = True
+        _record_spend(model, getattr(response, "usage", None), task_class, _searches(response), held)
         result = read(response)
     except LLMError as e:
         status = status if status != "ok" else type(e).__name__
@@ -483,7 +486,7 @@ def _request(kwargs: dict, read, *, system: str, prompt, role: str, task_class: 
             openai_tier.note_failure(e, kind)
         raise
     finally:
-        if held and booked:   # a cost that could not be written is still counted: by its hold
+        if held and not chargeable:   # Only a rejected request may drop its hold separately.
             openai_tier.release(held)
     recorded()
     openai_tier.note_success(sent_at, kind)

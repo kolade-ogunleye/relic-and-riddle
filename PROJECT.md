@@ -173,6 +173,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/geo.py` | Where a topic is, for the locator-map graphic. |
 | `src/graph_watch.py` | The Graph token's expiry and the Graph API version's sunset, watched (QF-34) |
 | `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
+| `src/graphic_log.py` | Records which graphics appeared or were omitted in the final cut and totals them for the weekly digest. |
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
 | `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and whether the beat reads it (FX-MOTION F01); a route alone is still drawn faster on a short beat. |

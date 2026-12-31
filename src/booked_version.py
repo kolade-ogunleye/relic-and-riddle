@@ -6,6 +6,7 @@ claims and changes of owner compare the same data under the database write lock.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from typing import Any
 HOLD = "replacement-hold:"
 SOURCE = "replacement-source:"
 RETURNED = "replacement-returned:"
+MOVED = "transferred-booking:"
 VERSION = "version-of:"
 CONSENT = "replacement-consent"
 KINDS = ("reel", "carousel", "tiktok")
@@ -46,11 +48,94 @@ def _ticket(conn: sqlite3.Connection, run: str) -> Row:
     return json.loads(_get(conn, HOLD + run) or "{}")
 
 
+def posting_blocked(db: Any, run: str) -> bool:
+    if not hasattr(db, "_conn"):
+        return paused(db, run)
+    with db._conn() as conn:
+        return blocked(conn, run)
+
+
+def _queued(conn: sqlite3.Connection, run: str) -> bool:
+    from .control import MANUAL_QUEUE_KEY, queued_run_id
+
+    try:
+        queue = json.loads(_get(conn, MANUAL_QUEUE_KEY) or "[]")
+        return any(queued_run_id(entry) == run for entry in queue)
+    except (AttributeError, TypeError, ValueError):
+        return True
+
+
+def unqueued(db: Any, run: str) -> bool:
+    if not hasattr(db, "_conn"):
+        return False
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        root = _active_source(conn, run) or run
+        ticket = _ticket(conn, root)
+        if (not ticket or ticket["child"] != ("" if root == run else run) or _queued(conn, run)
+                or not conn.execute("SELECT 1 FROM runs WHERE run_id=? AND status='regenerate'", (run,)).fetchone()):
+            return False
+        return _restore(conn, root, ticket, datetime.now(UTC).isoformat())
+
+
+def review_slot(db: Any, run: str, now: datetime) -> tuple[str | None, str] | None:
+    """The approval must promise the very time a successful transfer will book."""
+    if not run or not hasattr(db, "_conn") or not hasattr(db, "get_setting") or not db.get_setting(SOURCE + run):
+        return None
+    with db._conn() as conn:
+        root = _active_source(conn, run)
+        if not root:
+            return None
+        ticket = _ticket(conn, root)
+        if not _future(ticket["posts"], now.isoformat()):
+            return None, MISSED
+        return next(p["due_at"] for p in ticket["posts"] if p["kind"] == "reel"), ""
+
+
+def cancel_stamp(db: Any, post: Row) -> str:
+    """An earlier confirmation with just the row number cannot cancel a successor."""
+    if not hasattr(db, "get_setting") or not db.get_setting(MOVED + str(post["id"])):
+        return ""
+    return str(db.run_key(post["run_id"]))
+
+
+def _proof(path: str | None) -> str:
+    from .credits import sha256_file
+
+    if not path:
+        return ""
+    try:
+        item = Path(path)
+        if item.is_file() and not item.is_symlink() and item.stat().st_size:
+            return sha256_file(item)
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _rehearsed(conn: sqlite3.Connection, posts: list[Row]) -> bool:
+    from .rehearsal import FOUND
+
+    for post in posts:
+        try:
+            if json.loads(_get(conn, FOUND + str(post["id"])) or "{}").get("problem"):
+                return False
+        except (ValueError, AttributeError):
+            return False
+    return True
+
+
 def _run(conn: sqlite3.Connection, run: str) -> Row:
     row = conn.execute("SELECT r.run_id, r.status, r.content_format, r.master_video_path, r.topic_id, "
-                       "a.decision, a.decision_timestamp FROM runs r JOIN approvals a "
+                       "r.script_payload_json, a.decision, a.decision_timestamp, a.revision, a.telegram_message_id "
+                       "FROM runs r JOIN approvals a "
                        "ON r.run_id=a.run_id AND r.topic_id=a.topic_id WHERE r.run_id=?", (run,)).fetchone()
-    return dict(row) if row else {}
+    if not row:
+        return {}
+    result = dict(row)
+    payload = result.pop("script_payload_json") or ""
+    result.update(copy_hash=hashlib.sha256(payload.encode()).hexdigest(), master_hash=_proof(row["master_video_path"]))
+    return result
 
 
 def _unsafe(conn: sqlite3.Connection, run: str) -> bool:
@@ -59,10 +144,8 @@ def _unsafe(conn: sqlite3.Connection, run: str) -> bool:
     if conn.execute("SELECT 1 FROM publications WHERE run_id=? AND status IN ('unknown','published')",
                     (run,)).fetchone():
         return True
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='short_uploads'").fetchone():
-        if conn.execute("SELECT 1 FROM short_uploads WHERE run_id=?", (run,)).fetchone():
-            return True
-    return bool(_get(conn, "short-flow:" + run))
+    from .short_upload import MARK_PREFIX, has_upload_record
+    return has_upload_record(conn, run) or bool(_get(conn, MARK_PREFIX + run))
 
 
 def _posts(conn: sqlite3.Connection, run: str) -> list[Row]:
@@ -75,13 +158,18 @@ def _future(posts: list[Row], now: str) -> bool:
     from .post_schedule import booking_time
 
     for post in posts:
-        if post["kind"] == "carousel" and post["status"] == "waiting" and not post["due_at"]:
-            continue
+        if post["kind"] == "carousel":
+            if post["status"] != "waiting":
+                return False
+            if not post["due_at"]:
+                continue
+        elif post["status"] != "pending":
+            return False
         try:
             due = booking_time(post["due_at"])
         except (TypeError, ValueError):
             return False
-        if post["status"] != "pending" or due is None or due <= datetime.fromisoformat(now):
+        if due is None or due <= datetime.fromisoformat(now):
             return False
     return True
 
@@ -89,10 +177,12 @@ def _future(posts: list[Row], now: str) -> bool:
 def _signature(conn: sqlite3.Connection, run: str, now: str) -> Row | None:
     old = _run(conn, run)
     if (old.get("status") != "scheduled" or old.get("content_format") != "reel" or old["decision"] != "approved"
-            or not old["decision_timestamp"] or not Path(old["master_video_path"] or "").is_file()
+            or not old["decision_timestamp"] or not old["master_hash"]
             or held(conn, run) or _unsafe(conn, run)):
         return None
     posts = _posts(conn, run)
+    if not _rehearsed(conn, posts):
+        return None
     kinds = [p["kind"] for p in posts]
     if "tiktok" in kinds:
         from . import config
@@ -225,7 +315,8 @@ def started(conn: sqlite3.Connection, parent: str, run: str, now: str) -> None:
 def _unchanged(conn: sqlite3.Connection, root: str, ticket: Row) -> bool:
     old = _run(conn, root)
     return (old == {**ticket["old"], "status": "regenerate"} and not _unsafe(conn, root)
-            and Path(old["master_video_path"]).is_file() and _posts(conn, root) == ticket["posts"])
+            and Path(old["master_video_path"]).is_file() and _rehearsed(conn, ticket["posts"])
+            and _posts(conn, root) == ticket["posts"])
 
 
 def _finish(conn: sqlite3.Connection, ticket: Row, owner: str, now: str) -> None:
@@ -304,7 +395,64 @@ def confirmation(db: Any, run: str, plan: Row) -> tuple[str, list[list[Row]]]:
             "If the attempt fails or you reject it, the original keeps its future slots. "
             "If a time passes, neither version goes out until you choose a new time.")
     return text, [[{"text": "Hold and make it", "callback_data": f"newversion:{key}:{token}"}],
-                  [{"text": "Keep the original", "callback_data": f"cpost:{key}"}]]
+                  [{"text": "Keep the original", "callback_data": f"keepbookno:{key}:{token}"}]]
+
+
+def _choice(conn: sqlite3.Connection, root: str) -> Row | None:
+    """Bind giving up this pending cut to its exact delivery. Active renders use their own Cancel run."""
+    ticket = _ticket(conn, root)
+    child = ticket.get("child")
+    if not child or _queued(conn, child) or not _unchanged(conn, root, ticket):
+        return None
+    approval = _run(conn, child)
+    if approval.get("status") != "pending_approval" or approval["decision"] not in ("pending", "timeout"):
+        return None
+    return {"ticket": ticket, "review": approval}
+
+
+def _current_choice(db: Any, run: str) -> Row | None:
+    with db._conn() as conn:
+        return _choice(conn, run)
+
+
+def keep(db: Any, command: str, args: str) -> tuple[str, list[list[Row]]]:
+    from .control import issue_consent, take_consent
+
+    ref, _, token = args.partition(":")
+    run = db.resolve_run(ref)
+    back = [[{"text": "← Posting", "callback_data": "cposts:"}]]
+    if command == "keepbookno":
+        # Dismiss only this invitation. A more recent screen keeps its own token.
+        warning = take_consent(db, CONSENT, run, token, lambda: offer(db, run))
+        return warning or "The original booking stays as it is.", back
+    key = db.run_key(run)
+    plan = _current_choice(db, run)
+    if not plan:
+        return CHANGED, back
+    namespace = "keep-booked-original"
+    if command == "keepbookask":
+        token = issue_consent(db, namespace, run, plan, exclusive=True)
+        if not token:
+            return CHANGED, back
+        text = ("Keep the original video and close the replacement review? This rejects only the new cut. "
+                "If the original slot has passed, choose Book again in Posting.")
+        return text, [[{"text": "Keep original and close review", "callback_data": f"keepbook:{key}:{token}"}],
+                      [{"text": "Leave on hold", "callback_data": f"holdbook:{key}:{token}"}]]
+    warning = take_consent(db, namespace, run, token, lambda: plan)
+    if warning or command != "keepbook":
+        return warning or "The original booking remains on hold.", back
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = datetime.now(UTC).isoformat()
+        if _choice(conn, run) != plan or not _restore(conn, run, plan["ticket"], now):
+            return CHANGED, back
+        child = plan["review"]["run_id"]
+        conn.execute("UPDATE approvals SET decision='rejected', decision_timestamp=?, decided_by='kept original', "
+                     "revision=revision+1, telegram_message_id=NULL WHERE run_id=?", (now, child))
+        conn.execute("UPDATE runs SET status='rejected', updated_at=? WHERE run_id=?", (now, child))
+    if not _future(plan["ticket"]["posts"], now):
+        return MISSED, back
+    return "The original keeps its future bookings. The replacement review is closed.", back
 
 
 def status(db: Any, run: str) -> tuple[str, list[list[Row]]]:
@@ -317,6 +465,8 @@ def status(db: Any, run: str) -> tuple[str, list[list[Row]]]:
     buttons = []
     if child := data.get("child"):
         buttons.append([{"text": "Open the new version", "callback_data": f"chist:{db.run_key(child)}"}])
+        if _current_choice(db, run):
+            buttons.append([{"text": "Keep the original instead", "callback_data": f"keepbookask:{db.run_key(run)}"}])
     buttons.append([{"text": "← Posting", "callback_data": "cposts:"}])
     return text, buttons
 
@@ -333,7 +483,8 @@ def reconcile(db: Any, grace: int, owned: Any) -> list[str]:
         child = ticket["child"]
         run = child or root
         state = db.get_run(run)
-        if (not state or state["status"] not in (*STOPPED, "regenerate") or owned(db, run)
+        interrupted = bool(child and state and state["status"] == "pending_approval" and not db.get_approval(run))
+        if (not state or (not interrupted and state["status"] not in (*STOPPED, "regenerate")) or owned(db, run)
                 or version_wait(db, run) or regeneration_starting(db, state)):
             continue
         now = datetime.now(UTC)
@@ -341,9 +492,14 @@ def reconcile(db: Any, grace: int, owned: Any) -> list[str]:
             continue
         with db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if (_ticket(conn, root) == ticket and conn.execute(
+            if (not _queued(conn, run) and _ticket(conn, root) == ticket and conn.execute(
                     "SELECT 1 FROM runs WHERE run_id=? AND status=? AND updated_at=?",
                     (run, state["status"], state["updated_at"])).fetchone()
+                    and (not interrupted or not conn.execute(
+                        "SELECT 1 FROM approvals WHERE run_id=?", (run,)).fetchone())
                     and _restore(conn, root, ticket, now.isoformat())):
+                if interrupted:
+                    conn.execute("UPDATE runs SET status='failed', updated_at=?, error=? WHERE run_id=?",
+                                 (now.isoformat(), "The replacement did not reach review.", run))
                 released.append(root)
     return released

@@ -3249,7 +3249,7 @@ class PipelineCoordinator:
             notifications.resolve(self.db, f"slide-fix:{run_id}")
         return cancelled
 
-    def cancel_post(self, post_id: int) -> str:
+    def cancel_post(self, post_id: int, *, expected_owner: str | None = None) -> str:
         """Cancels a booking (operator, 2026-10-24). A Reel's carousel and TikTok go with it, and the run is a post
         candidate again; any other booking goes alone."""
         from src import slide_fix
@@ -3258,6 +3258,10 @@ class PipelineCoordinator:
         if post is None:
             return "⏹ That booking is no longer pending."
         run_id = post["run_id"]
+        from src import booked_version
+        if ((expected_owner is not None and expected_owner != run_id)
+                or (expected_owner is None and booked_version.cancel_stamp(self.db, post))):
+            return booked_version.CHANGED
         if slide_fix.is_held(post):   # rc102: held for a correction of its slides, which waits for it
             from src.posting_view import carousel_again
             return slide_fix.cancel(self, run_id) or (
@@ -3265,7 +3269,8 @@ class PipelineCoordinator:
                 f"{html.escape(carousel_again(self.db, run_id))}")
         if post["kind"] != "reel":
             # QF-69b: one compare-and-set with the poster's claim (db.cancel_photo_booking), never a blind write
-            cancelled = (self.db.cancel_photo_booking(post["id"]) if hasattr(self.db, "cancel_photo_booking") else
+            cancelled = (self.db.cancel_photo_booking(post["id"], owner=run_id)
+                         if hasattr(self.db, "cancel_photo_booking") else
                          _write_booking(self.db, post, "cancelled", detail={"reason": "cancelled by the operator"},
                                         expect=post.get("status")))
             if cancelled is None:

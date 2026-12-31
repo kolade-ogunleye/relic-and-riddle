@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 from . import booked_version as hold
 from . import carousel_lazy, content_ledger, post_schedule, publishable, rehearsal
@@ -21,6 +23,12 @@ def _candidate(conn: sqlite3.Connection, ticket: Row, run: Row) -> Row:
     checked = hold._run(conn, child)
     row = conn.execute("SELECT r.script_payload_json, a.revision, a.telegram_message_id, a.decided_by "
                        "FROM runs r JOIN approvals a USING(run_id) WHERE r.run_id=?", (child,)).fetchone()
+    from . import telegram_state
+    transport = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_transport'")
+    promised = telegram_state.get(None, publishable.PROMISED, child, conn=conn) if transport.fetchone() else None
+    due = next(p["due_at"] for p in ticket["posts"] if p["kind"] == "reel")
+    if promised is not None and (not isinstance(promised, dict) or promised.get("slot") != due):
+        raise ReleaseBlocked("The time shown at approval differs from this booking. Open Posting to check it.")
     if (not row or not row["decided_by"] or row["decided_by"] == "auto-approve-flag"
             or ticket.get("child") != child or checked.get("status") not in ("approved", "pending_approval")
             or checked["content_format"] != "reel" or checked["topic_id"] != root["topic_id"]
@@ -60,6 +68,14 @@ def _slides(run: Row) -> list[str]:
             Path(f).is_symlink() or Path(f).resolve().parent != deck.resolve()
             or not Path(f).is_file() or not Path(f).stat().st_size for f in files):
         raise ReleaseBlocked("The new carousel has no complete set of slides.")
+    from PIL import Image
+
+    try:
+        for file in files:
+            with Image.open(file) as slide:
+                slide.load()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ReleaseBlocked("The new carousel contains an unreadable slide.") from exc
     return files
 
 
@@ -79,8 +95,9 @@ def _plan(db: Any, run: Row, platforms: list[str], kind: str) -> content_ledger.
     return content_ledger.run_plans(run, platforms, kinds=(kind,))[kind]
 
 
-def _material(db: Any, ticket: Row, run: Row, platforms: list[str]) -> tuple[list[str], list[tuple]]:
+def _material(db: Any, ticket: Row, run: Row, platforms: list[str]) -> tuple[list[str], list, list[tuple]]:
     rows = []
+    plans = []
     slides = []
     for post in ticket["posts"]:
         kind = post["kind"]
@@ -92,8 +109,9 @@ def _material(db: Any, ticket: Row, run: Row, platforms: list[str]) -> tuple[lis
         verdict = content_ledger.check(db, plan)
         if not verdict.ok:
             raise ReleaseBlocked(str(verdict))
+        plans.append(plan)
         rows.extend(content_ledger.prepare_entries(plan, "booked", post["id"]))
-    return slides, rows
+    return slides, plans, rows
 
 
 def _replace(conn: sqlite3.Connection, db: Any, ticket: Row, child: str, now: str, slides: list[str]) -> str:
@@ -117,6 +135,7 @@ def _replace(conn: sqlite3.Connection, db: Any, ticket: Row, child: str, now: st
         db._check_topic_booking(conn, child, kind, post["due_at"], post["status"])
         conn.execute("DELETE FROM settings WHERE key=?", (f"{rehearsal.FOUND}{post['id']}",))
         conn.execute("DELETE FROM settings WHERE key=?", (f"{own_time.UNDO}{post['id']}",))
+        hold._set(conn, hold.MOVED + str(post["id"]), child, now)
     hold._set(conn, hold.RETURNED + root, child, now)
     hold._finish(conn, ticket, child, now)
     return due
@@ -130,7 +149,8 @@ def transfer(coordinator: Any, run: Row, source: str) -> tuple[str, str]:
         if not ticket or not hold._unchanged(conn, source, ticket):
             raise ReleaseBlocked(hold.CHANGED)
         candidate = _candidate(conn, ticket, run)
-    slides, entries = _material(db, ticket, run, coordinator._ledger_platforms())
+    slides, plans, entries = _material(db, ticket, run, coordinator._ledger_platforms())
+    hashes = [hold._proof(file) for file in slides]
     if problem := coordinator._binding_problem(child, require_approval=True, raising=True):
         raise ReleaseBlocked(problem)
     appointments = hold._appointments(ticket["posts"])
@@ -142,6 +162,19 @@ def transfer(coordinator: Any, run: Row, source: str) -> tuple[str, str]:
             raise ReleaseBlocked(hold.CHANGED)
         if not hold._future(ticket["posts"], now):
             raise ReleaseBlocked(hold.MISSED)
+        if any(p["kind"] == "carousel" for p in ticket["posts"]):
+            if (_slides(run) != slides or not all(hashes) or hashes != [hold._proof(file) for file in slides]):
+                raise ReleaseBlocked("The slides changed after their review. Check the new carousel.")
+        # Read the ledger on the transaction that transfers the rows. Another episode may just have booked.
+        snapshot = SimpleNamespace(_conn=lambda: nullcontext(conn))
+        for plan in plans:
+            verdict = content_ledger.check(snapshot, plan)
+            if not verdict.ok:
+                raise ReleaseBlocked(str(verdict))
+        from .telegram_state import publication_problem
+        for owner in (source, child):
+            if problem := publication_problem(db, owner, require_approval=True):
+                raise ReleaseBlocked(problem)
         due = _replace(conn, db, ticket, child, now, slides)
         content_ledger.write_entries(conn, entries)
     return due, appointments

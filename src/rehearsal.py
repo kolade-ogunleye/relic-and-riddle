@@ -380,6 +380,19 @@ def asked(coordinator: Any, run_id: str, kinds: tuple[str, ...]) -> dict[str, Re
                 publishable.save_record(db, run_id, record)
                 db.record_approval(run_id, run["topic_id"])
                 db.update_approval_decision(run_id, "approved", decided_by="rehearsal")
+            from . import booked_version
+
+            if source := booked_version.owner(db, run_id):
+                # This schedule belongs only to the disposable copy made by _stage. Leave the real hold in place.
+                side = _SIDE.get()
+                if (not side or Path(db.db_path).resolve() != (side.parent / "copy.db").resolve()
+                        or Path(coordinator.db.db_path).resolve() == Path(db.db_path).resolve()):
+                    raise ValueError("The rehearsal needs its own copy of the schedule.")
+                with db._conn() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute("DELETE FROM settings WHERE key=?", (booked_version.HOLD + source,))
+                    conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE run_id=? "
+                                 "AND kind IN ('reel','carousel','tiktok')", (source,))
             db.update_run(run_id, "scheduled")
             now = datetime.now(UTC)
             pid = db.add_scheduled_post(run_id, kind, now.isoformat() if kind == "reel" else None, [],
@@ -451,12 +464,24 @@ def answered(db: Any, run_id: str) -> None:
     for post in db.list_scheduled_posts(("waiting",), run_id=run_id):
         found = _found(db, post["id"])
         if post["kind"] == "carousel" and found.get("problem"):
-            _keep(db, post["id"], {"redrawn": found.get("redrawn") or 0})
-            notifications.close_key(db, f"{KEY}{post['id']}")
+            if _keep(db, post, {"redrawn": found.get("redrawn") or 0}):
+                notifications.close_key(db, f"{KEY}{post['id']}")
 
 
-def _keep(db: Any, post_id: Any, found: dict[str, Any]) -> None:
-    db.set_setting(f"{FOUND}{post_id}", json.dumps(found) if any(found.values()) else "")
+def _keep(db: Any, post: dict[str, Any], found: dict[str, Any]) -> bool:
+    """After a notice, recheck that the rehearsed version still owns a live booking."""
+    from . import booked_version
+
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT run_id, kind, status FROM scheduled_posts WHERE id=?", (post["id"],)).fetchone()
+        if not row or row["run_id"] != post["run_id"] or row["status"] not in db._OPEN_KEPT:
+            return False
+        if row["kind"] in booked_version.KINDS and booked_version.held(conn, row["run_id"]):
+            return False
+        booked_version._set(conn, f"{FOUND}{post['id']}", json.dumps(found) if any(found.values()) else "",
+                            datetime.now(UTC).isoformat())
+    return True
 
 
 def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) -> bool:
@@ -474,7 +499,8 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
     quiet = post["kind"] == "fb_gallery"
     item = f"gallery-booked:{post['run_id']}" if quiet else f"{KEY}{post['id']}"
     if not result.problem:
-        _keep(db, post["id"], {"redrawn": redrawn})
+        if not _keep(db, post, {"redrawn": redrawn}):
+            return False
         if before.get("said"):
             notifications.close_key(db, item)
         if result.redrawn:   # other slides than were seen: said once, quietly
@@ -504,9 +530,8 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
                        key=f"gallery-booked:{post['run_id']}" if quiet else f"rehearsal:{post['id']}",
                        run=post["run_id"], replace=True,
                        buttons=[*rows, [{"text": "📋 Episode", "callback_data": f"cpost:{key}"}]])
-    _keep(db, post["id"], {"problem": result.problem, "final": result.final, "at": at.isoformat(),
-                           "said": text if said else "", "redrawn": redrawn})
-    return True
+    return _keep(db, post, {"problem": result.problem, "final": result.final, "at": at.isoformat(),
+                            "said": text if said else "", "redrawn": redrawn})
 
 
 def _round(db: Any, state: dict[str, Any], now: datetime) -> str:

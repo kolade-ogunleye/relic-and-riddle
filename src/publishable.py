@@ -397,8 +397,14 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     now = now or datetime.now(UTC)
     posting = posting if posting in POSTINGS else "now"
     slot, hold = None, ""
+    from . import booked_version
     note = ""
-    if posting == "slot" and config.POST_SCHEDULING:
+    existing = booked_version.review_slot(db, run_id, now) if posting == "slot" else None
+    if existing:
+        slot, hold = existing
+        if slot:
+            note = "This replaces the original Reel at its existing time."
+    elif posting == "slot" and config.POST_SCHEDULING:
         booked = db.list_scheduled_posts(("pending",)) + promised(db, run_id)
         taken = cadence.taken(db, booked, topic_id)   # an unreadable Reel holds only itself (Q3): a note, not a hold
         note = post_schedule.unreadable_note(booked)

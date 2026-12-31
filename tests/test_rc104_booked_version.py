@@ -38,7 +38,7 @@ def booked(db, tmp_path, monkeypatch):
     db.record_topic_status(TOPIC, "scheduled", OLD)
     due = datetime.now(UTC).replace(microsecond=0) + timedelta(days=3)
     reel = db.add_scheduled_post(OLD, "reel", due.isoformat(), [])
-    slides = db.add_scheduled_post(OLD, "carousel", (due + timedelta(days=2)).isoformat(), ["old-slide.png"])
+    slides = db.add_scheduled_post(OLD, "carousel", None, ["old-slide.png"], status="waiting")
     return SimpleNamespace(c=c, db=db, due=due, reel=reel, slides=slides, root=tmp_path)
 
 
@@ -117,9 +117,9 @@ def test_approval_keeps_the_same_slots_and_moves_the_material_and_duplicate_chec
 
     b = booked
     proposed = _old_ledger(b)
-    if waiting:
-        with b.db._conn() as conn:
-            conn.execute("UPDATE scheduled_posts SET status='waiting', due_at=NULL WHERE id=?", (b.slides,))
+    if not waiting:
+        assert b.db.update_scheduled_post(b.slides, "waiting", due_at=(b.due + timedelta(days=2)).isoformat(),
+                                          expect="waiting")
     assert b.db.update_scheduled_post(b.reel, "pending", expect="pending",
                                       detail={"own_time": b.due.isoformat(), "old": "the old description"})
     posts = b.db.list_scheduled_posts(("pending", "waiting"))
@@ -268,6 +268,36 @@ def test_a_time_that_passes_while_held_never_goes_out_late(booked, monkeypatch):
     assert {r["id"] for r in blocked} == {b.reel, b.slides}
     assert all(r["run_id"] == OLD and "new time" in r["detail"]["reason"] for r in blocked)
     assert not b.db.list_scheduled_posts(("pending", "published"))
+
+
+def test_a_private_upload_record_created_after_the_offer_blocks_the_replacement(booked):
+    from src import booked_version as hold, short_upload
+
+    b = booked
+    offer = hold.offer(b.db, OLD)
+    assert offer
+    short_upload.ensure_schema(b.db)
+    short_upload._insert(b.db, OLD, "start", "private-1", {})
+    assert hold.reserve(b.db, OLD, offer)
+    assert not hold.paused(b.db, OLD)
+    assert hold.offer(b.db, OLD) is None
+    assert len(short_upload.copies(b.db, OLD)) == 1
+
+
+def test_immediate_post_cannot_skip_a_replacements_appointments(booked, monkeypatch):
+    from src import config
+    from src.release import ReleaseBlocked
+
+    b = booked
+    _start(b)
+    _new_cut(b)
+    monkeypatch.setattr(config, "BACKUP_ENABLED", False)
+    monkeypatch.setattr(b.c, "_approve_posting", lambda *a: "now")
+    monkeypatch.setattr(b.c, "publish_run", lambda *a, **kw: pytest.fail("an immediate post was attempted"))
+    before = _slots(b.db)
+    with pytest.raises(ReleaseBlocked, match="original posting slots"):
+        b.c._after_approval(NEW)
+    assert _slots(b.db) == before
 
 
 def test_an_upload_in_progress_or_a_live_slide_edit_prevents_the_hold(booked):
@@ -447,3 +477,248 @@ def test_book_again_gives_missed_followers_a_new_time_or_returns_them_to_the_nor
     assert after[tick]["status"] == "pending"
     assert after[tick]["due_at"] == post_schedule.follower_time("tiktok", slot).astimezone(UTC).isoformat()
     assert b.db.claim_publication(OLD, booking=b.reel, due=slot.isoformat())
+
+
+@pytest.mark.parametrize("change", ["master", "title", "revision", "rehearsal", "unexpected status"])
+def test_the_invitation_is_only_for_the_current_video_and_appointment(booked, change):
+    from src import booked_version as hold
+
+    b = booked
+    plan = hold.offer(b.db, OLD)
+    assert plan
+    if change == "master":
+        (b.root / OLD / "master.mp4").write_bytes(b"other Reel")
+    elif change == "title":
+        b.db.update_run(OLD, "scheduled", script_payload={"title": "New version"})
+    elif change == "revision":
+        with b.db._conn() as conn:
+            conn.execute("UPDATE approvals SET revision=revision+1 WHERE run_id=?", (OLD,))
+    elif change == "rehearsal":
+        b.db.set_setting(rehearsal.FOUND + str(b.reel), '{"problem":"cannot post"}')
+    else:
+        with b.db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET status='pending', due_at=? WHERE id=?",
+                         ((b.due + timedelta(days=1)).isoformat(), b.slides))
+        assert not hold.offer(b.db, OLD)
+    assert hold.reserve(b.db, OLD, plan)
+    assert not hold.paused(b.db, OLD)
+
+
+@pytest.mark.parametrize("kind", ["reel", "carousel"])
+def test_cancel_on_an_earlier_version_never_cancels_the_new_booking(booked, kind):
+    from src import control
+
+    b = booked
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "", run_actions={"cancelpost": b.c.cancel_post})
+    pid = b.reel if kind == "reel" else b.slides
+    _, buttons = posting_view.confirm_cancel(b.db, pid)
+    earlier = buttons[0][0]["callback_data"]
+    _start(b)
+    _new_cut(b)
+    b.c.schedule_run(NEW)
+    # The real dispatcher receives the callback as two parameters.
+    handler(*earlier.split(":", 1))
+    assert len(b.db.list_scheduled_posts()) == 2
+    assert {p["run_id"] for p in b.db.list_scheduled_posts()} == {NEW}
+    _, buttons = posting_view.confirm_cancel(b.db, pid)
+    current = buttons[0][0]["callback_data"]
+    assert earlier != current and len(current.encode()) <= 64
+    handler(*current.split(":", 1))
+    assert not b.db.booking_open(pid)
+
+
+def test_a_photo_cancel_checked_before_the_transfer_is_refused_inside_its_write(booked):
+    b = booked
+    _start(b)
+    _new_cut(b)
+    b.c.schedule_run(NEW)
+    assert not b.db.cancel_photo_booking(b.slides, owner=OLD)
+    assert b.db.booking_open(b.slides, owner=NEW)
+
+
+def test_the_review_shows_the_exact_slot_and_a_different_promise_prevents_the_transfer(booked, monkeypatch):
+    from src import config, publishable, telegram_state
+    from src.release import ReleaseBlocked
+
+    b = booked
+    _start(b)
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    _new_cut(b, None)
+    plan = publishable.schedule(b.db, posting="slot", topic_id=TOPIC, run_id=NEW)
+    assert plan["slot"] == b.due.isoformat() and plan["posting"] == "slot"
+    changed = publishable.as_planned(b.db, NEW, {"posting": "slot", "slot": "old"})
+    assert changed["slot"] == b.due.isoformat()
+    late = publishable.schedule(b.db, b.due, posting="slot", topic_id=TOPIC, run_id=NEW)
+    assert not late["slot"] and late["scheduling_hold"]
+    assert b.db.update_approval_decision(NEW, "approved", "operator")
+    telegram_state.initialize(b.db)
+    telegram_state.put(b.db, publishable.PROMISED, NEW, {"slot": (b.due + timedelta(hours=17)).isoformat()})
+    with pytest.raises(ReleaseBlocked):
+        b.c.schedule_run(NEW)
+    telegram_state.put(b.db, publishable.PROMISED, NEW, {"slot": changed["slot"]})
+    assert b.c.schedule_run(NEW)["scheduled_for"] == plan["slot"]
+
+
+def test_queued_work_survives_reconciliation_and_cancelling_it_returns_the_appointment(booked):
+    import json
+
+    from src import booked_version as hold, control
+
+    b = booked
+    assert b.c.prepare_new_version(OLD) is None
+    b.db.set_setting(control.MANUAL_QUEUE_KEY, json.dumps([{"extra": ["--regenerate-from", OLD]}]))
+    assert not hold.reconcile(b.db, 0, lambda *a: None)
+    assert hold.paused(b.db, OLD)
+    assert control.unqueue_run(b.db, OLD)
+    assert not hold.paused(b.db, OLD)
+    assert b.db.get_run(OLD)["status"] == "scheduled"
+    assert b.db.booking_open(b.reel)
+
+
+def test_a_crash_before_the_review_record_recovers_only_after_grace(booked):
+    from src import booked_version as hold
+
+    b = booked
+    _start(b)
+    b.db.update_run(NEW, "pending_approval")
+    assert not hold.reconcile(b.db, 3600, lambda *a: None)
+    assert not hold.reconcile(b.db, 0, lambda *a: 42)
+    assert hold.reconcile(b.db, 0, lambda *a: None) == [OLD]
+    assert b.db.get_run(NEW)["status"] == "failed"
+    assert b.db.booking_open(b.reel)
+
+
+def test_a_late_starved_topic_receipt_leaves_the_approved_original_in_control(booked):
+    b = booked
+    _start(b)
+    b.db.update_run(NEW, "failed")
+    b.db.record_topic_status(TOPIC, "fact_starved", NEW)
+    topic = b.db.get_topic_by_id(TOPIC)
+    assert topic["last_run_id"] == OLD and topic["status"] == "scheduled"
+
+
+@pytest.mark.parametrize("action", ["keep", "resend", "leave", "approve"])
+def test_the_held_card_can_close_only_the_exact_pending_review(booked, action):
+    from src import booked_version as hold, control
+
+    b = booked
+    _start(b)
+    _new_cut(b, None)
+    b.db.mark_review_stale(NEW)
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "")
+    text, rows = hold.status(b.db, OLD)
+    invitation = next(button["callback_data"] for row in rows for button in row
+                      if button["callback_data"].startswith("keepbookask:"))
+    confirm = handler(*invitation.split(":", 1))
+    assert isinstance(confirm, tuple)
+    _, rows = confirm
+    yes, no = rows[0][0]["callback_data"], rows[1][0]["callback_data"]
+    assert len(yes.encode()) <= 64 and "hold" in text
+    if action == "resend":
+        b.db.record_approval(NEW, TOPIC, 713)
+    if action == "approve":
+        assert b.db.update_approval_decision(NEW, "approved", "operator")
+    if action == "leave":
+        handler(*no.split(":", 1))
+    handler(*yes.split(":", 1))
+    if action == "keep":
+        assert b.db.get_run(OLD)["status"] == "scheduled" and b.db.booking_open(b.reel)
+        assert b.db.get_approval(NEW)["decision"] == "rejected"
+        assert not b.db.update_approval_decision(NEW, "approved", "cli")
+        assert not b.db.claim_publication(NEW)
+    else:
+        assert hold.paused(b.db, OLD) and not b.db.booking_open(b.reel)
+
+
+def test_a_declined_replacement_does_not_answer_yes_later(booked):
+    from src import booked_version as hold, control
+
+    b = booked
+    calls = []
+    handler = control.make_command_handler(b.db, lambda: None, lambda: "",
+                                           run_actions={"newversion": lambda *a, **kw: calls.append(a)})
+    plan = hold.offer(b.db, OLD)
+    assert plan
+    _, rows = hold.confirmation(b.db, OLD, plan)
+    handler(*rows[1][0]["callback_data"].split(":", 1))
+    handler(*rows[0][0]["callback_data"].split(":", 1))
+    assert not calls and not hold.paused(b.db, OLD)
+
+
+def test_the_actual_rehearsal_reaches_a_post_for_each_linked_slot_without_changing_the_original(booked, monkeypatch):
+    from src import booked_version as hold, publishable
+
+    b = booked
+    _start(b)
+    _new_cut(b, None)
+    from src.publisher import MetaPublisher
+    publisher = MetaPublisher.__new__(MetaPublisher)
+    publisher.publishers = []
+    monkeypatch.setattr(b.c, "publisher", publisher, raising=False)
+    monkeypatch.setattr(publishable, "card_record", lambda *a, **kw: {"posting": "slot"})
+    monkeypatch.setattr(publishable, "save_record", lambda *a, **kw: None)
+    seen = []
+
+    def final_check(twin, post, at):
+        assert twin.db.db_path != b.db.db_path
+        assert not hold.paused(twin.db, OLD) and hold.paused(b.db, OLD)
+        seen.append((post["kind"], post["run_id"]))
+        return rehearsal.Result(problem="An offline refusal")
+
+    monkeypatch.setattr(rehearsal, "_run", final_check)
+    assert set(rehearsal.before_review(b.c, NEW)) == {"reel", "carousel"}
+    assert seen == [("reel", NEW), ("carousel", NEW)]
+    assert not b.db.booking_open(b.reel)
+    assert b.db.get_approval(NEW)["decision"] == "pending"
+
+
+def test_an_old_rehearsal_that_finishes_after_the_transfer_cannot_stain_the_new_booking(booked, monkeypatch):
+    b = booked
+    post = next(p for p in b.db.list_scheduled_posts() if p["kind"] == "reel")
+
+    def finish(*a, **kw):
+        _start(b)
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+        return True
+
+    monkeypatch.setattr(main, "_notice", finish)
+    assert not rehearsal._file(b.c, post, b.due, rehearsal.Result(problem="An old problem"))
+    assert not b.db.get_setting(rehearsal.FOUND + str(b.reel))
+    assert b.db.booking_open(b.reel, owner=NEW)
+
+
+@pytest.mark.parametrize("fault", ["lost slide", "swapped slide", "duplicate", "original", "title"])
+def test_latest_media_and_ledger_are_rechecked_under_the_booking_lock(booked, fault, monkeypatch):
+    from src import content_ledger as ledger
+    from src.release import ReleaseBlocked
+
+    b = booked
+    _start(b)
+    folder = _new_cut(b)
+    existing = folder / "carousel" / "carousel_slide_01.jpg"
+    altered = []
+
+    def change(*args, **kwargs):
+        if altered:
+            return
+        altered.append(True)
+        if fault == "lost slide":
+            existing.unlink()
+        elif fault == "swapped slide":
+            another = existing.with_name("carousel_slide_02.jpg")
+            existing.write_bytes(another.read_bytes())
+        elif fault == "duplicate":
+            other = ledger.PostPlan(topic_id=TOPIC, kind="reel", run_id="another",
+                                    platforms=["facebook"], caption=CAPTION)
+            ledger.record(b.db, other, state="published")
+        elif fault == "title":
+            b.db.update_run(OLD, "regenerate", script_payload={"title": "An edit"})
+        else:
+            (b.root / OLD / "master.mp4").write_bytes(b"edited cut")
+
+    monkeypatch.setattr(b.c, "_binding_problem", change)
+    with pytest.raises(ReleaseBlocked):
+        b.c.schedule_run(NEW)
+    assert altered
+    assert {p["run_id"] for p in b.db.list_scheduled_posts()} == {OLD}

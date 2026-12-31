@@ -1250,6 +1250,8 @@ def unqueue_run(db, run_id: str) -> bool:
         if len(kept) == len(queued):
             return False
         db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        from . import booked_version
+        booked_version.unqueued(db, run_id)
         return True
 
 
@@ -4043,6 +4045,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"⏹ {label} has already started; use Cancel run on its progress panel (it asks first).",
                         [[{"text": "⏳ Progress", "callback_data": "cprog:"}], [HOME]])
             run = db.get_run(run_id) or {}
+            if run.get("status") == "scheduled":
+                return f"⏹ The replacement was cancelled. Check {label} in Posting for its original slots.", [[HOME]]
             if run.get("topic_id") in stale_topics(db):   # nothing else holds its topic now
                 db.requeue_topic(run["topic_id"], stale=True)
             return (f"⏹ Not started: the queued new version of {label} was cancelled. Its run keeps Make again.",
@@ -5206,6 +5210,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))
             return text, buttons + [[HOME]]
+        if command in ("keepbookno", "keepbookask", "keepbook", "holdbook"):
+            from . import booked_version
+            return booked_version.keep(db, command, args.strip())
         if command == "newversionask":  # a blocked booking's new version replaces it: it asks first (QF-110)
             from .posting_view import confirm_new_version
             text, buttons = confirm_new_version(db, db.resolve_run(args.strip()))
@@ -5282,7 +5289,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command == "movepost" and any(p["id"] == post_id for p in db.list_scheduled_posts(("pending",))):
                 return handle("v2.time", f"b{post_id}")   # an older page's Next free slot: the page that has it now
             try:
-                if command == "movepost":
+                if command == "cancelpost" and run_of:
+                    from . import booked_version
+                    stamp = booked_version.cancel_stamp(db, {"id": post_id, "run_id": run_of})
+                    if stamp != revision:
+                        result = booked_version.CHANGED
+                    else:
+                        result = action(post_id, expected_owner=run_of) if stamp else action(post_id)
+                elif command == "movepost":
                     # QF-197: only from the time its button showed; an older button without it moves nothing
                     result = (action(post_id, revision=revision) if revision else
                               "⏭ That button is from an older screen; nothing was moved.")

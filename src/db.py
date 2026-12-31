@@ -509,14 +509,15 @@ class PipelineDatabase:
                               "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
-        # A restored review can have a decision while the worker is still acting on it. Starting a
-        # replacement is also a live request, even before its new run has been recorded.
+        # A decision on a fresh or restored panel can precede the worker settling the
+        # queued run. Keep it reserved through settlement and any new version request.
         from . import version_review
         for r in conn.execute(
-                "SELECT r.topic_id FROM runs r JOIN settings x ON x.key=? || r.run_id "
+                "SELECT r.topic_id FROM runs r LEFT JOIN settings x ON x.key=? || r.run_id "
                 "JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
                 "WHERE (r.status IN ('pending_approval','approved') AND a.decision IN "
-                "('approved','rejected','regenerate') AND x.value LIKE 'restored:%') OR "
+                "('approved','rejected','regenerate') AND (x.value LIKE 'restored:%' OR "
+                "r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=r.topic_id))) OR "
                 "(r.status='regenerate' AND a.decision='regenerate' AND x.value='starting')",
                 (version_review.PREFIX,)):
             if r[0] in ids:
@@ -528,7 +529,7 @@ class PipelineDatabase:
                 "WHERE t.status IN ('queued','in_production') "
                 "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
                 "AND (t.status='in_production' OR r.status IN "
-                "('timed_out','failed','waiting_research','cancelled',"
+                "('timed_out','failed','waiting_research','cancelled','regenerate',"
                 "'publishing','publish_unknown','scheduled'))"):
             if r[0] in ids and version_review.queue_posting(conn, r[1]):
                 holds[r[0]] = HOLD_POSTING
@@ -1316,6 +1317,8 @@ class PipelineDatabase:
             conn.execute("UPDATE publications SET status = 'failed' WHERE run_id = ? AND channel = 'reel-retry' "
                          "AND status = 'unknown'", (run_id,))
         if to == self.CHOICE_REQUEUED:
+            from . import version_review
+            version_review.record_return(conn, run_id, now)
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             conn.execute("UPDATE runs SET error = ?, updated_at = ? WHERE run_id = ?",
                          ("Not posted (you said so); back to the queue", now, run_id))
@@ -1696,6 +1699,9 @@ class PipelineDatabase:
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """, (key, value, _now()))
+            if value and key.startswith("post-failed-run:"):
+                from . import version_review
+                version_review.later_failure(conn, key.removeprefix("post-failed-run:"))
 
     def request_run_cancel(self, run_id):
         """Accept only while producing; never cancel an upload or infer its outcome."""
@@ -2130,6 +2136,12 @@ class PipelineDatabase:
         with self._conn() as conn:
             conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
                          (status, meta_tokens(json.dumps(response_payload, default=str)), receipt))
+            if status == "failed":
+                retry = conn.execute("SELECT run_id FROM publications WHERE id=? AND channel='reel-retry'",
+                                     (receipt,)).fetchone()
+                if retry:
+                    from . import version_review
+                    version_review.later_failure(conn, retry["run_id"])
 
     def record_upkeep(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: dict[str, Any]):
         """The receipt of work on a post that is already out: its cover, its captions, its thumbnail. `channel` is one
@@ -2219,6 +2231,9 @@ class PipelineDatabase:
             INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, self._as_kept(kind, status), json.dumps(files),
                                                  json.dumps(detail) if detail else None, now, now))
+            if kind == "reel" and status == "failed":
+                from . import version_review
+                version_review.later_failure(conn, run_id)
             return cur.lastrowid
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
@@ -2250,6 +2265,9 @@ class PipelineDatabase:
                          (self._as_kept(row["kind"], status), due_at,
                           json.dumps(detail, default=str) if detail is not None else None,
                           json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
+            if cur.rowcount == 1 and row["kind"] == "reel" and status == "failed":
+                from . import version_review
+                version_review.later_failure(conn, row["run_id"])
             if settings and cur.rowcount == 1:
                 conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                                  [(key, value, _now()) for key, value in settings.items()])

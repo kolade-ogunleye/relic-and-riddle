@@ -969,6 +969,178 @@ def test_an_answered_unknown_only_releases_its_own_earlier_reel(db, channel, eve
     _ready_after_restart(db, event == "answer")
 
 
+@pytest.mark.parametrize("answer", ["pending", "approved", "rejected", "regenerate"])
+def test_a_renewed_first_review_waits_for_the_worker_to_settle_the_choice(db, tmp_path, answer):
+    _first_panel(db, tmp_path)
+    if answer != "pending":
+        assert db.update_approval_decision(SOURCE, answer, "operator")
+    _ready_after_restart(db, False)
+    with pytest.raises(ValueError, match="no longer ready"):
+        db.create_run("fresh", TOPIC, check_queue=True)
+
+
+def _first_panel(db, tmp_path):
+    db.create_run(SOURCE, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", SOURCE)
+    _master(db, tmp_path, SOURCE)
+    db.record_approval(SOURCE, TOPIC, 901)
+    assert db.mark_review_stale(SOURCE)
+    db.record_approval(SOURCE, TOPIC, 902)
+    assert db.get_topic_by_id(TOPIC)["status"] == "queued"
+
+
+@pytest.mark.parametrize("event", ["pending", "published", "unknown", "failed", "cancelled", "none", "later_cancel"])
+def test_a_post_arriving_before_the_new_request_is_settled_blocks_both_claims(db, tmp_path, event):
+    _first_panel(db, tmp_path)
+    assert db.update_approval_decision(SOURCE, "regenerate", "operator")
+    if event in ("pending", "cancelled", "later_cancel"):
+        booking = db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [],
+                                        status="cancelled" if event == "cancelled" else "pending")
+    elif event != "none":
+        db.record_publication(TOPIC, SOURCE, "upload-post", event, {})
+    db.update_run(SOURCE, "regenerate")
+    _ready_after_restart(db, False)
+    with pytest.raises(ValueError, match="no longer ready"):
+        db.create_run("fresh", TOPIC, check_queue=True)
+    if event not in ("cancelled", "none"):
+        with pytest.raises(ValueError, match="Posting"):
+            _version(db, NEXT, SOURCE)
+        assert not db.get_run(NEXT) and not db.get_setting(f"version-of:{NEXT}")
+        if event != "later_cancel":
+            return
+        db.update_scheduled_post(booking, "cancelled")
+        _ready_after_restart(db, False)
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed")
+    assert db.get_approval(SOURCE)["decision"] == "pending"
+
+
+@pytest.mark.parametrize("event", ["requeue", "bump", "automatic", "pending", "later_failure", "unknown", "live",
+                                   "also_booked", "other", "other_failed", "new_receipt", "positive"])
+def test_only_a_requested_return_releases_a_failed_scheduled_reel(db, event):
+    db.create_run(NEXT, TOPIC)
+    db.record_topic_status(TOPIC, "in_production", NEXT)
+    db.update_run(NEXT, "scheduled")
+    when = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    slot = db.add_scheduled_post(NEXT, "reel", when, [])
+    assert db.claim_publication(NEXT, slot)
+    detail = {"post_ids": {"facebook": "known"}} if event == "positive" else {}
+    db.record_publication(TOPIC, NEXT, "upload-post", "failed", detail)
+    db.update_run(NEXT, "failed")
+    db.record_topic_status(TOPIC, "failed", NEXT)
+    db.set_setting(recovery.POST_FAILED + NEXT, "1")
+    state = {"pending": "pending", "unknown": "unknown", "live": "published"}.get(event, "failed")
+    db.update_scheduled_post(slot, state)
+    if event in ("other", "other_failed"):
+        db.add_scheduled_post(NEXT, "carousel", when, [], status="failed" if event == "other_failed" else "pending")
+    if event == "automatic":
+        db.record_topic_status(TOPIC, "queued", NEXT)
+    elif event == "bump":
+        assert db.bump_topic(TOPIC)
+    else:
+        assert db.requeue_topic(TOPIC)
+    if event == "later_failure":
+        db.update_scheduled_post(slot, "failed", detail={"attempt": 2})
+    if event == "also_booked":
+        db.add_scheduled_post(NEXT, "reel", when, [])
+    if event == "new_receipt":
+        db.record_publication(TOPIC, NEXT, "upload-post", "failed", {})
+    _ready_after_restart(db, event in ("requeue", "bump"))
+    assert db.begin_resume(NEXT)
+
+
+@pytest.mark.parametrize("route", ["failed", "bump", "answered"])
+@pytest.mark.parametrize("later", ["none", "receipt", "retry_result", "marker", "same_slot", "new_slot", "other"])
+def test_a_queue_return_only_covers_already_recorded_failures_even_in_one_clock_tick(
+        db, monkeypatch, route, later):
+    # Two successive transactions on Windows can have exactly the same UTC timestamp.
+    tick = datetime.now(UTC).isoformat()
+    monkeypatch.setattr("src.db._now", lambda: tick)
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, "approved")
+    assert db.claim_publication(NEXT)
+    if route == "answered":
+        db.record_publication(TOPIC, NEXT, "upload-post", "unknown", {})
+        db.update_run(NEXT, "publish_unknown")
+        assert db.settle_upload_answer(NEXT, False)["settled"]
+    else:
+        db.update_run(NEXT, "failed")
+        db.record_topic_status(TOPIC, "failed", NEXT)
+    receipt = db.record_publication(TOPIC, NEXT, "reel-retry", "failed", {})
+    db.set_setting(recovery.POST_FAILED + NEXT, "1")
+    slot = db.add_scheduled_post(NEXT, "reel", tick, [], status="failed")
+    if route == "answered":
+        assert db.choose_not_posted(NEXT, "requeued") is None
+    elif route == "bump":
+        assert db.bump_topic(TOPIC)
+    else:
+        assert db.requeue_topic(TOPIC)
+    if later == "receipt":
+        db.record_publication(TOPIC, NEXT, "upload-post", "failed", {})
+    elif later == "retry_result":
+        db.settle_receipt(receipt, "failed", {"retry": "retry1-facebook"})
+    elif later == "marker":
+        db.set_setting(recovery.POST_FAILED + NEXT, "1")
+    elif later == "same_slot":
+        assert db.update_scheduled_post(slot, "failed", expect="failed")
+    elif later == "new_slot":
+        db.add_scheduled_post(NEXT, "reel", tick, [], status="failed")
+    elif later == "other":
+        db.add_scheduled_post(NEXT, "fb_photo", tick, [], status="failed")
+        db.record_publication(TOPIC, NEXT, "upload-post:fb_text", "failed", {})
+        assert not db.update_scheduled_post(slot, "failed", expect="pending")
+    _ready_after_restart(db, later in ("none", "other"))
+
+
+@pytest.mark.parametrize("start", ["uncertain", "failed"])
+@pytest.mark.parametrize("event", ["covered", "pair", "late", "wrong", "extra", "unknown_target", "other", "address",
+                                   "positive", "published", "bad_limit", "old_reply", "future_failure"])
+def test_a_negative_retry_answer_only_releases_its_own_receipts(db, start, event):
+    db.create_run(NEXT, TOPIC)
+    db.update_run(NEXT, "approved")
+    assert db.claim_publication(NEXT)
+    targets = ["facebook", "instagram"] if event == "pair" else ["facebook"]
+    if start == "uncertain":
+        db.record_publication(TOPIC, NEXT, "upload-post", "unknown", {"platforms": ["facebook"]})
+        db.update_run(NEXT, "publish_unknown")
+        assert db.settle_upload_answer(NEXT, False)["settled"]
+        assert db.choose_not_posted(NEXT, "retrying", retry={"n": 1, "platforms": targets}) is None
+    else:
+        db.record_publication(TOPIC, NEXT, "upload-post", "failed", {"platforms": ["facebook"]})
+        db.update_run(NEXT, "failed")
+        db.record_topic_status(TOPIC, "failed", NEXT)
+        db.set_setting(recovery.POST_FAILED + NEXT, "1")
+
+    said = {"retry": "retry1-" + "-".join(targets), "platforms": targets}
+    receipt = db.record_publication(TOPIC, NEXT, "reel-retry", "unknown", said)
+    provider = {"platforms": ["facebook"], "ok": {}, "failed": {}}
+    if event == "address":
+        provider["post_urls"] = {"facebook": "an address"}
+    if event == "positive":
+        provider["ok"] = {"facebook": True}
+    if event == "extra":
+        provider["platforms"] = ["facebook", "instagram"]
+    if event == "wrong":
+        provider["platforms"] = ["instagram"]
+    if event == "unknown_target":
+        provider.pop("platforms")
+    channel = "upload-post:carousel" if event == "other" else "upload-post"
+    db.record_publication(TOPIC, NEXT, channel, "published" if event == "published" else "unknown", provider)
+    if event == "pair":
+        db.record_publication(TOPIC, NEXT, "instagram-graph", "unknown", {"platforms": ["instagram"]})
+    db.settle_receipt(receipt, "unknown", said)
+    assert db.answer_retry(NEXT, 1, False) is None
+    if event in ("old_reply", "bad_limit"):
+        db.settle_receipt(receipt, "failed", {**said, "not_posted_to": "invalid" if event == "bad_limit" else receipt})
+    if start == "uncertain":
+        assert db.choose_not_posted(NEXT, "requeued") is None
+    else:
+        assert db.requeue_topic(TOPIC)
+    if event in ("late", "future_failure"):
+        db.record_publication(TOPIC, NEXT, channel, "unknown" if event == "late" else "failed", provider)
+    _ready_after_restart(db, event in ("covered", "pair"))
+
+
 def test_a_deliberate_return_of_a_separate_published_episode_is_allowed(db):
     db.create_run("earlier", TOPIC)
     db.update_run("earlier", "published")

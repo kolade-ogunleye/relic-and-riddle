@@ -60,12 +60,13 @@ def return_topic(conn: sqlite3.Connection, topic: str, run: str, now: str, *, un
 # The publication path can claim a Reel before a receipt is written. A worker can also die after sending
 # it. Neither case makes the episode available for production. The two independent Facebook post kinds
 # have their own consent, even when an old booking shares this run id. Unknown channels stay protected.
-_IN_FLIGHT = """(
+_ACTIVE = """(
     r.status IN ('scheduled','publishing','publish_unknown','published')
     OR EXISTS (SELECT 1 FROM settings x WHERE x.key='not_posted:' || r.run_id AND x.value IN ('open','retrying'))
-    OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id
-               AND p.status NOT IN ('cancelled','expired') AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo'))
 )"""
+_BOOKED = """p.run_id=r.run_id AND p.status NOT IN ('cancelled','expired')
+             AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo')"""
+_IN_FLIGHT = f"""({_ACTIVE} OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE {_BOOKED}))"""
 _COMMITTED = f"""({_IN_FLIGHT}
     OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.status IN ('published','unknown')
                AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo'))
@@ -91,13 +92,25 @@ _REEL_CHANNELS = {"coordinator", "upload-post", "instagram-graph", "facebook-pag
 _REQUEUED = "queue-after-failed-post:"
 
 
-def requested_again(conn: sqlite3.Connection, topic: str, now: str) -> None:
-    """An explicit return from Failed permits a fresh run, never a replay of the failed send."""
+def record_return(conn: sqlite3.Connection, run: str, now: str) -> None:
+    """Remember exactly which receipts existed at the operator's decision under the writer lock."""
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, updated_at) "
-        "SELECT ? || run_id, 'requeued', ? FROM runs WHERE topic_id=? AND status='failed' "
-        "AND rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=?)",
-        (_REQUEUED, now, topic, topic))
+        "SELECT ?, CAST(COALESCE(MAX(id),0) AS TEXT), ? FROM publications WHERE run_id=?",
+        (_REQUEUED + run, now, run))
+
+
+def later_failure(conn: sqlite3.Connection, run: str) -> None:
+    """A slot, retry result or marker can be rewritten in the same clock tick, even with identical data."""
+    conn.execute("UPDATE settings SET value='changed' WHERE key=?", (_REQUEUED + run,))
+
+
+def requested_again(conn: sqlite3.Connection, topic: str, now: str) -> None:
+    """An explicit return from Failed permits a fresh run, never a replay of the failed send."""
+    run = conn.execute("SELECT run_id FROM runs WHERE topic_id=? AND status='failed' "
+                       "AND rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=?)", (topic, topic)).fetchone()
+    if run:
+        record_return(conn, run["run_id"], now)
 
 
 def _proof(payload: str) -> bool:
@@ -113,14 +126,43 @@ def _proof(payload: str) -> bool:
                 or (any(ok.values()) if isinstance(ok, dict) else ok))
 
 
+def _targets(data: dict) -> set[str]:
+    targets = data.get("platforms")
+    if isinstance(targets, list) and all(isinstance(p, str) and p for p in targets):
+        return set(targets)
+    return set()
+
+
+def _answered_retry(row: sqlite3.Row) -> tuple[int, set[str]]:
+    """A negative answer covers the following provider receipts on these destinations up to this id."""
+    data = json.loads(row["response_payload_json"])  # _proof has already rejected unreadable records
+    end = data.get("not_posted_to")
+    if type(end) is int and end > row["id"] and data.get("retry"):
+        return end, _targets(data)
+    return 0, set()
+
+
 def _queue_posting(conn: sqlite3.Connection, run: str) -> bool:
     if not _committed(conn, run, retry=True):
         return False
-    if conn.execute(f"SELECT 1 FROM runs r WHERE r.run_id=? AND {_IN_FLIGHT}", (run,)).fetchone():
-        return True
-    choice = conn.execute("SELECT updated_at FROM settings WHERE key IN (?,?) AND value='requeued' "
-                          "ORDER BY updated_at DESC LIMIT 1", ("not_posted:" + run, _REQUEUED + run)).fetchone()
-    if not choice:
+    choice = conn.execute("SELECT value, updated_at FROM settings WHERE key=?", (_REQUEUED + run,)).fetchone()
+    last_receipt = None
+    if choice:
+        if not str(choice["value"]).isdecimal():
+            return True
+        last_receipt = int(choice["value"])
+    else:
+        # A return on an earlier release only has its date and the operator's negative answer.
+        choice = conn.execute("SELECT updated_at FROM settings WHERE key=? AND value='requeued'",
+                              ("not_posted:" + run,)).fetchone()
+        if not choice:
+            return True
+    # An operator may put a failed scheduled Reel back in the queue. Only its already
+    # failed slot is covered. Keep current appointments and all other kinds protected.
+    if conn.execute(f"SELECT 1 FROM runs r WHERE r.run_id=? AND ({_ACTIVE} OR EXISTS ("
+                    f"SELECT 1 FROM scheduled_posts p WHERE {_BOOKED} AND NOT ("
+                    "COALESCE(p.kind,'')='reel' AND p.status='failed' AND COALESCE(p.updated_at,'')!='' "
+                    "AND p.updated_at<=?)))", (run, choice["updated_at"])).fetchone():
         return True
     if conn.execute("SELECT 1 FROM settings WHERE key=? AND value!='' AND updated_at>?",
                     ("post-failed-run:" + run, choice["updated_at"])).fetchone():
@@ -129,21 +171,31 @@ def _queue_posting(conn: sqlite3.Connection, run: str) -> bool:
         "SELECT MAX(id) FROM publications WHERE run_id=? AND channel='manual-confirmation' AND status='not_posted' "
         "AND EXISTS (SELECT 1 FROM settings WHERE key=? AND value='requeued')",
         (run, "not_posted:" + run)).fetchone()[0]
-    for row in conn.execute("SELECT * FROM publications WHERE run_id=? AND status NOT IN ('simulated','dry_run')",
-                            (run,)):
+    through, targets = 0, set()
+    for row in conn.execute("SELECT * FROM publications WHERE run_id=? AND status NOT IN ('simulated','dry_run') "
+                            "ORDER BY id", (run,)):
         channel, status = row["channel"] or "", row["status"]
         if channel in ("upload-post:fb_text", "upload-post:fb_photo"):
             continue
         if status == "published":
             return True
+        if last_receipt is not None and row["id"] > last_receipt and (
+                status == "unknown" or (":" not in channel and channel not in ("youtube-shorts", "dry-run"))):
+            return True
         if status == "unknown":
-            if not (channel in _REEL_CHANNELS and answered and row["id"] < answered
-                    and not _proof(row["response_payload_json"])):
+            if channel not in _REEL_CHANNELS or _proof(row["response_payload_json"]):
+                return True
+            if answered and row["id"] < answered:
+                continue
+            sent = _targets(json.loads(row["response_payload_json"]))
+            if row["id"] > through or not sent or not sent <= targets:
                 return True
         elif ":" not in channel and channel not in ("manual-confirmation", "dry-run", "youtube-shorts"):
             if (row["created_at"] > choice["updated_at"] or status != "failed"
                     or channel not in _REEL_CHANNELS | {"reel-retry"} or _proof(row["response_payload_json"])):
                 return True
+            if channel == "reel-retry":
+                through, targets = _answered_retry(row)
     return False
 
 
@@ -191,7 +243,9 @@ def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
     prior = _ticket(conn, source)
     if prior and prior.startswith("making:"):
         return
-    if _sent_back(conn, source) and not _committed(conn, source):
+    # A booking can arrive after the tap, before the worker records this request.
+    # Keep ownership even then. Claim and restoration both recheck the actual upload.
+    if _sent_back(conn, source):
         _save(conn, source, "starting", now)
 
 
@@ -207,6 +261,8 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
         raise ValueError(POSTING)
     ticket = _ticket(conn, source)
     if ticket is None:
+        if _sent_back(conn, source) and posting(conn, source, retry=True):
+            raise ValueError(POSTING)
         return
     if ticket != "starting" or _original(conn, run) != source or not _sent_back(conn, source):
         raise ValueError("That version request changed. Open the current review.")

@@ -21,10 +21,10 @@ def _features(frame: Path) -> Features | None:
     image = cv2.resize(gray, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
     mask = np.full_like(image, 255)
     mask[280:372] = 0
-    points, descriptors = cv2.SIFT_create(nfeatures=300).detectAndCompute(image, mask)
+    points, descriptors = cv2.SIFT.create(nfeatures=300).detectAndCompute(image, mask)
     if descriptors is None or len(points) < 16:
         return None
-    return np.float32([p.pt for p in points]), descriptors
+    return np.asarray([p.pt for p in points], dtype=np.float32), descriptors
 
 
 def _same_view(first: Features, later: Features) -> bool:
@@ -56,7 +56,7 @@ def _same_view(first: Features, later: Features) -> bool:
         inside &= (x > WIDTH * .15) & (x < WIDTH * .85) & (y > HEIGHT * .20) & (y < HEIGHT * .80)
     if inside.sum() < 3:
         return False
-    corners = np.float32([[0, 0], [WIDTH, 0], [WIDTH, HEIGHT], [0, HEIGHT]])
+    corners = np.asarray([[0, 0], [WIDTH, 0], [WIDTH, HEIGHT], [0, HEIGHT]], dtype=np.float32)
     mapped = cv2.transform(corners[None], matrix)[0]
     common = cv2.intersectConvexConvex(corners, mapped)[0]
     return common >= .35 * (AREA + cv2.contourArea(mapped) - common)

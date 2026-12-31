@@ -1006,7 +1006,8 @@ def test_a_kept_photo_undo_runs_after_a_restart_and_says_so(pictures, db, monkey
     assert not list(directory.glob(".photo-drop-*"))
 
 
-def test_a_kept_photo_undo_expires_a_day_after_its_window(pictures, db, monkeypatch, tmp_path):
+@pytest.mark.parametrize("contention", ["none", "before", "during"])
+def test_a_kept_photo_undo_expires_a_day_after_its_window(pictures, db, monkeypatch, tmp_path, contention):
     """K1: the kept Undo never expired: five days later, after further decisions, the old "Undo drop" button was
     still on the sheet and restored the photo."""
     directory = pictures[0]
@@ -1014,6 +1015,19 @@ def test_a_kept_photo_undo_expires_a_day_after_its_window(pictures, db, monkeypa
     chat, undo = _kept_photo_undo(pictures, db, monkeypatch, tmp_path)
     back()
     _later(monkeypatch, 5 * 24 * 3600)
+    from src import asset_pipeline, control
+    # A fetch may own the pool when the bot restarts or take it just after the check.
+    if contention == "before":
+        busy = asset_pipeline.pool_busy
+        first = [True]
+        monkeypatch.setattr(asset_pipeline, "pool_busy", lambda path: first.pop() if first else busy(path))
+    elif contention == "during":
+        drop = control.undo_photo_drop
+
+        def taken(*args, **kwargs):
+            monkeypatch.setattr(control, "undo_photo_drop", drop)
+            raise credits.PoolBusy("fetch in progress")
+        monkeypatch.setattr(control, "undo_photo_drop", taken)
     said = []
     handler = _restart(db, tmp_path, said)
     _wait_for(said)

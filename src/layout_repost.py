@@ -766,8 +766,8 @@ class Repost:
     def _look_for_a_lost_start(self, since: float, now: float) -> None:
         """The timetable against what is on record (rc92): a daily run that got lost is the message, and it rings."""
         from . import today
-        from .control import is_paused
-        if not is_paused(self.db) and (due := today.missed_start(self.db, since, now)):
+        from .control import making_paused
+        if not making_paused(self.db) and (due := today.missed_start(self.db, since, now)):
             self._say_no_video(due, since, now)
 
     def back(self, last_poll: float | None) -> None:

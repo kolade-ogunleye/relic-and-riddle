@@ -43,7 +43,8 @@ def daemon_env(monkeypatch):
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False,
                           notify=lambda *a, **k: None, show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")
-    coordinator = SimpleNamespace(telegram_bot=bot, db=SimpleNamespace(), topic_engine=None,
+    store = SimpleNamespace(get_setting=lambda key, default=None: default)
+    coordinator = SimpleNamespace(telegram_bot=bot, db=store, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None),
                                   post_due=lambda: posted.append(1),
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None)
@@ -234,9 +235,658 @@ def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):
     return calls, notes, cleared
 
 
+@pytest.mark.parametrize("mode", ["making_paused", "scheduler_paused"])
+@pytest.mark.parametrize("where", ["upcoming", "line", "judgement", "search", "sheets"])
+def test_the_night_rechecks_pause_before_starting_another_topic(daemon_env, db, monkeypatch, mode, where, tmp_path):
+    import contextlib
+
+    from src import asset_pipeline as ap
+    from src import cadence, env_sync, image_review, topic_intake as ti
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    topics = [{"id": f"night_{i}", "title": f"Night topic {i}"} for i in range(6)]
+    jobs = []
+    states = {t["id"]: ti.Intake(ti.IN if i < 3 else ti.UNMEASURED) for i, t in enumerate(topics)}
+
+    def record(kind):
+        jobs.append(kind)
+        if kind == where:
+            db.set_setting(mode, "true")
+        return True
+
+    monkeypatch.setattr(db, "ranked_topics", lambda *a, **k: topics)
+    monkeypatch.setattr(main, "busy_lease", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(ti, "choose", lambda *a, **k: (topics, states))
+    monkeypatch.setattr(ti, "to_look_at", lambda ts, *a: (ts, []) if where == "judgement" else ([], []))
+    monkeypatch.setattr(ti, "due_for_search", lambda ts, *a: ts)
+    monkeypatch.setattr(ti, "pictures", lambda *a: ti.Intake(ti.SHORT))
+    monkeypatch.setattr(ti, "say_rule", lambda *a: None)
+    monkeypatch.setattr(ap, "ASSETS_DIR", tmp_path)
+    monkeypatch.setattr(ap, "documentary_step_fits", lambda *a: True)
+    monkeypatch.setattr(ap, "documentary_refresh_pick", lambda *a: None)
+    monkeypatch.setattr(ap, "documentary_space_notice", lambda *a: None)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: None)
+    monkeypatch.setattr(ap, "search_rests", lambda: False)
+    monkeypatch.setattr(ap, "ensure_pool", lambda t, *a, **k: record("upcoming" if t in topics[:3] else "search"))
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": record("judgement")})
+    monkeypatch.setattr(main, "look_for_a_line", lambda *a: record("line"))
+    monkeypatch.setattr(main, "prebuild_sheets", lambda *a, **k: record("sheets"))
+    monkeypatch.setattr(main, "ideas_job", lambda *a, **k: record("ideas"))
+    monkeypatch.setattr(cadence, "check", lambda *a: record("cadence"))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs.clear()
+    target = next(f for f, *_ in FakeScheduler.instances[-1].jobs
+                  if getattr(f, "__name__", "") == "prebuild_fact_sheets")
+    target()
+    assert where in jobs and jobs[jobs.index(where):] == [where]
+
+
+@pytest.mark.parametrize("pause, expected", [("making", 1), ("all", 0)])
+def test_making_pause_keeps_the_due_booking_and_one_manual_render_independent(
+        daemon_env, db, monkeypatch, pause, expected):
+    from datetime import UTC, datetime, timedelta
+
+    from src import autopilot, cadence, control, day_worker, env_sync, stock, today
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    db.set_setting("making_paused" if pause == "making" else "scheduler_paused", "true")
+    db.create_run("finished", "01_topic")
+    db.update_run("finished", "scheduled")
+    due = datetime.now(UTC) - timedelta(minutes=1)
+    booking = db.add_scheduled_post("finished", "reel", due.isoformat(), [])
+    posts, started, background = [], [], []
+
+    def post_due():
+        for post in db.list_scheduled_posts(("pending",)):
+            if datetime.fromisoformat(post["due_at"]) <= datetime.now(UTC):
+                posts.append(post["id"])
+
+    coord.post_due = post_due
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "is_paused", control.is_paused)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(main, "not_started", lambda *a: None)
+    from src import asset_pipeline, idea_pool, topic_intake
+
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(asset_pipeline, "documentary_space_notice", lambda *a: None)
+    monkeypatch.setattr(topic_intake, "choose", lambda *a: ([], {}))
+    monkeypatch.setattr(asset_pipeline, "documentary_refresh_pick", lambda *a: None)
+    monkeypatch.setattr(topic_intake, "say_rule", lambda *a: None)
+    monkeypatch.setattr(idea_pool, "auto", lambda db: True)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A pause must prevent automatic background work")
+
+    monkeypatch.setattr(topic_intake, "look_for_pictures", forbidden)
+    monkeypatch.setattr(asset_pipeline, "ensure_pool", forbidden)
+    monkeypatch.setattr(main, "look_for_a_line", forbidden)
+    monkeypatch.setattr(main, "ideas_job", forbidden)
+    monkeypatch.setattr(cadence, "check", forbidden)
+    monkeypatch.setattr(main, "prebuild_sheets", lambda *a, **k: background.append("night"))
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "target", lambda *a: 0)
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    monkeypatch.setattr(today, "waiting", lambda *a: None)
+    monkeypatch.setattr(autopilot, "active", lambda db: True)
+    monkeypatch.setattr(autopilot, "tend", lambda *a: None)
+    monkeypatch.setattr(day_worker, "step", lambda *a: background.append("day"))
+    monkeypatch.setattr(cadence, "plan_second", lambda *a: background.append("second"))
+    monkeypatch.setattr(autopilot, "next_start", lambda *a: (background.append("own"), ""))
+
+    def worker(fmt, **kw):
+        started.append((fmt, kw.get("extra")))
+        return {"status": "simulated"}
+
+    monkeypatch.setattr(main, "run_in_worker", worker)
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = {getattr(job, "__name__", ""): job for job, _, _ in FakeScheduler.instances[-1].jobs}
+    jobs["post_due"]()
+    assert posts == [booking] * expected
+    jobs["production_run"]()
+    jobs["production_run"](waited=True)
+    jobs["own_start"]()
+    jobs["day_work"]()
+    jobs["second_episode"]()
+    assert started == [] and not background
+    jobs["prebuild_fact_sheets"]()
+    jobs["check_ideas"]()
+    assert not background
+    args = ["--topic-id", "02_topic"]
+    jobs["production_run"](manual=True, extra=args)
+    assert started == [("reel", args)] and not db.get_setting(autopilot.LOG)
+    assert db.get_run("finished")["status"] == "scheduled"
+
+
+@pytest.mark.parametrize("lane", ["first", "queued", "daily", "second", "own", "manual"])
+@pytest.mark.parametrize("event", ["full", "making", "clear"])
+def test_a_pause_during_daemon_worker_setup_precedes_dispatch_and_counting(
+        daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("lane", ["first", "queued"])
+@pytest.mark.parametrize("event", ["expired", "replaced", "old_on_entry"])
+def test_an_old_daemon_callback_never_claims_the_replacement_batch(daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("event", ["cancelled", "lost", "spawn_error"])
+def test_daemon_rechecks_the_exact_queue_request_before_opening_a_worker(daemon_env, db, monkeypatch, event):
+    _daemon_dispatch(db, monkeypatch, "queued", event)
+
+
+@pytest.mark.parametrize("lane", ["first", "queued", "manual_queue", "daily", "second", "own"])
+@pytest.mark.parametrize("event", ["spawn_error", "setup_error"])
+def test_a_failed_worker_launch_is_left_for_the_periodic_check(daemon_env, db, monkeypatch, lane, event):
+    _daemon_dispatch(db, monkeypatch, lane, event)
+
+
+@pytest.mark.parametrize("change", ["replaced", "expired", "kept"])
+def test_failed_first_launch_only_retains_the_same_live_reservation(db, change):
+    from datetime import UTC, datetime, timedelta
+
+    from src import control
+
+    stamp = datetime.now(UTC)
+    request = {"batch": True, "content_format": "reel"}
+    if change == "expired":
+        stamp -= timedelta(days=2)
+    current = stamp + timedelta(seconds=1) if change == "replaced" else stamp
+    db.set_setting(control.BATCH_STARTED_KEY, current.isoformat())
+    db.set_setting(control.BATCH_REMAINING_KEY, "2")
+    control.queue_manual_run(db, {"content_format": "reel", "resume": "older"})
+    for _ in range(2):
+        assert control.keep_first_batch(db, request, stamp.isoformat()) == (change == "kept")
+    assert db.get_setting(control.BATCH_STARTED_KEY) == current.isoformat()
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert control.startable_manual_run(db)["resume"] == "older"
+    assert control.remove_manual_run(db, {"content_format": "reel", "resume": "older"})
+    assert bool(control.startable_manual_run(db)) == (change == "kept")
+
+
+@pytest.mark.parametrize("event", ["stock_clear", "stock_replaced", "stock_added"])
+def test_stock_check_only_closes_the_daily_wait_it_counted_for(daemon_env, db, monkeypatch, event):
+    _daemon_dispatch(db, monkeypatch, "daily", event)
+
+
+@pytest.mark.parametrize("status", ["scheduled", "rejected", "cancelled", "preflight_failed"])
+def test_a_finished_worker_never_settles_the_new_order_after_releasing_its_slot(
+        daemon_env, db, monkeypatch, status):
+    from src import control, env_sync
+
+    captured = {}
+
+    def commands(*args, **kwargs):
+        captured.update(kwargs)
+        return _stand_in_handler()
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    monkeypatch.setattr(main, "make_command_handler", commands)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: {"status": status})
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = FakeScheduler.instances[-1].jobs
+    jobs.clear()
+    produce = captured["produce_batch"]
+    assert "Producing 1" in produce(1)
+    callback, _, job = jobs.pop()
+    accepted = []
+
+    def reserve_after_release(*args):
+        accepted.append(produce(3))
+        return None
+
+    monkeypatch.setattr(main, "launch_run_id", reserve_after_release)
+    callback(**job["kwargs"])
+    assert len(accepted) == 1 and "Producing 3" in accepted[0]
+    assert db.get_setting(control.BATCH_STARTED_KEY) != job["kwargs"]["batch_at"]
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert not control.startable_manual_run(db)
+    assert len([f for f, _, _ in jobs if f == callback]) == 1
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+
+
+@pytest.mark.parametrize("parked", [True, False])
+@pytest.mark.parametrize("status", ["scheduled", "rejected", "cancelled"])
+def test_an_unstarted_batch_never_adopts_a_different_worker(db, parked, status):
+    from src import control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    if parked:
+        assert control.keep_first_batch(db, {"batch": True, "content_format": "reel"}, stamp)
+    pending = db.get_setting(control.MANUAL_QUEUE_KEY)
+    db.create_run("other", "01_topic")
+    notices = []
+    assert not main.batch_step(db, status, lambda *a, **k: notices.append(a), run_id="other")
+    assert not notices and db.get_setting(control.BATCH_REMAINING_KEY) == "2"
+    assert db.get_setting(control.MANUAL_QUEUE_KEY) == pending
+    assert not main.batch_owns(db, "other")
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+    main.handoff_batch_review(db, "other", False, None)
+    main.handoff_batch_review(db, "stale", True, "prior-order")
+    assert not main._batch_setting(db, main.BATCH_EPISODE_KEY)
+    main.handoff_batch_review(db, "ours", True, stamp)
+    assert main.batch_owns(db, "ours") and not main.batch_owns(db, "other")
+
+
+def test_batch_worker_claim_survives_a_restart_before_handoff(db, monkeypatch):
+    from src import config, control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    entry = {"batch": True, "content_format": "reel"}
+
+    def record(conn):
+        return main.record_batch_launch(db, conn, stamp, "attempt-1")
+
+    with pytest.raises(OSError):
+        control.launch_if_current(db, entry, False, stamp, lambda: (_ for _ in ()).throw(OSError()), record=record)
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "attempt-1")
+    db.create_run("unrelated", "01_topic")
+    main.claim_run(db, "unrelated")
+    assert not main.batch_owns(db, "unrelated")
+    assert control.launch_if_current(db, entry, False, stamp, lambda: True, record=record)
+    db.create_run("ours", "01_topic")
+    main.claim_run(db, "ours")
+    main.release_run(db, "ours")
+    db.create_run("later", "01_topic")
+    monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", "another")
+    main.claim_run(db, "later")
+    assert main.batch_owns(db, "ours") and not main.batch_owns(db, "later")
+    assert main.batch_step(db, "rejected", lambda *a, **k: None, run_id="ours")
+    main.handoff_batch_review(db, "ours", True, stamp)
+    assert not main.batch_step(db, "rejected", lambda *a, **k: None, run_id="ours")
+
+
+@pytest.mark.parametrize("second,skip", [(True, False), (False, True), (True, True)])
+def test_restart_follows_the_current_claim_even_before_handoff(db, monkeypatch, second, skip):
+    from src import config, control
+
+    assert "Producing 3" in main.reserve_batch(db, 3, lambda: "accepted", lambda: None)
+    stamp = db.get_setting(control.BATCH_STARTED_KEY)
+    entry = {"batch": True, "content_format": "reel"}
+    notices = []
+
+    def launch(attempt, queued, fail=False):
+        def spawn():
+            if fail:
+                raise OSError("no worker")
+            return True
+
+        assert control.launch_if_current(
+            db, entry, queued, stamp, spawn,
+            record=lambda conn: main.record_batch_launch(db, conn, stamp, attempt),
+        )
+        monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", attempt)
+
+    def claim(run, topic):
+        db.create_run(run, topic)
+        main.claim_run(db, run)
+        main.release_run(db, run)
+
+    def reject(run):
+        return main.batch_step(db, "rejected", lambda *args, **kwargs: notices.append(args), run_id=run)
+
+    launch("first", False)
+    if second:
+        claim("previous", "01_topic")
+        main.handoff_batch_review(db, "previous", True, stamp)
+        assert reject("previous")
+        settled = db.get_setting(main.BATCH_EPISODE_KEY)
+        with pytest.raises(OSError, match="no worker"):
+            launch("failed", True, fail=True)
+        assert db.get_setting(main.BATCH_EPISODE_KEY) == settled
+        assert not reject("previous")
+        launch("second", True)
+        assert not reject("previous")
+    if skip:
+        claim("skipped", "01_topic")
+        db.update_run("skipped", "failed", error="too few sources")
+    claim("current", "02_topic")
+    main.claim_batch_launch(db, "stray", "unrelated")
+    assert main.batch_owns(db, "current")
+    if skip:
+        assert not reject("skipped")
+    if second:
+        main.handoff_batch_review(db, "previous", True, stamp)
+        main.handoff_batch_review(db, "previous", True, stamp, attempt="first")
+        assert not main.batch_step(db, "cancelled", pytest.fail, run_id="previous", launched=True,
+                                   batch_at=stamp, attempt="first")
+        assert not reject("previous")
+    assert reject("current")
+    assert not main.batch_step(db, "cancelled", pytest.fail, run_id="current", launched=True,
+                               batch_at=stamp, attempt="second" if second else "first")
+    main.handoff_batch_review(db, "current", True, stamp)
+    assert not reject("current")
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == ("0" if second else "1")
+    assert len(notices) == (2 if second else 1)
+    assert control.startable_manual_run(db) == {**entry, "extra": None, "resume": None}
+    assert control.remove_manual_run(db, entry)
+    assert not control.startable_manual_run(db)
+
+
+def test_refusal_restores_the_previous_dispatch_and_legacy_reviews_still_work(db):
+    from datetime import UTC, datetime
+    from src import control
+
+    start = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, start)
+    db.set_setting("produce_launch", "previous")
+    assert "already in progress" in main.reserve_batch(db, 3, lambda: "already in progress", lambda: None)
+    assert db.get_setting("produce_launch") == "previous"
+    assert db.get_setting(control.BATCH_STARTED_KEY) == start
+    db.set_setting(control.BATCH_REMAINING_KEY, "2")
+    db.create_run("old_review", "01_topic")
+    assert main.batch_owns(db, "old_review")
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_reservation_rechecks_an_episode_parked_after_the_first_queue_read(db, monkeypatch, size):
+    from datetime import UTC, datetime
+    from src import control
+
+    first = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, first)
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    parked, launched = [], []
+    get = db.get_setting
+
+    def read(key, *args, **kwargs):
+        value = get(key, *args, **kwargs)
+        if key == control.MANUAL_QUEUE_KEY and not parked:
+            parked.append(True)
+            assert control.keep_first_batch(db, {"batch": True, "content_format": "reel"}, first)
+        return value
+
+    monkeypatch.setattr(db, "get_setting", read)
+    answer = main.reserve_batch(db, size, lambda: launched.append(True) or "started", lambda: None)
+    assert parked and not launched and not answer.done
+    assert db.get_setting(control.BATCH_STARTED_KEY) == first
+    assert control.startable_manual_run(db)["batch"]
+
+
+@pytest.mark.parametrize("remaining", [1, 3])
+def test_counter_and_queued_episode_commit_together(db, monkeypatch, remaining):
+    from datetime import UTC, datetime
+    from src import control
+
+    stamp = datetime.now(UTC).isoformat()
+    db.set_setting(control.BATCH_STARTED_KEY, stamp)
+    db.set_setting(control.BATCH_REMAINING_KEY, str(remaining))
+    append = control._append_request
+    visible = []
+
+    def enqueue(conn, entry):
+        visible.append(db.get_setting(control.BATCH_REMAINING_KEY))
+        return append(conn, entry)
+
+    monkeypatch.setattr(control, "_append_request", enqueue)
+    assert main.batch_step(db, "scheduled", lambda *a, **k: None, launched=True)
+    assert visible == [str(remaining)]
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == str(remaining - 1)
+    assert control.startable_manual_run(db)["batch"]
+
+
+@pytest.mark.parametrize("other", ["waited", "stale_batch", "no_other", "pause", "pause_replaced", "expired"])
+def test_only_the_accepted_first_callback_can_give_up_its_batch(daemon_env, db, monkeypatch, other):
+    from datetime import UTC, datetime, timedelta
+
+    from src import control, env_sync, today
+
+    captured = {}
+
+    def commands(*args, **kwargs):
+        captured.update(kwargs)
+        return _stand_in_handler()
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(main, "make_command_handler", commands)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: pytest.fail("unexpected launch"))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = FakeScheduler.instances[-1].jobs
+    jobs.clear()
+    produce = captured["produce_batch"]
+    assert "Producing 1" in produce(1)
+    assert len(jobs) == 1
+    callback, _, job = jobs[0]
+    args = job["kwargs"]
+    first = db.get_setting(control.BATCH_STARTED_KEY)
+    assert args["batch_at"] == first
+    if other == "waited":
+        today.wait(db, None)
+        callback(waited=True)
+    elif other == "stale_batch":
+        callback(**{**args, "batch_at": "a replaced reservation"})
+    elif other == "expired":
+        db.set_setting(control.BATCH_STARTED_KEY, (datetime.now(UTC) - timedelta(days=2)).isoformat())
+        assert "Producing 3" in produce(3)
+        callback(**args)
+        assert getattr(produce(1), "done", True) is False
+        assert len(jobs) == 2
+        return
+    elif other.startswith("pause"):
+        def pause(store):
+            if other == "pause_replaced":
+                later = datetime.fromisoformat(first) + timedelta(days=1)
+                store.set_setting(control.BATCH_STARTED_KEY, later.isoformat())
+            return True
+        monkeypatch.setattr(main, "making_paused", pause)
+        callback(**args)
+        if other == "pause_replaced":
+            assert not control.startable_manual_run(db)
+            return
+        assert control.startable_manual_run(db)["batch"]
+
+    assert getattr(produce(3), "done", True) is False
+    assert db.get_setting(control.BATCH_STARTED_KEY) == first
+    assert db.get_setting(control.BATCH_REMAINING_KEY) == "0"
+    assert len(jobs) == 1
+
+
+def _daemon_dispatch(db, monkeypatch, lane, event):
+    import json
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    from src import autopilot, cadence, control, env_sync, stock, today
+    from src.db import PipelineDatabase
+
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    coord.audio_engine.eleven_key = ""
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    problems = []
+    monkeypatch.setattr(main, "say_run_not_begun", lambda *a: problems.append(a))
+    monkeypatch.setattr(main, "say_worker_crash", lambda *args: None)
+    monkeypatch.setattr(main.config, "run_deadline_limits", lambda *a: (60, 120))
+    monkeypatch.setattr(main.worker_deadline, "supervise", lambda *a: ("", "", False))
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    scheduled = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                     if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    now = datetime.now(UTC)
+    other = PipelineDatabase(db.db_path)
+    if event.startswith("stock_"):
+        # The counter can take long enough for another writer to replace the queued run.
+        later = now + timedelta(days=1)
+        if event != "stock_added":
+            today.wait(db, now)
+
+        def count(db):
+            if event != "stock_clear":
+                today.wait(other, later)
+            return 5
+
+        monkeypatch.setattr(autopilot, "active", lambda *a: True)
+        monkeypatch.setattr(stock, "full", lambda *a: True)
+        monkeypatch.setattr(stock, "count", count)
+        monkeypatch.setattr(main, "run_in_worker", lambda *a, **k: pytest.fail("full stock must not launch"))
+        scheduled(waited=event != "stock_added")
+        assert autopilot.day(other, now)["full"] == 5
+        assert today.waiting(other) == (None if event == "stock_clear" else later)
+        return
+    failed = event in ("setup_error", "spawn_error")
+    batch = lane in ("queued", "first")
+    if batch:
+        start = now if event != "old_on_entry" else now - timedelta(days=2)
+        db.set_setting(control.BATCH_STARTED_KEY, start.isoformat())
+        db.set_setting(control.BATCH_REMAINING_KEY, "2" if failed else "0")
+    entry = {"batch": True, "content_format": "reel"}
+    if lane == "queued":
+        control.queue_manual_run(db, entry)
+    if lane == "manual_queue":
+        control.queue_manual_run(db, {"content_format": "reel", "resume": "reserved"})
+    options = {"daily": {}, "manual": {"manual": True}, "own": {"own": {"what": "again"}},
+               "manual_queue": {"manual": True, "queued": True, "resume": "reserved"},
+               "second": {"second": {"topic": "01_topic", "slot": "afternoon"}},
+               "queued": {"manual": True, "queued": True, "batch": True}, "first": {"manual": True, "batch": True}}
+    prepared, launched = [], []
+    original = main.subprocess.Popen
+
+    def prepare():
+        prepared.append(event)
+        if event == "setup_error":
+            raise OSError("simulated setup failure")
+        if event in ("full", "making"):
+            other.set_setting(control.PAUSED_KEY if event == "full" else control.MAKING_PAUSED_KEY, "true")
+        elif event in ("cancelled", "lost"):
+            other.set_setting(control.MANUAL_QUEUE_KEY, "[]")
+            if event == "lost":
+                control.queue_manual_run(other, {"resume": "unrelated", "content_format": "reel"})
+        elif event in ("expired", "replaced"):
+            at = now + (timedelta(seconds=1) if event == "replaced" else -timedelta(days=2))
+            other.set_setting(control.BATCH_STARTED_KEY, at.isoformat())
+        return {}
+
+    def spawn(cmd, **kwargs):
+        if "main.py" not in cmd:
+            return original(cmd, **kwargs)
+        launched.append(cmd)
+        if event == "spawn_error":
+            raise OSError("simulated worker launch failure")
+        Path(cmd[cmd.index("--result-file") + 1]).write_text('{"status":"simulated"}', encoding="utf-8")
+        return SimpleNamespace(pid=123, returncode=0)
+
+    monkeypatch.setattr(main.worker_deadline, "launch_options", prepare)
+    monkeypatch.setattr(main.subprocess, "Popen", spawn)
+    deferred = FakeScheduler.instances[-1].jobs
+    deferred.clear()
+    scheduled(**options[lane])
+    if event != "old_on_entry":
+        assert prepared == [event]
+    ran = event == "clear" or lane == "manual"
+    assert len(launched) == int(ran or event == "spawn_error")
+    if lane in ("daily", "second", "own"):
+        assert len(autopilot.day(other, now)["starts"]) == int(ran)
+    if lane == "second":
+        assert bool(other.get_setting(cadence.SECOND)) == ran
+    if lane == "daily" and not ran:
+        assert not other.get_setting(today.STARTED_KEY)
+    jobs = json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]")
+    if event == "lost":
+        assert [item.get("resume") for item in jobs] == ["unrelated"]
+    elif batch:
+        retained = failed or event in ("full", "making") or (event == "replaced" and lane == "queued")
+        assert [item.get("batch") for item in jobs] == ([True] if retained else [])
+    if failed:
+        if lane == "manual_queue":
+            assert [item.get("resume") for item in jobs] == ["reserved"]
+        if batch:
+            assert other.get_setting(control.BATCH_REMAINING_KEY) == "2"
+            assert control.startable_manual_run(PipelineDatabase(db.db_path))["batch"]
+        assert not [f for f, t, _ in deferred if t is None and f.__name__ in ("production_run", "own_start")]
+        assert len(problems) == 1 and "simulated" in problems[0][3]
+
+
+@pytest.mark.parametrize("kind", ["daily", "second", "again", "resume", "version", "manual", "preview"])
+def test_the_registered_job_and_its_real_run_claim_share_one_receipt(daemon_env, db, monkeypatch, kind):
+    import json
+
+    from src import autopilot, cadence, config, env_sync, stock, today
+
+    run = "Morning"
+    coord = main.PipelineCoordinator()
+    coord.db = db
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
+    monkeypatch.setattr(env_sync, "sync_on_start", lambda: "")
+    monkeypatch.setattr(stock, "full", lambda *a: False)
+    monkeypatch.setattr(cadence, "claim", lambda *a, **kw: None)
+    monkeypatch.setattr(today, "waiting", lambda *a: None)
+    attempts = []
+
+    def worker(fmt, **kwargs):
+        if (dispatch := kwargs.pop("dispatch", None)) and dispatch(lambda: True) is None:
+            return {"status": "deferred"}
+        attempt = kwargs.get("attempt", "")
+        attempts.append(attempt)
+        # The daemon launches subprocesses in production. Here the worker claims the same isolated database.
+        monkeypatch.setattr(config, "WORKER_ATTEMPT_ID", attempt or "external")
+        if kind == "resume":
+            assert kwargs["resume"] == run
+        else:
+            db.create_run(run, "01_topic")
+        main.claim_run(db, run)
+        return {"status": "simulated", "run_id": run}
+
+    monkeypatch.setattr(main, "run_in_worker", worker)
+    options = ["--dry-run"] if kind == "preview" else []
+    assert main.main(["daemon", "--time", "07:00", *options]) == 0
+    daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                 if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    if kind == "resume":
+        db.create_run(run, "01_topic")
+    if kind in ("again", "resume", "version"):
+        daily(own={"what": kind, "resume": run, "topic": "01_topic", "version": "earlier"})
+    elif kind == "second":
+        daily(second={"topic": "01_topic"})
+    else:
+        daily(manual=kind == "manual")
+    assert len(attempts) == 1
+    starts = json.loads(db.get_setting(autopilot.LOG) or "{}").get("starts", [])
+    if kind == "manual":
+        assert attempts == [""] and not starts
+    elif kind == "preview":
+        from datetime import UTC, datetime
+        assert attempts[0] and not starts
+        db.update_run(run, "failed")
+        now = datetime.now(UTC)
+        assert autopilot.latest_run(db, now, previews=True)["run_id"] == run
+        assert not autopilot.latest_run(db, now)
+        assert db.run_name(run) in today.video(db, now.timestamp()).line
+    else:
+        assert attempts[0] and len(starts) == 1
+        assert (starts[0]["what"], starts[0]["run"], starts[0]["attempt"]) == (kind, run, attempts[0])
+
+
 def test_daemon_runs_production_in_a_worker_process(daemon_env, monkeypatch):
     # 2026-10-23: a native crash in a run would have taken the daemon (its bot and schedule) down with it.
     calls, notes, cleared = _daemon_run(monkeypatch, daemon_env, {"status": "simulated", "run_id": "r1"})
+    assert callable(calls[0][1].pop("dispatch"))
+    assert calls[0][1].pop("attempt")
     assert calls == [("dual", {"dry_run": True, "schedule_posts": main.POST_SCHEDULING, "extra": ["--scheduled"],
                               "resume": None})]   # rc92: the worker knows it is the daily run
     assert notes == ["ping"] and not cleared

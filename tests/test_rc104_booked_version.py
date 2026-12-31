@@ -307,6 +307,35 @@ def test_an_old_rejection_cannot_claim_an_approved_booking(booked):
     assert booked_version.owner(b.db, NEW) == OLD
 
 
+@pytest.mark.parametrize("outcome", ["transferred", "restored"])
+def test_scheduler_pause_preserves_the_current_owner_after_a_booking_change(booked, monkeypatch, outcome):
+    from src import control
+
+    b = booked
+    _start(b)
+    if outcome == "transferred":
+        _new_cut(b)
+        b.c.schedule_run(NEW)
+        current, stale = NEW, OLD
+    else:
+        b.db.update_run(NEW, "timed_out")
+        current, stale = OLD, NEW
+
+    monkeypatch.setattr(main, "release_hold_path", lambda: None)
+    b.db.set_setting(control.PAUSED_KEY, "true")
+    slot = {"booking": b.reel, "due": b.due.isoformat(), "when": main._scheduled_reel_claim}
+    with pytest.raises(main._PausedBeforeUpload):
+        b.db.claim_publication(current, **slot)
+    assert b.db.booking_open(b.reel, owner=current)
+    assert b.db.get_run(current)["status"] == "scheduled"
+
+    b.db.set_setting(control.PAUSED_KEY, "false")
+    b.db.set_setting(control.MAKING_PAUSED_KEY, "true")
+    assert not b.db.claim_publication(stale, **slot)
+    assert b.db.claim_publication(current, **slot)
+    assert not b.db.claim_publication(current, **slot)
+
+
 def test_the_confirmation_for_a_healthy_booking_does_not_threaten_cancellation(booked):
     text, _ = posting_view.confirm_new_version(booked.db, OLD)
     assert "cancelled" not in text and "hold" in text.lower() and "review" in text.lower()

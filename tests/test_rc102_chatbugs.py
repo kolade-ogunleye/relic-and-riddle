@@ -567,7 +567,8 @@ def test_paused_home_does_not_deny_the_video_being_made(db, monkeypatch):
     monkeypatch.setattr(db, "get_active_progress", lambda: {
         "run_id": "run_0", "step": 1, "total_steps": 5, "worker_state": "running"})
     text = control.dashboard_text_and_buttons(db)[0]
-    assert "The video being made is finished" in text and "Nothing new is made" not in text
+    assert "The video being made can finish. Nothing is posted" in text
+    assert "Nothing new is made" not in text and "Making paused" not in text
 
 
 # ------------------------------------------------------------------ 6. a forgotten picture upload

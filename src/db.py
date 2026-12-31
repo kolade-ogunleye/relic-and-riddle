@@ -1065,7 +1065,8 @@ class PipelineDatabase:
                 booked_version.stopped(conn, run_id, _now())
 
     def claim_publication(self, run_id: str, booking: int | None = None,
-                          settings: dict[str, str] | None = None, due: str | None = None) -> bool:
+                          settings: dict[str, str] | None = None, due: str | None = None,
+                          when: Callable[[sqlite3.Connection], bool] | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
         sent back for regeneration) can never be claimed, whatever code path asks.
         `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
@@ -1077,6 +1078,8 @@ class PipelineDatabase:
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
+            if when is not None and not when(conn):
+                return False
             from . import booked_version, version_review
             if (booked_version.blocked(conn, run_id) or not booked_version.approved(conn, self, run_id)
                     or version_review.refuses_claim(conn, run_id, at_slot=booking is not None)):
@@ -1720,9 +1723,9 @@ class PipelineDatabase:
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else default
 
-    def set_setting(self, key: str, value: str):
+    def set_setting(self, key: str, value: str, *, connection: sqlite3.Connection | None = None):
         value = meta_tokens(value) if isinstance(value, str) else value     # no Meta token is ever stored
-        with self._conn() as conn:
+        with (self._conn() if connection is None else nullcontext(connection)) as conn:
             conn.execute("""
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at

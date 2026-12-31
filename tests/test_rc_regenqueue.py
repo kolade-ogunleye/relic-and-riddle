@@ -7,6 +7,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 import main
 from src import control, notice_conditions
 from src.control import make_command_handler
@@ -150,6 +152,85 @@ def test_a_queue_left_by_a_restart_starts_when_the_bot_starts_again(db, tmp_path
     bot = _bot(db, monkeypatch, {"decision": "pending"})
     (cmd,) = bot.launched
     assert cmd[cmd.index("--regenerate-from") + 1] == "run_53" and control.queued_run_ids(db) == []
+
+
+@pytest.mark.parametrize("event", ["pause", "making", "expired", "removed", "renewed", "lost", "ready", "manual"])
+def test_a_bot_worker_prepared_before_a_queue_change_rechecks_at_launch(db, monkeypatch, event):
+    from src.db import PipelineDatabase
+
+    then = datetime.now(UTC)
+    db.set_setting(control.BATCH_STARTED_KEY, then.isoformat())
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    entry = {"content_format": "reel", "batch": event != "manual"}
+    control.queue_manual_run(db, entry)
+    other = PipelineDatabase(db.db_path)
+    prepared = []
+
+    def prepare():
+        prepared.append(True)
+        if event == "expired":
+            other.set_setting(control.BATCH_STARTED_KEY, (then - timedelta(hours=25)).isoformat())
+        elif event in ("pause", "making", "manual"):
+            other.set_setting(control.MAKING_PAUSED_KEY if event == "making" else control.PAUSED_KEY, "true")
+        elif event in ("removed", "lost"):
+            assert control.remove_manual_run(other, entry)
+            if event == "lost":
+                control.queue_manual_run(other, {"content_format": "reel", "resume": "other"})
+        elif event == "renewed":
+            other.set_setting(control.BATCH_STARTED_KEY, (then + timedelta(minutes=1)).isoformat())
+        return {}
+
+    monkeypatch.setattr(main.config, "worker_environment", prepare)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert prepared == [True]
+    assert len(bot.launched) == int(event in ("ready", "manual"))
+    pending = json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]")
+    if event == "lost":
+        assert [p.get("resume") for p in pending] == ["other"]
+    else:
+        assert [p.get("batch") for p in pending] == ([True] if event in ("pause", "making", "renewed") else [])
+
+
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("change", ["making", "full", "release", "replaced", "ready"])
+def test_a_refused_first_standalone_episode_cannot_run_under_an_older_reservation(db, monkeypatch, old, change):
+    from src.db import PipelineDatabase
+
+    earlier = (datetime.now(UTC) - timedelta(hours=2)).isoformat() if old else ""
+    db.set_setting(control.BATCH_STARTED_KEY, earlier)
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    other = PipelineDatabase(db.db_path)
+    replacement = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    hold = []
+    real = control.queue_wait_reason
+    monkeypatch.setattr(control, "queue_wait_reason", lambda *a: "installing" if hold else real(*a))
+
+    def prepare():
+        if change in ("full", "making"):
+            other.set_setting(control.PAUSED_KEY if change == "full" else control.MAKING_PAUSED_KEY, "true")
+        if change == "replaced":
+            other.set_setting(control.BATCH_STARTED_KEY, replacement)
+            other.set_setting(control.BATCH_REMAINING_KEY, "4")
+        if change == "release":
+            hold.append(True)
+        return {}
+
+    monkeypatch.setattr(main.config, "worker_environment", prepare)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    reply = bot.produce(3)
+    if change == "ready":
+        assert "Producing 3" in reply and len(bot.launched) == 1
+        assert other.get_setting(control.BATCH_REMAINING_KEY) == "2"
+        return
+    assert reply.done is False and not bot.launched
+    assert json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]") == []
+    assert other.get_setting(control.BATCH_STARTED_KEY) == (replacement if change == "replaced" else earlier)
+    assert other.get_setting(control.BATCH_REMAINING_KEY) == ("4" if change == "replaced" else "0")
+    hold.clear()
+    other.set_setting(control.PAUSED_KEY, "")
+    other.set_setting(control.MAKING_PAUSED_KEY, "")
+    after = _bot(other, monkeypatch, {"decision": "pending"})
+    assert not after.launched
 
 
 def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
@@ -347,6 +428,8 @@ def _daemon(db, monkeypatch, during, topic, decision="regenerate", approval=None
         return _stand_in_handler()
 
     def run_in_worker(*a, **k):
+        if (dispatch := k.pop("dispatch", None)) and dispatch(lambda: True) is None:
+            return {"status": "deferred"}
         monkeypatch.setattr(main, "threading", fake_threading)
         result = during(captured) if during else None
         monkeypatch.setattr(main, "threading", threading)

@@ -654,7 +654,13 @@ def daemon(sim, request, monkeypatch):
     coordinator.db, coordinator.topic_engine = sim.db, sim.coord.topic_engine
     coordinator.audio_engine.eleven_key = ""
     coordinator.telegram_bot.service_stopped = lambda: None
-    monkeypatch.setattr(main, "run_in_worker", lambda fmt, **kw: calls.append((fmt, kw)) or {"status": "failed"})
+    def worker(fmt, **kw):
+        if (dispatch := kw.pop("dispatch", None)) and dispatch(lambda: True) is None:
+            return {"status": "deferred"}
+        calls.append((fmt, kw))
+        return {"status": "failed"}
+
+    monkeypatch.setattr(main, "run_in_worker", worker)
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a: [])
     monkeypatch.setattr(main, "resume_reviews", lambda *a, **k: None)

@@ -217,7 +217,7 @@ def test_the_worker_returns_a_handed_over_review_without_acting(db, monkeypatch)
     assert c._decide_review("rv", lambda d: acted.append(d)) == (HANDED_OFF, None) and acted == []
 
 
-def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
+def _daily(monkeypatch, result, worker=None, decided=None, settings=None, database=None):
     """The daemon's daily job (test_daemon_wiring's stand-ins), its worker returning `result`; the daemon's review
     wait returns `decided`."""
     from apscheduler.schedulers import blocking
@@ -233,6 +233,10 @@ def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
     db = SimpleNamespace(get_setting=lambda k, d=None: settings.get(k, d), set_setting=settings.__setitem__,
                          run_label=lambda run_id: "Petra", run_name=lambda run_id: "Petra",
                          get_run=lambda run_id: {"content_format": "reel"})
+    if database is not None:
+        db = database
+        for key, value in settings.items():
+            db.set_setting(key, value)
     coordinator = SimpleNamespace(telegram_bot=bot, db=db, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None), post_due=lambda: None,
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None,
@@ -248,7 +252,13 @@ def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
     monkeypatch.setattr(main, "ping_healthcheck", lambda: None)
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: [])
     monkeypatch.setattr(main, "busy_lease", lambda db, job: __import__("contextlib").nullcontext())
-    monkeypatch.setattr(main, "run_in_worker", worker or (lambda fmt, **kw: dict(result)))
+    def simulate(fmt, **kw):
+        if database is not None:
+            if (dispatch := kw.pop("dispatch", None)) and dispatch(lambda: True) is None:
+                return {"status": "deferred"}
+        return worker(fmt, **kw) if worker else dict(result)
+
+    monkeypatch.setattr(main, "run_in_worker", simulate)
     main.main(["daemon", "--time", "07:00", "--dry-run"])
     daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
                  if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
@@ -312,7 +322,7 @@ def _wait_for(check):
     ({"decision": "regenerate", "topic_id": "01_topic"}, ["--topic-id", "01_topic", "--regenerate-from", "r1"]),
 ])
 def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_waits_and_then_starts(
-        monkeypatch, decided, expected):
+        db, monkeypatch, decided, expected):
     """Review 2: after a hand-off the decision queued a manual run (the batch's next episode, or a regeneration)
     while the daily run held the run lock; it returned with a log line and was never started, after "queued" /
     "Regenerating". It now waits behind the run in progress (persisted) and starts when that run ends. U-26 round 2
@@ -336,12 +346,12 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
         if len(calls) == 1:   # the batch episode: its review goes to the daemon before the daily run
             return {"status": "pending_approval", "handed_off": True, "run_id": "r1"}
         return {"status": "simulated", "run_id": f"r{len(calls)}"}
-    daily, _notes, followed = _daily(monkeypatch, {}, worker=worker, decided=decided, settings=settings)
+    daily, _notes, followed = _daily(monkeypatch, {}, worker=worker, decided=decided, settings=settings, database=db)
     cron = next(h for t, h in handles if t not in ("interval", None) and t is not None)
     cron.next_run_time = datetime.now(UTC) + timedelta(minutes=10)   # the hand-off comes 15 minutes before it
     daily(manual=True, batch=True)                  # the batch episode, handed over
     assert _wait_for(lambda: followed)              # the daemon followed the review and it was decided
-    assert _wait_for(lambda: settings.get(control.MANUAL_QUEUE_KEY, "[]") != "[]")   # it waits, persisted
+    assert _wait_for(lambda: db.get_setting(control.MANUAL_QUEUE_KEY, "[]") != "[]")   # it waits, persisted
     assert _jobs() == []                            # nothing takes the slot kept for the daily run
     cron.next_run_time = datetime.now(UTC) + timedelta(days=1)       # the daily run fires
     daily(content_format="dual")
@@ -350,20 +360,18 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
     _run_job(after[0])
     assert calls[-1] == expected                    # it ran: the episode / the regeneration was not dropped
     # taken off once it started (F5); a batch episode that ended cleanly queues the batch's last one
-    left = json.loads(settings[control.MANUAL_QUEUE_KEY])
+    left = json.loads(db.get_setting(control.MANUAL_QUEUE_KEY))
     assert left == ([] if expected else [{"content_format": "reel", "extra": None, "resume": None, "batch": True}])
 
 
-def test_queued_manual_runs_survive_a_restart(monkeypatch):
-    settings = {}
-    db = SimpleNamespace(get_setting=lambda k, d=None: settings.get(k, d), set_setting=settings.__setitem__)
+def test_queued_manual_runs_survive_a_restart(db, monkeypatch):
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", "t"], "resume": None})
-    _daily(monkeypatch, {}, settings=settings)      # the daemon starts again
+    _daily(monkeypatch, {}, database=db)      # the daemon starts again
     (job,) = _jobs()
     assert job == {"manual": True, "content_format": "reel", "extra": ["--topic-id", "t"], "resume": None,
                    "queued": True}
     _run_job(job)
-    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []     # taken off once it started (F5)
+    assert json.loads(db.get_setting(control.MANUAL_QUEUE_KEY)) == []     # taken off once it started (F5)
 
 
 def test_a_review_decision_is_not_acted_on_while_a_release_hold_is_pending(tmp_path, monkeypatch):

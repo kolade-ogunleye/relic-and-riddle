@@ -138,15 +138,19 @@ def _stand_in_handler():
 
 
 @pytest.fixture
-def daemon(monkeypatch):
+def daemon(monkeypatch, db):
     """main.py daemon as it starts, its scheduler offline: (settings, produce_batch, trigger_run, scheduler, worker)."""
     import contextlib
 
     import apscheduler.schedulers.blocking as blocking
     _Scheduler.instances.clear()
     monkeypatch.setattr(blocking, "BlockingScheduler", _Scheduler)
-    settings = {}
-    db = SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__)
+    # Reserving a batch commits the count and stamp in one transaction.
+    class Settings:
+        get = staticmethod(db.get_setting)
+        __getitem__ = staticmethod(db.get_setting)
+
+    settings = Settings()
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False, notify=lambda *a, **k: None,
                           show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")
@@ -159,6 +163,9 @@ def daemon(monkeypatch):
     worker = {"during": None, "calls": [], "status": "simulated"}
 
     def run_in_worker(*a, **k):
+        # Commit the daemon's launch record before acting as its worker.
+        if k["dispatch"](lambda: True) is None:
+            return {"status": "deferred"}
         worker["calls"].append(k)
         if worker["during"]:
             worker["during"]()
@@ -212,7 +219,7 @@ def test_qf174_daemon_two_requests_at_once_reserve_one_batch(daemon):
     assert refused.done is False and daemon.produce(5).done is False   # still the one batch
 
 
-def _bot(monkeypatch, settings):
+def _bot(monkeypatch, db):
     """main.py bot up to its first poll, its worker launches offline: (produce_batch, trigger_run, launched)."""
     FakeThread = type("FakeThread", (), {"__init__": lambda self, *a, **k: None, "start": lambda self: None})
     fake_threading = SimpleNamespace(**{k: getattr(threading, k) for k in dir(threading) if not k.startswith("__")})
@@ -229,7 +236,6 @@ def _bot(monkeypatch, settings):
     bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: True, poll_once=stop,
                           notify=lambda *a, **k: None, show_dashboard=lambda *a, **k: None, warm_up=lambda: None,
                           _api=lambda *a, **k: {}, send_photo=None, send_audio=None, delete_message=None, chat_id="1")
-    db = SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__)
     coordinator = _coordinator(bot, db)
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "is_paused", lambda db: False)
@@ -243,29 +249,28 @@ def _bot(monkeypatch, settings):
     return captured["produce"], captured["trigger"], launched
 
 
-def test_qf174_bot_a_refused_batch_keeps_the_running_batchs_count(monkeypatch):
-    settings = {}
-    produce, trigger, launched = _bot(monkeypatch, settings)
-    assert "Producing 4" in produce(4) and settings["produce_remaining"] == "3" and len(launched) == 1
+def test_qf174_bot_a_refused_batch_keeps_the_running_batchs_count(db, monkeypatch):
+    produce, trigger, launched = _bot(monkeypatch, db)
+    assert "Producing 4" in produce(4) and db.get_setting("produce_remaining") == "3" and len(launched) == 1
     reply = produce(2)                                                # the worker is still running
     assert "already in progress" in reply and reply.done is False
-    assert settings["produce_remaining"] == "3" and len(launched) == 1   # it was "0" (QF-174)
+    assert db.get_setting("produce_remaining") == "3" and len(launched) == 1   # it was "0" (QF-174)
     gate, replies = threading.Barrier(2), []
 
     def ask():
         gate.wait()
         replies.append(produce(3))
-    settings["produce_remaining"] = "0"
+    db.set_setting("produce_remaining", "0")
     [t.start() for t in [threading.Thread(target=ask), threading.Thread(target=ask)]]
     deadline = time.monotonic() + 30
     while len(replies) < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert len(launched) == 1 and all(r.done is False for r in replies) and settings["produce_remaining"] == "0"
+    assert len(launched) == 1 and all(r.done is False for r in replies) and db.get_setting("produce_remaining") == "0"
 
 
 # ------------------------------------------------------------------------------------------------ QF-173
-def test_qf173_bot_mode_render_options_reach_the_worker(monkeypatch):
-    produce, trigger, launched = _bot(monkeypatch, {})
+def test_qf173_bot_mode_render_options_reach_the_worker(db, monkeypatch):
+    produce, trigger, launched = _bot(monkeypatch, db)
     trigger(extra=["--topic-id", "02_topic", "--fresh-from", "script"])   # raised TypeError before any launch
     (cmd,) = launched
     assert cmd[cmd.index("--topic-id") + 1] == "02_topic" and cmd[cmd.index("--fresh-from") + 1] == "script"

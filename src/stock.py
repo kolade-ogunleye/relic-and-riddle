@@ -175,6 +175,8 @@ def line(db: Any) -> str:
     from .review_state import yours
     waiting, booked = ahead(db)
     # rc103: the day's message said "Waits for you: 1" and, below, "0 wait for you": this counts what can be approved
+    from .control import is_paused, making_paused
+    suffix = " · making paused" if making_paused(db) and not is_paused(db) else ""
     step = sum(run not in waiting and (db.get_run(run) or {}).get("content_format") != "deep_dive" for run in yours(db))
     return (f"📦 {len(waiting) + len(booked)} of {most} videos ahead: {len(waiting)} can be approved now, "
-            f"{len(booked)} booked" + (f"; {step} more after a step of yours" if step else ""))
+            f"{len(booked)} booked" + (f"; {step} more after a step of yours" if step else "") + suffix)

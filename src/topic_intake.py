@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -500,7 +500,8 @@ def to_look_at(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None
 
 
 def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
-                      now: datetime | None = None, fill: bool = False) -> list[str]:
+                      now: datetime | None = None, fill: bool = False,
+                      paused: Callable[[], bool] | None = None) -> list[str]:
     """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
     model is asked about a photo already judged, except once more after the rule changed (image_review.rating_due); at
     most REVIEWS_PER_NIGHT sets have ones to judge, others each night), then pictures are looked for
@@ -525,6 +526,8 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
         if not ap.documentary_step_fits(reviews * review_seconds, now):
             unchecked = []
     for t in judged + unchecked:
+        if paused and paused():
+            return worked
         try:
             log.info("Waiting topic %s: %s.", t["id"], review_pool(t, folder / t["id"], again=True)["status"])
             worked.append(t["id"])
@@ -533,7 +536,8 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     from . import commons_pause
     left, again = searches, 1   # of the MISSED topics one a night
     for t in due_for_search(topics, assets_dir, now):
-        if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
+        if (left <= 0 or (paused and paused()) or ap.rate_limit_hold()
+                or not ap.documentary_step_fits(search_seconds, now)):
             break
         if ap.search_rests() or commons_pause.paused():
             break

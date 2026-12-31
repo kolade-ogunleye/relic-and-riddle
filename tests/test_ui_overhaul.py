@@ -256,7 +256,10 @@ def test_startup_dashboard_card_and_cockpit(tmp_path, monkeypatch):
     assert any("cimages:" in b["callback_data"] for row in d_btns for b in row)  # Covers live under Pictures (2026-10-25)
 
     # 4. Cockpit pause and resume toggle
-    pause_reply, _ = h("cpause", "")
+    menu, options = h("cpause", "")
+    assert "What should pause?" in menu
+    assert any(b["callback_data"] == "cpause:all" for row in options for b in row)
+    pause_reply, _ = h("cpause", "all")
     assert "<b>Paused.</b>" in pause_reply
 
     resume_reply, _ = h("cresume", "")

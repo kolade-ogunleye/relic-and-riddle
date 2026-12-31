@@ -73,13 +73,13 @@ def held(db: Any, now: datetime | None = None) -> str:
     """Why no step is made now, "" when one may be."""
     from . import asset_pipeline as ap
     from . import cadence, topic_intake
-    from .control import is_paused
+    from .control import is_paused, making_paused
     from .idea_pool import _goes_first
     now = now or datetime.now(UTC)
     if not autopilot.active(db):
         return "it is switched off"
-    if is_paused(db):
-        return "everything is paused"
+    if making_paused(db):
+        return "everything is paused" if is_paused(db) else "making is paused"
     if why := _goes_first(db, False):
         return why
     if _other_work(db, now):
@@ -173,9 +173,9 @@ def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | 
 
 def _ends(db: Any) -> bool:
     """Whether a search ends now: the switch, Pause, a run or a version (review: the first two were not asked)."""
-    from .control import is_paused
+    from .control import making_paused
     from .idea_pool import _goes_first
-    return not autopilot.active(db) or is_paused(db) or bool(_goes_first(db, False))
+    return not autopilot.active(db) or making_paused(db) or bool(_goes_first(db, False))
 
 
 def _search(db: Any, now: datetime) -> str:

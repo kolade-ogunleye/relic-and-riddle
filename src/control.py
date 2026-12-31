@@ -41,6 +41,8 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True) -> Dict[str, 
 log = logging.getLogger(__name__)
 
 PAUSED_KEY = "scheduler_paused"
+MAKING_PAUSED_KEY = "making_paused"
+MAKING_HELD = "Automatic video making is paused. Scheduled posts stay on."
 COLLAPSE_OVER = 280  # characters: longer text starts collapsed (Telegram's chevron), shorter stays plain
 
 
@@ -640,6 +642,17 @@ def is_paused(db: PipelineDatabase) -> bool:
     return db.get_setting(PAUSED_KEY, "false") == "true"
 
 
+def making_paused(db: PipelineDatabase) -> bool:
+    """Single manual requests still run. Automatic work and batches obey either pause."""
+    return is_paused(db) or db.get_setting(MAKING_PAUSED_KEY, "false") == "true"
+
+
+def resume_button(db: PipelineDatabase) -> dict[str, str]:
+    if is_paused(db):
+        return {"text": "▶️ Resume", "callback_data": "cresume:"}
+    return {"text": "▶️ Resume making", "callback_data": "cresume:making"}
+
+
 def ping_healthcheck(suffix: str = "") -> None:
     """Pings the dead-man's-switch URL (suffix '/fail' reports a failure). Never raises."""
     if not is_configured(HEALTHCHECK_PING_URL):
@@ -1069,14 +1082,18 @@ def batch_expired(db) -> bool:
 def batch_waits(db) -> str:
     """rc102: "2 more videos wait: production is paused" while the pause holds a /produce batch's next episode
     (queue_wait_reason), else "": it waited for ever and nothing said so."""
-    if not is_paused(db):
+    if not making_paused(db):
         return ""
     try:
         held = sum(bool(entry.get("batch")) for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
     except (AttributeError, TypeError, ValueError):
         return ""
+    if held and batch_expired(db):
+        end_expired_batch(db)
+        return ""
     n = held + batch_remaining(db) if held else 0
-    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: production is paused" if n else ""
+    reason = "production is paused" if is_paused(db) else "making is paused"
+    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: {reason}" if n else ""
 
 
 def batch_remaining(db) -> int:
@@ -1105,27 +1122,47 @@ def batch_ended_notice(left: int, started_iso: str | None) -> str:
 
 
 def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
-    """Ends a /produce batch older than BATCH_MAX_HOURS: its counter goes to 0, once (compare-and-set, so two
-    processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
-    Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
-    the item is written to the panel directly."""
-    raw = db.get_setting(BATCH_REMAINING_KEY)
-    try:
-        left = int(raw or 0)
-    except (TypeError, ValueError):
-        left = 0
-    if left <= 0 or not batch_expired(db):
+    """End an expired batch once, including its already queued next episode even for /produce 1.
+
+    The counter was reduced before enqueueing. Remove the two together so a restart, resume or new
+    batch cannot launch the parked episode, and keep every unrelated manual request in order.
+    """
+    started = db.get_setting(BATCH_STARTED_KEY)
+    if not batch_expired(db):
         return 0
-    conn_of = getattr(db, "_conn", None)
-    if conn_of is None:   # a settings stand-in
-        db.set_setting(BATCH_REMAINING_KEY, "0")
-    else:
-        with conn_of() as conn:
-            if conn.execute("UPDATE settings SET value = '0' WHERE key = ? AND value = ?",
-                            (BATCH_REMAINING_KEY, raw)).rowcount != 1:
-                return 0   # another process ended it (and said so)
+    with _MANUAL_QUEUE_LOCK:
+        raw = db.get_setting(BATCH_REMAINING_KEY)
+        try:
+            left = max(0, int(raw or 0))
+        except (TypeError, ValueError):
+            left = 0
+        queue = db.get_setting(MANUAL_QUEUE_KEY)
+        try:
+            entries = json.loads(queue or "[]")
+            kept = [item for item in entries if not item.get("batch")]
+        except (AttributeError, TypeError, ValueError):
+            return 0   # never replace an unreadable queue
+        parked = len(entries) - len(kept)
+        if not left and not parked:
+            return 0
+        conn_of = getattr(db, "_conn", None)
+        if conn_of is None:   # a settings stand-in
+            db.set_setting(BATCH_REMAINING_KEY, "0")
+            if parked:
+                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        else:
+            with conn_of() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for key, seen in ((BATCH_STARTED_KEY, started), (BATCH_REMAINING_KEY, raw), (MANUAL_QUEUE_KEY, queue)):
+                    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+                    if (row[0] if row else None) != seen:
+                        return 0   # a newer batch or a changed queue owns the next decision
+                conn.execute("UPDATE settings SET value='0' WHERE key=?", (BATCH_REMAINING_KEY,))
+                if parked:
+                    conn.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(kept), MANUAL_QUEUE_KEY))
+    left += parked
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
-    text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
+    text = batch_ended_notice(left, started)
     try:
         from .notifications import resolve
         resolve(db, "batch-failed")   # "The batch goes on" is no longer true (rc92)
@@ -1144,17 +1181,53 @@ MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the r
 _MANUAL_QUEUE_LOCK = threading.Lock()
 
 
+def _request(entry: dict[str, Any]) -> dict[str, Any]:
+    request = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
+    return {**request, "batch": True} if entry.get("batch") else request
+
+
+def _requests(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (MANUAL_QUEUE_KEY,)).fetchone()
+    return json.loads(row[0] or "[]") if row else []
+
+
+def _save_requests(conn: sqlite3.Connection, jobs: list[dict[str, Any]]) -> None:
+    from .token_mask import meta_tokens
+    conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?,?,?)",
+                 (MANUAL_QUEUE_KEY, meta_tokens(json.dumps(jobs)), datetime.now(UTC).isoformat()))
+
+
+def _append_request(conn: sqlite3.Connection, entry: dict[str, Any]) -> int:
+    jobs = _requests(conn)
+    jobs.append(_request(entry))
+    _save_requests(conn, jobs)
+    return len(jobs)
+
+
+def _remove_request(conn: sqlite3.Connection, entry: dict[str, Any]) -> bool:
+    jobs = _requests(conn)
+    for index, saved in enumerate(jobs):
+        if _request(saved) == _request(entry):
+            del jobs[index]
+            _save_requests(conn, jobs)
+            return True
+    return False
+
+
 def queue_manual_run(db, run: dict[str, Any]) -> int:
     """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
     progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
     line, after the operator had been told it was queued). Returns how many wait. A /produce batch's episode is
     marked "batch": its outcome moves the batch on (main.batch_step)."""
     with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")}
-                      | ({"batch": True} if run.get("batch") else {}))
-        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
-        return len(queued)
+        if not hasattr(db, "_conn"):
+            queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+            queued.append(_request(run))
+            db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
+            return len(queued)
+        with db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return _append_request(conn, run)
 
 
 def startable_manual_run(db) -> dict[str, Any] | None:
@@ -1165,20 +1238,86 @@ def startable_manual_run(db) -> dict[str, Any] | None:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
+    if any(entry.get("batch") for entry in queued) and batch_expired(db):
+        end_expired_batch(db)
+        queued = [entry for entry in queued if not entry.get("batch")]
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
+
+
+def batch_queued(conn: sqlite3.Connection) -> bool:
+    """Read the parked first or next episode inside the reservation transaction."""
+    return any(job.get("batch") for job in _requests(conn))
+
+
+def queue_batch_episode(db, started: str | None, left: int) -> bool:
+    """Commit the pending episode with its counter, so the last episode never looks like a free slot."""
+    request = {"content_format": "reel", "batch": True}
+    if not hasattr(db, "_conn"):
+        db.set_setting(BATCH_REMAINING_KEY, str(left - 1))
+        queue_manual_run(db, request)
+        return True
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if db.get_setting(BATCH_STARTED_KEY) != started or batch_remaining(db) != left:
+            return False
+        db.set_setting(BATCH_REMAINING_KEY, str(left - 1), connection=conn)
+        _append_request(conn, request)
+        return True
+
+
+def keep_first_batch(db, entry: dict[str, Any], started: str | None) -> bool:
+    """A failed launch leaves its first episode for reconciliation, only for this same live batch."""
+    if not entry.get("batch") or not started:
+        return False
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db):
+            return False
+        if not batch_queued(conn):
+            _append_request(conn, entry)
+        return True
+
+
+def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any],
+                      *, automatic: bool = False, record: Callable[[sqlite3.Connection], bool] | None = None,
+                      park_first: bool = False):
+    """Recheck at the last boundary shared by the daemon and the standalone bot.
+
+    Serialize dispatch with cancellation, pause and the start counter. A failed Popen rolls
+    back the removal and the counter. A single manual request still runs during a pause.
+    """
+    batch = bool(entry.get("batch"))
+    if not queued and not batch and not automatic:
+        return launch()
+    if batch and batch_expired(db):
+        end_expired_batch(db)
+        return None
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if batch and (db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db)):
+            return None
+        if (automatic and making_paused(db)) or queue_wait_reason(db, entry):
+            # Only the daemon has already accepted the first request. A refused
+            # standalone launch must leave nothing to run after resume.
+            if park_first and batch and not queued:
+                _append_request(conn, entry)
+            return None
+        if queued and not _remove_request(conn, entry):
+            return None
+        if record is not None and not record(conn):
+            return None
+        return launch()
 
 
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:
     """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
     the same entry, or a Cancel that came first)."""
-    with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}
-        for i, e in enumerate(queued):
-            if {k: e.get(k) for k in wanted} | {"batch": bool(e.get("batch"))} == wanted:
-                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
-                return True
+    if entry.get("batch") and batch_expired(db):
+        end_expired_batch(db)
         return False
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _remove_request(conn, entry)
 
 
 RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart
@@ -1190,7 +1329,7 @@ def queue_wait_reason(db, entry: dict[str, Any] | None = None) -> str | None:
     release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json), or,
     for a /produce batch's next episode, paused. A Regenerate, a Re-render or a Render is the operator's own run and
     starts while paused, as /render does (item 6, 2026-12-09: run #57's Regenerate sat queued with the slot free)."""
-    if (entry or {}).get("batch") and is_paused(db):
+    if (entry or {}).get("batch") and making_paused(db):
         return "paused (/resume starts it)"
     import os
     receipt = os.environ.get("RELIC_RELEASE_RECEIPT")
@@ -1674,6 +1813,8 @@ def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, 
         return "▶️ On demand · no schedule in this process", "on demand (Render or /produce)"
     if is_paused(db):
         return "⏸ Schedule paused", "none while paused"
+    if making_paused(db):
+        return "⏸ Making paused · posting on", "no automatic runs until you resume making"
     return "▶️ Schedule active", next_run or "not scheduled"
 
 
@@ -4693,10 +4834,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("cstat", "status"):
             # The health of the whole, and the doors to its records (the 2026-10-25 overhaul): audience,
             # accounts, alerts, activity, the digest and the jobs all live here.
-            offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
+            offer = None if making_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
-            way_out = ({"text": "▶️ Resume", "callback_data": "cresume:"} if is_paused(db) else
+            way_out = (resume_button(db) if making_paused(db) else
                        offer_button(offer, number, "🎬 Make")
                        if offer and number and not db.get_active_progress() else None)
             from . import status_page
@@ -4861,13 +5002,33 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return (message + (f"\n{html.escape(held)}" if held else ""),
                     [[{"text": "🖼 See its pictures", "style": "primary", "callback_data": f"v2.pics:{args}"}], [HOME]])
         if command == "cpause":
-            handle("pause", "")
-            dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
-            return dash_text, dash_buttons   # its first lines say that all is paused
+            if not args and not is_paused(db):
+                lines = ["<b>What should pause?</b>", "A video already in progress can finish."]
+                choices = []
+                if not making_paused(db):
+                    lines.append("Stop making keeps scheduled posts on. You can still ask for a video with /render.")
+                    choices.append([{"text": "⏸ Stop making", "callback_data": "cpause:making"}])
+                else:
+                    lines.append(MAKING_HELD)
+                lines.append("Stop everything also pauses scheduled posts.")
+                return "\n\n".join(lines), [*choices, [{"text": "⏸ Stop everything", "callback_data": "cpause:all"}],
+                                             [HOME]]
+            if args == "all":
+                handle("pause", "")
+            elif args == "making" and not is_paused(db):
+                db.set_setting(MAKING_PAUSED_KEY, "true")
+            return dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
         if command == "cresume":
-            handle("resume", "")
+            if args == "making" and not is_paused(db) and making_paused(db):
+                db.set_setting(MAKING_PAUSED_KEY, "false")
+                message = "▶️ <b>Making resumed.</b> Scheduled posting stayed on."
+            elif not args and is_paused(db):
+                handle("resume", "")
+                message = "▶️ <b>Resumed</b>. Scheduled runs and posts are back on."
+            else:
+                return dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
-            return f"▶️ <b>Resumed</b>: scheduled runs and posts are back on.\n\n{dash_text}", dash_buttons
+            return f"{message}\n\n{dash_text}", dash_buttons
         if command == "images":
             action, _, ref = args.partition(" ")
             if action in {"fetch", "upload", "review"}:
@@ -5351,11 +5512,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
                         "many queued topics back to back, each to review. Nothing was started.")
-            if is_paused(db):   # rc102: its first video was made, and the next ones waited without a word
+            if making_paused(db):   # rc102: a batch needs permission to start each video
                 from .notifications import Outcome
-                return (Outcome("⏸ <b>Production is paused, so nothing was started.</b>\n\nWhile paused, only a single "
+                reason = "Production is paused" if is_paused(db) else "Making is paused"
+                return (Outcome(f"⏸ <b>{reason}, so nothing was started.</b>\n\nWhile paused, only a single "
                                 f"video can be made, with /render. Resume, then send /produce {n} again.", done=False),
-                        [[{"text": "▶️ Resume", "callback_data": "cresume:"}], [HOME]])
+                        [[resume_button(db)], [HOME]])
             try:
                 current = next_topic(db, assets_dir)
             except Exception:
@@ -5458,6 +5620,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "deploy":
             return request_deploy(db), [[HOME]]
         if command == "resume":
+            if db.get_setting(MAKING_PAUSED_KEY) == "true":
+                db.set_setting(MAKING_PAUSED_KEY, "false")
             db.set_setting(PAUSED_KEY, "false")
             return f"▶️ Scheduled runs and posts resumed. Next: {html.escape(next_run() or 'not scheduled')}"
         if command in ("filmlist", "filmfind", "filmuse", "filmreal", "filmdrop", "filmundo"):

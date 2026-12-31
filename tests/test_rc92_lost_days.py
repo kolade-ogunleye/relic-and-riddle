@@ -103,7 +103,7 @@ def test_a_run_you_asked_for_that_did_not_begin_says_so(day):
 
 
 def test_a_pause_during_the_wait_is_the_operators_own(day, monkeypatch):
-    daemon = day.start(lambda captured: monkeypatch.setattr(main, "is_paused", lambda db: True) or {"status": "paused"})
+    daemon = day.start(lambda captured: day.db.set_setting(control.PAUSED_KEY, "true") or {"status": "paused"})
     daemon.run(content_format="dual")
     assert not notes.has_key(day.db, "no-video")
 
@@ -128,7 +128,7 @@ def _blocked(day, made=None, status="scheduled"):
 
 def test_the_daily_run_starts_when_the_other_one_ends(day):
     daemon = _blocked(day)
-    assert daemon.started() == [{"content_format": "dual", "waited": True}]
+    assert daemon.started() == [{"content_format": "dual", "waited": True, "wait_due": day.due}]
     control.queue_manual_run(day.db, {"content_format": "reel"})
     daemon.run(**daemon.started()[0])
     assert today.waiting(day.db) is None                      # it had its turn
@@ -137,6 +137,62 @@ def test_the_daily_run_starts_when_the_other_one_ends(day):
     daemon.jobs.clear()
     daemon.run(content_format="dual", waited=True)            # a second start of the same wait does nothing
     assert daemon.started() == []
+
+
+@pytest.mark.parametrize("event", ["expired", "changed", "cleared", "made", "at_limit"])
+@pytest.mark.parametrize("when", ["scheduler", "preparation"])
+def test_daily_wait_is_still_current_at_the_last_start_decision(day, monkeypatch, event, when):
+    daemon = _blocked(day)
+    request = daemon.started()[0]
+    daemon.jobs.clear()
+    real_worker = main.run_in_worker
+    launched = []
+    later = day.due + timedelta(days=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+
+    def change():
+        if event == "expired":
+            day.until = NOW - timedelta(milliseconds=30)
+        elif event == "changed":
+            today.wait(day.db, later)
+        elif event == "cleared":
+            today.wait(day.db, None)
+        elif event == "made":
+            _run(day.db, "already", "scheduled")
+        else:
+            day.until = NOW
+
+    def prepare(*a, **kw):
+        if when == "preparation":
+            change()
+        dispatch = kw["dispatch"]
+
+        def guarded(spawn):
+            def start():
+                launched.append(True)
+                return spawn()
+            return dispatch(start)
+
+        return real_worker(*a, **{**kw, "dispatch": guarded})
+
+    monkeypatch.setattr(main, "run_in_worker", prepare)
+    if when == "scheduler":
+        change()
+    daemon.run(**request)
+    assert launched == [True] * (event == "at_limit")
+    assert bool(day.db.get_setting(today.STARTED_KEY)) == (event == "at_limit")
+    assert today.waiting(day.db) == (later if event == "changed" else None)
+    assert notes.has_key(day.db, "no-video") == (event == "expired")
+    if event == "expired":
+        assert "too late" in _rang(day.db, "no-video")["body"]
+    if event == "changed":
+        assert notes.has_open(day.db, "daily-skipped")
 
 
 def test_the_other_run_made_the_days_video(day):
@@ -249,12 +305,12 @@ def test_a_pause_when_its_turn_comes_keeps_the_wait(day, monkeypatch):
     daemon = _blocked(day)
     job = daemon.started()[0]
     daemon.jobs.clear()
-    monkeypatch.setattr(main, "is_paused", lambda db: True)
+    day.db.set_setting(control.PAUSED_KEY, "true")
     daemon.run(**job)
     assert today.waiting(day.db) and notes.has_open(day.db, "daily-skipped")
     daemon.run(manual=True)                                   # one you asked for ends, still paused
     assert daemon.started() == [] and today.waiting(day.db)
-    monkeypatch.setattr(main, "is_paused", lambda db: False)
+    day.db.set_setting(control.PAUSED_KEY, "false")
     daemon.run(manual=True)
     assert daemon.started() == [job]                          # there is still time
     daemon.jobs.clear()
@@ -302,6 +358,9 @@ def batch(db):
         assert "Producing" in main.reserve_batch(db, n, lambda: "", lambda: None)
 
     def step(status="failed", error="RuntimeError: no pictures", run_id=None):
+        # Each completed episode after the first was taken from the batch queue.
+        if entry := control.startable_manual_run(db):
+            assert entry.get("batch") and control.remove_manual_run(db, entry)
         return main.batch_step(db, status, notify, run_id=run_id, launched=True, error=error)
     return type("Batch", (), {"start": staticmethod(start), "step": staticmethod(step), "db": db})
 

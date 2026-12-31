@@ -154,6 +154,8 @@ class Week:
         put(main, "make_command_handler", lambda *a, **k: SimpleNamespace(resume_kept_undos=lambda: 0))
         def worker(*a, **k):   # a fault of this stand-in is no failed run
             try:
+                if (dispatch := k.pop("dispatch", None)) and dispatch(lambda: True) is None:
+                    return {"status": "deferred"}
                 return self.worker(*a, **k)
             except Exception as e:
                 self.faults.append(repr(e))

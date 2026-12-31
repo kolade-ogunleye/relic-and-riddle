@@ -367,7 +367,7 @@ def test_the_daemons_night_asks_for_the_larger_share_by_the_ready_topics(daemon_
     asked = []
     monkeypatch.setattr(ti, "choose", lambda ranked, *a: (list(ranked), states))
     monkeypatch.setattr(ti, "say_rule", lambda *a: None)
-    monkeypatch.setattr(ti, "look_for_pictures", lambda ts, fill=False: asked.append((len(ts), fill)))
+    monkeypatch.setattr(ti, "look_for_pictures", lambda ts, fill=False, paused=None: asked.append((len(ts), fill)))
     monkeypatch.setattr(ap, "ensure_pool", lambda *a, **k: True)
     monkeypatch.setattr(ap, "documentary_refresh_pick", lambda *a: None)
     monkeypatch.setattr(ap, "documentary_space_notice", lambda *a: None)

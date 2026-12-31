@@ -47,7 +47,7 @@ def _sent_back(conn: sqlite3.Connection, source: str) -> sqlite3.Row | None:
 
 def return_topic(conn: sqlite3.Connection, topic: str, run: str, now: str, *, unclaimed: bool = False) -> bool:
     """Only the latest worker can give its topic back, and no live booking or receipt can be discarded."""
-    if not topic or _committed(conn, run):
+    if not topic or posting(conn, run, retry=True):
         return False
     return bool(conn.execute(
         "UPDATE topics SET status='queued', last_run_id=?, updated_at=? WHERE id=? "
@@ -57,24 +57,59 @@ def return_topic(conn: sqlite3.Connection, topic: str, run: str, now: str, *, un
         (run, now, topic, unclaimed, run, unclaimed, run)).rowcount)
 
 
-def _committed(conn: sqlite3.Connection, source: str) -> bool:
-    return conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id=? AND status NOT IN ('cancelled','expired') "
-                        "UNION ALL SELECT 1 FROM publications WHERE run_id=? AND status IN ('published','unknown')",
-                        (source, source)).fetchone() is not None
+# The publication path can claim a Reel before a receipt is written. A worker can also die after sending
+# it. Neither case makes the episode available for production. The two independent Facebook post kinds
+# have their own consent, even when an old booking shares this run id. Unknown channels stay protected.
+_COMMITTED = """(
+    r.status IN ('scheduled','publishing','publish_unknown','published')
+    OR EXISTS (SELECT 1 FROM settings x WHERE x.key='not_posted:' || r.run_id AND x.value IN ('open','retrying'))
+    OR EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id
+               AND p.status NOT IN ('cancelled','expired') AND COALESCE(p.kind,'') NOT IN ('fb_text','fb_photo'))
+    OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.status IN ('published','unknown')
+               AND COALESCE(p.channel,'') NOT IN ('upload-post:fb_text','upload-post:fb_photo'))
+)"""
+
+
+_FAILED_SEND = """(
+    EXISTS (SELECT 1 FROM settings s WHERE s.key='post-failed-run:' || r.run_id AND s.value!='')
+    OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id
+               AND p.status NOT IN ('simulated','dry_run') AND instr(p.channel,':')=0
+               AND p.channel NOT IN ('dry-run','youtube-shorts'))
+)"""
+
+
+def _committed(conn: sqlite3.Connection, source: str, *, retry: bool = False) -> bool:
+    predicate = f"({_COMMITTED} OR {_FAILED_SEND})" if retry else _COMMITTED
+    return conn.execute(f"SELECT 1 FROM runs r WHERE r.run_id=? AND {predicate}", (source,)).fetchone() is not None
 
 
 POSTING = "This video or its earlier version has a booking or an upload. Check Posting before trying again."
 
 
-def posting(conn: sqlite3.Connection, run: str) -> bool:
-    """A retry cannot displace its restored original or later work, even before the run status has caught up."""
-    if (source := _original(conn, run)) and _committed(conn, source):
+def posting(conn: sqlite3.Connection, run: str, *, retry: bool = False) -> bool:
+    """Check the current and later attempts and the linked original. Only a new retry also checks failed sends."""
+    predicate = f"({_COMMITTED} OR {_FAILED_SEND})" if retry else _COMMITTED
+    if conn.execute("SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
+                    f"WHERE start.run_id=? AND {predicate} LIMIT 1", (run,)).fetchone():
         return True
-    return conn.execute(
-        "SELECT 1 FROM runs r JOIN runs start ON r.topic_id=start.topic_id AND r.rowid>=start.rowid "
-        "WHERE start.run_id=? AND (EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id "
-        "AND p.status NOT IN ('cancelled','expired')) OR EXISTS (SELECT 1 FROM publications p "
-        "WHERE p.run_id=r.run_id AND p.status IN ('published','unknown'))) LIMIT 1", (run,)).fetchone() is not None
+    # _original follows same-topic links to strictly smaller rowids, including a replacement of a replacement.
+    source = _original(conn, run)
+    while source:
+        if _committed(conn, source, retry=retry):
+            return True
+        source = _original(conn, source)
+    return False
+
+
+def resume_problem(conn: sqlite3.Connection, run: str) -> str:
+    """Recheck the same decision at selection and under the write lock before resetting the worker."""
+    if posting(conn, run, retry=True):
+        return POSTING
+    try:
+        _pending_source(conn, run)
+    except ValueError as error:
+        return str(error)
+    return ""
 
 
 def remember(conn: sqlite3.Connection, source: str, now: str) -> None:
@@ -94,7 +129,7 @@ def started(conn: sqlite3.Connection, source: str, run: str, now: str) -> None:
         "JOIN settings s ON s.key=? || r.run_id AND s.value=? "
         "WHERE fresh.run_id=? ORDER BY r.rowid LIMIT 1",
         (VERSION, source, run)).fetchone()
-    if previous and posting(conn, previous[0]):
+    if previous and posting(conn, previous[0], retry=True):
         raise ValueError(POSTING)
     ticket = _ticket(conn, source)
     if ticket is None:
@@ -149,8 +184,7 @@ def _restore(conn: sqlite3.Connection, source: str, run: str, now: str) -> bool:
     newer = conn.execute(
         "SELECT 1 FROM runs r JOIN runs b ON b.run_id=? AND r.rowid>b.rowid WHERE r.topic_id=? AND ("
         "r.status NOT IN ('failed','cancelled','timed_out','waiting_research') OR "
-        "EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND p.status NOT IN ('cancelled','expired')) "
-        "OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id=r.run_id AND p.status IN ('unknown','published')))",
+        f"{_COMMITTED})",
         (run or source, row["topic_id"])).fetchone()
     if newer or (run and _committed(conn, run)):
         return False
@@ -191,19 +225,30 @@ def stopped(conn: sqlite3.Connection, run: str, now: str) -> bool:
     return False
 
 
-def current(conn: sqlite3.Connection, run: str) -> str | None:
-    """An older retry cannot deliver into a later request, even before the later worker starts."""
+def _pending_source(conn: sqlite3.Connection, run: str) -> str | None:
+    """An older retry cannot resume or deliver into a later review, even before the next worker starts."""
     pending = conn.execute("SELECT value FROM settings WHERE key=?", (UNDELIVERED + run,)).fetchone()
     if not pending:
         return None
     source = pending[0]
     ticket = _ticket(conn, source)
-    if ticket in ("making:" + run, "retry:" + run) and not _sent_back(conn, source):
+    if _original(conn, run) != source:
         raise ValueError("The previous request changed. Open the current review.")
-    if (_committed(conn, source) or _committed(conn, run) or
-            ticket not in ("making:" + run, "restored:" + run, "retry:" + run) or not conn.execute(
-                "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
-                (run,)).fetchone()):
+    if ticket == "restored:" + run:
+        if not conn.execute("SELECT 1 FROM runs r JOIN approvals a ON a.run_id=r.run_id AND a.topic_id=r.topic_id "
+                            "WHERE r.run_id=? AND r.status='pending_approval' AND a.decision='pending'",
+                            (source,)).fetchone():
+            raise ValueError("The previous review changed. Check the current video.")
+    elif ticket not in ("making:" + run, "retry:" + run) or not _sent_back(conn, source):
+        raise ValueError("The previous request changed. Open the current review.")
+    return source
+
+
+def current(conn: sqlite3.Connection, run: str) -> str | None:
+    source = _pending_source(conn, run)
+    if source and (posting(conn, run) or not conn.execute(
+            "SELECT 1 FROM runs WHERE run_id=? AND status IN ('producing','pending_approval','approved')",
+            (run,)).fetchone()):
         raise ValueError("The previous request changed. Open the current review.")
     return source
 

@@ -180,15 +180,9 @@ def yours_to_send(db: Any, run: dict[str, Any]) -> bool:
     """Whether this failed run has its video and only its post failed, or it waits for your choice after "It didn't
     post" (rc102). It is no failed production: the bot made its topic again, silently, as a new paid video, while
     Upload-Post had said "failed" of posts that were up, and the finished one could then no longer be sent."""
-    run_id, topic = str(run.get("run_id") or ""), str(run.get("topic_id") or "")
-    if db.get_setting(POST_FAILED + run_id) or db.unanswered_upload(topic) == run_id:
-        return True
     from . import version_review
     with db._conn() as conn:
-        if version_review.posting(conn, run_id):
-            return True
-    return any(p.get("status") not in ("simulated", "dry_run") and ":" not in str(p.get("channel") or "")
-               and p.get("channel") not in ("dry-run", "youtube-shorts") for p in db.list_publications(run_id))
+        return bool(version_review.resume_problem(conn, str(run.get("run_id") or "")))
 
 
 def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | None:
@@ -269,7 +263,7 @@ def _put_back(db: Any, topic_id: str, run_id: str) -> bool:
     from .db import _now
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if version_review.posting(conn, run_id):
+        if version_review.resume_problem(conn, run_id):
             return False
         done = conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND last_run_id = ? AND "
                             f"status IN ('failed', 'fact_starved') AND {_FREE} AND NOT {db._choice_holds()}",

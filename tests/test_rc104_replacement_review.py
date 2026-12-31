@@ -683,6 +683,130 @@ def test_resume_rechecks_the_replacement_and_original_before_any_writes(
         assert db.get_approval(NEXT)["decision"] == "pending"
 
 
+@pytest.mark.parametrize("change", ["approved", "rejected", "regenerate", "new_ticket", "lost_link",
+                                    "publishing", "publish_unknown", "unchanged"])
+def test_a_resume_rechecks_the_sources_current_decision_before_claiming(
+        db, original, tmp_path, monkeypatch, change):
+    import main
+    from src import resume_points, version_review
+
+    _version(db, NEXT, SOURCE)
+    # No Telegram message reached the reviewer. A delivered review transfers the decision to NEXT.
+    db.record_approval(NEXT, TOPIC)
+    db.update_run(NEXT, "failed", error="stopped")
+    (tmp_path / NEXT).mkdir()
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(resume_points, "worth_resuming", lambda *a: True)
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    assert not coord.rerender_refusal(NEXT)
+    assert db.get_approval(SOURCE)["decision"] == "pending"
+    if change in ("publishing", "publish_unknown"):
+        assert db.update_approval_decision(SOURCE, "approved", "operator")
+        assert db.claim_publication(SOURCE)
+        if change == "publish_unknown":
+            db.update_run(SOURCE, change)
+    elif change == "new_ticket":
+        db.set_setting(version_review.PREFIX + SOURCE, "starting")
+    elif change == "lost_link":
+        db.set_setting(version_review.VERSION + NEXT, "")
+    elif change != "unchanged":
+        assert db.update_approval_decision(SOURCE, change, "operator")
+    before = [db.get_approval(x) for x in (SOURCE, NEXT)]
+    problem = db.begin_resume(NEXT)
+    if change == "unchanged":
+        assert not problem and db.get_run(NEXT)["status"] == "producing"
+        assert db.get_approval(SOURCE) == before[0]
+    else:
+        assert problem and coord.rerender_refusal(NEXT) == problem
+        assert db.get_run(NEXT)["status"] == "failed"
+        assert [db.get_approval(x) for x in (SOURCE, NEXT)] == before
+
+
+@pytest.mark.parametrize("evidence", ["pending", "waiting", "blocked", "published", "unknown", "publishing",
+                                      "publish_unknown"])
+@pytest.mark.parametrize("how", ["stage", "supervisor", "restart"])
+def test_a_stopped_replacement_cannot_requeue_a_linked_upload(
+        db, original, monkeypatch, tmp_path, how, evidence):
+    import json
+
+    import main
+    from src import config, stage_timer, worker_deadline
+    from src.db import PipelineDatabase, STALE_PRODUCTION_HOURS
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    _version(db, NEXT, SOURCE)
+    if evidence in ("published", "unknown"):
+        db.record_publication(TOPIC, SOURCE, "facebook", evidence, {})
+    elif evidence in ("publishing", "publish_unknown"):
+        db.update_run(SOURCE, evidence)
+    else:
+        db.add_scheduled_post(SOURCE, "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [],
+                              status=evidence)
+    if how == "stage":
+        db.update_run(NEXT, "timed_out")
+        assert not worker_deadline.requeue_topic(db, db.get_run(NEXT))
+    elif how == "supervisor":
+        db.set_setting(worker_deadline.OWNER_PREFIX + NEXT, json.dumps({"attempt": "dying"}))
+        monkeypatch.setattr(stage_timer, "file_findings", lambda *a: None)
+        assert worker_deadline.finalize_stopped_worker(db, "dying", lambda *a, **k: None, 45, 3) == [NEXT]
+    else:
+        monkeypatch.setattr(main, "INTERRUPTED_GRACE_SECONDS", 0)
+        assert main.reconcile_interrupted_runs(db) == [NEXT]
+    assert db.get_topic_by_id(TOPIC)["status"] != "queued"
+    # A stale worker and an older build which already returned the topic must both remain safe on restart.
+    then = datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS + 1)
+    for state in ("in_production", "queued"):
+        with db._conn() as conn:
+            conn.execute("UPDATE topics SET status=?, updated_at=? WHERE id=?", (state, then.isoformat(), TOPIC))
+        reopened = PipelineDatabase(db.db_path)
+        assert "Posting" in reopened.topic_holds(lasting=True)[TOPIC]
+        assert TOPIC not in {t["id"] for t in reopened.ranked_topics()}
+
+
+@pytest.mark.parametrize("kind", ["publishing", "publish_unknown", "open", "retrying", "marker", "failed"])
+def test_a_posting_claim_or_choice_after_selection_wins_before_any_new_work(db, kind):
+    db.create_run(SOURCE, TOPIC)
+    db.update_run(SOURCE, "regenerate")
+    _version(db, NEXT, SOURCE)
+    db.update_run(NEXT, "failed", error="interrupted")
+    db.record_topic_status(TOPIC, "failed", NEXT)
+    now = datetime.now(UTC)
+    recovery._keep(db, TOPIC, {"run": NEXT, "state": recovery.AGAIN, "cause": recovery.CRASH,
+                               "due": now.isoformat(), "version": SOURCE})
+    assert recovery.direct(db, now) == {"topic": TOPIC, "version": SOURCE}
+    if kind == "marker":
+        db.set_setting(recovery.POST_FAILED + NEXT, "1")
+    elif kind == "failed":
+        db.record_publication(TOPIC, NEXT, "facebook", "failed", {})
+    else:
+        assert db.claim_publication(NEXT)
+        if kind != "publishing":
+            db.update_run(NEXT, "publish_unknown")
+        if kind in db.CHOICE_HOLDS:
+            assert db.settle_upload_answer(NEXT, False)["settled"]
+            if kind == "retrying":
+                db.set_setting(db.NOT_POSTED_PREFIX + NEXT, kind)
+    assert recovery.direct(db, now) is None
+    with pytest.raises(ValueError, match="Posting"):
+        _version(db, "third", SOURCE)
+    assert not db.get_run("third")
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+@pytest.mark.parametrize("owner", [SOURCE, NEXT])
+@pytest.mark.parametrize("late", [False, True])
+def test_an_independent_facebook_receipt_does_not_take_the_episodes_review(db, original, kind, owner, late):
+    _version(db, NEXT, SOURCE)
+    if late:
+        db.update_run(NEXT, "failed")
+    db.record_publication(TOPIC, owner, f"upload-post:{kind}", "published", {})
+    if not late:
+        db.update_run(NEXT, "failed")
+    assert db.get_approval(SOURCE)["decision"] == "pending"
+    assert not db.begin_resume(NEXT)
+
+
 @pytest.mark.parametrize("kind", ["pending", "unknown", "cancelled", "scheduled", "published"])
 def test_a_booking_arriving_after_retry_selection_blocks_the_late_version_claim(db, kind):
     db.create_run(SOURCE, TOPIC)

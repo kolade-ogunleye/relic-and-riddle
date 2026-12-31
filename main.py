@@ -3083,8 +3083,8 @@ class PipelineCoordinator:
         if run["status"] in ("failed", "timed_out", "producing"):
             from src import version_review
             with self.db._conn() as conn:
-                if version_review.posting(conn, run_id):
-                    return version_review.POSTING
+                if problem := version_review.resume_problem(conn, run_id):
+                    return problem
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
             # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
             return regeneration_limit_refusal(self.db, run_id)

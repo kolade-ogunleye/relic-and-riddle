@@ -511,15 +511,14 @@ class PipelineDatabase:
                 holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
         # A dead worker's topic is selectable again after six hours. A live booking or a receipt
         # on that attempt must outlast the stale-worker timer, including after a restart.
+        from . import version_review
         for r in conn.execute(
-                "SELECT DISTINCT t.id FROM topics t JOIN runs r ON r.topic_id=t.id "
+                "SELECT t.id, r.run_id FROM topics t JOIN runs r ON r.topic_id=t.id "
                 "WHERE t.status IN ('queued','in_production') "
                 "AND (r.run_id=t.last_run_id OR r.rowid=(SELECT MAX(rowid) FROM runs WHERE topic_id=t.id)) "
-                "AND (t.status='in_production' OR r.status IN ('timed_out','failed','publish_unknown')) "
-                "AND (EXISTS (SELECT 1 FROM scheduled_posts p WHERE p.run_id=r.run_id AND "
-                "p.status NOT IN ('cancelled','expired')) OR EXISTS (SELECT 1 FROM publications p "
-                "WHERE p.run_id=r.run_id AND p.status IN ('published','unknown')))"):
-            if r[0] in ids:
+                "AND (t.status='in_production' OR r.status IN "
+                "('timed_out','failed','publishing','publish_unknown','scheduled'))"):
+            if r[0] in ids and version_review.posting(conn, r[1]):
                 holds[r[0]] = HOLD_POSTING
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
@@ -2050,8 +2049,8 @@ class PipelineDatabase:
         from . import version_review
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if version_review.posting(conn, run_id):
-                return version_review.POSTING
+            if problem := version_review.resume_problem(conn, run_id):
+                return problem
             claimed = conn.execute(
                 "UPDATE runs SET status='producing', updated_at=?, error=NULL WHERE run_id=? "
                 "AND status IN ('failed','timed_out','producing') AND NOT EXISTS ("

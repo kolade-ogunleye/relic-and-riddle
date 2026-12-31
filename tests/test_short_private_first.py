@@ -177,8 +177,8 @@ def _coordinator(db, tmp_path):
     return coord
 
 
-def _booked(db, tmp_path, run_id=RUN, due=SLOT, status="scheduled"):
-    topic = db.list_all_topics()[0]["id"]
+def _booked(db, tmp_path, run_id=RUN, due=SLOT, status="scheduled", *, topic=None):
+    topic = topic or db.list_all_topics()[0]["id"]
     video = tmp_path / f"{run_id}.mp4"
     video.write_bytes(b"offline fixture " + run_id.encode())
     video.with_suffix(".srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
@@ -1645,9 +1645,19 @@ def test_n7_the_undo_of_its_on_youtube_brings_the_question_back(coord, db, servi
 
 
 # ----------------------------------------------------------------------------------- one run at a time (N8)
+def test_n8_another_booking_of_this_topic_still_stops_the_earlier_cut(coord, db, tmp_path):
+    _booked(db, tmp_path, "run_fixture_two", SLOT + timedelta(hours=7))
+    assert db.get_run("run_fixture_two")["topic_id"] == db.get_run(RUN)["topic_id"]
+    with pytest.raises(ValueError, match="Publication was already claimed or this run is not ready"):
+        _slot(coord)
+    assert db.get_run(RUN)["status"] == db.get_run("run_fixture_two")["status"] == "scheduled"
+
+
 def test_n8_one_unreadable_video_stops_no_other_short(coord, db, service, tmp_path, monkeypatch):
     coord.upload_private_shorts(NIGHT)
-    _booked(db, tmp_path, "run_fixture_two", SLOT + timedelta(hours=7))
+    # These are independent stories. Two cuts of the same story have a separate booking conflict.
+    other = next(t["id"] for t in db.list_all_topics() if t["id"] != db.get_run(RUN)["topic_id"])
+    _booked(db, tmp_path, "run_fixture_two", SLOT + timedelta(hours=7), topic=other)
     real, tries = short_upload.content_of, []
 
     def unreadable(envelope):

@@ -233,8 +233,10 @@ def _run(db, monkeypatch, tmp_path, payload, spare):
     import main
     from src import picture_coverage
     photos = [_noise(tmp_path / "assets", f"photo_{n}.png", n) for n in range(8 if spare else 7)]
-    crop = _noise(tmp_path / "crops", "photo_0.png", 0)
-    monkeypatch.setattr(picture_coverage, "is_detail_crop", lambda p: Path(p) == crop)
+    # A detail is a real, traceable crop. Its view and frame boundaries need a verdict as well as its line.
+    with Image.open(photos[0]) as im:
+        crop = picture_coverage._save_crop(photos[0], im, (0., 0., 0.25, 0.4375), tmp_path, {})
+    assert crop is not None and picture_coverage.is_detail_crop(crop)
 
     def plan(media, feedback):
         drawn = {m.name: m for m in media if m.name.startswith("graphic_")}
@@ -249,9 +251,12 @@ def _run(db, monkeypatch, tmp_path, payload, spare):
             return {"score": 85 if issues else 100, "certified": not issues, "issues": issues}
     _coord, renders, start = _setup(db, monkeypatch, tmp_path, photos, plan, [], lines=LINES,
                                     drawn=("map", "numbers"), real_gate=True)
+    from tests.test_rc104_picture_match import _answers
+    checks = _answers(monkeypatch)
     monkeypatch.setattr(main, "QualityAuditor", Auditor)
     db.create_run("r_medulas", "01_topic")
     start(payload, tmp_path / "run", "r_medulas")
+    assert any(path == crop and LINES[8] in kwargs["ask"] for path, _, kwargs in checks)
     return [[name for name, _sha in r] for r in renders]
 
 

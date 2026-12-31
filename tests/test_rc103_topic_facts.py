@@ -326,12 +326,20 @@ def test_a_resume_claims_the_topic_under_the_same_lock_as_a_file(desk, tmp_path,
     coordinator = object.__new__(main.PipelineCoordinator)
     coordinator.db = coordinator.topic_engine = desk
 
-    def claim(run_id, status):
-        assert (run_id, status) == ("r1", "producing")
+    begin_resume = desk.begin_resume
+
+    def claim(run_id):
+        assert run_id == "r1"
+        assert desk.get_run(run_id)["status"] == "failed"
+        with exclusive(desk.db_path, "topic-images:tower") as held:
+            assert not held
+        assert begin_resume(run_id) == ""
+        assert desk.get_run(run_id)["status"] == "producing"
         with exclusive(desk.db_path, "topic-images:tower") as held:
             assert not held
         raise RuntimeError("at claim")
-    monkeypatch.setattr(desk, "update_run", claim)
+
+    monkeypatch.setattr(desk, "begin_resume", claim)
     with pytest.raises(RuntimeError, match="at claim"):
         coordinator.resume_run("r1", dry_run=True)
 

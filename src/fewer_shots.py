@@ -80,7 +80,8 @@ def _shot(old: int, was: tuple[int, int], now: tuple[int, int], times: tuple[flo
     return _Shot(old, first, end, *times, needs, needs or late > SPILL_SECONDS, blind), 2 * (early + late)
 
 
-def _cuts(gone: int, plan: Any, limit: float, refused: list[str] | None = None) -> list[_Cut]:
+def _cuts(gone: int, plan: Any, limit: float, refused: list[str] | None = None,
+          *, locked: set[int] | None = None) -> list[_Cut]:
     """Every way to give beat `gone`'s time to the photos beside it, the least change first. `refused` gets, for each
     window of shots that has none, why."""
     from .scene_planner import MIN_BEAT, spoken_wholes
@@ -94,6 +95,9 @@ def _cuts(gone: int, plan: Any, limit: float, refused: list[str] | None = None) 
             window = range(a, a + size)
             start, stop = float(beats[a]["start"]), float(beats[a + size - 1]["end"])
             named, why = f"beats {a + 1}-{a + size}", refused if refused is not None else []
+            if locked and locked.intersection(window):
+                why.append(f"{named}: a selected photo must keep its own words")
+                continue
             if moving := [i + 1 for i in window if not still[i]]:
                 why.append(f"{named}: beat {' and '.join(map(str, moving))} is no photo")
                 continue
@@ -163,7 +167,7 @@ def _said(cut: _Cut) -> str:
 
 def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], words: list[dict[str, Any]],
           fits: set[int], judge: Callable[..., dict[str, Any]], check: Callable[[Path, str], bool | None] | None = None,
-          strict: bool = False
+          strict: bool = False, *, locked: set[int] | None = None
           ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]]] | None:
     """The plan with every beat the gate names (a photo shown again, or held past the limit over several beats) given to
     the photos beside it: (beats, scenes, durations, where each old beat went, rows). None, and nothing changed, unless
@@ -171,7 +175,8 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
     durations)`: the plan gate (reel_photo_coverage with crop_repeats). `check(photo, line)`: True, False or None
     (nobody could look). `strict`: only a cut no photo of which stays long into another sentence without a yes (for a
     plan the gate would pass: judge's "weak", details that only do no harm). A row: {"beat" (from 1, as it was), "line",
-    "seconds", "over" (the shots, from 1 as they are now, that carry its words), "cuts" (s)}."""
+    "seconds", "over" (the shots, from 1 as they are now, that carry its words), "cuts" (s)}.
+    `locked`: preserve the selected pictures and their word boundaries, even after earlier cuts renumber them."""
     from .scene_planner import _shot_kind, _spoken, _worded
     if config.VIDEO_WIDTH >= config.VIDEO_HEIGHT or not words or len({len(beats), len(scenes), len(durations)}) != 1:
         return None
@@ -198,7 +203,8 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
         plan = (beats, words, spans, [_shot_kind(p) is not None for p in scenes], fits)
         again = {row[0] for row in _named(gate) if row}   # the later gives way where neither line loses more
         refused: dict[int, list[str]] = {b: [] for row in _named(gate) for b in row}
-        options = sorted((c for b in refused for c in _cuts(b, plan, limit, refused[b])),
+        fixed = {i for i, old in enumerate(old_of) if locked and old in locked}
+        options = sorted((c for b in refused for c in _cuts(b, plan, limit, refused[b], locked=fixed)),
                          key=lambda c: (c.cost[0], c.gone not in again, *c.cost[1:]))
         done, fallback, tried = None, None, 0
         for cut in options:

@@ -3880,8 +3880,19 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
                 if o + 1 not in shown:
                     shown.append(o + 1)
         lo, hi = sorted((k, j))
-        beats[lo] = {**beats[lo], "end": beats[hi].get("end", beats[lo].get("end")),
-                     "text": " ".join(t for t in (beats[lo].get("text", ""), beats[hi].get("text", "")) if t)}
+        earlier, later = beats[lo], beats[hi]
+        combined = {**earlier, "end": later.get("end", earlier.get("end")),
+                    "text": " ".join(t for t in (earlier.get("text", ""), later.get("text", "")) if t)}
+        # A hold changes the last word and the cue after it, even when the same photo stays.
+        if "word_span" in earlier and "word_span" in later:
+            first, end = earlier["word_span"], later["word_span"]
+            if first[1] == end[0]:
+                combined["word_span"] = [first[0], end[1]]
+        if "words" in earlier and "words" in later:
+            combined["words"] = [*earlier["words"], *later["words"]]
+        if "after" in later:
+            combined["after"] = later["after"]
+        beats[lo] = combined
         scenes[lo], durations[lo], groups[lo] = scenes[j], durations[lo] + durations[hi], groups[lo] + groups[hi]
         del beats[hi], scenes[hi], durations[hi], groups[hi]
     where = [0] * n

@@ -279,3 +279,73 @@ def test_coordinator_keeps_the_photo_and_any_final_video_finding(
     if finding:
         assert check["issues"][0]["issue"] == issue
         assert not check["issues"][0].get("warning")
+
+
+@pytest.mark.parametrize("case", ["repeated", "weak", "two repairs"])
+def test_recut_preserves_the_selected_shot_and_its_exact_words(tmp_path, monkeypatch, case, db):
+    import json
+    from main import PipelineCoordinator
+    from tests.test_stab_standin import make_set
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1080)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1920)
+    folder = tmp_path / "episode"
+    folder.mkdir()
+    lines = [f"The crew inspected the entire {color} chamber again."
+             for color in "olive red green blue pink gold grey tan mauve brown white black".split()]
+    beats = script(folder, *lines)
+    words = json.loads((folder / "words.json").read_text(encoding="utf-8"))
+    pool = make_set(tmp_path / "topic", [(f"Photo {i}.jpg", "Shows it.", "yes", True) for i in range(len(lines))])
+    scenes = pool.copy()
+    selected = 2 if case == "weak" else 3
+    choice = op.prepare({lines[selected]: pool[selected]}, pool)
+    pins = op.locked(op.place(choice, folder, beats))
+    fit = {"tiers": [], "fits": [i + 1 for i in range(len(lines)) if i != selected], "unshown": [], "stopped": ""}
+    op.initial(fit, scenes, pins, pool)
+    if case == "weak":
+        fit["tiers"].append({"beat": 4, "grade": pc.ALLOWED, "tier": pc.DETAIL_CROP, "to": scenes[3].name})
+    else:
+        scenes[1] = pool[selected]
+        if case == "two repairs":
+            scenes[7] = scenes[10]
+    owner = PipelineCoordinator.__new__(PipelineCoordinator)
+    owner.db = db
+    asks = []
+    monkeypatch.setattr(owner, "_line_check", lambda *a: (lambda p, s: asks.append((p, s)) or True, lambda: None))
+    args = ("episode", {"title": SUBJECT, "id": "episode"}, beats, scenes, [2.] * len(lines),
+            fit, {}, list(range(len(lines))), words)
+    if case == "weak":
+        new = owner._without_weak(*args)
+    else:
+        new = owner._fewer_shots(*args)
+    cut, pictures, durations, report, _, where = new
+    assert len(cut) == len(lines) - (2 if case == "two repairs" else 1)
+    k = where[selected]
+    assert pictures[k] == pool[selected] and cut[k] == beats[selected] and durations[k] == 2.
+    assert where.count(k) == 1 and op.indices(report) == {k}
+    assert all(p != pool[selected] for p, _ in asks)
+    assert op.certify(choice, folder, cut, pictures, report) == {k: choice[0]}
+    assert scene_planner.reel_photo_coverage(pictures, durations)["ok"]
+
+
+def test_joining_other_shots_preserves_complete_timing_for_certification(tmp_path, pool):
+    import json
+
+    photos, feedback = _order(pool)
+    beats = script(tmp_path, OTHER, LINE, "They travelled east.", "Then they turned.", "The plane landed.")
+    words = json.loads((tmp_path / "words.json").read_text(encoding="utf-8"))
+    scene_planner._worded(beats, words)
+    choices, pins = _plan(tmp_path, pool, beats, feedback, photos)
+    shots = [photos[0], photos[1], photos[2], photos[2], photos[0]]
+    durations = [b["end"] - b["start"] for b in beats]
+    fit = {"tiers": []}
+    op.initial(fit, shots, pins, photos)
+    cut, pictures, _, where, report = scene_planner.hold_for_short_pool(
+        beats, shots, durations, available=3, locked=set(pins))
+    assert report["merged"] and where[2] == where[3]
+    merged = cut[where[2]]
+    assert merged["word_span"] == [beats[2]["word_span"][0], beats[3]["word_span"][1]]
+    assert merged["words"] == beats[2]["words"] + beats[3]["words"]
+    assert merged["after"] == beats[3]["after"]
+    assert op.certify(choices, tmp_path, cut, pictures, fit) == {1: choices[0]}

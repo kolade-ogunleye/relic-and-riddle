@@ -6257,7 +6257,7 @@ class PipelineCoordinator:
         `weak`: a detail to do without, though the gate would pass it."""
         same = (beats, scenes, durations, fit_report, held, where)
         try:
-            from src import fewer_shots
+            from src import fewer_shots, operator_photos
             from src.config import OUTPUT_DIR
             from src.scene_planner import crop_repeats, reel_photo_coverage
             title, folder = topic.get("title", run_id), OUTPUT_DIR / run_id
@@ -6267,7 +6267,7 @@ class PipelineCoordinator:
                     beats, scenes, durations, words, {b - 1 for b in fit_report.get("fits") or []},
                     lambda b, s, d: {**reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)),
                                      "weak": [i + 1 for i, p in enumerate(s) if p == weak]}, check,
-                    strict=weak is not None)
+                    strict=weak is not None, locked=operator_photos.indices(fit_report))
             finally:
                 keep_looks()
             if made is None:

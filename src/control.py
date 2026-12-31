@@ -1204,6 +1204,34 @@ def startable_manual_run(db) -> dict[str, Any] | None:
     return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
+def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | None, launch: Callable[[], Any]):
+    """The bot prepares a worker before Popen. A pause or cancellation during that work must win.
+
+    Serialize the final check and dispatch with both launchers. A failed launch rolls back without
+    removing the request. Single manual episodes still run while automatic production is paused.
+    """
+    batch = bool(entry.get("batch"))
+    if not queued and not batch:
+        return launch()
+    if batch and batch_expired(db):
+        end_expired_batch(db)
+        return None
+    with _MANUAL_QUEUE_LOCK, db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if queue_wait_reason(db, entry):
+            return None
+        if batch and (db.get_setting(BATCH_STARTED_KEY) != started or batch_expired(db)):
+            return None
+        if queued:
+            jobs = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+            if entry not in jobs:
+                return None
+            jobs.remove(entry)
+            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=?",
+                         (json.dumps(jobs), datetime.now(UTC).isoformat(), MANUAL_QUEUE_KEY))
+        return launch()
+
+
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:
     """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
     the same entry, or a Cancel that came first)."""

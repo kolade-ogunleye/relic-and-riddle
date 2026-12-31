@@ -129,6 +129,82 @@ def test_due_posting_obeys_a_pause_arriving_inside_the_scheduler_pass(db, monkey
     assert {p["id"] for p in db.list_scheduled_posts(("pending",))} == set(posts[count:])
 
 
+@pytest.mark.parametrize("kind", ["reel", "fb_gallery", "fb_photo", "fb_text", "tiktok", "carousel"])
+@pytest.mark.parametrize("where", ["inside_lock", "before_transaction"])
+@pytest.mark.parametrize("mode", [control.PAUSED_KEY, control.MAKING_PAUSED_KEY])
+def test_a_pause_before_the_actual_claim_keeps_the_appointment(db, monkeypatch, kind, where, mode):
+    from datetime import timedelta
+    from functools import wraps
+
+    import main
+    from src.db import PipelineDatabase
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db = db
+    second = PipelineDatabase(db.db_path)
+    run, topic = "finished_video", "01_topic"
+    db.create_run(run, topic)
+    status = "scheduled" if kind == "reel" else "published"
+    db.update_run(run, status)
+    state = "waiting" if kind == "carousel" else "pending"
+    booking = db.add_scheduled_post(run, kind, (now - timedelta(minutes=1)).isoformat(), [], status=state)
+    sent, pressed = [], []
+
+    def press(stage):
+        if where == stage:
+            pressed.append(stage)
+            second.set_setting(mode, "true")
+
+    method = "claim_publication" if kind == "reel" else "update_scheduled_post"
+    claim = getattr(db, method)
+
+    @wraps(claim)
+    def race(*args, **kw):
+        press("before_transaction")
+        return claim(*args, **kw)
+
+    def reel(*args, **kwargs):
+        press("inside_lock")
+        if db.claim_publication(run, **c._claim_with(run, False)):
+            sent.append(booking)
+        return {"status": "published"}
+
+    def photo(post, *args, **kwargs):
+        press("inside_lock")
+        with c._photo_claim(post) as granted:
+            if granted:
+                sent.append(post["id"])
+
+    monkeypatch.setattr(main, "release_hold_path", lambda: None)
+    monkeypatch.setattr(c, "_ask_for_slots", lambda *a: None)
+    monkeypatch.setattr(c, "_may_post", lambda *a: True)
+    monkeypatch.setattr(c, "_need_second_check", lambda *a: None)
+    monkeypatch.setattr(c, "_publish_run_locked", reel)
+    monkeypatch.setattr(c, "_facebook_galleries", lambda *a: None)
+    monkeypatch.setattr(c, "_recover_photo_claims", lambda: None)
+    monkeypatch.setattr(c, "_close_held_item", lambda *a: None)
+    monkeypatch.setattr(c, "_post_carousel_if_due", lambda t: photo(db.list_scheduled_posts(("waiting",))[0])
+                        if kind == "carousel" else None)
+    monkeypatch.setattr(c, "_post_fb_text", photo)
+    monkeypatch.setattr(c, "_post_tiktok", photo)
+    monkeypatch.setattr(c, "_post_gallery", photo)
+    monkeypatch.setattr(c, "_hold_booking", lambda *a: pytest.fail("A pause is not a booking failure"))
+    monkeypatch.setattr(db, method, race)
+    c.post_due(now)
+    assert pressed == [where]
+    assert sent == ([] if mode == control.PAUSED_KEY else [booking])
+    if mode == control.PAUSED_KEY:
+        assert db.get_run(run)["status"] == status
+        assert [p["id"] for p in db.list_scheduled_posts((state,))] == [booking]
+        # No leaked scheduler state: an explicit action still has its own checks.
+        if kind == "reel":
+            assert db.claim_publication(run, **c._claim_with(run, False))
+        else:
+            with c._photo_claim(db.list_scheduled_posts((state,))[0], retry=True) as granted:
+                assert granted
+
+
 def _buttons(reply):
     return {b["callback_data"]: b["text"] for row in reply[1] for b in row}
 

@@ -983,7 +983,8 @@ class PipelineDatabase:
                 raise KeyError(f"Unknown run '{run_id}'")
 
     def claim_publication(self, run_id: str, booking: int | None = None,
-                          settings: dict[str, str] | None = None, due: str | None = None) -> bool:
+                          settings: dict[str, str] | None = None, due: str | None = None,
+                          when: Callable[[sqlite3.Connection], bool] | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
         sent back for regeneration) can never be claimed, whatever code path asks.
         `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
@@ -995,6 +996,8 @@ class PipelineDatabase:
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
+            if when is not None and not when(conn):
+                return False
             if booking is not None:
                 marks = ",".join("?" * len(self._OPEN_KEPT))
                 if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "

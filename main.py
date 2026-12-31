@@ -159,6 +159,30 @@ RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows 
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
 # ... and the time its slot read, which its claim asks for again: one moved meanwhile is not posted (rc93)
 _POSTING_DUE: contextvars.ContextVar[str | None] = contextvars.ContextVar("posting_due", default=None)
+# Scope this guard to the scheduler, including the waiting carousel. An explicit Post now,
+# a rehearsal or a retry in another thread has its own authorization.
+_SCHEDULED_PASS = contextvars.ContextVar("scheduled_posting_pass", default=False)
+
+
+class _PausedBeforeUpload(Exception):
+    """The operator paused the scheduler before the Reel could claim its slot."""
+
+
+def _scheduled_claim(conn) -> bool:
+    """Called under the SQLite write lock. A pause that won the race leaves the slot intact."""
+    from src.control import PAUSED_KEY
+
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (PAUSED_KEY,)).fetchone()
+    hold = release_hold_path()
+    return not ((row and row[0] == "true") or (hold is not None and hold.exists()))
+
+
+def _scheduled_reel_claim(conn) -> bool:
+    if not _scheduled_claim(conn):
+        raise _PausedBeforeUpload
+    return True
+
+
 # A YouTube Short of unknown outcome is asked again (PipelineCoordinator.recheck_shorts) every SHORT_RECHECK_MINUTES, at
 # most SHORT_RECHECK_TRIES unanswered times (6 h), and never once its record is older than SHORT_RECHECK_HOURS
 SHORT_RECHECK_MINUTES, SHORT_RECHECK_TRIES, SHORT_RECHECK_HOURS = 10, 36, 72
@@ -3482,7 +3506,8 @@ class PipelineCoordinator:
             except ValueError:   # its upload is under way in another process (or thread)
                 claimed = False
             else:
-                claimed = _write_booking(self.db, post["id"], PHOTO_POSTING, expect=post.get("status"),
+                guard = {"when": _scheduled_claim} if _SCHEDULED_PASS.get() and not retry else {}
+                claimed = _write_booking(self.db, post["id"], PHOTO_POSTING, **guard, expect=post.get("status"),
                                          expect_due=post.get("due_at") or "", detail=dict(
                     post.get("detail") or {}, claim={"at": datetime.now(timezone.utc).isoformat(), "retry": retry}))
             yield claimed
@@ -7659,14 +7684,18 @@ class PipelineCoordinator:
         story_retired.cancel_bookings(self.db)   # any an earlier release's process still booked
         self._recover_photo_claims()   # QF-69b: a carousel or card upload its process never finished
         self._facebook_galleries(now)   # rc99: before the pass, so one whose day was taken has moved
-        for post in self.db.list_scheduled_posts(("pending",)):
-            if self._posting_held():
-                break
-            self._posting_now = post
-            self._post_booking(post, now)
-        self._posting_now = None
-        if not self._posting_held():
-            self._post_carousel_if_due(now)
+        token = _SCHEDULED_PASS.set(True)
+        try:
+            for post in self.db.list_scheduled_posts(("pending",)):
+                if self._posting_held():
+                    break
+                self._posting_now = post
+                self._post_booking(post, now)
+            self._posting_now = None
+            if not self._posting_held():
+                self._post_carousel_if_due(now)
+        finally:
+            _SCHEDULED_PASS.reset(token)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
     def _post_booking(self, post: dict[str, Any], now: datetime) -> None:
@@ -7676,6 +7705,8 @@ class PipelineCoordinator:
         try:
             self._post_one_due(post, now)
             self._close_held_item(post)
+        except _PausedBeforeUpload:
+            return
         except ReleaseBlocked as e:
             self._block_booking(post, e, now)
         except Exception as e:  # one booking's failure is said, and the others still post
@@ -9892,7 +9923,8 @@ class PipelineCoordinator:
         booking, mark = _POSTING_BOOKING.get(), claim_mark(self.db, run_id) if shorts else {}
         due = _POSTING_DUE.get()
         return {**({"booking": booking} if booking is not None else {}), **({"settings": mark} if mark else {}),
-                **({"due": due} if due else {})}
+                **({"due": due} if due else {}),
+                **({"when": _scheduled_reel_claim} if _SCHEDULED_PASS.get() and booking is not None else {})}
 
     def _timed_upload(self, run: dict[str, Any], upload):
         """An upload, timed as the run's "upload" stage; its stage budgets are checked once it ends (QF-74)."""
@@ -13054,7 +13086,8 @@ def main(argv=None) -> int:
                 return start_worker(*args, **kwargs)
 
         def start_worker(content_format: str = "reel", extra: list[str] | None = None, resume: str | None = None,
-                         queue: bool = False, batch: bool = False) -> str:
+                         queue: bool = False, batch: bool = False,
+                         pending: dict[str, Any] | None = None) -> str:
             """Starts a worker; with `queue` (a regeneration, a re-render, a batch's next episode) a busy slot queues
             the run, persisted, and drain_queue starts it when the worker ends (U-26), as the daemon does."""
             nonlocal worker_proc
@@ -13131,6 +13164,8 @@ def main(argv=None) -> int:
             import uuid
 
             from src.config import BASE_DIR
+            from src.control import launch_if_current
+            started = db.get_setting(BATCH_STARTED_KEY) if batch else None
             environment = config.worker_environment()  # an .env edit applies from the next run, not the next restart
             limits = config.run_deadline_limits(environment)  # the deadline this worker reads, and that plus its grace
             attempt = environment["RELIC_WORKER_ATTEMPT"] = uuid.uuid4().hex  # the runs it claims carry it
@@ -13139,17 +13174,29 @@ def main(argv=None) -> int:
             fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
             os.close(fd)
             started_at = time.time()
-            worker_proc = subprocess.Popen(
-                [sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
-                + (["--dry-run"] if config.BOT_RUNS_DRY else [])  # nothing posts from a bot-started run by default
-                + (["--schedule-posts"] if POST_SCHEDULING else []) + list(extra or []),
-                cwd=str(BASE_DIR),
-                env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace",
-                **worker_deadline.launch_options(),
-            )
+            def spawn():
+                return subprocess.Popen(
+                    [sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
+                    + (["--dry-run"] if config.BOT_RUNS_DRY else [])  # nothing posts from a bot-started run by default
+                    + (["--schedule-posts"] if POST_SCHEDULING else []) + list(extra or []),
+                    cwd=str(BASE_DIR),
+                    env=environment,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    **worker_deadline.launch_options(),
+                )
+
+            launched = None
+            try:
+                launched = launch_if_current(db, pending if pending is not None else entry,
+                                             pending is not None, started, spawn)
+            finally:
+                if launched is None:
+                    Path(result_path).unlink(missing_ok=True)
+            if launched is None:
+                return notifications.Outcome("The request changed or is on hold. Nothing was started.", done=False)
+            worker_proc = launched
             threading.Thread(target=monitor_worker, args=(worker_proc, attempt, limits, result_path, started_at),
                              name="worker-monitor", daemon=True).start()
             return notifications.Outcome(f"🎬 Production run launched in isolated worker (PID {worker_proc.pid}). Live "
@@ -13167,13 +13214,11 @@ def main(argv=None) -> int:
             if not queued or run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
                 return   # the worker holding the slot starts it when it ends; a held queue waits for the sweep
             try:
-                started = launch_worker(queued.get("content_format") or "reel", queued.get("extra"),
-                                        queued.get("resume"), batch=bool(queued.get("batch")))
+                launch_worker(queued.get("content_format") or "reel", queued.get("extra"),
+                              queued.get("resume"), batch=bool(queued.get("batch")), pending=queued)
             except Exception as e:  # noqa: BLE001 - kept at the front; the next worker's end or the sweep tries again
                 log.warning("A queued run could not be launched; it keeps its place: %s", e)
                 return
-            if getattr(started, "done", False):
-                remove_manual_run(db, queued)
 
         def rerender_in_bot(run_id: str) -> str:
             return rerender_reply(coordinator, run_id, lambda extra: launch_worker(extra=extra, queue=True) if extra

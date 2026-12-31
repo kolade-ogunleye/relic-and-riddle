@@ -7,6 +7,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 import main
 from src import control, notice_conditions
 from src.control import make_command_handler
@@ -150,6 +152,43 @@ def test_a_queue_left_by_a_restart_starts_when_the_bot_starts_again(db, tmp_path
     bot = _bot(db, monkeypatch, {"decision": "pending"})
     (cmd,) = bot.launched
     assert cmd[cmd.index("--regenerate-from") + 1] == "run_53" and control.queued_run_ids(db) == []
+
+
+@pytest.mark.parametrize("event", ["pause", "making", "expired", "removed", "renewed", "lost", "ready", "manual"])
+def test_a_bot_worker_prepared_before_a_queue_change_rechecks_at_launch(db, monkeypatch, event):
+    from src.db import PipelineDatabase
+
+    then = datetime.now(UTC)
+    db.set_setting(control.BATCH_STARTED_KEY, then.isoformat())
+    db.set_setting(control.BATCH_REMAINING_KEY, "0")
+    entry = {"content_format": "reel", "batch": event != "manual"}
+    control.queue_manual_run(db, entry)
+    other = PipelineDatabase(db.db_path)
+    prepared = []
+
+    def prepare():
+        prepared.append(True)
+        if event == "expired":
+            other.set_setting(control.BATCH_STARTED_KEY, (then - timedelta(hours=25)).isoformat())
+        elif event in ("pause", "making", "manual"):
+            other.set_setting(control.MAKING_PAUSED_KEY if event == "making" else control.PAUSED_KEY, "true")
+        elif event in ("removed", "lost"):
+            assert control.remove_manual_run(other, entry)
+            if event == "lost":
+                control.queue_manual_run(other, {"content_format": "reel", "resume": "other"})
+        elif event == "renewed":
+            other.set_setting(control.BATCH_STARTED_KEY, (then + timedelta(minutes=1)).isoformat())
+        return {}
+
+    monkeypatch.setattr(main.config, "worker_environment", prepare)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert prepared == [True]
+    assert len(bot.launched) == int(event in ("ready", "manual"))
+    pending = json.loads(other.get_setting(control.MANUAL_QUEUE_KEY) or "[]")
+    if event == "lost":
+        assert [p.get("resume") for p in pending] == ["other"]
+    else:
+        assert [p.get("batch") for p in pending] == ([True] if event in ("pause", "making", "renewed") else [])
 
 
 def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):

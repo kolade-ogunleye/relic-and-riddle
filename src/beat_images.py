@@ -1197,6 +1197,24 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
                              (edge, str(k), *(() if operation == "text_crop" else (operation,))))
 
 
+def exact_crop(source: Path, output: Path, pixels: Any) -> bool:
+    """Verify the stored pixels against the current source, including when the source changed during a write."""
+    if (not isinstance(pixels, (list, tuple)) or len(pixels) != 4 or
+            any(type(x) is not int for x in pixels)):
+        return False
+    left, top, right, bottom = pixels
+    try:
+        with Image.open(source) as original, Image.open(output) as crop:
+            if not (0 <= left < right <= original.width and 0 <= top < bottom <= original.height):
+                return False
+            if (crop.format != "PNG" or crop.size != (right - left, bottom - top) or crop.mode != "RGB"
+                    or any(original.info.get(key) != crop.info.get(key) for key in ("exif", "icc_profile"))):
+                return False
+            return original.crop(tuple(pixels)).convert("RGB").tobytes() == crop.tobytes()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
 def _cropped_copy(path: Path, im: Image.Image, area: tuple[int, int, int, int], operation: str,
                   settings: dict[str, Any], key: tuple[str, ...], old_key: tuple[str, ...] = ()) -> Path | None:
     """`im`, the opened `path`, cut to `area` and saved under TEXT_CROP_DIR with its lineage record (crop_text_band),
@@ -1216,12 +1234,14 @@ def _cropped_copy(path: Path, im: Image.Image, area: tuple[int, int, int, int], 
     out = TEXT_CROP_DIR / source_key(path, *key) / name
     hit = cached_copy(path, out, *((TEXT_CROP_DIR / legacy_key(path, *old_key) / name,) if old_key else ()))
     if hit is not None:
-        return hit
+        return hit if exact_crop(path, hit, area) else None
     out.parent.mkdir(parents=True, exist_ok=True)
     cropped = im.crop(area)
     extra = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}  # same orientation, colours
     cropped.convert("RGB").save(out, "PNG", **extra)
     record_derived(out, [path], operation, settings)
+    if source_key(path, *key) != out.parent.name or not exact_crop(path, out, area):
+        return None
     return out
 
 

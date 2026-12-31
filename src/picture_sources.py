@@ -85,13 +85,35 @@ def _search_root(run_dir: Path, hit: Row) -> Path:
     files = [Path(item["path"]).resolve() for item in chain if item.get("kind") != "lineage"]
     if not files or files[-1] != original.resolve():
         raise ValueError("The screened crop has a different source.")
-    for file in [picture, *files[:-1]]:
+    for file, parent in zip([picture, *files[:-1]], files, strict=True):
         if file.resolve().parent.parent != cache:
             raise ValueError("The screened crop left its cache.")
         proof = json.loads(lineage.sidecar(file.resolve()).read_text(encoding="utf-8"))
         if proof.get("operation") not in allowed or len(proof["sources"]) != 1:
             raise ValueError("The screened crop is not a copy of one photo.")
+        if (Path(proof["sources"][0]["path"]).resolve() != parent
+                or not beat_images.exact_crop(parent, file, proof["settings"].get("pixels"))):
+            raise ValueError("The screened picture differs from its source rectangle.")
     return picture.parent
+
+
+def _search_credit(run_dir: Path, hit: Row) -> bool:
+    """Check the renderer's current credit for the original, independently of the saved search answer."""
+    folder = run_dir / "beat_images"
+    source = Path(hit.get("cropped_from") or hit["file"])
+    data = load_credits(folder)
+    records = [entry for entry in data["images"] if entry.get("file") == source.name]
+    if len(records) != 1:
+        return False
+    row = records[0]
+    if rights_gap(row) or any(row.get(key) != hit.get(key) for key in (
+            "title", "source_url", "license", "license_url", "author", "artist", "url", "provider")):
+        return False
+    if row.get("hash_error"):
+        return False
+    digest = photo_directions._digest(folder, source)
+    stamps = (row.get("source_sha256"), row.get("sha256"), (row.get("vision_review") or {}).get("sha256"))
+    return all(stamp is None or stamp == digest for stamp in stamps)
 
 
 def _screened(topic: Row, folder: Path, names: set[str]) -> set[str]:
@@ -128,6 +150,8 @@ def for_take(folder: Path, run_dir: Path, media: list[Path], photos: list[Row],
             continue
         try:
             root = _search_root(run_dir, hit)
+            if not _search_credit(run_dir, hit):
+                continue
         except ERRORS:
             continue
         if current := _measured(root, path, hit):

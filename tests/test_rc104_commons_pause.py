@@ -106,6 +106,87 @@ def test_telegram_reviews_saved_fallbacks_after_an_incomplete_search(isolated, m
     assert commons_pause.SKIPPED.get() is None
 
 
+@pytest.mark.parametrize("failure", [requests.Timeout, requests.ConnectionError])
+@pytest.mark.parametrize("saved, missing", [(3, False), (9, False), (20, False), (20, True)])
+def test_fetch_screens_the_saved_museum_set_when_a_short_search_raises(
+        isolated, monkeypatch, tmp_path, failure, saved, missing):
+    from scripts import fetch_commons_images as child
+    from tests.test_image_ranking import _met_fetch
+
+    from src import commons_pause, image_review, telegram_images
+
+    tid = "t"
+    topic = {"id": tid, "title": "Zhang Heng"}
+    seen = []
+
+    def run(spec):
+        spec["queries"] = ["Zhang Heng"]
+        monkeypatch.setattr(child, "reconfirm_held", lambda *a: {"confirmed": 1, "held": 0})
+        monkeypatch.setattr(ap, "rate_limit_hold", lambda: None)
+        monkeypatch.setattr(commons, "search_rest_seconds", lambda: 0)
+        monkeypatch.setattr(telegram_images, "topic_for", lambda *a: topic)
+        monkeypatch.setattr(telegram_images, "_image_queries", lambda: {tid: spec})
+        monkeypatch.setattr(isolated.db, "get_topic_by_id", lambda *a: topic)
+        monkeypatch.setattr(image_review, "screen_unchecked", lambda t, folder: seen.append(
+            len(ap.load_credits(folder)["images"])))
+        handle = control.make_command_handler(isolated.db, lambda: None, lambda: "", assets_dir=tmp_path)
+        ref = telegram_images.topic_ref(tid)
+        text, buttons = handle("fetchimages", ref)
+        assert seen == [saved]
+        assert "Search incomplete" in text and f"{saved} saved" in text and "0 usable" in text
+        assert "licence" in text.lower() and "Fetch again" not in text
+        assert buttons[0][0]["callback_data"] == "v2.pics:" + ref
+
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=0, sa_photos=0, target=20, met=saved,
+                               essential="Unique object of Zhang Heng" if missing else None,
+                               fail=(1, failure("offline test")), run=run)
+    assert len(titles) == saved and sum(who == "commons" for who, _ in asked) == 1
+    assert commons_pause.SKIPPED.get() is None
+
+
+@pytest.mark.parametrize("event", ["retired", "pause", "limited", "usable"])
+def test_an_interrupted_fetch_counts_only_current_rows_and_obeys_late_holds(
+        isolated, monkeypatch, tmp_path, event):
+    from scripts import fetch_commons_images as child
+    from src import commons_pause, image_review, telegram_images
+    from src.operator_jobs import NotNow
+
+    db, topic = isolated.db, {"id": "t", "title": "Port"}
+    screened, held = [], []
+    monkeypatch.setattr(telegram_images, "topic_for", lambda *a: topic)
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"t": {"queries": ["Port"]}})
+    monkeypatch.setattr(child, "reconfirm_held", lambda *a: None)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: held[0] if held else None)
+    monkeypatch.setattr(commons, "search_rest_seconds", lambda: 0)
+    monkeypatch.setattr(image_review, "screen_unchecked", lambda *a: screened.append(True))
+
+    def fetch(*a, **kw):
+        commons_pause.interrupted()
+        raise requests.Timeout("offline test")
+
+    def read(folder):
+        if event == "pause":
+            commons_pause.switch(db, True)
+        if event == "limited":
+            held.append(datetime.now(UTC) + timedelta(minutes=10))
+        images = [{"license": "CC BY-SA 4.0"}]
+        if event != "retired":
+            images += [{"license": "CC0"}]
+        return {"images": images}
+
+    monkeypatch.setattr(child, "fetch_topic", fetch)
+    monkeypatch.setattr(telegram_images, "load_credits", read)
+    if event == "usable":
+        found = telegram_images.fetch_images(db, tmp_path, "t")
+        assert isinstance(found, telegram_images.PartialFetch) and found.count == 1
+        assert screened == [True]
+    else:
+        with pytest.raises(NotNow, match={"retired": "interrupted", "pause": "paused", "limited": "429"}[event]):
+            telegram_images.fetch_images(db, tmp_path, "t")
+        assert not screened
+    assert commons_pause.SKIPPED.get() is None
+
+
 def _busy():
     with pytest.raises(requests.RequestException, match="too busy"):
         commons._get(API, SEARCH)

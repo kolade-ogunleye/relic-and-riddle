@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageOps
 
 from .credits import (PHOTO_SIDECARS, SHARE_ALIKE_REFUSED, PoolBusy, license_allowed, load_credits, names_share_alike,
-                      pool_lock, save_credits, set_rows, write_contact_sheet)
+                      pool_lock, retired_licence, save_credits, set_rows, write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -248,8 +248,6 @@ def fetch_images(db, assets_dir, ref):
 
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
             raise NotNow(held)
-        if seconds := commons.search_rest_seconds():
-            raise NotNow(busy_words(seconds))
 
         def standing() -> str:
             """What the set has now, and who goes on (rc97: "What was found is kept" said neither how much nor whether
@@ -265,6 +263,9 @@ def fetch_images(db, assets_dir, ref):
                     and due is not None and due <= datetime.now(UTC) + timedelta(days=1)):
                 said += " The nights look for more by themselves."
             return said
+
+        if seconds := commons.search_rest_seconds():
+            raise NotNow(busy_words(seconds) + standing())
 
         def look() -> None:   # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             try:
@@ -291,12 +292,21 @@ def fetch_images(db, assets_dir, ref):
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise NotNow(busy_words(seconds) + standing()) from e
             if commons_pause.SKIPPED.get():
-                if count and not commons_pause.paused(db):
+                paused = commons_pause.paused(db)
+                if not count and not paused:
+                    # A short set or a missing essential re-raises the original error after
+                    # saving museum results. No return value reached the assignment above.
+                    saved = load_credits(Path(assets_dir) / topic["id"])
+                    count = sum(not retired_licence(row) for row in saved.get("images", []))
+                    if held := held_words():
+                        raise NotNow(held + standing()) from e
+                    paused = commons_pause.paused(db)
+                if count and not paused:
                     # A fallback can fill even a whole set. The interruption still prevents
                     # treating it as an exhaustive search, but the saved photos need verdicts.
                     look()
                     return PartialFetch(topic["id"], count, licences)
-                why = (commons_pause.PAUSED if commons_pause.paused(db)
+                why = (commons_pause.PAUSED if paused
                        else "The Commons search was interrupted. Saved photos are kept. Please fetch again.")
                 raise NotNow(why + standing()) from e
             raise

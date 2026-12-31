@@ -125,8 +125,12 @@ def test_known_picture_pause_reports_the_real_delay_before_taking_any_action(wor
     monkeypatch.setattr(child, "reconfirm_held", lambda *a, **k: pytest.fail("entered reconfirmation"))
     monkeypatch.setattr(child, "fetch_topic", lambda *a, **k: pytest.fail("searched"))
     monkeypatch.setattr("src.image_review.screen_unchecked", lambda *a, **k: pytest.fail("screened"))
-    with pytest.raises(ValueError, match=f"about {minutes} minutes"):
+    from src import topic_intake
+    seen = topic_intake.pictures(A, world.assets)
+    with pytest.raises(ValueError, match=f"about {minutes} minutes") as held:
         telegram_images.fetch_images(world.db, world.assets, A)
+    assert f"It has {seen.have} usable picture" in str(held.value)
+    assert f"{seen.need} are needed." in str(held.value)
 
 
 def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):

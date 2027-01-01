@@ -2325,17 +2325,25 @@ class TelegramApprovalBot:
             text = self._given_back(refusal_screen(exc)[0] + "\nNothing was done.")
             buttons = None
 
-        # Use the normal typed delivery path. It can replace an uneditable message in order.
-        with self.layout._rebuild_lock, self._dashboard_lock:
-            current = dashboard()
-            with self._panel_lock:
-                superseded = (current != self._current_panel(panel)
-                              or self._panel_revisions.get(current, 0) != revision)
-            if not superseded:
+        # Provision missing panels in layout lock order, before taking the dashboard lock.
+        with self.layout._rebuild_lock:
+            if panel is None and dashboard() is None:
                 self.answer_typed(text, buttons)
-        self._repost_if_asked()
-        if superseded:
-            self._shown_or_on_the_card(False, text)
+                return
+            self._panel_first()
+            shown = None
+            try:
+                with self._dashboard_lock:
+                    current = dashboard()
+                    with self._panel_lock:
+                        superseded = (current != self._current_panel(panel)
+                                      or self._panel_revisions.get(current, 0) != revision)
+                    if not superseded:
+                        self.come_down()
+                        shown = self._show_dashboard_locked(text, buttons or [[DONE_BUTTON]], fresh=False)
+            finally:
+                self._repost_if_asked()
+                self._shown_or_on_the_card(shown, text)
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""

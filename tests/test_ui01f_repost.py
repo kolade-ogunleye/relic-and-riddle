@@ -471,6 +471,32 @@ def test_a_refused_error_edit_sends_one_notice(db, monkeypatch, callback):
     assert "check delayed reply" not in notices[0][0]
 
 
+@pytest.mark.parametrize(("missing_notes", "missing_dashboard"), [(False, True), (True, False), (True, True)])
+def test_typed_jobs_restores_missing_panels_outside_dashboard_lock(db, monkeypatch, missing_notes, missing_dashboard):
+    from src.telegram_layout import NOTIFICATIONS, drop_slot, slot_message
+    bot, chat = make_bot(db, monkeypatch)
+    if missing_notes:
+        bot.delete_message(slot_message(db, NOTIFICATIONS))
+        drop_slot(db, NOTIFICATIONS)
+    if missing_dashboard:
+        bot.delete_message(int(db.get_setting("telegram_dashboard_id")))
+        db.set_setting("telegram_dashboard_id", "")
+    held = []
+    for method in ("ensure", "rebuild"):
+        original = getattr(bot.layout, method)
+
+        def watched(*args, call=original, **kwargs):
+            held.append((bot._dashboard_lock._is_owned(), bot.layout._lock._is_owned()))
+            return call(*args, **kwargs)
+
+        monkeypatch.setattr(bot.layout, method, watched)
+    _open_home(bot, "/jobs")
+    assert held and all(pair == (False, False) for pair in held)
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert slot_message(db, NOTIFICATIONS) < shown
+    assert "<b>Jobs</b>" in chat.messages[shown]["text"]
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

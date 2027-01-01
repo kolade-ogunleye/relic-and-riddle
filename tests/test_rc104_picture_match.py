@@ -454,3 +454,18 @@ def test_conflicting_catalogue_and_review_leave_the_decision_to_the_visual_check
     answer = {"fits": True}
     evidence = pm.describe({"description": f"A map showing {opposite}.", "vision_review": {"reason": ISLAND_MAP}})
     assert pm.checked_fit(answer, CONNECTED, evidence, "California") is answer
+
+
+@pytest.mark.parametrize("other", [
+    "Map not showing California as an island.",
+    "Map showing California attached to the mainland.",
+    "Map showing a continuous coastline.",
+    "Map correcting a chart showing California as an island.",
+])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_disagreement_in_either_direction_needs_a_visual_check(other, reverse):
+    from src import picture_match as pm
+    description, reason = (ISLAND_MAP, other) if reverse else (other, ISLAND_MAP)
+    evidence = pm.describe({"description": description, "vision_review": {"reason": reason}})
+    answer = {"fits": True}
+    assert pm.checked_fit(answer, CONNECTED, evidence, "California") is answer

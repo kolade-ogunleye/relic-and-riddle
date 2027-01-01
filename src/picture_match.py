@@ -93,6 +93,9 @@ _MIXED_MAP = re.compile(
     r"\b(?:compar\w*|inset|maps|globes|charts|panels|"
     r"peninsul\w*|connect\w*|join\w*|overland|land (?:bridge|link|route|passage)|"
     r"neither|unlike|rather|multiple|different)\b", re.I)
+_OTHER_ACCOUNT = re.compile(
+    r"\b(?:coast\w*|mainland|isthmus|attach\w*|depict\w*|"
+    r"show(?:s|ing)?|represent(?:s|ed|ing)?|correct\w*|not|never|no island)\b", re.I)
 
 
 def _map_conflict(line: str, evidence: str, subject: str) -> str:
@@ -102,12 +105,20 @@ def _map_conflict(line: str, evidence: str, subject: str) -> str:
     # comparison sheet can cover multiple editions with opposite coastlines.
     if _MIXED_MAP.search(evidence):
         return ""
+    direct = False
     for field in evidence.splitlines():
         name, _, description = field.partition(": ")
-        if (name in ("Description", "Photo review") and _ISLAND_MAP.fullmatch(description)
-                and not re.search(r"\b(?:instead|not|never|no|without|isn[’']t|doesn[’']t)\b", description, re.I)):
-            return "This record describes California as an island. The line requires a map showing a land connection."
-    return ""
+        if name not in ("Description", "Photo review"):
+            continue
+        if _ISLAND_MAP.fullmatch(description):
+            direct = True
+        elif _OTHER_ACCOUNT.search(description):
+            # Another description of the geography needs a human or model
+            # comparison. Do not privilege whichever field we saw first.
+            return ""
+    if not direct:
+        return ""
+    return "This record describes California as an island. The line requires a map showing a land connection."
 
 
 def checked_fit(answer: dict[str, Any], line: str, evidence: str, subject: str = "") -> dict[str, Any]:

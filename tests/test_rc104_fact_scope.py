@@ -5,7 +5,7 @@ from itertools import permutations
 
 import pytest
 
-from src import fact_sheet, trace_check
+from src import fact_scope, fact_sheet, trace_check
 from src.models import DraftFact
 
 SITE = "Las Médulas"
@@ -48,6 +48,21 @@ def rules(text, quote):
 def test_a_repeating_source_and_a_hedge_cannot_reinstate_the_claim():
     kept, dropped = rules(BAD, BAD)
     assert not kept and "33.78" in dict(dropped)["F1"]
+
+
+@pytest.mark.parametrize("quote", [
+    "Every year, Dr. Gray recorded that four provinces together yielded 32,000 tonnes of copper.",
+    "Every year, four provinces together yielded, according to Prof. Lee, 32,000 tonnes of copper.",
+])
+def test_a_title_cannot_separate_an_annual_figure_from_its_provinces(quote):
+    assert fact_scope.narrowed("One quarry yielded 32,000 tonnes of copper each year.", [quote])
+    assert not fact_scope.narrowed("Four provinces together yielded 32,000 tonnes of copper per year.", [quote])
+
+
+@pytest.mark.parametrize("boundary", [". ", ".” ", "\n"])
+def test_separate_claims_do_not_share_a_reporting_period(boundary):
+    quote = f"The four provinces met together each year{boundary}One quarry supplied 32,000 tonnes."
+    assert not fact_scope.narrowed("One quarry supplied 32,000 tonnes.", [quote])
 
 
 @pytest.mark.parametrize("claim", [

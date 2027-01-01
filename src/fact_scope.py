@@ -10,7 +10,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import number_words
+from . import number_words, sentence_ends
 
 
 class Hold(NamedTuple):
@@ -55,7 +55,7 @@ _DIGITS = re.compile(r"(?<![\d.,])\b(\d+(?:[,\s]\d{3})*(?:\.\d+)?)\s*(" + _MASS.
 _SEPARATE = re.compile(r"\b(?:each(?!\s+year\b)|(?:per|every) (?:region|province|district|country|site|mine|quarry)|"
                        r"apiece)\b", re.I)
 _CLAUSE_BREAK = re.compile(r"\b(?:and|but|then|which|before|after|than|compared|versus|unlike|whereas|"
-                           r"rather|twice|less|more|exceeding|surpassing)\b|;|\.(?!\d)", re.I)
+                           r"rather|twice|less|more|exceeding|surpassing)\b|;", re.I)
 
 
 def _group(text: str) -> tuple[str, float | None] | None:
@@ -67,7 +67,7 @@ def _group(text: str) -> tuple[str, float | None] | None:
     if mass and areas.end() < mass.start():
         # A bound immediately before a number is part of the quantity ("more than 32 tonnes").
         lead = re.sub(r"\b(?:no )?(?:more|less|fewer) than (?=\d)", "", text[areas.end():mass.start()], flags=re.I)
-        if _CLAUSE_BREAK.search(lead):
+        if _CLAUSE_BREAK.search(lead) or sentence_ends.breaks(lead):
             return None
     if mass and mass.end() < areas.start():
         # A following destination or comparison does not identify who produced the amount.
@@ -104,7 +104,7 @@ def narrowed(text: str, quotes: list[str]) -> str:
     A separate direct estimate with the same figure can support it. Other facts still need normal verification."""
     if not _MASS.search(text) or not any(_ANNUAL.search(q) and _AREAS.search(q) for q in quotes):
         return ""
-    sources = [s for q in quotes for s in re.split(r"(?<=[.!?])\s+|\n", q) if _MASS.search(s)]
+    sources = [s for q in quotes for line in q.splitlines() for s in sentence_ends.split(line) if _MASS.search(s)]
     for amount in _amounts(text):
         matching = [s for s in sources if amount in _amounts(s)]
         groups = {scope for s in matching if (scope := _group(s))}

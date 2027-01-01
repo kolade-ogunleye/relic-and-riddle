@@ -50,7 +50,8 @@ def test_every_button_that_starts_decides_or_answers_is_held_back():
     sorted_ = telegram_ui.HELD_BACK | set(NOT_HELD) | REVIEW_ACTIONS   # the review's own have their own times
     assert {c for c in telegram_ui.BUTTONS if not only_shows(c)} - sorted_ == set()
     assert not telegram_ui.HELD_BACK & (set(NOT_HELD) | REVIEW_ACTIONS)
-    assert telegram_ui.HELD_BACK <= telegram_ui.BUTTONS and telegram_ui.UPLOADS <= telegram_ui.HELD_BACK | {"shfind"}
+    assert telegram_ui.HELD_BACK <= telegram_ui.BUTTONS
+    assert telegram_ui.UPLOADS <= telegram_ui.HELD_BACK | {"shfind", "v2.reelhistory"}
     assert notes.ANSWERS <= telegram_ui.HELD_BACK
 
 

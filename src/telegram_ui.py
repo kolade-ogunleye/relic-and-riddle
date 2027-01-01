@@ -123,6 +123,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     # QF-152: the answer for a TikTok whose upload never answered (it shows the episode's posts again)
     "ttok": ("🎵", "TikTok", "cposts:"), "ttno": ("🎵", "TikTok", "cposts:"),
     # Operator ruling 2026-12-19: a YouTube Short of unknown or failed outcome is looked up, then settled by you
+    "v2.reelhistory": ("🔎", "Check Reel history", "cposts:"),
     "shfind": ("🔎", "Check YouTube Short", "cposts:"), "shlive": ("▶️", "YouTube Short", "cposts:"),
     "shnot": ("▶️", "YouTube Short", "cposts:"), "shundo": ("▶️", "YouTube Short", "cposts:"),
 }
@@ -210,7 +211,8 @@ HELD_BACK = STARTS | DECIDES
 # threads that answer every other button (TelegramApprovalBot._queue_navigation)
 UPLOADS = frozenset({
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "movepost",
-    "v2.timeok", "ytshort", "shnot", "shfind", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo", "v2.weekgo"})
+    "v2.timeok", "ytshort", "shnot", "shfind", "v2.reelhistory", "ytthumb",
+    "fbcaptions", "fbcover", "fbtgo", "fbpgo", "v2.weekgo"})
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was done. Tap again."
 IN_HAND = "Your first tap is being done. This second one did nothing."
@@ -223,7 +225,7 @@ NOT_REPLAYABLE = {"cpause", "runstop", "runstopok", "jobcancel", "jobok", "jobke
                   "edit", "upload", "photosubject", "v2.front", "v2.out", "v2.back", "v2.make", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
+                  "v2.reelhistory", "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
                   "v2.srcset", "v2.srccheck", "v2.factsok", "v2.factsundo",
                   "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
                   "v2.weekswap",
@@ -243,7 +245,7 @@ NOT_REPLAYABLE = {"cpause", "runstop", "runstopok", "jobcancel", "jobok", "jobke
 # was still a draft, and nothing reopened it; 🖼 Review the set and Review waiting closed their job result's item as
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
 OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
-              "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
+              "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind", "v2.reelhistory",
               "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask",
               "v2.slidetype", "v2.slidedeck", "v2.keepbookask"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and

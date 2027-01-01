@@ -3874,6 +3874,12 @@ class PipelineCoordinator:
                     "a Short it called failed was live): look in YouTube Studio, then tap 🔎 Check YouTube Short.")
         return f"▶️ YouTube Short not sent ({html.escape(str(short.get('status')))}): {why}."   # nothing went out
 
+    def check_reel_history(self, run_id: str) -> tuple[str, list]:
+        """Show the original Reel's receipts without changing any publishing decision."""
+        from src import reel_history
+        return reel_history.screen(self.db, run_id, self.publisher.publishers,
+                                   dry=getattr(self, "runs_dry", None) is not False)
+
     def check_youtube_short(self, run_id: str) -> tuple[str, list]:
         """🔎 Check YouTube Short (operator ruling 2026-12-19): Upload-Post's own record first (its upload history and
         its retry record: MetaPublisher.find_short, read only). Found with its YouTube link: recorded posted, its
@@ -13682,6 +13688,7 @@ def main(argv=None) -> int:
                                                                   busy=lambda: db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),
+                         "v2.reelhistory": getattr(coordinator, "check_reel_history", None),
                          "shfind": getattr(coordinator, "check_youtube_short", None),
                          "shlive": getattr(coordinator, "youtube_short_live", None),
                          "shnot": getattr(coordinator, "repost_youtube_short", None),
@@ -14909,6 +14916,7 @@ def main(argv=None) -> int:
                                                                   or coordinator.db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),
+                         "v2.reelhistory": getattr(coordinator, "check_reel_history", None),
                          "shfind": getattr(coordinator, "check_youtube_short", None),
                          "shlive": getattr(coordinator, "youtube_short_live", None),
                          "shnot": getattr(coordinator, "repost_youtube_short", None),

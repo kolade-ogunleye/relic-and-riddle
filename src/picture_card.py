@@ -124,8 +124,7 @@ class PictureCard:
     def _page(self, topic: dict[str, Any], view: dict[str, Any], notice: str = ""):
         """The topic's page: (its blocks, its buttons)."""
         from .control import documentary_photos
-        from .telegram_images import fetch_hold, review_digest, subject_line, topic_ref
-        from .topic_intake import last_picture_shortage
+        from .telegram_images import fetch_hold, last_picture_shortage, review_digest, subject_line, topic_ref
 
         ref, folder, need = topic_ref(topic["id"]), self._folder(topic), required_photos()
         try:

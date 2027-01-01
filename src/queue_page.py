@@ -340,7 +340,7 @@ def find(db, ref: str) -> tuple[int, dict[str, Any]] | None:
 def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     """One topic: whether it can be made, or what it waits for, and what can be done with it."""
     from .control import STATUS_WORDS, intakes, count_wait, render_blocker
-    from .telegram_images import topic_ref
+    from .telegram_images import last_picture_shortage, topic_ref
 
     found = find(db, ref)
     if not found:
@@ -356,7 +356,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             "",
             "⏳ It is being made now." if t["id"] == busy else f"It is not in the queue: {html.escape(where)}.",
         ]
-        if t["id"] != busy and (shortage := topic_intake.last_picture_shortage(db, t["id"])):
+        if t["id"] != busy and (shortage := last_picture_shortage(db, t["id"])):
             lines.append("⚠️ " + shortage)
         back = t["id"] in {r["id"] for r in restorable(db)}
         if back and t.get("times_published"):
@@ -398,7 +398,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             lines += ["", "🟢 <b>Ready.</b>"]
         if state.need and state.have == state.need and not state.pending:
             lines.append(f"⚠️ Only the minimum of {state.need} pictures. The final edit may need more.")
-        if t["id"] != busy and (shortage := topic_intake.last_picture_shortage(db, t["id"])):
+        if t["id"] != busy and (shortage := last_picture_shortage(db, t["id"])):
             lines.append("⚠️ " + shortage)
         lines.append("The video comes to you for review; nothing goes out without your yes.")
         if (seconds := _usual()) is not None:

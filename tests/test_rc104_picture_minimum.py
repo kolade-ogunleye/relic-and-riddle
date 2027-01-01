@@ -83,3 +83,94 @@ def test_do_not_guess_a_shortage_or_echo_free_text(db, detail):
     db.update_run("pearl", "failed", error=f"MissingAssetsError: Reel photo coverage: held. "
                   f"The photo set is too thin ({detail}). What to do: add photos")
     assert not telegram_images.last_picture_shortage(db, tid)
+
+
+@pytest.mark.parametrize("place", ["current", "spare", "dropped", "operator_off"])
+def test_retired_licence_is_visible_even_outside_the_active_set(topic, place):
+    from src import picture_card, picture_set
+
+    _, folder = topic
+    data = load_credits(folder)
+    row = data["images"][0]
+    row.update(license="CC BY-SA 4.0", license_url="https://creativecommons.org/licenses/by-sa/4.0/",
+               attribution_required=True)
+    if place == "spare":
+        row["vision_review"]["usable"] = False
+    if place in ("dropped", "operator_off"):
+        data["rejected_by_review"] = [data["images"].pop(0)]
+        if place == "operator_off":
+            row.update(operator_off=True, operator_place=0)
+    save_credits(folder, data)
+    offered = picture_set.pictures(folder)
+    p = next(p for p in offered if p.path.name == row["file"])
+    assert p.state == "barred" and "share-alike" in p.why
+    button = picture_card.PictureCard._switch_button("topic", p)
+    assert "licence not used" in button["text"] and button["callback_data"] == "v2.off:topic"
+
+
+@pytest.mark.parametrize("dropped", [False, True])
+def test_mixed_keep_refuses_the_number_before_changing_any_photo(topic, dropped):
+    from src import picture_set
+
+    _, folder = topic
+    data = load_credits(folder)
+    item = data["images"][1]
+    item.update(license="CC BY-SA 4.0", attribution_required=True)
+    if dropped:
+        data["rejected_by_review"] = [data["images"].pop(1)]
+    save_credits(folder, data)
+    before = load_credits(folder)
+    chosen = {p.path.name: p.number for p in picture_set.pictures(folder)}
+    n = chosen[item["file"]]
+    with pytest.raises(ValueError, match=rf"Picture {n} .*share-alike"):
+        picture_set.switch_on(folder, [chosen["01_commons.jpg"], n], telegram_images.review_digest(folder))
+    assert load_credits(folder) == before
+
+
+def test_unused_but_unsuitable_photos_are_a_different_problem_from_a_short_pool(db, page, topic):
+    t, folder = topic
+    bot, fake, ref = page
+    db.create_run("missing-star", t["id"])
+    error = scene_planner.coverage_refusal(
+        {"problems": ["a photo shown again: beat 10 repeats beat 1"]},
+        {"unshown": [{"hold_refused": "views", "line": "The fallen star <b>and the torn gold</b>",
+                       "stand_in_refusals": {"detail": 1, "names": 1}}]},
+    )
+    db.update_run("missing-star", "failed", error="MissingAssetsError: " + error)
+    db.record_topic_status(t["id"], "failed")
+    bot.pictures.open(ref)
+    for text in (caption(fake, shown(bot, fake)), queue_page.topic_page(db, folder.parent, ref, None)[0]):
+        assert "shot 10 repeated shot 1" in text and "unused pictures" in text
+        assert "fallen star" not in text and "distinct photos available" not in text
+    db.create_run("later", t["id"])
+    assert not telegram_images.last_picture_shortage(db, t["id"])
+
+
+@pytest.mark.parametrize("pair", ["beat 10 repeats beat 10", "beat 1 repeats beat 2",
+                                  "beat <b>10</b> repeats beat 1", "beat 10 repeats beat 1a"])
+def test_weak_or_malformed_repeat_evidence_does_not_invent_a_shortage(db, pair):
+    tid = db.list_all_topics()[0]["id"]
+    db.create_run("unknown", tid)
+    error = f"MissingAssetsError: Reel photo coverage: a photo shown again: {pair}. " \
+            "Unused photos of the topic are left, but none may stand in for its lines: test. What to do: retry."
+    db.update_run("unknown", "failed", error=error)
+    assert not telegram_images.last_picture_shortage(db, tid)
+
+
+@pytest.mark.parametrize("problems", [
+    "beat 7 repeats beat 6; a photograph on screen over 6 s: beats 6-7 9.0 s",
+    "beat 7 repeats beat 6, beat 9 repeats beat 5",
+    "beat 7 repeats beat 6",
+])
+@pytest.mark.parametrize("unused", [False, True])
+def test_first_verified_pair_is_useful_even_for_a_mixed_failure(db, problems, unused):
+    tid = db.list_all_topics()[0]["id"]
+    db.create_run("mixed", tid)
+    extra = (". Unused photos of the topic are left, but none may stand in for "
+             "“<b>caption</b>. The photo set is too thin (1 distinct photos for 2 photo beats)”") if unused else ""
+    error = f"MissingAssetsError: Reel photo coverage: a photo shown again: {problems}{extra}. What to do: add photos"
+    db.update_run("mixed", "failed", error=error)
+    warning = telegram_images.last_picture_shortage(db, tid)
+    assert "shot 7 repeated shot 6" in warning
+    assert ("unused pictures" in warning) == unused
+    assert all(word not in warning for word in ("caption", "beats", "1 distinct", "shot 9"))

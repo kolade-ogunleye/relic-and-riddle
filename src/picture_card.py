@@ -310,7 +310,7 @@ class PictureCard:
             words = f"❓ {p.number} · people: use it?" if p.state == "people" else f"⚖️ {p.number} · its licence?"
             return {"text": words, "callback_data": f"v2.ask:{ref}:{p.token}"}
         if p.state == "barred":
-            return {"text": f"✕ {p.number} · licence not used", "callback_data": f"v2.pic:{ref}:{p.token}"}
+            return {"text": f"✕ {p.number} · licence not used", "callback_data": f"v2.off:{ref}"}
         return {
             "callback_data": f"v2.pic:{ref}:{p.token}:{'off' if p.state in picture_set.ON else 'on'}",
             **(

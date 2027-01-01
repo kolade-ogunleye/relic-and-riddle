@@ -110,10 +110,15 @@ def pictures(topic_dir: Path, data: dict[str, Any] | None = None) -> list[Pictur
     out = []
     for n, row in enumerate(set_rows(topic_dir, data) + [r for r in review_dropped(topic_dir) if not r.get(OFF)], 1):
         inside = any(row["file"] == im.get("file") for im in data["images"])
-        if not inside:
+        # A dropped picture can still be numbered and offered for restoration.
+        # Show the same rights decision here as on the switch itself.
+        gap = selection_gap(row)
+        if SHARE_ALIKE_GAP in gap:
+            state = "barred"
+        elif not inside:
             state = "off"
-        elif selection_gap(row) and tier(row) in ("topic", "kept", "context", "unchecked"):
-            state = "barred" if SHARE_ALIKE_GAP in selection_gap(row) else "licence"
+        elif gap and tier(row) in ("topic", "kept", "context", "unchecked"):
+            state = "licence"
         elif row["file"] in used:
             state = "people" if _people(row, data) else "used"
         elif tier(row) == "unchecked":
@@ -198,6 +203,10 @@ def switch_on(topic_dir: Path, numbers: list[int], digest: str) -> str:
     numbers = sorted(set(numbers))
     if wrong := [n for n in numbers if n not in listed]:
         raise ValueError(f"There is no picture {wrong[0]} here: the numbers go from 1 to {len(listed)}.")
+    # Check the whole request before keeping any current photo or restoring a dropped one.
+    for n in numbers:
+        if listed[n].state == "barred":
+            raise ValueError(f"Picture {n} has a share-alike licence. No pictures were changed.")
     off = [n for n in numbers if listed[n].state == "off"]
     said = keep_images(topic_dir, kept, digest) if (kept := [n for n in numbers if n not in off]) else ""
     for n in off:

@@ -124,9 +124,29 @@ def _pieces(words: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
     return out
 
 
+_YEAR = r"(?:[1-9]\d{0,3}|[1-9],\d{3})"
+_YEAR_RANGE = re.compile(
+    rf"(?<![^\s('“‘\"]){_YEAR}(?:\s+to\s+|\s*[-‐-―]\s*){_YEAR}\s+({_ERA.pattern})", re.IGNORECASE)
+
+
+def _range_eras(words: Sequence[tuple[str, float]], after: Sequence[str]) -> dict[int, str]:
+    """An explicit trailing era also dates the first year of a range. Check the original punctuation
+    before _pieces removes it, so a slash or sentence break never acts as a dash."""
+    text = " ".join([*(w for w, _ in words), *after])
+    eras = {}
+    for match in _YEAR_RANGE.finditer(text):
+        prefix = text[:match.start()]
+        if re.search(rf"\b{_ERA.pattern}\.?\s*$", prefix, re.IGNORECASE):
+            continue
+        index = len(_pieces([(w, 0.0) for w in prefix.split()]))
+        eras[index] = "BC" if _ERA_BC.match(match[1]) else "AD"
+    return eras
+
+
 def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> list[Said]:
     """Every number the words say, in order: in digits ("2,670", "144-foot", "10 million", "17th") or spelled ("two
     thousand", "seventy-three"), a year with its era. A lone "one" is no number ("by one estimate")."""
+    shared = _range_eras(words, after)
     toks = _pieces(words)
     n = len(toks)
     toks += [(p, math.inf) for p, _ in _pieces([(w, 0.0) for w in after])]
@@ -151,7 +171,7 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
                 j += 1
             value *= _SUFFIX.get(suffix, 1.0)
             before = toks[i - 1][0].lower().rstrip(".,") if i else ""
-            e = era(j) or ("AD" if before in ("ad", "a.d", "ce") else "")
+            e = era(j) or ("AD" if before in ("ad", "a.d", "ce") else shared.get(i, ""))
             out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
             i = j
             continue

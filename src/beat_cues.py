@@ -163,6 +163,12 @@ def _counted(toks: Sequence[tuple[str, float]], i: int, j: int, before: str) -> 
         return True
     if noun in COUNT_UNITS and noun not in {"people", "persons"}:
         return True
+    # Date introductions can extend over a pair, including a single dash-separated token.
+    prior_year = before
+    if before in {"and", "or"} and i >= 2:
+        prior_year = toks[i - 2][0].rstrip(".,")
+    if re.fullmatch(r"[1-9]\d{3}", prior_year):
+        return False
     if before in {"the", "a", "an"}:  # the 1754 census, a 2023 soil study
         return False
     if noun in {"of", "in", "and", "or", "to", "when", "by", "from", "as", "was", "is", "has",
@@ -172,9 +178,16 @@ def _counted(toks: Sequence[tuple[str, float]], i: int, j: int, before: str) -> 
             not first.endswith((".", ",")) and j + 1 < len(toks)
             and toks[j + 1][0].lower() not in {"of", "in", "on", "at", "from", "per", "to"}):
         return False
-    # An unintroduced count can have an intervening modifier ("1754 bronze coins").
-    return any(w.lower().rstrip(".,") in _PEOPLE | {"children", "men", "women", "teeth"}
-               or re.fullmatch(r"[a-z]{3,}s[.,]?", w) for w, _ in toks[j:j + 2])
+    # A count can have several modifiers ("1754 ancient gold coins"). Stop at a clause boundary.
+    for word, _ in toks[j:j + 3]:
+        plain = word.lower().rstrip(".,")
+        if plain in {"in", "on", "at", "with", "when", "and", "or", "was", "is", "has", "the", "a", "an"}:
+            break
+        if plain in _PEOPLE | {"children", "men", "women", "teeth"} or re.fullmatch(r"[a-z]{3,}s[.,]?", word):
+            return True
+        if word.endswith((".", ",")):
+            break
+    return False
 
 
 def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *,

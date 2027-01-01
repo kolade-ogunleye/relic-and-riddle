@@ -1054,6 +1054,8 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         return float(g._ease((t - span[0] + 1 / VIDEO_FPS) / (span[1] - span[0])))      # begun on its first frame
 
     room = ring_room(title, pin, on_plate, width, height, k)
+    # Use the same rim for the entire drop, even as the camera, ripple and target move.
+    ink_edge = region is None and not whole and g._pin_needs_ink(rest, pin, PIN_K * k)
 
     def draw(i: int) -> Image.Image:
         t = i / VIDEO_FPS
@@ -1080,7 +1082,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
             there, ring = marked(t, clock)
             if there > 0:
                 im = g._draw_target(im, site, k, there, ring)
-            im = g._draw_pin(im, site, PIN_K * k, dropped(t, clock))
+            im = g._draw_pin(im, site, PIN_K * k, dropped(t, clock), ink_edge=ink_edge)
         if t < clock.name[0]:
             return im
         down = -WORDS_DROP * k * (1 - share(t, clock.name))

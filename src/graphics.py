@@ -2634,9 +2634,43 @@ def pin_outline(tip: tuple[float, float], k: float = 1.0, sx: float = 1.0, sy: f
     return [(tip[0] + x * sx, tip[1] + y * sy) for x, y in outline]
 
 
-def _draw_pin(im: Image.Image, tip: tuple[float, float], k: float, pose: PinPose) -> Image.Image:
-    """The pin composited at its pose (supersampled 4x, the tip on its sub-pixel place): its contact shadow, INK body,
-    PIN_STROKE GOLD stroke and GOLD inner disc, and its ripple."""
+def _pin_needs_ink(ground: Image.Image, tip: tuple[float, float], k: float) -> bool:
+    """Use the ink silhouette on bright land where its gold outline would blend into the terrain.
+
+    Sample around the resting outline, before the target, shadow and labels are drawn. Keep the
+    gold edge on mixed coasts if ink would disappear against a stretch of water.
+    """
+    import numpy as np
+
+    from . import colour_vision as cv
+
+    pad = math.ceil((PIN_HEAD_D / 2 + PIN_STROKE) * k)
+    x, y = math.floor(tip[0]), math.floor(tip[1])
+    left, top = x - pad, y - math.ceil((PIN_HEIGHT + PIN_STROKE) * k)
+    patch = ground.crop((left, top, x + pad + 1, y + pad)).convert("RGB")
+    mask = Image.new("L", patch.size)
+    ring = pin_outline((tip[0] - left, tip[1] - top), k)
+    ImageDraw.Draw(mask).line([*ring, ring[0]], fill=255, width=max(1, round(PIN_STROKE * k)))
+    pixels = cv.linear(np.asarray(patch)[np.asarray(mask) > 0])
+    gold, ink = cv.linear(brand.GOLD), cv.linear(brand.INK)
+    if not len(pixels):
+        return False
+    needs_ink = False
+    for vision in cv.VISIONS:
+        level = cv.luminance(cv.simulate(pixels, vision))
+        dark = cv.luminance(cv.simulate(ink, vision))
+        if np.mean((level + 0.05) / (dark + 0.05) >= cv.NONTEXT_MIN) < 0.95:
+            return False
+        light = cv.luminance(cv.simulate(gold, vision))
+        median = np.median(level)
+        if (max(light, median) + 0.05) / (min(light, median) + 0.05) < cv.NONTEXT_MIN:
+            needs_ink = True
+    return needs_ink
+
+
+def _draw_pin(im: Image.Image, tip: tuple[float, float], k: float, pose: PinPose,
+              *, ink_edge: bool | None = None) -> Image.Image:
+    """The dropped pin with its contact shadow, ink body, contrasting edge, gold centre and ripple."""
     if not pose.visible:
         return im
     ss = 4
@@ -2662,17 +2696,24 @@ def _draw_pin(im: Image.Image, tip: tuple[float, float], k: float, pose: PinPose
                   width=max(1, round(2 * k * ss)))
     tip_ss = (fx, fy + pose.drop * k * ss)
     body = pin_outline(tip_ss, k * ss, pose.sx, pose.sy)
-    # the GOLD stroke inside the outline, the INK body inside the stroke, the GOLD inner disc on the head's centre
+    # The resting background stays fixed while the pin falls, bounces and ripples.
+    if ink_edge is None:
+        ink_edge = _pin_needs_ink(im, tip, k)
     import cv2
     import numpy as np
     full_m = Image.new("L", layer.size, 0)
     ImageDraw.Draw(full_m).polygon(body, fill=255)
-    stroke = max(1, round(PIN_STROKE * k * ss))
-    er = cv2.erode(np.asarray(full_m), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * stroke + 1, 2 * stroke + 1)))
-    layer.paste((*brand.GOLD, 255), (0, 0), full_m)
-    layer.paste((*brand.INK, 255), (0, 0), Image.fromarray(er))
+    if ink_edge:
+        layer.paste((*brand.INK, 255), (0, 0), full_m)
+    else:
+        stroke = max(1, round(PIN_STROKE * k * ss))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * stroke + 1, 2 * stroke + 1))
+        er = cv2.erode(np.asarray(full_m), kernel)
+        layer.paste((*brand.GOLD, 255), (0, 0), full_m)
+        layer.paste((*brand.INK, 255), (0, 0), Image.fromarray(er))
     hc = (tip_ss[0], tip_ss[1] - (PIN_HEIGHT - PIN_HEAD_D / 2) * k * ss * pose.sy)
-    cr = PIN_CORE_D / 2 * k * ss
+    # Keep the gold visible at phone size when it moves from the rim to the centre.
+    cr = (PIN_CORE_D / 2 + (PIN_STROKE if ink_edge else 0)) * k * ss
     ImageDraw.Draw(layer).ellipse([hc[0] - cr * pose.sx, hc[1] - cr * pose.sy, hc[0] + cr * pose.sx,
                                    hc[1] + cr * pose.sy], fill=(*brand.GOLD, 255))
     small = layer.resize((w, h), Image.LANCZOS)
@@ -7536,6 +7577,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     bare: set[str] = set()   # freeze cycle 8 (M4): marks left off a frame drawn to find a label's own marks
 
     ground_at: dict[float, Image.Image] = {}
+    pin_ink_edge: bool | None = None
     stopped = next(i_ for i_, z_ in enumerate(zooms) if abs(z_ - zooms[-1]) < 1e-9)     # the first frame at rest
 
     def carried(pl: TextPlate, i: int) -> TextPlate:
@@ -7550,6 +7592,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         return min(1.0, max(0, i - stopped + 1) / MAP_CALM_FRAMES)
 
     def draw_frame(i: int, t_at: float | None = None, shutter: bool = True) -> Image.Image:
+        nonlocal pin_ink_edge
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
             t = clip_time(i) if t_at is None else t_at
             zoom = zooms[i]
@@ -7641,7 +7684,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                     im = _draw_target(im, ((site_base[0] - (bw / 2 - cw / 2)) * width / cw,
                                            (site_base[1] - (bh / 2 - ch / 2)) * height / ch), k, ta, (trd, tra))
                 if style == "pin":
-                    im = _draw_pin(im, anchor, k, pin_motion(t))
+                    if pin_ink_edge is None and i >= stopped:
+                        pin_ink_edge = _pin_needs_ink(ground_at[zoom], anchor, k)
+                    im = _draw_pin(im, anchor, k, pin_motion(t), ink_edge=pin_ink_edge)
                 else:
                     s_, rd, ra = dot_motion(t)
                     im = _draw_dot(im, anchor, k, s_, 1.0, (rd, ra))

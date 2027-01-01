@@ -136,7 +136,10 @@ def _range_eras(words: Sequence[tuple[str, float]], after: Sequence[str]) -> dic
     eras = {}
     for match in _YEAR_RANGE.finditer(text):
         prefix = text[:match.start()]
-        if re.search(rf"\b{_ERA.pattern}\.?\s*$", prefix, re.IGNORECASE):
+        # "AD 1479" is explicitly dated. In "1800 CE. 1479–1458 BCE", CE belongs
+        # to the preceding sentence, so only the new range supplies its era.
+        prior = re.search(rf"\b{_ERA.pattern}\.?\s*$", prefix, re.IGNORECASE)
+        if prior and not re.search(rf"\b{_YEAR}\s+{_ERA.pattern}\.\s*$", prefix, re.IGNORECASE):
             continue
         index = len(_pieces([(w, 0.0) for w in prefix.split()]))
         eras[index] = "BC" if _ERA_BC.match(match[1]) else "AD"
@@ -171,7 +174,7 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
                 j += 1
             value *= _SUFFIX.get(suffix, 1.0)
             before = toks[i - 1][0].lower().rstrip(".,") if i else ""
-            e = era(j) or ("AD" if before in ("ad", "a.d", "ce") else shared.get(i, ""))
+            e = era(j) or shared.get(i) or ("AD" if before in ("ad", "a.d", "ce") else "")
             out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
             i = j
             continue

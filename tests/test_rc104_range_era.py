@@ -52,3 +52,10 @@ def test_the_two_explicit_eras_still_work():
     b = _beat("from around 4000 B.C. to 2500 B.C.")
     assert bc.year_said_at(-4000, b) == pytest.approx(0.8)
     assert bc.year_said_at(-2500, b) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("previous", ["1800 BCE.", "1800 CE.", "1800 B.C.", "1800 A.D."])
+def test_a_previous_sentences_era_does_not_claim_the_range(previous):
+    b = _beat(f"In {previous} 1479–1458 BCE.")
+    assert bc.year_said_at(-1479, b) == pytest.approx(1.2)
+    assert bc.year_said_at(1479, b) is None

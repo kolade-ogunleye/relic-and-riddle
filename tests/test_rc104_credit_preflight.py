@@ -39,16 +39,26 @@ def test_ambiguous_credit_skipped_before_lookup_and_download(monkeypatch, tmp_pa
 
 
 def test_cached_line_cannot_reintroduce_a_missing_author(monkeypatch, tmp_path):
+    folder = tmp_path / "beat_images"
+    folder.mkdir()
     rows = []
-    for rec in (BAD, GOOD):
-        path = tmp_path / rec["file"]
+    for rec in (BAD, GOOD, FREE):
+        path = folder / rec["file"]
         _picture(rec["download_url"]).save(path)
         rows.append({**rec, "file": str(path)})
     saved = {BEATS[0]["text"]: {"at": time.time(), "found": rows}}
-    (tmp_path / beat_images.GATE_SEARCH_FILE).write_text(json.dumps(saved), encoding="utf-8")
-    monkeypatch.setattr(beat_images, "source_gaps", lambda *a, **kw: ([], []))
-    paths, found = beat_images.source_gaps_once(BEATS, [1], TOPIC, tmp_path, set())
-    assert paths == [Path(rows[1]["file"])] and [c["title"] for c in found] == ["B"]
+    (folder / beat_images.GATE_SEARCH_FILE).write_text(json.dumps(saved), encoding="utf-8")
+
+    def no_search(beats, gaps, *args, **kwargs):
+        assert gaps == []
+        return [], []
+
+    monkeypatch.setattr(beat_images, "source_gaps", no_search)
+    for current, wanted in ((GOOD, rows[1:]), ({**GOOD, "artist": BAD["artist"]}, rows[2:])):
+        credits.save_credits(folder, {"images": [BAD, current, FREE]})
+        paths, found = beat_images.source_gaps_once(BEATS, [1], TOPIC, folder, set())
+        assert paths == [Path(r["file"]) for r in wanted]
+        assert [c["title"] for c in found] == [r["title"] for r in wanted]
 
 
 def test_replacement_pool_and_cover_exclude_the_held_credit_without_losing_a_good_one(tmp_path):

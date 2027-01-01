@@ -654,7 +654,7 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
     import time
 
     from .atomic_files import write_json
-    from .credits import missing_credit_author
+    from .picture_sources import side_search_ready
     record_file, now, record = Path(work_dir) / GATE_SEARCH_FILE, time.time(), _gate_searches(work_dir)
     first_of: dict[str, int] = {}
     for b in gap_beats:
@@ -665,7 +665,7 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
              if isinstance(c, dict) and c.get("title") not in seen and Path(str(c.get("file") or "")).is_file()]
     if known:
         names, prints = _held(topic)
-        known = [c for c in known if not missing_credit_author(c)
+        known = [c for c in known if side_search_ready(Path(work_dir).parent, c)
                  and not _source_names(c) & names and not _copy_of(c, prints)]
     asked = [b for b, line in line_of.items() if line not in record]
     if len(asked) < len(line_of):

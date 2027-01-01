@@ -1823,16 +1823,21 @@ class MultiFormatGenerator:
         """The deck frame the slide being drawn sits on (_render_state, per thread); 2 when drawn alone."""
         return 2 if int(getattr(_render_state, "heading_frame", 2) or 2) > 1 else 1
 
-    def _heading_lines(self, d, px, heading: str, width: int, two_tone: bool | str = "wrap") -> int:
-        """How many lines a content slide's heading takes at its design scale (the frame it is planned on). A heading
+    def _heading_metrics(self, d, px, heading: str, width: int) -> tuple[int, int]:
+        """Line count and additional space needed between the two lines, in canvas pixels. A heading
         that design scale holds only cut takes the two-line frame (QF-23: the slide steps down its scales whole, or is
         refused, when drawn; the frame is the one its two lines, cut, took before)."""
         try:
-            rows, _ = self._rows(d, px, heading, "", width, "", "", self.CONTENT_HEADING, self.BODY_LINES, two_tone,
+            rows, _ = self._rows(d, px, heading, "", width, "", "", self.CONTENT_HEADING, self.BODY_LINES, "wrap",
                                  1.0, facebook_heading=True)
         except TextFitError:
-            return 2
-        return max(1, sum(1 for r in rows if r["name"] == "heading" and r.get("text")))
+            return 2, 0
+        heads = [r for r in rows if r["name"] == "heading" and r.get("text")]
+        extra = 0
+        if len(heads) == 2:
+            pitch = round(cap_height(heads[0]["font"]) * brand_system.SPEC["lead.display"])
+            extra = max(0, heads[1]["y"] - heads[0]["y"] - pitch)
+        return max(1, len(heads)), extra
 
     def _deck_masthead_form(self, cards, archetypes, photos, total, poll, share, subject, lead) -> str:
         """Freeze cycle 6 (MASTHEAD M1, lander rulings 2026-11-27): the post's ONE masthead form. Both copies' covers
@@ -1863,8 +1868,12 @@ class MultiFormatGenerator:
         return form
 
     def _deck_heading_frame(self, cards: list[dict[str, Any]], archetypes: list[str], facebook: bool) -> int:
-        """The copy's frame (1 or 2 heading lines): 2 when any content slide's heading, as that copy draws it
-        (its words cleaned and typeset as _render_carousel_slide does), takes two lines at its design scale."""
+        return self._deck_heading_layout(cards, archetypes, facebook)[0]
+
+    def _deck_heading_layout(self, cards, archetypes, facebook: bool) -> tuple[int, int]:
+        """Keep the same two kicker positions across a deck. Every two-line content heading reserves
+        the deepest punctuation or accent gap needed on this copy, even if only one slide needs it."""
+        lines, extra = 1, 0
         from .script_engine import facebook_photo_caption, neutral_cues
         clean = facebook_photo_caption if facebook else neutral_cues
         cw = self.CAROUSEL_SIZE[0]
@@ -1877,11 +1886,13 @@ class MultiFormatGenerator:
                 if archetype in self.NON_CONTENT_ARCHETYPES:
                     continue
                 heading = typeset(clean(card.get("heading") or "")).upper()
-                if heading.strip() and self._heading_lines(d, px, heading, cw - 2 * px(self.MARGIN)) > 1:
-                    return 2
+                if heading.strip():
+                    count, gap = self._heading_metrics(d, px, heading, cw - 2 * px(self.MARGIN))
+                    if count > 1:
+                        lines, extra = 2, max(extra, gap)
         finally:
             _render_state.facebook = prev
-        return 1
+        return lines, extra
 
     def _body(self, d, px, body: str, width: int, max_lines: int, size: float, floor: float, trial: bool = False):
         """The body as the slide draws it: (lines, font, shortened). Planned on the design canvas like every fit.
@@ -2002,7 +2013,8 @@ class MultiFormatGenerator:
 
     def _rows(self, d, px, heading: str, body: str, width: int, kicker: str = "", stat: str = "", h_spec=(112, 60),
               b_lines: int = 3, two_tone: bool | str = False, scale: float = 1.0, body_spec=None,
-              facebook_heading: bool = False, referent: str = "", tiers: dict | None = None):
+              facebook_heading: bool = False, referent: str = "", tiers: dict | None = None,
+              heading_extra: int = 0):
         """A slide's text stack, measured (sizes in design px x `scale`; `tiers`: each role's ladder tier, M2-b,
         else the tiers `scale` stepped all roles to): an optional kicker, an optional figure
         (its unit beside it, smaller, in bone), the heading on one or two balanced lines, the body in balanced
@@ -2183,7 +2195,7 @@ class MultiFormatGenerator:
                 # pitch grows by the accent's rise, never the accent into the first line's ink
                 # A comma inside "SCANNED, NOT" hangs below its baseline. Keep the
                 # normal gap between the ink on both lines, including any accent.
-                y += previous_depth + accent_rise(d, line_text, font_h)
+                y += max(heading_extra, previous_depth + accent_rise(d, line_text, font_h))
             y += ch if j == 0 else round(ch * brand_system.SPEC["lead.display"])
             depth = d.textbbox((0, 0), line_text, font=font_h, anchor="ls")[3]
             previous_depth = depth if depth >= ACCENT_RISE_MIN else 0
@@ -2272,6 +2284,8 @@ class MultiFormatGenerator:
             h_spec = self.CONTENT_HEADING
             b_lines = max(b_lines, self.BODY_LINES)
         fixed = {}
+        heading_extra = (getattr(_render_state, "heading_extra", 0)
+                         if content and not getattr(_render_state, "tile_px", None) else 0)
 
         def place(rows):
             """Content slides: rows on absolute baselines (the kicker on kb, the heading's first line on hb, the
@@ -2307,6 +2321,7 @@ class MultiFormatGenerator:
                 # other kicker line, never between them (Aswan s04's diagram: kicker at 1025 between 909 and 1088)
                 pitch = round(cap_height(get_font(brand.DISPLAY_FONT, px.exact(self._deck_size()), role='display_l'))
                               * brand_system.SPEC["lead.display"])
+                pitch += heading_extra
                 lift = -(-over // pitch)
                 shift -= lift * pitch
             out = [dict(r, y=r["y"] + shift) for r in rows]
@@ -2350,7 +2365,7 @@ class MultiFormatGenerator:
                 try:
                     rows, short = self._rows(d, px, heading, body, width, kick, stat, h_spec, b_lines, two_tone,
                                              scale, facebook_heading=content, referent=referent if stat else "",
-                                             tiers=tiers)
+                                             tiers=tiers, heading_extra=heading_extra)
                     if extra:
                         rows = extra(rows, scale, None if tiers is None else tiers["body"])
                 except TextFitError:   # QF-23: the next smaller scale before the copy is refused
@@ -2974,7 +2989,8 @@ class MultiFormatGenerator:
         # room a second heading line would have taken; it never moves the kicker off the deck's line. A heading
         # longer than the deck frame (see place() in _slide_text) takes the two-line frame here too.
         heading = card["heading"].upper()
-        lines = max(self._frame_lines(), self._heading_lines(ImageDraw.Draw(im), px, heading, cw - 2 * px(self.MARGIN)))
+        count, _ = self._heading_metrics(ImageDraw.Draw(im), px, heading, cw - 2 * px(self.MARGIN))
+        lines = max(self._frame_lines(), count)
         top, bottom, k = self._diagram_fit(g.size, box, cw, facebook, lines)
         tag = self._tag(self._get_card_category(card, "diagram"), index)
 
@@ -3131,7 +3147,8 @@ class MultiFormatGenerator:
                                total: int, poll: dict[str, Any], share: str, facebook: bool, tight: bool = False,
                                subject: str = "", heading_frame: int = 2, strip: dict[str, Any] | None = None,
                                lead: str | None = None, window: int = 0, heading_tier: int = 0,
-                               heading_px: float | None = None, masthead_form: str | None = None):
+                               heading_px: float | None = None, masthead_form: str | None = None,
+                               heading_extra: int = 0):
         """One carousel slide and its measured layout: the archetype's own text, then the brand in its band at the
         top-left. Nothing is drawn under Instagram's counter (`protected`). Both copies are free of slide chrome
         (operator, 2026-10-28); `facebook` now changes only the words: the grid copy's slide text says nothing
@@ -3152,6 +3169,7 @@ class MultiFormatGenerator:
         # Per thread: the Instagram and Facebook copies render at once on one generator (PR review, 2026-11-02).
         _render_state.subject = typeset(subject).upper() if i > 0 else ""
         _render_state.facebook = bool(facebook)
+        _render_state.heading_extra = heading_extra
         _render_state.heading_frame = 2 if int(heading_frame or 2) > 1 else 1
         _render_state.heading_tier = 1 if int(heading_tier or 0) > 0 else 0
         _render_state.lead = lead
@@ -3455,10 +3473,10 @@ class MultiFormatGenerator:
                                                script_payload, gate_surface)
             tier = self._deck_heading_tier(cards, archetypes)
 
-            def copy_layout(fb: bool) -> tuple[int, dict[int, dict[str, Any]], list[int]]:
+            def copy_layout(fb: bool) -> tuple[int, int, dict[int, dict[str, Any]], list[int]]:
                 """A copy's heading frame (one for every slide of the copy), its swipe strips and its drawing order."""
                 _render_state.heading_tier = tier   # the frame is measured at the deck's tier
-                frame_ = self._deck_heading_frame(cards, archetypes, fb)
+                frame_, extra_ = self._deck_heading_layout(cards, archetypes, fb)
                 # Instagram's swipe strip (round 4): slide 2 is drawn first, so slide 1's strip meets slide 2's kicker
                 # rule.
                 strips_: dict[int, dict[str, Any]] = {}
@@ -3467,10 +3485,10 @@ class MultiFormatGenerator:
                         and archetypes[1] not in self.NON_CONTENT_ARCHETYPES):
                     order_ = [1, 0] + order_[2:]
                     strips_[1] = {"side": "left"}
-                return frame_, strips_, order_
+                return frame_, extra_, strips_, order_
 
             layouts = {facebook: copy_layout(facebook)}
-            frame, _strips, order = layouts[facebook]
+            frame, heading_extra, _strips, order = layouts[facebook]
             drawn_paths: dict[int, Path] = {}
             # the deck window rule (cycle 0 round 8): how many earlier slides show each slide's photograph
             shown = [None if archetypes[j] == "diagram" else Path(photos[j]) for j in range(total)]
@@ -3482,7 +3500,7 @@ class MultiFormatGenerator:
                 nonlocal diagram   # freeze cycle 7 (M1): a map slide's poster drawn again for its labels is the deck's
                 if fb not in layouts:
                     layouts[fb] = copy_layout(fb)
-                frame, strips, order = layouts[fb]
+                frame, extra, strips, order = layouts[fb]
                 done: dict[int, tuple] = {}
                 strips_now = {k: dict(v) for k, v in strips.items()}
                 for i in order:
@@ -3498,7 +3516,7 @@ class MultiFormatGenerator:
                                 photo=photo, photo_next=photo_next, i=i: self._render_carousel_slide(
                                     archetype, photo, photo_next, card, i, total, poll, share, fb, tight=tight,
                                     subject=subject, heading_frame=frame, strip=strip, lead=lead, window=window,
-                                    heading_tier=tier))
+                                    heading_tier=tier, heading_extra=extra))
                         if archetype != "diagram" or not is_map_poster(photo) or map_source is None:
                             break
                         # freeze cycle 7 (M1): the map's labels judged on this slide as delivered (map_slide_short)
@@ -3590,7 +3608,7 @@ class MultiFormatGenerator:
                 tier = self._deck_heading_tier(cards, archetypes)
                 layouts.clear()
                 layouts[facebook] = copy_layout(facebook)
-                frame, _strips, order = layouts[facebook]
+                frame, heading_extra, _strips, order = layouts[facebook]
                 drawn_deck, deck_step = plan_deck()
             if comparator:
                 j = comparator["slide"] - 1
@@ -3606,7 +3624,7 @@ class MultiFormatGenerator:
                     record_comparator_omitted(script_payload, gate_surface, comparator)
                     layouts.clear()
                     layouts[facebook] = copy_layout(facebook)
-                    frame, _strips, order = layouts[facebook]
+                    frame, heading_extra, _strips, order = layouts[facebook]
                     drawn_deck, deck_step = plan_deck()
                 else:
                     comparator = {**comparator, "drawn": True}
@@ -3632,6 +3650,7 @@ class MultiFormatGenerator:
                                               "index": i,
                                               "total": total, "poll": poll, "share": share, "facebook": facebook,
                                               "subject": subject, "heading_frame": frame, "heading_tier": tier,
+                                              **({"heading_extra": heading_extra} if heading_extra else {}),
                                               "lead": lead,
                                               "window": showing[i],
                                               "masthead_form": getattr(_render_state, "masthead_form", None) or "line",
@@ -5299,6 +5318,7 @@ def redraw_carousel_slide(path: Path, recipe: dict[str, Any], tight: bool = True
                 bool(recipe.get("facebook")), tight=tight, subject=recipe.get("subject") or "",
                 heading_frame=int(recipe.get("heading_frame") or 2), lead=recipe.get("lead"),
                 heading_tier=int(recipe.get("heading_tier") or 0), strip=_redraw_strip(recipe.get("strip"), path),
+                heading_extra=int(recipe.get("heading_extra") or 0),
                 window=int(recipe.get("window") or 0), heading_px=recipe.get("heading_px"),
                 masthead_form=recipe.get("masthead_form") or "line")
             _render_state.tile_px = None

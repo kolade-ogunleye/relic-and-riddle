@@ -334,6 +334,35 @@ def _in_graphics(path: Path | str) -> str:
     return "/".join([*parts[at + 1:-1], clip])
 
 
+def graphic_location(run_dir: Path, clip: str, composition: dict | None) -> str:
+    """Locate the measured drawing. A carousel choice is only a plan, and may use a different poster."""
+    from .carousel_lazy import STAGE
+    from .config import VIDEO_FPS
+    from .multi_format import CAROUSEL_DIAGRAM
+
+    places: list[str] = []
+    spans = (composition or {}).get("scene_frames")
+    for row in spans if isinstance(spans, list) else []:
+        if not isinstance(row, list) or len(row) != 3:
+            continue
+        path, first, past = row
+        if not isinstance(path, str) or _in_graphics(path) != clip:
+            continue
+        if type(first) is int and type(past) is int and 0 <= first < past:
+            places.append(f"video {first / VIDEO_FPS:.2f}–{past / VIDEO_FPS:.2f} s")
+    for folder in (run_dir, run_dir / STAGE):
+        try:
+            plan = json.loads((folder / CAROUSEL_DIAGRAM).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(plan, dict) or not isinstance(plan.get("poster"), str):
+            continue
+        index = plan.get("index")
+        if type(index) is int and index >= 0 and _in_graphics(plan["poster"]) == clip:
+            places.append(f"carousel plan, slide {index + 1}")
+    return ", ".join(dict.fromkeys(places)) or "placement unverified"
+
+
 def used_clips(run_dir: Path | str) -> set[str] | None:
     """The drawings of this run that go out (rc100), as _in_graphics names them: every clip its video shows (the
     composition record beside the master, bound to the master's bytes) and the one its carousel may show. None when no

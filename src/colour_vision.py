@@ -237,5 +237,7 @@ def run_check(run_dir: Path, accent=None) -> list:
         key = (sha256_file(p), tuple(accent) if accent is not None else None)
         if key not in _CACHE:
             _CACHE[key] = check(p, accent)
-        out.append({"graphic": p.name, **_CACHE[key]})
+        # One drawing can recur on several beats. Only its measurements belong in the byte cache.
+        clip = p.relative_to(Path(run_dir) / "graphics").with_suffix(".mp4").as_posix()
+        out.append({"graphic": p.name, "clip": clip, **_CACHE[key]})
     return out

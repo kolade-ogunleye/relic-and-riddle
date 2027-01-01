@@ -47,6 +47,7 @@ def held(text: str, rules: list[Hold]) -> str:
     return ""
 
 
+_SENTENCE_END = re.compile(r"""[.!?…]+["'”’)\]]*\s*""")
 _ANNUAL = re.compile(r"\b(?:annual(?:ly)?|yearly|(?:a|per|each|every)\s+year)\b|/yr\b", re.I)
 _GROUP = re.compile(r"\b(?:combined|together|in all|collectively|across|between them)\b", re.I)
 _AREAS = re.compile(r"\b(?:regions|provinces|districts|countries|territories|sites|mines|quarries)\b", re.I)
@@ -67,7 +68,7 @@ def _group(text: str) -> tuple[str, float | None] | None:
     if mass and areas.end() < mass.start():
         # A bound immediately before a number is part of the quantity ("more than 32 tonnes").
         lead = re.sub(r"\b(?:no )?(?:more|less|fewer) than (?=\d)", "", text[areas.end():mass.start()], flags=re.I)
-        if _CLAUSE_BREAK.search(lead) or sentence_ends.breaks(lead):
+        if _CLAUSE_BREAK.search(lead):
             return None
     if mass and mass.end() < areas.start():
         # A following destination or comparison does not identify who produced the amount.
@@ -104,7 +105,15 @@ def narrowed(text: str, quotes: list[str]) -> str:
     A separate direct estimate with the same figure can support it. Other facts still need normal verification."""
     if not _MASS.search(text) or not any(_ANNUAL.search(q) and _AREAS.search(q) for q in quotes):
         return ""
-    sources = [s for q in quotes for line in q.splitlines() for s in sentence_ends.split(line) if _MASS.search(s)]
+    def claims(copy: str) -> list[str]:
+        return [s for line in copy.splitlines() for s in sentence_ends.split_after(line, _SENTENCE_END)
+                if _MASS.search(s)]
+
+    sources = [s for q in quotes for s in claims(q)]
+    return next((why for claim in claims(text) if (why := _unsupported(claim, sources))), "")
+
+
+def _unsupported(text: str, sources: list[str]) -> str:
     for amount in _amounts(text):
         matching = [s for s in sources if amount in _amounts(s)]
         groups = {scope for s in matching if (scope := _group(s))}

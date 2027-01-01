@@ -59,10 +59,12 @@ def test_a_title_cannot_separate_an_annual_figure_from_its_provinces(quote):
     assert not fact_scope.narrowed("Four provinces together yielded 32,000 tonnes of copper per year.", [quote])
 
 
-@pytest.mark.parametrize("boundary", [". ", ".” ", "\n"])
+@pytest.mark.parametrize("boundary", [". ", ".” ", "\n", ".", ".”"])
 def test_separate_claims_do_not_share_a_reporting_period(boundary):
     quote = f"The four provinces met together each year{boundary}One quarry supplied 32,000 tonnes."
     assert not fact_scope.narrowed("One quarry supplied 32,000 tonnes.", [quote])
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    assert fact_scope.narrowed(quote, [group])
 
 
 @pytest.mark.parametrize("claim", [

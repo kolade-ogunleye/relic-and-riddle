@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
 
-from . import fact_sheet, sentence_ends
+from . import fact_scope, fact_sheet, sentence_ends
 from . import claude_first, free_llm, number_words, prompt_fence, unit_trace
 from .llm import task as llm_task
 from .topic_updates import traps_check
@@ -346,6 +346,10 @@ class Findings(str):
         self = super().__new__(cls, text)
         self.items = tuple(items)
         return self
+
+
+class EditorialHold(Findings):
+    """A final refusal from the deterministic estimate checks, even when no provider was needed."""
 
 
 class FactCheckRefused(ValueError):
@@ -740,10 +744,32 @@ def _carried(sentence: str, fact: dict[str, Any], hit: set[str], name: set[str],
     return False
 
 
+def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
+                   pairs: list[tuple[str, str]]) -> Findings | None:
+    """Apply the same holds to generated, edited and retained copy before calling either model."""
+    subject = fact_scope.context(sheet) + " " + fact_scope.context(payload, (t for _, t in pairs))
+    rules = fact_scope.applicable(subject + " " + str(sheet.get("_held_subject") or ""))
+    quotes = [str(e.get("quote") or "") for f in sheet.get("facts") or [] if isinstance(f, dict)
+              for e in f.get("evidence") or [] if isinstance(e, dict)]
+    quotes.extend(sheet.get("_held_quotes") or [])
+    items = []
+    for where, text in pairs:
+        for line in sentences(" ".join(text.split())):
+            why = fact_scope.held(line, rules) or fact_scope.narrowed(line, quotes)
+            if why:
+                items.append(_finding(line, where, why))
+    if not items:
+        return None
+    summary = "; ".join(f"'{i['claim']}' ({i['where']}, {i['why']})" for i in items)
+    return EditorialHold("Estimate scope: " + summary, items)
+
+
 def confirm_readings(payload: dict[str, Any], sheet: dict[str, Any] | None) -> None:
     """Check retained copy against today's sentence boundaries without asking either model again."""
     if not sheet:
         raise FactCheckRefused("The reviewed copy needs its current fact sheet before it can be used.")
+    if failure := _scope_failure(payload, sheet, surfaces(payload)):
+        raise FactCheckRefused(str(failure), failure.items)
     if not any(f.get("conflicts_with") for f in sheet.get("facts") or [] if isinstance(f, dict)):
         return
     from .reference_facts import with_reference_evidence
@@ -1063,12 +1089,15 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     from .reference_facts import with_reference_evidence
     sheet = with_reference_evidence(sheet, payload)
     pairs = surfaces(payload) if only is None else list(only)
+    full = pairs if alone or only is None else surfaces(payload)
+    if failure := _scope_failure(payload, sheet, full):
+        return False, 0.0, [], failure
     numbers = untraced_numbers(payload, sheet, pairs) if alone else (
         untraced_numbers(payload, sheet) + card_numbers_off_narration(payload))
     # deterministic, on the finished payload (the cover gate above)
     headlines = [] if alone else headline_gate(payload, sheet)
     # rc88's copy checks are advisory: copy_check_note
-    readings = disputed_readings(pairs if alone else surfaces(payload), sheet)
+    readings = disputed_readings(full, sheet)
     shown, converted = unit_trace.in_fact_units(pairs, sheet)   # a faithful conversion read as its fact's figure
     package = _package(shown)
     traces = (payload.get("sentence_trace") or []) if only is None else []
@@ -1244,6 +1273,8 @@ def trace_act(act_text: str, sheet: dict[str, Any], act_number: int, writers: li
               ) -> tuple[bool, list[str], list[str]]:
     """check_act, with the ids of the facts the act's traced claims rest on, in order of first use (doc-S2: an act
     may restate at most a few facts an earlier act told)."""
+    if failure := _scope_failure({}, sheet, [("narration", act_text)]):
+        return False, [f"Act {act_number}: {failure}"], []
     [(_, shown)], converted = unit_trace.in_fact_units([("narration", act_text)], sheet)
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
@@ -1517,6 +1548,8 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
     copy given as context; `alone` as in check: that rest is out already."""
     from .reference_facts import with_reference_evidence
     judged = surfaces(payload) if only is None else list(only)
+    if failure := _scope_failure(payload, sheet, judged if alone or only is None else surfaces(payload)):
+        return "fail", 0.0, [], failure
     if only is not None and not judged:   # nothing to judge (main._verify_final_copy asks no checker then)
         return "pass", 100.0, [], "Edit: no sentence changed or added."
     sheet = with_reference_evidence(sheet, payload)

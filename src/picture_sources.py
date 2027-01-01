@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import image_review, lineage, photo_directions, photo_pool, picture_set, prevoice_lines
-from .credits import load_credits, rights_gap
+from .credits import load_credits, selection_gap
 
 Row = dict[str, Any]
 ERRORS = (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, RecursionError)
@@ -14,7 +14,7 @@ ERRORS = (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, 
 
 def _measured(folder: Path, path: Path, row: Row) -> Row | None:
     """Check the current file even if its saved digest agrees. A renamed or recompressed copy counts once."""
-    if not path.name or path.name != Path(str(row["file"])).name or row.get("hash_error") or rights_gap(row):
+    if not path.name or path.name != Path(str(row["file"])).name or row.get("hash_error") or selection_gap(row):
         return None
     try:
         digest = photo_directions._digest(folder, path)
@@ -106,7 +106,7 @@ def _search_credit(run_dir: Path, hit: Row) -> bool:
     if len(records) != 1:
         return False
     row = records[0]
-    if rights_gap(row) or any(row.get(key) != hit.get(key) for key in (
+    if selection_gap(row) or any(row.get(key) != hit.get(key) for key in (
             "title", "source_url", "license", "license_url", "author", "artist", "url", "provider")):
         return False
     if row.get("hash_error"):
@@ -114,6 +114,35 @@ def _search_credit(run_dir: Path, hit: Row) -> bool:
     digest = photo_directions._digest(folder, source)
     stamps = (row.get("source_sha256"), row.get("sha256"), (row.get("vision_review") or {}).get("sha256"))
     return all(stamp is None or stamp == digest for stamp in stamps)
+
+
+def side_search_ready(run_dir: Path, hit: Row) -> bool:
+    """A pre-voice search result still has its own credit and a matching entry on disk."""
+    try:
+        path = Path(hit["file"])
+        root = _search_root(run_dir, hit)
+        return (path.parent == root and not path.is_symlink() and not selection_gap(hit)
+                and _search_credit(run_dir, hit))
+    except ERRORS:
+        return False
+
+
+def side_reserve(folder: Path, names: list[str], turned: set[str]) -> list[Path]:
+    """The reserve list contains filenames alone. Current credits determine whether they are still usable."""
+    if not names:
+        return []
+    rows = load_credits(folder)["images"]
+    paths = []
+    for name in names:
+        if not isinstance(name, str) or name in turned or Path(name).name != name:
+            continue
+        records = [r for r in rows if r.get("file") == name]
+        if len(records) != 1 or selection_gap(records[0]) or records[0].get("operator_drop"):
+            continue
+        path = folder / name
+        if path.is_file() and not path.is_symlink():
+            paths.append(path)
+    return paths
 
 
 def _screened(topic: Row, folder: Path, names: set[str]) -> set[str]:

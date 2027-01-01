@@ -6054,20 +6054,22 @@ class PipelineCoordinator:
         (prevoice_lines.SIDE_FILE), prepared like the render's own (text and edge screen, prepared_still); a found
         photo is filed under the beat that says its line. ([], []) when none; never raises."""
         from src import prevoice_lines as pl
+        from src import picture_sources
         side = pl.load_side(run_dir)
         if not side:
             return [], []
         try:
             topic_dir = self.visual_engine.assets_dir / topic["id"]
             turned = getattr(self, "_still_turned", set()) or set()
-            stills = [topic_dir / n for n in side.get("reserve") or [] if (topic_dir / n).is_file() and n not in turned]
+            stills = picture_sources.side_reserve(topic_dir, side.get("reserve") or [], turned)
             if stills:
                 stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0,
                                                             about=own_lettering.about(topic))
                 stills = [prepared_still(p) for p in stills]
             have = {c.get("title") for c in beat_credits}
             found = [dict(c) for c in side.get("found") or [] if isinstance(c, dict) and c.get("file")
-                     and Path(c["file"]).is_file() and c.get("title") not in have]
+                     and Path(c["file"]).is_file() and c.get("title") not in have
+                     and picture_sources.side_search_ready(run_dir, c)]
             for cred in found:
                 cred["upscaled"] = str(prepared_still(Path(cred["file"])))
                 cred["beat"] = beat_of_line(beats, cred.get("line") or "") or cred.get("beat")
@@ -9563,8 +9565,6 @@ class PipelineCoordinator:
                                             "among its times on Posting to try once more")
             if float(state.get("next_at") or 0) > time.time():
                 raise fe.RecheckUnavailable(str(state.get("why") or "waiting before the next try"))
-        from src import trace_check
-        models = trace_check.checker_models()
         try:
             rec = fe.run_recheck(payload, approved)
         except fe.RecheckUnavailable as e:
@@ -9577,6 +9577,14 @@ class PipelineCoordinator:
         write_json(path, rec)
         log.info("Fact check of %s made before a code update, checked again under the current rules: %s.",
                  run["run_id"], "passed" if rec.get("passed") else "did not pass")
+        if rec.get("editorial_hold") and not rec.get("passed"):
+            _notice(self, f"🔎 <b>Reel held for a fact correction</b> · "
+                    f"{html.escape(self.db.run_label(run['run_id']))}\n\n"
+                    f"{html.escape(clip_words(str(rec.get('notes') or ''), 360))}",
+                    section="info", key=f"facts-again:{run['run_id']}")
+            return
+        from src import trace_check
+        models = trace_check.checker_models()
         paid = not all("gemini" in str(m).lower() for m in models.values())
         _notice(self, f"🔎 <b>Fact check run again</b> for {html.escape(self.db.run_label(run['run_id']))} before it "
                     "posts (a code update since you approved it): trace check "

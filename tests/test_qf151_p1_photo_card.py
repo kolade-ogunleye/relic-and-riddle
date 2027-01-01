@@ -172,6 +172,23 @@ def test_the_photo_is_a_reviewed_real_one_of_the_facts_subject_never_the_runs_ow
     monkeypatch.undo()
 
 
+def test_a_card_skips_a_photo_whose_formatted_credit_drops_its_author(setup, tmp_path):
+    from test_r3_fixes_b import _CORBRIDGE
+
+    from src import credits
+
+    run = setup.get_run(_run(setup))
+    folder = tmp_path / "assets" / run["topic_id"]
+    current = credits.load_credits(folder)
+    row = next(r for r in current["images"] if r["file"] == "01_commons.jpg")
+    row.update(artist=_CORBRIDGE["artist"], license="CC BY 4.0", license_url="https://example.org/license",
+               source_url="https://example.org/one", attribution_required=True)
+    credits.save_credits(folder, current)
+    photos, left = pc.fitting_photos(setup, run, run["topic_id"])
+    assert [Path(p["path"]).name for p in photos] == ["02_commons.jpg"]
+    assert any("01_commons.jpg" in note and "author missing from credit" in note for note in left)
+
+
 def test_a_photo_another_post_showed_is_not_used_and_a_fact_needs_a_photo_of_its_own_subject(setup, tmp_path):
     db = setup
     run = db.get_run(_run(db))

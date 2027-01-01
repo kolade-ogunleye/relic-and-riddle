@@ -654,6 +654,7 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
     import time
 
     from .atomic_files import write_json
+    from .picture_sources import side_search_ready
     record_file, now, record = Path(work_dir) / GATE_SEARCH_FILE, time.time(), _gate_searches(work_dir)
     first_of: dict[str, int] = {}
     for b in gap_beats:
@@ -664,7 +665,8 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
              if isinstance(c, dict) and c.get("title") not in seen and Path(str(c.get("file") or "")).is_file()]
     if known:
         names, prints = _held(topic)
-        known = [c for c in known if not _source_names(c) & names and not _copy_of(c, prints)]
+        known = [c for c in known if side_search_ready(Path(work_dir).parent, c)
+                 and not _source_names(c) & names and not _copy_of(c, prints)]
     asked = [b for b, line in line_of.items() if line not in record]
     if len(asked) < len(line_of):
         log.info("Gap pictures: beat(s) %s searched within the last day; %d photo(s) found then.",
@@ -813,7 +815,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     names = _topic_names(topic)
     held_names, held = _held(topic)
     from . import own_lettering
-    from .credits import is_share_alike, share_alike_kept
+    from .credits import is_share_alike, missing_credit_author, share_alike_kept
     share_alike = share_alike_kept()
     unasked: set[int] = set()   # beats whose search was cut short: a source, a download or the look not to be had
     for item in items:
@@ -882,6 +884,9 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         break
                     form = cand.pop("widened", "")   # the wider search that found it (commons.search_widened), if any
                     if cand["title"] in seen or cand["relevance"] <= 0:
+                        continue
+                    if missing_credit_author(cand):
+                        log.info("Beat %d: author missing from credit, skipping before inspection.", item.beat)
                         continue
                     if _source_names(cand) & held_names:   # the topic has this file already: the next one, no download
                         log.info("Beat %d: %r is a photo the topic has; not fetched.", item.beat, cand["title"][:70])

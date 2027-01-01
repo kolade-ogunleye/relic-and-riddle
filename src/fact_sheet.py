@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from .config import DATA_DIR
-from . import fact_descriptions, fact_quantities, free_llm, prompt_fence, topic_subject
+from . import fact_descriptions, fact_quantities, fact_scope, free_llm, prompt_fence, topic_subject
 from .topic_store import LOADED, STAMP
 from .llm import research_with_evidence, structured_call, task as llm_task
 from .models import FactSheetDraft, Source
@@ -291,8 +291,7 @@ def needs_research(topic: dict[str, Any], deep: bool = False) -> bool:
         return True
     try:
         saved = load(topic["id"], deep=True) if deep else load(topic["id"])
-        return not (saved and not outdated(saved, topic) and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS
-                    and topic_subject.trimmed(saved, topic, MIN_VERIFIED_FACTS) is not None)
+        return not (saved and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS and on_subject(saved, topic))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         log.warning("Fact sheet %s could not be read (%s).", topic.get("id"), e)
         return True
@@ -429,7 +428,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
                               FactSheetDraft, effort="high", max_tokens=DEEP_MAX_TOKENS if deep else 12000)
     pass_on(wrote)   # the caller's own watch sees it too
     prompt_fence.check_reply(draft, mark)
-    facts, dropped = _apply_rules(draft.facts, quotes, auto_hedge=True, key_facts=key_facts)
+    facts, dropped = _apply_rules(draft.facts, quotes, auto_hedge=True, key_facts=key_facts, topic=topic)
     draft_cards = draft.cards
     # Facts dropped only for weak sourcing get one targeted search for a second, stronger source
     # (e.g. a well-known date that the broad search happened to find on a single travel site).
@@ -451,7 +450,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
             FactSheetDraft, effort="medium", max_tokens=4000)
         prompt_fence.check_reply(retry, mark)
         recovered, still = _apply_rules([f for f in retry.facts if f.id in {w.id for w in weak}], quotes,
-                                        auto_hedge=True, key_facts=key_facts)
+                                        auto_hedge=True, key_facts=key_facts, topic=topic)
         facts += recovered
         dropped = [d for d in dropped if d[0] not in {f["id"] for f in recovered}]
         log.info("Fact sheet: shore-up search recovered %d of %d weakly sourced facts.", len(recovered), len(weak))
@@ -562,7 +561,7 @@ def _asked_again(topic: dict[str, Any], facts: list[dict[str, Any]], quotes: lis
     candidates = [f for f in draft.facts if not f.conflicts_with and f.id not in conflicts and f.key_fact in asked]
     for f in candidates:
         f.id = f"K{f.key_fact}"
-    found, _ = _apply_rules(candidates, [quotes[q] for q in at], auto_hedge=True, key_facts=key_facts)
+    found, _ = _apply_rules(candidates, [quotes[q] for q in at], auto_hedge=True, key_facts=key_facts, topic=topic)
     have = {f["id"] for f in facts}
     kept = {f["id"]: f for f in found if f.get("key_fact") in asked and f["id"] not in have
             and not f["disputed"] and not f["hedge"]}
@@ -595,15 +594,23 @@ def best_facts_note(sheet: dict[str, Any]) -> str:
               "opening.") if best else ""
 
 
-def _apply_rules(draft_facts, quotes: List[dict], auto_hedge: bool = False, key_facts: list[Any] | None = None):
+def _apply_rules(draft_facts, quotes: List[dict], auto_hedge: bool = False, key_facts: list[Any] | None = None,
+                 *, topic: dict[str, Any] | None = None):
     """The deterministic evidence rules. Returns (kept facts, [(id, reason dropped)]). A fact given as one of the
     topic's `key_facts` is marked so only when its cited quotes say so (free_evidence.states)."""
     from .free_evidence import states
     facts, dropped = [], []
+    draft_facts = list(draft_facts)
+    rules = fact_scope.applicable(fact_scope.context(topic or {}, (f.statement for f in draft_facts)))
     for f in draft_facts:
         cited = [quotes[i - 1] for i in f.quote_ids if 1 <= i <= len(quotes)]
         if not cited:
             dropped.append((f.id, "no valid evidence quote"))
+            continue
+        conflict = fact_scope.held(f.statement, rules) or fact_scope.held(f.hedge, rules) or fact_scope.narrowed(
+            f.statement, [q["quote"] for q in cited])
+        if conflict:
+            dropped.append((f.id, conflict))
             continue
         quote_numbers = [n for q in cited for n in numbers_in(q["quote"])]
         unsupported = [n for n in numbers_in(f.statement) if not _number_supported(n, quote_numbers)]
@@ -909,7 +916,12 @@ def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] |
     if outdated(sheet, topic):
         log.info("Fact sheet %s was built from another version of the topic's record.", topic.get("id"))
         return None
-    out = topic_subject.trimmed(sheet, topic, MIN_VERIFIED_FACTS)
+    safe = fact_scope.filtered(sheet, topic)
+    if safe is not sheet and len(safe["facts"]) < MIN_VERIFIED_FACTS:
+        return None
+    out = topic_subject.trimmed(safe, topic, MIN_VERIFIED_FACTS)
+    if out is not None:
+        out = _without_cards_on(out, _left_out_ids(sheet, out))
     if out is not None and len(out["facts"]) < len(sheet.get("facts") or []):
         log.info("Fact sheet %s: %d facts left out for this run (%s).", topic.get("id"),
                  len(sheet["facts"]) - len(out["facts"]), topic_subject.OFF_SUBJECT_REASON)
@@ -947,7 +959,8 @@ def used_sheet(topic_id: str, topic: dict[str, Any] | None = None, sheet: dict[s
     topic = topic or topic_record(topic_id)
     if topic and outdated(sheet, topic):
         return None
-    used = topic_subject.left_in(sheet, topic) if topic else sheet
+    safe = fact_scope.filtered(sheet, topic or {"id": topic_id})
+    used = topic_subject.left_in(safe, topic) if topic else safe
     return _without_cards_on(used, _left_out_ids(sheet, used))
 
 

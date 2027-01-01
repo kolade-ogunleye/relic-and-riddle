@@ -827,11 +827,20 @@ def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
     wanted = ([] if own else [("its source link", source)]) + (
         [] if _PUBLIC_DOMAIN.match(licence) and licence_url != "Unknown" else [("its licence link", licence_url)])
     lacking = [what for what, value in wanted if value == "Unknown" or _credit_url(value) != value]
-    if (item["kind"] == "image" and fields[0].removeprefix("📷").strip() == AUTHOR_AT_SOURCE
-            and _names_someone(record)):
+    if item["kind"] == "image" and _omitted_author(fields[0], record):
         lacking.insert(0, "its author (the source names one: check the credit"
                           + (f"{hold_advice.AUTHOR_REGENERATE})" if regenerate else ")"))
     return " and ".join(lacking)
+
+
+def _omitted_author(field: str, record: dict[str, Any]) -> bool:
+    return field.removeprefix("📷").strip() == AUTHOR_AT_SOURCE and _names_someone(record)
+
+
+def missing_credit_author(record: dict[str, Any]) -> bool:
+    """The actual formatted photo line would omit an author the source appears to name (N22)."""
+    line = asset_attribution(record)
+    return bool(line) and _omitted_author(line.partition(" | ")[0], record)
 
 
 def _names_someone(record: dict[str, Any]) -> bool:
@@ -1822,10 +1831,16 @@ def rights_gap(rec: dict[str, Any], share_alike: bool = False) -> str:
         return gap
     # the name its credit prints (author_name): never "Unknown". A source that names someone the artist field's
     # parser cannot read (dev Corbridge photo: "Corbridge Roman Town Museum: ... by Michael Garlick") is not unknown:
-    # it stays usable and its credit is held for a person to check (incomplete_credit), as before
+    # its licence is unchanged. selection_gap sets it aside before use and incomplete_credit still checks it.
     if not named_author(rec) and not _names_someone(rec):
         return "author unknown"
     return "" if rec.get("title") else "no title"
+
+
+def selection_gap(rec: dict[str, Any], share_alike: bool = False) -> str:
+    """A photo can have rights evidence and still need a credit correction before automatic use."""
+    gap = rights_gap(rec, share_alike=True) if share_alike else rights_gap(rec)
+    return gap or ("author missing from credit" if missing_credit_author(rec) else "")
 
 
 def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -> bool:

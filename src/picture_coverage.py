@@ -489,7 +489,7 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
         saved = _detail_answer(crop, {**hit["look"], "checked": True})
         if (not saved.get("failed") and all(hit.get(k) == saved.get(k) for k in (
                 "fits", "grade", "topic", "reason", "foreground"))):
-            return picture_match.checked_fit({**saved, "key": key, "cached": True}, line, evidence)
+            return picture_match.checked_fit({**saved, "key": key, "cached": True}, line, evidence, subject)
     if known_only or not crop_looks_left(run_dir, extra=extra):
         return None
     # Lost or altered source records can change the cache key. A new answer cannot repair them.
@@ -507,7 +507,7 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
     if answer.get("failed"):
         return answer
     cache[key] = {**answer, "key": key, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
-    return picture_match.checked_fit({**answer, "key": key, "cached": False}, line, evidence)
+    return picture_match.checked_fit({**answer, "key": key, "cached": False}, line, evidence, subject)
 
 
 def _detail_answer(crop: Path, look: dict[str, Any]) -> dict[str, Any]:

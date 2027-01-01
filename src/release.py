@@ -1031,9 +1031,8 @@ def _colour_vision_checks(run_dir: Path, composition: dict | None = None) -> lis
     def drawing(result):
         from .graphic_repair import graphic_location
 
-        kind = result["graphic"].removeprefix("graphic_").split(".")[0].replace("_", " ")
         place = graphic_location(run_dir, result["clip"], composition) if result.get("clip") else "placement unverified"
-        return f"{kind} graphic ({place})"
+        return f"{result['graphic']} ({place})"
 
     bad = [(r, p) for r in results for p in r["pairs"] if not p["pass"]]
     if bad:

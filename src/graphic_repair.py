@@ -330,6 +330,8 @@ def _in_graphics(path: Path | str) -> str:
     if at is None:
         return ""
     name = parts[-1]
+    if name in (".", ".."):
+        return ""
     clip = name[:name.index(".mp4") + 4] if ".mp4" in name else str(Path(name).with_suffix(".mp4"))
     return "/".join([*parts[at + 1:-1], clip])
 
@@ -342,13 +344,19 @@ def graphic_location(run_dir: Path, clip: str, composition: dict | None) -> str:
 
     places: list[str] = []
     spans = (composition or {}).get("scene_frames")
+    scenes = (composition or {}).get("scenes")
+    known = {s.replace("\\", "/") for s in scenes if isinstance(s, str)} if isinstance(scenes, (list, dict)) else set()
+    # _in_graphics deliberately maps sidecars to clips for the gate. A location needs the media itself.
+    suffix = "/graphics/" + clip
+    poster = suffix.removesuffix(".mp4") + ".jpg"
     for row in spans if isinstance(spans, list) else []:
         if not isinstance(row, list) or len(row) != 3:
             continue
         path, first, past = row
-        if not isinstance(path, str) or _in_graphics(path) != clip:
+        media = path.replace("\\", "/") if isinstance(path, str) else ""
+        if media not in known or not ("/" + media).endswith((suffix, poster)):
             continue
-        if type(first) is int and type(past) is int and 0 <= first < past:
+        if type(first) is int and type(past) is int and 0 <= first < past <= 2**31 - 1:
             places.append(f"video {first / VIDEO_FPS:.2f}–{past / VIDEO_FPS:.2f} s")
     for folder in (run_dir, run_dir / STAGE):
         try:
@@ -358,7 +366,7 @@ def graphic_location(run_dir: Path, clip: str, composition: dict | None) -> str:
         if not isinstance(plan, dict) or not isinstance(plan.get("poster"), str):
             continue
         index = plan.get("index")
-        if type(index) is int and index >= 0 and _in_graphics(plan["poster"]) == clip:
+        if type(index) is int and 0 < index < 2**31 and ("/" + plan["poster"].replace("\\", "/")).endswith(poster):
             places.append(f"carousel plan, slide {index + 1}")
     return ", ".join(dict.fromkeys(places)) or "placement unverified"
 

@@ -19,11 +19,48 @@ _MATERIAL = re.compile(r"^Description: (?:[^\n]*[,;]\s*)?animal remains\s*(?:[,;
 _EMPTY_OBJECT = re.compile(
     r"^(?:one|an?|this|that|the)\s+(?:(?:cat[-\u2010\u2011 ]shaped|cat|pictured|wrapped)\s+){0,3}"
     r"(?:mummy|bundle|packet|specimen),?\s+(?:(?:shown|pictured)\s+here\s+)?"
+    r"(?:(?:at|in|from)\s+(?:the\s+)?(?P<museum>(?:[\w’'-]+\s+){1,6}museum"
+    r"(?:\s+of\s+(?:[\w’'-]+\s+){0,5}[\w’'-]+)?),?\s+)?"
     r"(?:(?:with|has|had|holds?|held|contains?|contained)\s+no\s+"
     r"(?:animal\s+material|(?:animal\s+)?remains|(?P<bones>bones?))|(?:is|was)\s+empty)"
     # A bare absence or the specific identification in #122. A longer phrase
     # like 'no bones missing' or 'empty of gold' needs the normal visual check.
     r"(?:\s+inside)?(?:,?\s+(?:has been|was)\s+called\s+an?\s+(?:elaborate\s+)?fake)?[.!]?$", re.I)
+
+
+def _documented(museum: str, evidence: str, bones: bool) -> bool:
+    """Read only the source record. The reviewer's visual guess cannot establish hidden contents."""
+    title = next((s for s in evidence.splitlines() if s.startswith("Title: ")), "")
+    description = next((s.removeprefix("Description: ") for s in evidence.splitlines()
+                        if s.startswith("Description: ")), "")
+    institution = " ".join(museum.split()).casefold()
+    if not re.search(rf"\b{re.escape(institution)}\b", title, re.I) or re.search(
+            r"\b(?:replica|copy|reproduction|unlike)\b", title, re.I):
+        return False
+    record = _EMPTY_OBJECT.fullmatch(description)
+    if not record or (record["museum"] and record["museum"].casefold() != institution):
+        return False
+    if bones:
+        return bool(record["bones"])
+    return bool(re.search(r"\bno (?:animal (?:remains|material)|remains)\b", description, re.I))
+
+
+def _specimen_conflict(line: str, evidence: str) -> str:
+    if not re.search(r"\b(?:mummy|bundle|packet|specimen)\b", line, re.I):
+        return ""
+    from .trace_check import sentences
+
+    for sentence in sentences(line):
+        match = _EMPTY_OBJECT.fullmatch(sentence.strip())
+        if not match:
+            continue
+        if _MET_CAT.search(evidence):
+            return "The Met 552443 contains animal remains (a cat skeleton)."
+        if not match["bones"] and _MATERIAL.search(evidence):
+            return "The archive lists animal remains among the materials of this object."
+        if match["museum"] and not _documented(match["museum"], evidence, bool(match["bones"])):
+            return "The archive does not confirm the named museum and the contents of this object."
+    return ""
 
 
 def checked_fit(answer: dict[str, Any], line: str, evidence: str) -> dict[str, Any]:
@@ -32,15 +69,8 @@ def checked_fit(answer: dict[str, Any], line: str, evidence: str) -> dict[str, A
     Keep the raw look in the cache. A claim about a sample does not identify
     this specimen, and animal material on its own is not proof of bones.
     """
-    cat = _MET_CAT.search(evidence)
-    if not cat and not _MATERIAL.search(evidence):
+    if not (reason := _specimen_conflict(line, evidence)):
         return answer
-    from .trace_check import sentences
-    if not any((m := _EMPTY_OBJECT.fullmatch(s.strip())) and (cat or not m["bones"])
-               for s in sentences(line)):
-        return answer
-    reason = ("The Met 552443 contains animal remains (a cat skeleton)." if cat
-              else "The archive lists animal remains among the materials of this object.")
     # A crop marked off-topic excludes the whole source on later lines.
     # Keep that independent judgement, including any genuine off-topic refusal.
     result = {**answer, "line": "against", "fits": False, "reason": reason}

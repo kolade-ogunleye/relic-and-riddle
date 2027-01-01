@@ -6,7 +6,8 @@ from pathlib import Path
 # Use the same names as the planner. Keep all names and explanations shown in chat under our control.
 _LABELS = {"numbers": "Numbers", "cross-section": "Cross-section", "route": "Route", "map": "Map",
            "timeline": "Timeline", "scale": "Scale", "labels": "Photo labels", "thennow": "Then and now"}
-_REFUSALS = {"no supported figure", "layout check failed", "drawing failed", "no drawing returned"}
+_TOO_FEW_YEARS = "needs two distinct narrated years"
+_REFUSALS = {"no supported figure", "layout check failed", "drawing failed", "no drawing returned", _TOO_FEW_YEARS}
 
 
 def _dates(events, words):
@@ -22,6 +23,15 @@ def _dates(events, words):
         return None
     narration = Beat(0.0, tuple((str(w["word"]), float(w["start"])) for w in words))
     return sum(year_said_at(year, narration) is not None for year in years), len(years)
+
+
+def timeline_omission(events, script, words):
+    """Check a Reel plan before drawing its poster. The recorded narration wins on a reused script.
+    Without a recording, only check the script text. A standalone design preview can have neither."""
+    if not words and script:
+        words = [{"word": word, "start": 0.0} for word in script.split()]
+    dates = _dates(events, words)
+    return _TOO_FEW_YEARS if dates and dates[0] < 2 else None
 
 
 def record(payload, built, available, shots, refused, words=()):

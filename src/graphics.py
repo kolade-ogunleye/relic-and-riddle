@@ -17339,8 +17339,17 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     if place:
         jobs.append(("map", lambda: render_map(place, out_of("map"), width=width, height=height)))
     if drawn.get("timeline"):
-        jobs.append(("timeline", lambda: render_timeline(drawn["timeline"], out_of("timeline"), width=width,
-                                                         height=height, photo=photo)))
+        from .graphic_log import timeline_omission
+        reason = None
+        if beat is None and is_reel(width, height) and (only is None or "timeline" in only):
+            reason = timeline_omission(drawn["timeline"], payload.get("narration_script"), words)
+        if reason:
+            log.info("Timeline omitted (%s).", reason)
+            if graphic_refusals is not None:
+                graphic_refusals["timeline"] = reason
+        else:
+            jobs.append(("timeline", lambda: render_timeline(drawn["timeline"], out_of("timeline"), width=width,
+                                                             height=height, photo=photo)))
     if drawn.get("scale_fact"):
         from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
         signed_ev = evidence_figures(payload)

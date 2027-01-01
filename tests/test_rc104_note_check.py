@@ -121,6 +121,18 @@ def test_a_separate_shot_cue_can_follow_a_prohibition(monkeypatch, cue):
     notes.check(request(first + " " + cue), copy(GENERAL), SHEET)
 
 
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("cue", ["Keep the caption box off the labels",
+                                 "Whenever the words say peninsula, show the map"])
+def test_position_and_timing_can_precede_or_follow_a_wording_order(monkeypatch, first, cue):
+    order = "never claim fraud"
+    picture = item("visual", order=cue if first else "and " + cue + ".", where="", words="", why="Timing.")
+    writing = item(order="and " + order + "." if first else order, words=GENERAL, why="No fraud.")
+    items = [picture, writing] if first else [writing, picture]
+    reply(monkeypatch, *items)
+    notes.check(request(" ".join(row["order"] for row in items)), copy(GENERAL), SHEET)
+
+
 @pytest.mark.parametrize("reason", ["facts", "hook", "cover", "pacing", "pictures", "other", "sound", "voice", ""])
 @pytest.mark.parametrize("text", [NOTE, "Weight: do not say 1,200 short tons.",
                                   "Please mention Paris.", "Don't call the heads masks.",

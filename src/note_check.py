@@ -285,9 +285,9 @@ def _surface(order: str) -> str:
     return ""
 
 
+_LEAD = re.compile(r"^[,;:\s]*(?:(?:and|then|but|instead)\s+)*(?:please\s+)?(?:(?:do not|don't|never)\s+)?")
 _SHOT_ACTION = re.compile(
-    r"^[,;:\s]*(?:(?:and|then|but|instead)\s+)*(?:please\s+)?(?:(?:do not|don't|never)\s+)?"
-    r"(?:show|use|move|place|cut|pan|zoom|hold|play|mute|fade|crop|swap|replace|remove|skip|hide|avoid)\b")
+    r"(?:show|use|move|keep|place|cut|pan|zoom|hold|play|mute|fade|crop|swap|replace|remove|skip|hide|avoid)\b")
 
 
 def _shot_only(order: str, line: str) -> bool:
@@ -300,16 +300,17 @@ def _shot_only(order: str, line: str) -> bool:
     if _ORDER.search(part) or _COPY.search(part):
         return False
     whole = _plain(line)
-    if not (_ORDER.search(whole) or _COPY.search(whole)):
-        return True
     # A verb cut from 'the photos show ...' is not a separate imperative.
     start = whole.find(part)
     if start < 0 or whole.rfind(part) != start:
         return False
-    boundary = (not start or whole[:start].rstrip().endswith((",", ";", ":"))
+    if not (_ORDER.search(whole[:start]) or _COPY.search(whole[:start])):
+        return True
+    boundary = (whole[:start].rstrip().endswith((",", ";", ":"))
                 or re.match(r"(?:[,;]|(?:and|then|but|instead)\b)", part)
                 or re.search(r"\b(?:and|then|but|instead)\s*$", whole[:start]))
-    return bool(boundary and _SHOT_ACTION.match(_outside(part)))
+    action = _LEAD.sub("", _outside(part))
+    return bool(boundary and (_SHOT_ACTION.match(action) or _CUE.match(action)))
 
 
 def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> list[str]:

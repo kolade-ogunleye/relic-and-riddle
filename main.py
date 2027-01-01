@@ -9563,8 +9563,6 @@ class PipelineCoordinator:
                                             "among its times on Posting to try once more")
             if float(state.get("next_at") or 0) > time.time():
                 raise fe.RecheckUnavailable(str(state.get("why") or "waiting before the next try"))
-        from src import trace_check
-        models = trace_check.checker_models()
         try:
             rec = fe.run_recheck(payload, approved)
         except fe.RecheckUnavailable as e:
@@ -9577,6 +9575,14 @@ class PipelineCoordinator:
         write_json(path, rec)
         log.info("Fact check of %s made before a code update, checked again under the current rules: %s.",
                  run["run_id"], "passed" if rec.get("passed") else "did not pass")
+        if rec.get("editorial_hold") and not rec.get("passed"):
+            _notice(self, f"🔎 <b>Reel held for a fact correction</b> · "
+                    f"{html.escape(self.db.run_label(run['run_id']))}\n\n"
+                    f"{html.escape(clip_words(str(rec.get('notes') or ''), 360))}",
+                    section="info", key=f"facts-again:{run['run_id']}")
+            return
+        from src import trace_check
+        models = trace_check.checker_models()
         paid = not all("gemini" in str(m).lower() for m in models.values())
         _notice(self, f"🔎 <b>Fact check run again</b> for {html.escape(self.db.run_label(run['run_id']))} before it "
                     "posts (a code update since you approved it): trace check "

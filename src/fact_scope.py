@@ -54,6 +54,8 @@ _MASS = re.compile(r"\b(?:tonnes?|tons?|pounds?|lbs?|kg|kilograms?|ounces?)\b", 
 _DIGITS = re.compile(r"(?<![\d.,])\b(\d+(?:[,\s]\d{3})*(?:\.\d+)?)\s*(" + _MASS.pattern + ")", re.I)
 _SEPARATE = re.compile(r"\b(?:each of|(?:each|per|every) (?:region|province|district|country|site|mine|quarry)|"
                        r"apiece)\b", re.I)
+_CLAUSE_BREAK = re.compile(r"\b(?:and|but|then|which|before|after|than|compared|versus|unlike|whereas|"
+                           r"rather|twice|less|more|exceeding|surpassing)\b|;|\.(?!\d)", re.I)
 
 
 def _group(text: str) -> tuple[str, float | None] | None:
@@ -62,9 +64,14 @@ def _group(text: str) -> tuple[str, float | None] | None:
     if not areas or not _ANNUAL.search(text) or not _GROUP.search(text) or _SEPARATE.search(text):
         return None
     mass = _MASS.search(text)
-    if mass and re.search(r"\b(?:and|but|then|which|before|after)\b|[;.]",
-                          text[min(mass.end(), areas.end()):max(mass.start(), areas.start())], re.I):
+    if mass and _CLAUSE_BREAK.search(text[min(mass.end(), areas.end()):max(mass.start(), areas.start())]):
         return None
+    if mass and mass.end() < areas.start():
+        # A following destination or comparison does not identify who produced the amount.
+        tail = _ANNUAL.sub("", text[mass.end():areas.start()]).strip(" ,")
+        if not re.fullmatch(r"(?:(?:combined|in total)\s+)?(?:across|from|for|in|by)\s+"
+                            r"(?:(?:the|all)\s+)?(?:\d+|[a-z-]+)", tail, re.I):
+            return None
     before = text[:areas.start()].strip()
     digits = re.search(r"\b(\d+)$", before)
     n = next((w.readings[0] for w in number_words.said(text) if w.after.casefold() == areas[0].casefold()), None)
@@ -77,9 +84,16 @@ def _amounts(text: str) -> set[tuple[float, str]]:
         return {"lb": "pound", "kg": "kilogram"}.get(singular, singular)
 
     # number_words handles scales and spelled-out quantities. It intentionally skips plain digits.
+    text = re.sub(r"\bmetric\s+tons?\b", "tonnes", text, flags=re.I)
     digits = {(float(re.sub(r"[,\s]", "", n)), unit(u)) for n, u in _DIGITS.findall(text)}
     return digits | {(value, unit(n.after)) for n in number_words.said(text)
                      if _MASS.fullmatch(n.after) for value in n.readings}
+
+
+def _wording(text: str) -> str:
+    """Compare direct support with equivalent year markers, retaining the subject and action."""
+    words = " ".join(_ANNUAL.sub("annually", text.casefold().strip(" .")).split())
+    return re.sub(r"^(?:the|a|an) ", "", words)
 
 
 def narrowed(text: str, quotes: list[str]) -> str:
@@ -94,7 +108,7 @@ def narrowed(text: str, quotes: list[str]) -> str:
         if not groups or _group(text) in groups:
             continue
         # A second quote about a different object with the same weight does not support this claim.
-        if not any(text.casefold().strip(" .") == s.casefold().strip(" .") for s in matching):
+        if not any(_wording(text) == _wording(s) for s in matching):
             return "The cited quantity is an annual estimate for multiple areas. Keep both limits or omit it."
     return ""
 

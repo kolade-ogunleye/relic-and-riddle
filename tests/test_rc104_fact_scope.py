@@ -191,3 +191,53 @@ def test_deterministic_refusals_are_final_and_never_attributed_to_a_provider(mon
     assert second_check.made_by(tmp_path) == "editorial hold"
     assert "33.78" in second_check.why_failed(tmp_path)
     assert not agreeable
+
+
+def test_an_explicit_correction_and_a_separate_direct_source_are_not_conflicts():
+    explicit = ("Pliny's figure of 20,000 Roman pounds a year refers to three regions combined, "
+                "not to Las Médulas alone.")
+    trace_check.confirm_readings({"caption": explicit}, sheet_for(REGIONAL))
+    regional = "The four provinces together yielded 32,000 tonnes a year."
+    direct = "One quarry yielded 32,000 tonnes a year."
+    for period in ("each year", "annually", "per year"):
+        assert rules(direct.replace("a year", period), regional + " " + direct)[0]
+    for claim in ("One quarry yielded 32,000 tonnes a year, more than the four provinces combined.",
+                  "One quarry yielded 32,000 tonnes a year compared with the four provinces combined.",
+                  "Each of the four provinces yielded 32,000 tonnes a year."):
+        assert not rules(claim, regional)[0]
+
+
+def test_a_regional_figure_is_collective_and_units_stay_distinct():
+    sheet = sheet_for(REGIONAL, "las_medulas")
+    wrong = "Pliny wrote that Asturia, Gallaecia and Lusitania each yielded 20,000 Roman pounds of gold per year."
+    with pytest.raises(trace_check.FactCheckRefused):
+        trace_check.confirm_readings({"caption": wrong}, sheet)
+    trace_check.confirm_readings({"caption": "Roman miners used 60,000 cubic metres of water."}, sheet)
+    assert not rules("One quarry yielded 32.5 tonnes a year.",
+                     "The four provinces together yielded 32.5 tonnes a year.")[0]
+    with pytest.raises(trace_check.FactCheckRefused):
+        trace_check.confirm_readings({"caption": "Workers at the mine numbered sixty thousand."}, sheet)
+    trace_check.confirm_readings({"caption": "The object is 1,250 years old."}, sheet)
+    regional = "The four provinces together yielded 32,000 metric tons a year."
+    assert not rules("One quarry extracted 32,000 tonnes per year for buyers across four provinces.", regional)[0]
+    assert rules("The bridge weighed 32,000 tonnes.", regional + " A bridge weighed 32,000 tonnes.")[0]
+
+
+def test_recheck_notice_does_not_report_provider_use_for_a_local_hold(tmp_path, monkeypatch, db):
+    import main
+    from src import fact_evidence
+
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    monkeypatch.setattr(coord, "_approved_fingerprint", lambda _: "old")
+    monkeypatch.setattr(fact_evidence, "fact_review_problem", lambda _: "drift")
+    monkeypatch.setattr(fact_evidence, "drift_only", lambda _: True)
+    monkeypatch.setattr(fact_evidence, "run_recheck", lambda *a: {
+        "passed": False, "editorial_hold": True, "notes": "Wrong <place> for this figure"})
+    monkeypatch.setattr(trace_check, "checker_models", lambda: pytest.fail("no model was asked"))
+    messages = []
+    monkeypatch.setattr(main, "_notice", lambda _, text, **kw: messages.append(text))
+    monkeypatch.setattr(db, "run_label", lambda _: "Test")
+    coord._recheck_facts({"run_id": "run_x", "master_video_path": str(tmp_path / "master.mp4")})
+    assert len(messages) == 1 and "Wrong &lt;place&gt;" in messages[0]
+    assert "paid" not in messages[0] and "free tier" not in messages[0]

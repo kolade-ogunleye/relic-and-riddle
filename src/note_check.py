@@ -39,8 +39,13 @@ _ORDER = re.compile(
     _START + rf"(?:(?:{_NO}|only|always)\s+)?"
     r"(?:say|state|claim|assert|describe|call|name|mention|phrase|reword|write|spell|narrate|explain|refer to|"
     r"tell the viewer|give no weight|leave out the sentence)\b", re.I)
+_SPOKEN_PLACE = re.compile(
+    r"\bno\s+(?:place|location|country|city)\s+names?\s+"
+    r"(?:(?:on|in)\s+(?:(?:the|your|our)\s+)?map\s+(?:or|and)\s+(?:in\s+)?|in\s+)"
+    r"(?:(?:the|your|our)\s+)?(?:narration|script|voice[- ]?over)\b", re.I)
 _COPY = re.compile(
-    r"\b(?:cover text|closing words|wording|(?:opening sentence|first sentence|last sentence|narration|"
+    rf"\b(?:{_SPOKEN_PLACE.pattern}|"
+    r"cover text|closing words|wording|(?:opening sentence|first sentence|last sentence|narration|"
     r"voice[- ]?over|(?:carousel )?caption|description|first comment|(?:youtube )?title|slide \d+)"
     r"(?=\s*:|\s+(?:should|must)\s+(?:(?:not|never)\s+)?(?:say|read)\b)|"
     r"(?:change|rewrite|correct|replace|remove|keep|drop|revise|fix|shorten|end|start|open) "
@@ -104,8 +109,8 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     """Reuse only a successful check of the same words, evidence, request and saved script."""
     if not (request := identity(fb)):
         return
-    # Earlier decisions could skip a claim about a pictured object as a shot cue.
-    inputs = {"version": 10, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    # Earlier decisions could classify a ban on spoken place names as a map-only request.
+    inputs = {"version": 11, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -246,6 +251,13 @@ unclear. Use visual only for purely non-writing requests about shots, sound or p
 Check the intended meaning, omitted statements, uncertainty, comparisons and every exception.
 'Say' concerns narration. An instruction for a cover, slide, opening or first two sentences is
 limited to that surface or span. Adjoining commands share that scope until it changes.
+A ban on spoken place names is a wording request even when the same sentence mentions a map.
+Keep that whole ban in one comparison with narration evidence, whichever comes first.
+Check the narration for actual geographic names. A demonym naming people or an adjective of
+origin alone is not a place name. Still enforce any wider ban on nationalities, references
+to origin or specific words. If a name could denote a place in context, report unclear.
+A claim about a business alone does not imply fraud, shortages or a particular motive.
+Require evidence in the copy for each such inference. Check any frequency claim separately.
 A request to show a picture when words occur is a shot cue.
 A restriction on a claim about a pictured object concerns wording. Check for a direct
 identification or an implied one in context, including "this one" or "shown here".
@@ -304,6 +316,9 @@ def _shot_only(order: str, line: str) -> bool:
     start = whole.find(part)
     if start < 0 or whole.rfind(part) != start:
         return False
+    if re.fullmatch(r"(?:or|and) (?:on )?(?:(?:the|your|our) )?map[.!?]?", part):
+        if any(not whole[m.end():start].strip(" ,") for m in _SPOKEN_PLACE.finditer(whole[:start])):
+            return True
     if not (_ORDER.search(whole[:start]) or _COPY.search(whole[:start])):
         return True
     boundary = (whole[:start].rstrip().endswith((",", ";", ":"))
@@ -315,6 +330,7 @@ def _shot_only(order: str, line: str) -> bool:
 
 def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> list[str]:
     covered: dict[int, list[str]] = {}
+    spoken: dict[int, list[str]] = {}
     scopes: dict[int, _Scope] = {}
     conflicts = []
     for item in report.items:
@@ -336,6 +352,8 @@ def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> li
             actual = copy.get(item.where, "")
             if not item.words.strip() or item.words not in actual:
                 raise ValueError("missing evidence from the actual copy")
+            if item.where == "narration":
+                spoken.setdefault(item.line, []).extend(_SPOKEN_PLACE.findall(item.order))
             if scope.span:
                 relevant = _plain(_span(actual, scope.span))
                 evidence = _plain(item.words)
@@ -347,6 +365,9 @@ def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> li
     for i, line in enumerate(lines, 1):
         if i not in covered or re.findall(r"\w+", " ".join(covered[i])) != re.findall(r"\w+", line):
             raise ValueError("incomplete comparison")
+        # Word coverage alone permits a visual decision on each half of a spoken restriction.
+        if spoken.get(i, []) != _SPOKEN_PLACE.findall(line):
+            raise ValueError("missing narration evidence for a place restriction")
     return conflicts
 
 

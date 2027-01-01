@@ -13,6 +13,20 @@ from typing import Any, NamedTuple
 from . import number_words, sentence_ends
 
 
+@cache
+def _non_site_topics() -> frozenset[str]:
+    """Reviewed stories for which the topic bank's reference point cannot locate the subject."""
+    path = Path(__file__).resolve().parents[1] / "data" / "non_site_topics.json"
+    return frozenset(json.loads(path.read_text(encoding="utf-8")))
+
+
+def spans_sites(topic: dict[str, Any] | None) -> bool:
+    """A country can still be stated when supported. No one site represents the whole story."""
+    record = topic or {}
+    topic_id = record.get("id") or record.get("topic_id")
+    return bool(topic_id) and str(topic_id) in _non_site_topics()
+
+
 class Hold(NamedTuple):
     about: re.Pattern[str]
     says: tuple[re.Pattern[str], ...]

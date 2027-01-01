@@ -33,7 +33,7 @@ from . import audio_engine, config, sentence_ends
 from .fact_checker import ClaimFactChecker
 from . import claude_first, free_llm
 from .llm import LLMError, claude_available, format_sources, research, structured_call, task as llm_task
-from . import fact_sheet, improve, llm, prompt_fence, script_edits, trace_check, unit_trace
+from . import fact_scope, fact_sheet, improve, llm, prompt_fence, script_edits, trace_check, unit_trace
 from .models import (ActDraft, ActPlan, CarouselSlide, DeepDivePackage, DocumentaryAct, DocumentaryOutline,
                      DocumentaryRetitle, GraphicsPlan, Poll, ScriptCore, ScriptPackage, SentenceTrace, Source,
                      ThumbnailCopy)
@@ -108,7 +108,8 @@ Location: {location}
 Claims to check (unverified, may be wrong): {key_facts}
 Suggested hook (verify): {hook}"""
 
-USER_PROMPT_TEMPLATE = """Write the complete script package for this topic.
+def _research_template(place_rule: str, hook_place: str, caption_place: str) -> str:
+    return """Write the complete script package for this topic.
 
 Topic title: {title}
 Sub-theme: {sub_theme}
@@ -117,10 +118,10 @@ Location: {location}
 Topic notes (unverified): {key_facts}
 
 Requirements:
-- narration: open on the verified facts' most surprising discovery or human-stakes fact (the mystery first: viewers decide in under two seconds), never on a list of measurements; the first sentence at most 12 words. Place the site for the viewer ({location}: its region or country, not only its own name) within the first 3 sentences. Never put a unit conversion or an aside in brackets: the voice does not say it. The title, the caption and the narration tell the same story: a figure, year or discovery the title or caption leads with is told in the narration too. Word budget by role: the hook (at most 12 words) carries the discovery or mystery and, ideally, the place; the place is named inside an existing sentence ("Beneath a house in <place>, <country>, ..."), never as a sentence added for it; then the stake and 2-3 concrete reveals; then the payoff (payoff_sentence) answering the hook with one of its nouns; then the closing loop sentence; the total inside the Length range below. The discovery-first opening replaces measurement sentences, it is not added to them; one hedge may cover two related figures.
+- narration: open on the verified facts' most surprising discovery or human-stakes fact (the mystery first: viewers decide in under two seconds), never on a list of measurements; the first sentence at most 12 words. """ + place_rule + """ Never put a unit conversion or an aside in brackets: the voice does not say it. The title, the caption and the narration tell the same story: a figure, year or discovery the title or caption leads with is told in the narration too. Word budget by role: the hook (at most 12 words) carries the discovery or mystery""" + hook_place + """; then the stake and 2-3 concrete reveals; then the payoff (payoff_sentence) answering the hook with one of its nouns; then the closing loop sentence; the total inside the Length range below. The discovery-first opening replaces measurement sentences, it is not added to them; one hedge may cover two related figures.
 - thumbnail: the cover's words, shared by every cover style, the carousel and the YouTube thumbnail: eyebrow (a short kicker), line1 and line2 (the headline) and tagline (the deck under it), each at most 22 characters. A figure in them follows the headline rule. A figure in a title or a cover line is a signed statement drawn whole: the hedge the facts give it ("about", "over", "nearly", "an estimated", "roughly"), both ends of a span, in the copy's unit (in metric copy a ton is a tonne, in US customary copy a short ton; name the ton when it matters). A floor ("1,000+", "over 1,000") only where the fact itself is a floor, with the same kind of hedge. Never one number taken from a range, never a rounded or derived figure the facts do not state; titles and covers are not exempt from hedges. A headline that cannot carry the figure whole leaves the figure out. When a figure is left out, rebuild the line around another verified detail (what happened, a name, a place or a time), never the bare noun the figure described left on its own. A size says what it measures, in the facts' own word ("144 FT ACROSS" for a diameter, "280 FT DEEP"), never a bare "144-FOOT". A line that shortens a fact keeps every word that limits it: "NO IRON CLAMPS" where the fact says "without the use of iron clamps", never "BUILT WITHOUT CLAMPS"; a superlative keeps its place and time ("ONCE THE REGION'S LARGEST"). A year says what happened in it, in the facts' word for that year ("FOUND 1963" where the facts say "rediscovered in 1963"), never bare beside a place (a city's name and a bare year read as its founding date). The deck poses the open question or the stake from a verified fact, never gives away the answer the video builds to ("CARVED BY NATURE" ends the riddle before it starts); leave the tagline empty rather than restate the headline.
 - title: the Facebook Reel title shown under the video: at most 60 characters, specific and intriguing (a name, a number or a tension, not a label like "The History of X"); at most one relevant emoji. A figure in it follows the headline rule (see thumbnail).
-- caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name), with the place worked naturally into the prose. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
+- caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name)""" + caption_place + """. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
 - No direction cues in any text (captions, title, first comment, share line, slides): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
 - No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
@@ -130,6 +131,15 @@ Requirements:
 - first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
 - share_line: null. No text asks the viewer to share, send, tag, follow or subscribe (operator ruling 2026-12-05: Facebook demotes it, Instagram does not recommend it, TikTok's For You feed excludes it); the captions, the first comment and the slides end on the genuine question or a fact.
 - sources: the pages you used, with real URLs."""
+
+
+USER_PROMPT_TEMPLATE = _research_template(
+    "Place the site for the viewer ({location}: its region or country, "
+    "not only its own name) within the first 3 sentences.",
+    ' and, ideally, the place; the place is named inside an existing sentence ("Beneath a house in <place>, '
+    '<country>, ..."), never as a sentence added for it',
+    ", with the place worked naturally into the prose",
+)
 
 VERIFIED_USER_PROMPT_TEMPLATE = """Write the complete script package for this topic from the verified fact sheet.
 
@@ -2001,10 +2011,16 @@ def caption_rules(template: str) -> str:
     return template
 
 
+_SAMPLE_RULE = ("Keep each finding tied to the sample studied. "
+                "Do not assign the sample to a single site. Mention a place only when the evidence supports it.")
+
+
 def verified_place_fields(topic: dict[str, Any] | None, sheet: dict[str, Any]) -> dict[str, str]:
     """The writer's place rule from the verified sheet (VERIFIED_USER_PROMPT_TEMPLATE): place the site within the
     first sentences with the names a fact states, or, when no fact says where it is, name no place at all (#43: the
     location "Mount Li Tumulus, Xi'an" was written into draft 1 and rejected as untraced)."""
+    if fact_scope.spans_sites(topic):
+        return {"location": "no single site", "place_rule": _SAMPLE_RULE, "hook_place": "", "caption_place": ""}
     names = sheet_place_names(topic, sheet)
     if names:
         listed = ", ".join(names)
@@ -2025,6 +2041,8 @@ def verified_place_fields(topic: dict[str, Any] | None, sheet: dict[str, Any]) -
 def place_problems(narration: str, topic: dict[str, Any] | None, sheet: Any = _UNSET_SHEET) -> list[str]:
     """The site is never placed in the narration's first PLACE_WITHIN sentences, when the run's verified sheet states
     where it is (sheet_place_names); a sheet that does not asks for no place."""
+    if fact_scope.spans_sites(topic):
+        return []
     names = sheet_place_names(topic, _resolved_sheet(sheet))
     if not names:
         return []
@@ -5093,6 +5111,10 @@ class ScriptEngine:
         elif free_llm.enabled():
             raise LLMError("No verified fact sheet could be built; the free engine writes only from one.")
         else:
+            template = USER_PROMPT_TEMPLATE
+            if fact_scope.spans_sites(topic):
+                fields["location"] = "no single site"
+                template = _research_template(_SAMPLE_RULE, "", "")
             if topic["id"] not in self._research_cache:  # research once per topic; revisions reuse it
                 notes, retrieved = research(RESEARCH_SYSTEM, RESEARCH_PROMPT.format(**fields), web_search_uses=6)
                 if not retrieved:
@@ -5101,7 +5123,7 @@ class ScriptEngine:
             notes, retrieved = self._research_cache[topic["id"]]
             pictures = self._picture_brief(mark, sheet, with_note=False, brief=feedback)
             prompt = (
-                caption_rules(USER_PROMPT_TEMPLATE).format(**fields) + "\n\n"
+                caption_rules(template).format(**fields) + "\n\n"
                 + prompt_fence.research_blocks("research_notes", notes, format_sources(retrieved), mark) + "\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."
                 + pictures + traps_note(topic) + feedback

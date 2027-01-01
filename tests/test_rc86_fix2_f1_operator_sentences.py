@@ -9,6 +9,7 @@ a Refusal there (the provider classes that carry only such sentences, or a subcl
 LLMError or GeminiError and still reads as the general line. Four real entry points show the sentence: the topic
 ideas job, Edit text, Post for real and approving an improvement."""
 import json
+from datetime import date
 
 import anthropic
 import httpx
@@ -254,7 +255,9 @@ def test_the_topic_ideas_job_says_gemini_s_sentence_when_the_fallback_is_refused
     monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # never the real bank's lock (data/topics)
     monkeypatch.setattr(gemini, "available", lambda: True)
     monkeypatch.setattr(gemini, "GEMINI_API_KEY", "a-test-key")
-    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)   # the calls stand inside this cap (rc92)
+    # The mock must reach the provider's 402 response before the 2027 reservation would refuse it.
+    monkeypatch.setattr(free_llm, "_today", lambda: date(2026, 12, 31))
+    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
     monkeypatch.setattr("src.free_llm._paid_spend", lambda task_class: 0.0)
     monkeypatch.setattr(gemini.requests, "post", lambda *a, **k: _Reply(402))
     error = _raised(lambda: topic_proposer.propose(db))

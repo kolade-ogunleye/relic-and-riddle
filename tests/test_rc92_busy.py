@@ -438,6 +438,8 @@ def test_an_idea_skipped_while_the_search_writes_stays_skipped(db, tmp_path, mon
     tasks: list[str] = []
     proposer = _ideas(monkeypatch, tasks)
     monkeypatch.setattr(proposer, "BANK", db.topic_bank_file)
+    # Price this simulated search on the date it fit, so it reaches the concurrent Skip.
+    monkeypatch.setattr("src.free_llm._today", lambda: datetime(2026, 12, 31).date())
     monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
     db.set_setting(proposer.PENDING_KEY, json.dumps({"old": {"title": "Old idea", "slug": "old"}}))
     read, reads, skips = proposer.pending, [], []

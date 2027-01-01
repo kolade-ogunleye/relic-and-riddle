@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -179,6 +180,8 @@ def test_a_fault_is_named_though_its_second_look_never_came(desk):
 
 
 def test_groups_are_finished_one_after_the_other_the_narration_first(desk, monkeypatch):
+    # This two-group scenario uses the pre-January cost estimate and its original episode cap.
+    monkeypatch.setattr(free_llm, "_today", lambda: date(2026, 12, 31))
     monkeypatch.setattr(source_warn, "GROUP", 3)
     monkeypatch.setattr(source_warn, "LIMIT_USD", 0.50)
     desk.use(FAULTS, cost=0.24)

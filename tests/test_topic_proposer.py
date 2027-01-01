@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 
@@ -98,10 +99,14 @@ def test_propose_rejects_near_duplicate_of_bank(wired, monkeypatch):
     assert [p.slug for p in tp.propose(db)] == ["eupalinos"]
 
 
-def test_free_engine_research_never_calls_claude(wired, monkeypatch):
+@pytest.mark.parametrize("day", [date(2026, 12, 31), date(2027, 1, 1)])
+def test_free_engine_research_never_calls_claude(wired, monkeypatch, day):
     from src import free_llm, gemini
+    from src.operator_jobs import Refusal
     db, _ = wired
-    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)   # its calls stand inside this cap (rc92)
+    monkeypatch.setattr(free_llm, "_today", lambda: day)
+    monkeypatch.setattr("src.config.GEMINI_MODEL", "gemini-3.8-flash")
+    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
     monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)      # SCRIPT_ENGINE=free with an Anthropic key present
     monkeypatch.setattr(tp, "research", lambda *a, **k: pytest.fail("Claude research on the free engine"))
@@ -109,4 +114,10 @@ def test_free_engine_research_never_calls_claude(wired, monkeypatch):
     monkeypatch.setattr(gemini, "available", lambda: True)
     monkeypatch.setattr(gemini, "research", lambda *a, **k: ("notes", [Source(title="s", url="https://real.org/a")]))
     monkeypatch.setattr(gemini, "structured", lambda *a, **k: TopicProposals(topics=[_proposal("eupalinos", title="Tunnel of Eupalinos")]))
-    assert [p.slug for p in tp.propose(db)] == ["eupalinos"]
+    if day == date(2027, 1, 1):
+        # The same three-request reservation rises from $0.85 to $1.70. Refuse before asking the provider.
+        monkeypatch.setattr(gemini, "research", lambda *a, **k: pytest.fail("asked over the cap"))
+        with pytest.raises(Refusal, match=r"\$1\.00 monthly cap.*\$1\.70"):
+            tp.propose(db)
+    else:
+        assert [p.slug for p in tp.propose(db)] == ["eupalinos"]

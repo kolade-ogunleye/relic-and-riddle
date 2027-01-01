@@ -894,6 +894,14 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
         if not about and not new_photo and not let_go:
             return {"topic": topic["id"], "status": "review unavailable", "kept": len(images)}
     fresh = list(images) if force else [im for im in images if not _judged(im) or any(im is o for o in own)]
+    from .photo_views import KEY as view_key
+
+    def descriptions(record):
+        # A person can correct a picture while its automatic review is in flight.
+        return [(row.get("file"), row[view_key]) for group in ("images", "rejected_by_review")
+                for row in record.get(group, []) if view_key in row]
+
+    reviewed_views = descriptions(credits)
     reviewed_set = photo_identity(topic_dir, images)
     if returned:
         for row in returned:
@@ -1002,8 +1010,10 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     def apply_review() -> bool:
         with pool_lock(topic_dir, wait=60):
             current = load_credits(topic_dir, include_missing=True)
-            present = load_credits(topic_dir)["images"]
-            if _human_decided(current) or photo_identity(topic_dir, present) != reviewed_set:
+            live = load_credits(topic_dir)
+            present = live["images"]
+            if (_human_decided(current) or photo_identity(topic_dir, present) != reviewed_set
+                    or descriptions(live) != reviewed_views):
                 return False
             offline = [row for row in current["images"] if row not in present]
             current.update(images=kept + offline, reviewed=approved, reviewed_by="vision" if approved else None,

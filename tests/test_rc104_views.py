@@ -283,7 +283,46 @@ def test_view_look_budget_covers_the_set_across_calls(assets, monkeypatch, switc
     monkeypatch.setattr(photo_views, "LOOK_BATCH", 2)
     calls = answers(monkeypatch, "unclear")
     assert [photo_views.look(PILLAR) for _ in range(3)] == [4, 0, 0]
+    folder = assets / "pillar"
+    data = load_credits(folder)
+    data["images"].reverse()
+    save_credits(folder, data)
+    assert photo_views.look(PILLAR) == 0
+    data["images"].reverse()
+    save_credits(folder, data)
+    first = folder / data["images"][0]["file"]
+    offline = first.with_suffix(".offline")
+    first.rename(offline)
+    try:
+        assert photo_views.look(PILLAR) == 0
+    finally:
+        offline.rename(first)
+    assert photo_views.look(PILLAR) == 0
     assert calls == [2, 2]
+    assert sum(photo_views.KEY in im for im in load_credits(folder)["images"]) == 4
+
+
+def test_a_view_correction_arriving_during_review_survives(assets, monkeypatch):
+    folder = assets / "pillar"
+    make(folder, "pillar", 10)
+    data = load_credits(folder)
+    data["reviewed"] = False
+    data["images"][-1].pop("vision_review")
+    save_credits(folder, data)
+    pic = next(p for p in picture_set.pictures(folder) if p.row["file"].startswith("01_"))
+
+    def review(topic, path, images, **kw):
+        assert photo_views.say(path, pic.token, "part") == "detail"
+        return {i: image_review.PhotoVerdict(index=i, shows_topic="yes", usable=True, safe=True,
+                                            quality=4, depiction="original", reason="Shows the pillar.")
+                for i in range(1, len(images) + 1)}
+
+    monkeypatch.setattr(image_review, "_verdicts", review)
+    monkeypatch.setattr(image_review.main_subjects, "of", lambda *a, **k: {})
+    result = image_review.review_pool(PILLAR, folder)
+    assert "not applied" in result["status"]
+    first = next(im for im in load_credits(folder)["images"] if im["file"] == pic.row["file"])
+    assert photo_views.yours(first) and photo_views.known(first) == "detail"
 
 
 def test_a_swapped_picture_never_seeds_the_originals_view_cache(assets, monkeypatch, switched_on):

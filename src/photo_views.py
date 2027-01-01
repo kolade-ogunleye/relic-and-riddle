@@ -135,7 +135,9 @@ def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The photos to look at: those whose record says no view."""
     from .scene_planner import _stand_in_view
     # Bound the candidate set before excluding prior answers, including "unclear" on later passes.
-    candidates = [im for im in _own(images)
+    # File order is stable across re-sorting the editor page.
+    ordered = sorted(images, key=lambda im: str(im.get("file", "")))
+    candidates = [im for im in _own(ordered)
                   if _stand_in_view({k: v for k, v in im.items() if k != KEY}) == "unknown"]
     return [im for im in candidates[:LOOK_MOST] if not _looked_at(im)]
 
@@ -182,7 +184,9 @@ def look(topic: dict[str, Any], folder: Path | None = None) -> int:
         return 0
     folder, done = Path(folder or config.ASSETS_DIR / topic["id"]), 0
     try:
-        images = due([current(im, folder / im["file"]) for im in load_credits(folder)["images"]])
+        # A temporarily offline photo still occupies its place. Only present, verified bytes are sent.
+        rows = load_credits(folder, include_missing=True)["images"]
+        images = due([current(im, folder / im["file"]) for im in rows])
         digests = {f: digest for f, digest, _ in photo_identity(folder, images)}
         images = [im for im in images if _matches(im, digests.get(im["file"]))]
         cache = load_fit_cache()

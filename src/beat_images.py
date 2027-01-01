@@ -393,7 +393,8 @@ def cached_fit(cache: dict[str, Any], path: Path, digest: str, line: str, subjec
     evidence = picture_match.record(path)
     if not digest or evidence is None:
         return None
-    return fit_record(cache, fit_key(digest, line, subject, evidence, context=context), path)
+    result = fit_record(cache, fit_key(digest, line, subject, evidence, context=context), path)
+    return picture_match.checked_fit(result, line, evidence) if result else None
 
 
 def load_fit_cache() -> Dict[str, Any]:
@@ -427,7 +428,7 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
     key = fit_key(digest, line, subject, evidence, context=context)
     hit = fit_record(cache, key, path)
     if hit:
-        return hit
+        return picture_match.checked_fit(hit, line, evidence)
     mark = prompt_fence.new_token()
     try:
         look = picture_look(Path(path), line, ask=fit_question(line, subject, evidence, mark, context),
@@ -448,8 +449,9 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
     cache[key] = {"fits": fit, "topic": topic, "line_fit": answer, "reason": reason, "file": Path(path).name,
                   "screen_blocked": blocked, "foreground": frame,
                   "line": _line_words(line)[:160], "v": FIT_VERSION, "key": key}
-    return {"foreground": frame, "fits": fit, "line": answer, "reason": reason, "topic": topic,
-            "key": key, "cached": False, "screen_blocked": blocked}
+    result = {"foreground": frame, "fits": fit, "line": answer, "reason": reason, "topic": topic,
+              "key": key, "cached": False, "screen_blocked": blocked}
+    return picture_match.checked_fit(result, line, evidence)
 
 
 # The 9:16 window a wide photo is shown through (Q-01, lander ruling 2026-12-08): the Reel's centred crop cut the sign

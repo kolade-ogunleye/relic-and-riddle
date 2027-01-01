@@ -27,7 +27,7 @@ def still_kind(path: Path) -> str:
 def _answer(crop: Row | None) -> Row | None:
     if not crop or crop.get("failed"):
         return None
-    return {**crop, "line": crop["look"]["line"].lower().strip()}
+    return {**crop, "line": crop.get("line") or crop["look"]["line"].lower().strip()}
 
 
 def known(cache: Row, path: Path, line: str, subject: str, folder: Path | None,

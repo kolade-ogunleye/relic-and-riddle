@@ -65,6 +65,33 @@ def test_separate_claims_do_not_share_a_reporting_period(boundary):
     assert not fact_scope.narrowed("One quarry supplied 32,000 tonnes.", [quote])
     group = "The four provinces together supplied 32,000 tonnes each year."
     assert fact_scope.narrowed(quote, [group])
+    with pytest.raises(trace_check.FactCheckRefused, match="annual estimate"):
+        trace_check.confirm_readings({"caption": quote}, sheet_for(group))
+
+
+@pytest.mark.parametrize("boundary", ["supplied ", "32,000 ", "tonnes "])
+def test_wrapped_quantity_and_annual_phrase_still_belong_to_one_fact(boundary):
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    quarry = "One quarry supplied 32,000 tonnes each year."
+    wrapped = group.replace(boundary, boundary.rstrip() + "\n")
+    single = quarry.replace(boundary, boundary.rstrip() + "\n")
+    assert rules(wrapped, group)[0] and not rules(single, group)[0]
+    assert not fact_scope.narrowed(group, [wrapped]) and fact_scope.narrowed(quarry, [wrapped])
+    trace_check.confirm_readings({"caption": wrapped}, sheet_for(group))
+    with pytest.raises(trace_check.FactCheckRefused, match="annual estimate"):
+        trace_check.confirm_readings({"caption": single}, sheet_for(group))
+
+
+@pytest.mark.parametrize("field", [
+    "narration_script", "title", "youtube_title", "description", "first_comment", "carousel_caption", "caption",
+])
+def test_a_public_line_cannot_borrow_the_previous_lines_geography_or_period(field):
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    copy = "The four provinces met together each year\nOne quarry supplied 32,000 tonnes."
+    with pytest.raises(trace_check.FactCheckRefused, match="annual estimate"):
+        trace_check.confirm_readings({field: copy}, sheet_for(group))
+    with pytest.raises(trace_check.FactCheckRefused, match="annual estimate"):
+        trace_check.confirm_readings({field: "A quarry supplied 32,000\ntonnes."}, sheet_for(group))
 
 
 @pytest.mark.parametrize("claim", [

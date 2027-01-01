@@ -100,17 +100,33 @@ def _wording(text: str) -> str:
     return re.sub(r"^(?:the|a|an) ", "", words)
 
 
+def _claims(text: str) -> list[str]:
+    """Use the same boundaries for quoted evidence, draft facts and public text.
+
+    A wrapped number, unit or time phrase belongs to the line before it. A fresh subject
+    on its own line must not borrow a group or reporting period from the line above.
+    """
+    parts: list[str] = []
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        continuation = (line[0].isdigit() or _MASS.match(line) or _AREAS.match(line) or _ANNUAL.match(line)
+                        or re.match(r"(?:across|from|of|for|in|by|together|combined)\b", line, re.I))
+        if parts and (continuation or line[0].islower() and not re.match(r"(?:one|a|an|the)\b", line)):
+            parts[-1] += " " + line
+        else:
+            parts.append(line)
+    return [s for part in parts for s in sentence_ends.split_after(part, _SENTENCE_END) if _MASS.search(s)]
+
+
 def narrowed(text: str, quotes: list[str]) -> str:
     """Reject a narrower restatement of a combined annual mass. Match amount and unit in a single sentence.
     A separate direct estimate with the same figure can support it. Other facts still need normal verification."""
     if not _MASS.search(text) or not any(_ANNUAL.search(q) and _AREAS.search(q) for q in quotes):
         return ""
-    def claims(copy: str) -> list[str]:
-        return [s for line in copy.splitlines() for s in sentence_ends.split_after(line, _SENTENCE_END)
-                if _MASS.search(s)]
-
-    sources = [s for q in quotes for s in claims(q)]
-    return next((why for claim in claims(text) if (why := _unsupported(claim, sources))), "")
+    sources = [s for q in quotes for s in _claims(q)]
+    return next((why for claim in _claims(text) if (why := _unsupported(claim, sources))), "")
 
 
 def _unsupported(text: str, sources: list[str]) -> str:

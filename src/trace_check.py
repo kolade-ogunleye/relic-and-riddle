@@ -754,9 +754,11 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
     quotes.extend(sheet.get("_held_quotes") or [])
     items = []
     for where, text in pairs:
+        # Keep line breaks for quantity scope. Site exclusions still span a title and its label.
+        if why := fact_scope.narrowed(text, quotes):
+            items.append(_finding(text, where, why))
         for line in sentences(" ".join(text.split())):
-            why = fact_scope.held(line, rules) or fact_scope.narrowed(line, quotes)
-            if why:
+            if why := fact_scope.held(line, rules):
                 items.append(_finding(line, where, why))
     if not items:
         return None

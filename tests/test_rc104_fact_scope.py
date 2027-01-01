@@ -82,6 +82,51 @@ def test_wrapped_quantity_and_annual_phrase_still_belong_to_one_fact(boundary):
         trace_check.confirm_readings({"caption": single}, sheet_for(group))
 
 
+@pytest.mark.parametrize("figure", ["32,000\nMETRIC TONS", "32,000\nMetric tons", "thirty-two\nTHOUSAND tonnes",
+                                    "32,000 metric\nTONS", "32,000\nTONNES", "THIRTY-TWO THOUSAND\nTONNES"])
+def test_wrapped_units_and_multipliers_in_drafts_caches_and_public_copy(figure):
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    claim = f"One quarry supplied {figure} each year."
+    assert not rules(claim, group)[0]
+    assert fact_scope.filtered(sheet_for(claim, quote=group), {})["facts"] == []
+    with pytest.raises(trace_check.FactCheckRefused, match="annual estimate"):
+        trace_check.confirm_readings({"caption": claim}, sheet_for(group))
+    assert not fact_scope.narrowed(group.replace("32,000 tonnes", figure), [group])
+
+
+@pytest.mark.parametrize("annual", ["per\nYEAR", "each\nYEAR", "a\nYear"])
+def test_a_wrapped_year_keeps_the_reporting_period(annual):
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    wrapped = group.replace("each year", annual)
+    assert rules(wrapped, group)[0]
+    assert fact_scope.narrowed("One quarry supplied 32,000 tonnes.", [wrapped])
+    trace_check.confirm_readings({"caption": wrapped}, sheet_for(group))
+
+
+def test_capitalized_card_lines_keep_the_group_with_its_quantity():
+    group = "Four provinces together supplied 32,000 tonnes each year."
+    wrapped = "Four provinces together\nSUPPLIED 32,000 TONNES EACH YEAR."
+    assert not fact_scope.narrowed(wrapped, [group])
+    assert fact_scope.narrowed("One quarry supplied 32,000 tonnes.", [wrapped])
+
+
+@pytest.mark.parametrize("subject", ["2 quarries", "two quarries", "One quarry"])
+def test_a_numbered_subject_on_its_own_line_keeps_its_own_period(subject):
+    line = f"{subject} supplied 32,000 tonnes."
+    text = f"The four provinces met together each year\n{line}"
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    assert fact_scope.narrowed(text, [group])
+    assert not fact_scope.narrowed(line, [text])
+
+
+def test_each_refused_quantity_names_the_offending_sentence_without_the_captions_preamble():
+    group = "The four provinces together supplied 32,000 tonnes each year."
+    first, second = "One quarry supplied 32,000 tonnes.", "Two quarries supplied 32,000 tonnes."
+    payload = {"caption": "A different detail. " * 15 + first + " " + second}
+    failure = trace_check._scope_failure(payload, sheet_for(group), trace_check.surfaces(payload))
+    assert failure and [item["claim"] for item in failure.items] == [first, second]
+
+
 @pytest.mark.parametrize("field", [
     "narration_script", "title", "youtube_title", "description", "first_comment", "carousel_caption", "caption",
 ])

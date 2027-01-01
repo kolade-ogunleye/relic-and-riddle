@@ -100,6 +100,24 @@ def _wording(text: str) -> str:
     return re.sub(r"^(?:the|a|an) ", "", words)
 
 
+def _continues(previous: str, line: str) -> bool:
+    """Numbers introducing a subject start a claim. Numbers introducing a mass continue it."""
+    if _MASS.match(line) or _AREAS.match(line) or _ANNUAL.match(line):
+        return True
+    if re.match(r"(?:metric|hundred|thousand|million|billion|year|across|from|of|for|in|by|together|combined)\b",
+                line, re.I):
+        return True
+    measure = re.sub(r"\bmetric\s+tons?\b", "tonnes", line, flags=re.I)
+    if line[0].isdigit():
+        return bool(_DIGITS.match(measure) or re.fullmatch(r"[\d,.\s]+", line))
+    for n in number_words.said(measure):
+        if measure.casefold().startswith(n.words.casefold()):
+            return not n.after or bool(_MASS.fullmatch(n.after))
+    if re.match(r"(?:one|a|an|the)\b", line, re.I):
+        return False
+    return line[0].islower() or bool(_GROUP.fullmatch(previous.split()[-1]))
+
+
 def _claims(text: str) -> list[str]:
     """Use the same boundaries for quoted evidence, draft facts and public text.
 
@@ -111,9 +129,7 @@ def _claims(text: str) -> list[str]:
         line = " ".join(raw.split())
         if not line:
             continue
-        continuation = (line[0].isdigit() or _MASS.match(line) or _AREAS.match(line) or _ANNUAL.match(line)
-                        or re.match(r"(?:across|from|of|for|in|by|together|combined)\b", line, re.I))
-        if parts and (continuation or line[0].islower() and not re.match(r"(?:one|a|an|the)\b", line)):
+        if parts and _continues(parts[-1], line):
             parts[-1] += " " + line
         else:
             parts.append(line)
@@ -123,10 +139,15 @@ def _claims(text: str) -> list[str]:
 def narrowed(text: str, quotes: list[str]) -> str:
     """Reject a narrower restatement of a combined annual mass. Match amount and unit in a single sentence.
     A separate direct estimate with the same figure can support it. Other facts still need normal verification."""
+    return next((why for _, why in narrowed_claims(text, quotes)), "")
+
+
+def narrowed_claims(text: str, quotes: list[str]) -> list[tuple[str, str]]:
+    """Retain the actual offending sentences for an edit refusal, including late ones in a long caption."""
     if not _MASS.search(text) or not any(_ANNUAL.search(q) and _AREAS.search(q) for q in quotes):
-        return ""
+        return []
     sources = [s for q in quotes for s in _claims(q)]
-    return next((why for claim in _claims(text) if (why := _unsupported(claim, sources))), "")
+    return [(claim, why) for claim in _claims(text) if (why := _unsupported(claim, sources))]
 
 
 def _unsupported(text: str, sources: list[str]) -> str:

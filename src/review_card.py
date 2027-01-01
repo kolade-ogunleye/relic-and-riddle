@@ -477,7 +477,8 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
         )
     open_checks = [c for c in r.checks if c.get("status") != "pass"]
     flag = voice_flag(r)
-    more = [when_line(r)]
+    package = _review_package(r)
+    more = [when_line(r, package)]
     held = bool(flag) and gate_on()  # QF-127: with the gate on a post is stopped; with it off a real one would go out
     if flag and not held:
         more.append("⚠️ Its voice is not commercially licensed: the licence gate is off.")
@@ -497,7 +498,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
         "\n".join(m for m in more if m),
         # what can change the decision stands beside Approve, not only in the card above
         brief=[
-            *when_brief(r),
+            *when_brief(r, package),
             *more[1:],
             *(clip(n, BRIEF) for n in sensitive),
             *(clip(f"⚠️ {h}", BRIEF) for h in held_copy),
@@ -507,28 +508,57 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     )
 
 
-def when_brief(r: Review) -> list[str]:
+def _review_package(r: Review) -> tuple[dict[str, Any], str]:
+    """Describe the current slide drawing without changing a booking or disabling Preview."""
+    from .carousel_lazy import load
+
+    posted = r.posted
+    copy = posted.get("copy")
+    if posted.get("documentary") or not isinstance(copy, dict) or not (
+        posted.get("carousel_at_slot") or any(k.startswith("carousel.") for k in copy)
+    ):
+        return posted, ""
+    held = "⚠️ Carousel held. The video can still be reviewed."
+    if posted.get("carousel_held"):
+        return posted, held
+    drawn = (load(r.run_dir) if r.run_dir is not None else None) or {}
+    note = str(r.payload.get("carousel_review_note") or "")
+    if drawn.get("held"):
+        warning = held
+    elif drawn.get("slides") or not note:
+        return posted, ""
+    elif note.startswith("🖼 The carousel will not post as it is"):
+        warning = held
+    else:
+        warning = "⚠️ Carousel preview unavailable. Try Preview carousel again."
+    # Only the displayed channel list changes. The original evidence is used for
+    # Preview, approval, booking effects and the receipt after a decision.
+    return {**posted, "carousel_held": warning}, warning
+
+
+def when_brief(r: Review, package: tuple[dict[str, Any], str] | None = None) -> list[str]:
     """when_line in a line each: "Goes out Fri 25 Dec 18:00 ABT · Reel, Short, carousel", "Decide by 10:00 ABT"."""
     from .review_panel import where_it_goes
 
-    posted = r.posted
+    posted, warning = package or _review_package(r)
     if posted.get("posting") == "dry_run" or posted.get("scheduling_hold") or posted.get("booking_note"):
-        return when_line(r).split("\n")
+        return when_line(r, (posted, warning)).split("\n")
     slot, where = moment(posted.get("slot")), where_it_goes(posted, brief=True)
     until = moment(posted.get("closes"), brief=True)
     why = f" ({posted['slot_reason']})" if slot and posted.get("slot_reason") else ""
     return [
         (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
+        *([warning] if warning else []),
         *([r.effect] if r.effect else []),
         *([f"No hurry: it stays open until {r.stays}"] if r.stays else [f"Decide by {until}"] if until else []),
     ]
 
 
-def when_line(r: Review) -> str:
+def when_line(r: Review, package: tuple[dict[str, Any], str] | None = None) -> str:
     """When and where it goes out once approved, and until when it can be decided: in the operator's own time."""
     from .review_panel import where_it_goes
 
-    posted = r.posted
+    posted, warning = package or _review_package(r)
     if posted.get("posting") == "dry_run":
         first = "Approving posts nothing: this run is a test."
     elif posted.get("scheduling_hold"):  # QF-73: Approve cannot post it yet
@@ -541,7 +571,7 @@ def when_line(r: Review) -> str:
         )
     until = moment(posted.get("closes"))
     note = f"⚠️ {posted['booking_note']}" if posted.get("booking_note") else ""
-    return "\n".join(x for x in (first, r.effect, f"No hurry: it stays open until {r.stays}." if r.stays else
+    return "\n".join(x for x in (first, warning, r.effect, f"No hurry: it stays open until {r.stays}." if r.stays else
                                 f"Decide by {until}." if until else "", note) if x)
 
 

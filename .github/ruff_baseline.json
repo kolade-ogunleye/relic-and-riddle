@@ -816,9 +816,6 @@
   "src/telegram_commands.py": {
    "E501": 1
   },
-  "src/telegram_images.py": {
-   "E501": 1
-  },
   "src/telegram_layout.py": {
    "E501": 1
   },

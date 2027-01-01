@@ -124,7 +124,7 @@ def test_each_picture_has_its_switch_under_it_two_side_by_side(page, topic):
     assert len(numbers) == 8 and len({bytes(n) for n in numbers if n}) in (0, 8)
     text = caption(fake, shown(bot, fake))
     assert (
-        "10 used · a video needs 9 · page 1 of 2" in text
+        "10 used · a video needs 9 at minimum · page 1 of 2" in text
         and "2 show people of today" in text
         and "doubtful licence" in text
     )

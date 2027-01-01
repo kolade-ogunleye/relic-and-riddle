@@ -94,7 +94,8 @@ def parse_caption(args):
         raise ValueError(SHARE_ALIKE_REFUSED)
     if not license_allowed(rights["licence"]):
         raise ValueError("Use an eligible PD, CC0 or CC BY licence; the image still needs human review")
-    if any(urlparse(rights[k]).scheme not in ("http", "https") or not urlparse(rights[k]).netloc for k in ("source", "licence_url")):
+    if any(urlparse(rights[k]).scheme not in ("http", "https") or not urlparse(rights[k]).netloc
+           for k in ("source", "licence_url")):
         raise ValueError("Source and licence evidence must be HTTP(S) URLs")
     return parts[0], rights
 
@@ -237,6 +238,38 @@ def subject_line(topic_id, serial):
         return f"📖 Subject: Wikidata item {spec['qid']}", settable
     return (f"📖 Subject page: none found. Set it with /photos {serial} subject and the page title"
             if settable else "📖 Subject page: none"), settable
+
+
+def last_picture_shortage(db, topic_id: str) -> str:
+    """Show the last Reel's actual count, never use it as a requirement for a new cut.
+
+    Read only the newest Reel for this topic. A later attempt supersedes an older
+    failure even when both started in the same second. rc103 recorded the numbers
+    in scene_planner.coverage_refusal, before any retry could replace the plan.
+    """
+    with db._conn() as conn:
+        row = conn.execute(
+            "SELECT status, error FROM runs WHERE topic_id=? AND content_format='reel' "
+            "ORDER BY rowid DESC LIMIT 1", (topic_id,)
+        ).fetchone()
+    if not row or row[0] != "failed":
+        return ""
+    error = str(row[1] or "")
+    if not error.startswith("MissingAssetsError: Reel photo coverage: "):
+        return ""
+    detail = error.partition(" What to do:")[0]
+    if ". The photo set is too thin: no unused photo of the topic was left for " in detail:
+        return ("The last Reel stopped because a line had no unused matching photo. "
+                "Check the pictures for that line before retrying.")
+    counts = re.search(r"\. The photo set is too thin \(([0-9]{1,4}) distinct photos for "
+                       r"([0-9]{1,4}) photo beats\)", detail)
+    if not counts:
+        return ""
+    have, shots = map(int, counts.groups())
+    if have >= shots:
+        return ""
+    return (f"The last Reel stopped with {have} distinct photos available for {shots} photo shots. "
+            "Check for more matching pictures before retrying.")
 
 
 def fetch_hold(topic_id):

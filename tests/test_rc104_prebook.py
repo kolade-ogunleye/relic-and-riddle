@@ -34,7 +34,8 @@ def test_same_loss_as_approval_without_a_master(conflict, tmp_path):
     assert "Subject 0 carousel would lose its last slot, Thu 09 May" in warning
     assert snapshot(db) == before
     db.update_run("r1", "pending_approval", master_video_path=tmp_path / "m.mp4")
-    assert own_time.approve_effect(db, "r1", now) in warning
+    effect = own_time.approve_effect(db, "r1", now)
+    assert effect and effect in warning
 
 
 def test_shows_moves_and_recomputes_when_the_calendar_changes(conflict, monkeypatch):
@@ -60,9 +61,8 @@ def test_queue_page_shows_the_cost_before_make(conflict, monkeypatch, tmp_path):
     monkeypatch.setattr(control, "intakes", lambda *a, **kw: {"1": state})
     monkeypatch.setattr(control, "render_blocker", lambda *a: "")
     monkeypatch.setattr(queue_page, "_usual", lambda: None)
-    from src import publishable
-    real = publishable.schedule
-    monkeypatch.setattr(publishable, "schedule", lambda db, *a, **kw: real(db, now, **kw))
+    forecast = own_time.queue_spacing
+    monkeypatch.setattr(own_time, "queue_spacing", lambda db, topic_id: forecast(db, topic_id, now))
     text, rows = queue_page.topic_page(db, tmp_path, "1", None)
     assert "Subject 0 carousel would lose its last slot" in text
     assert "Before rendering" in text

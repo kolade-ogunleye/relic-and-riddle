@@ -50,6 +50,50 @@ def test_a_repeating_source_and_a_hedge_cannot_reinstate_the_claim():
     assert not kept and "33.78" in dict(dropped)["F1"]
 
 
+MUMMIES = "empty_animal_mummies"
+REPLACEMENT = "Animal mummies replaced bronze statues as offerings because they were a cheaper alternative."
+COEXISTENCE = "Some bronze statues held animal mummies."
+
+
+def test_a_more_popular_offering_does_not_prove_the_older_one_disappeared():
+    quote = "Animal mummies became the most popular offering."
+    kept, dropped = rules(REPLACEMENT, quote)
+    assert not kept and "coexisted" in dict(dropped)["F1"]
+    cached = sheet_for(REPLACEMENT, MUMMIES, quote)
+    cached["facts"].append(dict(cached["facts"][0], id="F2", statement=COEXISTENCE))
+    safe = fact_scope.filtered(cached, {})
+    assert [f["id"] for f in safe["facts"]] == ["F2"]
+    assert len(cached["facts"]) == 2
+
+
+@pytest.mark.parametrize("payload", [
+    {"narration_script": "Cheaper than bronze statues, animal mummies replaced them as offerings."},
+    {"caption": "In ancient Egypt, " + REPLACEMENT.lower()},
+    {"carousel_slides": [{"heading": "Cheaper than bronze", "body":
+                          "Animal mummies replaced bronze statues as offerings because they were cheaper."}]},
+    {"title": "Animal mummies replaced bronze statuettes"},
+    {"first_comment": "Votive bronzes were replaced by animal mummies."},
+    {"carousel_caption": "Animal mummies took the place of bronze figures."},
+    {"description": "Bronze statues gave way to\nanimal mummies."},
+])
+def test_unsupported_bronze_claim_stops_on_each_surface(payload):
+    with pytest.raises(trace_check.FactCheckRefused, match="coexisted"):
+        trace_check.confirm_readings(payload, sheet_for(COEXISTENCE, MUMMIES))
+
+
+@pytest.mark.parametrize("line", [
+    COEXISTENCE,
+    "Animal mummies became more popular than bronze statues.",
+    "Animal mummies did not replace bronze statues.",
+    "Bronze statuettes were never replaced by animal mummies.",
+    "A curator replaced bronze statues in the display of animal mummies.",
+    "Worn linen wrappings on animal mummies were replaced by conservators.",
+])
+def test_bronzes_and_animal_mummies_can_still_be_discussed_together(line):
+    assert not fact_scope.held(line, fact_scope.applicable(MUMMIES))
+    trace_check.confirm_readings({"caption": line}, sheet_for(COEXISTENCE, MUMMIES))
+
+
 @pytest.mark.parametrize("quote", [
     "Every year, Dr. Gray recorded that four provinces together yielded 32,000 tonnes of copper.",
     "Every year, four provinces together yielded, according to Prof. Lee, 32,000 tonnes of copper.",

@@ -31,5 +31,16 @@
   ],
   "why": "Omit the disputed workforce and duration estimates for this mine. Use the documented mining process instead.",
   "source": "https://museomine.unizar.es/las-medulas/"
+ },
+ {
+  "about": "\\banimal[\\s-]+mumm(?:y|ies)\\b|(?:^|\\b|_)animal_mummies(?:\\b|_)",
+  "review": true,
+  "says": [
+   "\\b(?:animal\\s+)?mummies\\s+(?:(?:eventually|gradually|completely|entirely|ultimately|largely|fully|had|have)\\s+){0,3}(?:replac(?:ed|e)|supplanted|displaced|took\\s+the\\s+place\\s+of)\\s+(?:the\\s+)?(?:votive\\s+)?bronze(?:s|\\s+(?:statuettes?|statues?|figures?|offerings?))\\b",
+   "\\b(?:votive\\s+)?bronze(?:s|\\s+(?:statuettes?|statues?|figures?|offerings?))\\s+(?:(?:eventually|gradually|completely|entirely|ultimately|largely|fully|had|have|been|were)\\s+){0,4}(?:(?:replaced|supplanted|displaced)\\s+by|gave\\s+way\\s+to)\\s+(?:the\\s+)?(?:animal\\s+)?mummies\\b",
+   "\\bbronze(?:s|\\s+(?:statuettes?|statues?|figures?|offerings?))\\b[^.!?;]{0,70}\\b(?:animal\\s+)?mummies\\s+(?:eventually\\s+)?(?:replaced|displaced|supplanted)\\s+them\\b"
+  ],
+  "why": "Bronze statues and animal mummies coexisted. Some statues held mummies. Omit the unsupported replacement and price explanation.",
+  "source": "https://www.metmuseum.org/art/collection/search/544118"
  }
 ]

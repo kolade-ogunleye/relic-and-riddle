@@ -485,8 +485,12 @@ def test_glyph_fallbacks_go_to_the_runs_ledger_and_the_operator(coord):
 
 
 def test_the_preview_screen_shows_the_sheet_then_each_slide_with_its_alt_text(coord, monkeypatch):
+    from src import rehearsal
     from src.control import carousel_preview_screen
     coord.make("r1", TUE - timedelta(days=3))
+    # The drawing fixture has no posting service. Exercise the success label
+    # only with an affirmative posting check, then verify an inconclusive one.
+    monkeypatch.setattr(rehearsal, "asked", lambda *a: {"carousel": rehearsal.Result()})
     monkeypatch.setattr("src.multi_format.slide_alt_text", lambda p: f"alt of {Path(p).parent.name}/{Path(p).name}")
     sent = []
     first = carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
@@ -498,6 +502,10 @@ def test_the_preview_screen_shows_the_sheet_then_each_slide_with_its_alt_text(co
     assert "Alt text (Instagram): alt of carousel/carousel_slide_02.jpg" in sent[1][1]
     assert "Alt text (Facebook): alt of carousel_fb/carousel_slide_02.jpg" in sent[1][1]
     assert len(coord.drawn) == 2   # paging reuses the one drawing
+    monkeypatch.setattr(rehearsal, "asked", lambda *a: {"carousel": rehearsal.Result(sure=False)})
+    carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
+    assert "posting check could not be completed" in sent[-1][1] and "Its checks pass" not in sent[-1][1]
+    assert len(coord.drawn) == 2
 
 
 def test_the_posting_page_offers_the_preview_while_the_carousel_waits(coord):

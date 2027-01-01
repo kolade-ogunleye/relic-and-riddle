@@ -147,24 +147,38 @@ def _range_eras(words: Sequence[tuple[str, float]], after: Sequence[str]) -> dic
     return eras
 
 
-def _counted(last: str, following: tuple[str, ...]) -> bool:
-    """A bare year can also be a measurement or a count. Keep the punctuation in
-    "In 1986, workers ..." separate from "1986 workers" and inspect units across a beat cut."""
-    if last.endswith((".", ",")) or not following:
-        return False
+def _counted(toks: Sequence[tuple[str, float]], i: int, j: int, before: str) -> bool:
+    """Exclude counts from bare years. Explicit eras take precedence at the caller.
+    'In 1986 workers dug' dates a clause. 'They found 1986 coins' counts objects."""
     from .figures import COUNT_UNITS
-    noun = following[0].lower().rstrip(".,")
-    if measured(noun) or noun in COUNT_UNITS or noun in {"m", "ft", "cm", "km", "kg", "mi"}:
+
+    raw = toks[i][0].rstrip(".,")
+    if raw[:1].isdigit() and not raw.isdigit():  # 1,754 coins, 1754ft, 1754.5
         return True
+    if j >= len(toks) or toks[j - 1][0].endswith((".", ",")):
+        return False
+    first = toks[j][0].lower()
+    noun = first.rstrip(".,")
+    if measured(noun) or noun in {"m", "ft", "cm", "km", "kg", "mi", "%"}:
+        return True
+    if noun in COUNT_UNITS and noun not in {"people", "persons"}:
+        return True
+    if before in {"the", "a", "an"}:  # the 1754 census, a 2023 soil study
+        return False
     if noun in {"of", "in", "and", "or", "to", "when", "by", "from", "as", "was", "is", "has",
                 "this", "its", "his", "they", "it", "the", "a", "an", "he", "she", "with"}:
         return False
-    # A direct count ("1754 samples") or an intervening modifier ("1754 bronze coins").
-    return any(w.lower().rstrip(".,") in _PEOPLE or re.fullmatch(r"[a-z]{3,}s[.,]?", w)
-               for w in following[:2])
+    if before in {"in", "since", "by", "after", "before", "during", "until", "to", "from"} and (
+            not first.endswith((".", ",")) and j + 1 < len(toks)
+            and toks[j + 1][0].lower() not in {"of", "in", "on", "at", "from", "per", "to"}):
+        return False
+    # An unintroduced count can have an intervening modifier ("1754 bronze coins").
+    return any(w.lower().rstrip(".,") in _PEOPLE | {"children", "men", "women", "teeth"}
+               or re.fullmatch(r"[a-z]{3,}s[.,]?", w) for w, _ in toks[j:j + 2])
 
 
-def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *, years_only: bool = False) -> list[Said]:
+def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *,
+            years_only: bool = False, prior: str = "") -> list[Said]:
     """Every number the words say, in order: in digits ("2,670", "144-foot", "10 million", "17th") or spelled ("two
     thousand", "seventy-three"), a year with its era. A lone "one" is no number ("by one estimate")."""
     shared = _range_eras(words, after)
@@ -183,6 +197,7 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *, ye
     while i < n:
         word, at = toks[i]
         low = word.lower().rstrip(".,")
+        before = (toks[i - 1][0] if i else prior).lower().rstrip(".,")
         m = _NUMBER.fullmatch(low) or _NUMBER.match(low)
         if m and m.start() == 0:
             value, suffix = float(m.group(1).replace(",", "")), (m.group(2) or "").lower()
@@ -191,9 +206,8 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *, ye
                 value *= _SCALES[toks[j][0].lower().strip(".,")]
                 j += 1
             value *= _SUFFIX.get(suffix, 1.0)
-            before = toks[i - 1][0].lower().rstrip(".,") if i else ""
             e = era(j) or shared.get(i) or ("AD" if before in ("ad", "a.d", "ce") else "")
-            if not years_only or e or not _counted(toks[j - 1][0], then(j)):
+            if not years_only or e or not _counted(toks, i, j, before):
                 out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
             i = j
             continue
@@ -219,7 +233,7 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *, ye
                     break
                 last, j = toks[j][1], j + 1
             if not (j == i + 1 and low == "one") and (
-                    not years_only or era(j) or not _counted(toks[j - 1][0], then(j))):
+                    not years_only or era(j) or not _counted(toks, i, j, before)):
                 out.append(Said(total + current, at, era=era(j), then=then(j)))
             i = max(j, i + 1)
             continue
@@ -350,7 +364,8 @@ def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
 def year_said_at(year: int, beat: Beat) -> float | None:
     """When the beat says the year: its number, with BC said for a year before Christ, never a plain quantity of the
     same size for an early year ("73 days" is no AD 73). None: not said."""
-    for s in numbers(beat.words, beat.after, years_only=True):
+    prior = beat.before[-1] if beat.before else ""
+    for s in numbers(beat.words, beat.after, years_only=True, prior=prior):
         if s.ordinal or not math.isclose(s.value, abs(year)):
             continue
         if (year < 0) != (s.era == "BC"):

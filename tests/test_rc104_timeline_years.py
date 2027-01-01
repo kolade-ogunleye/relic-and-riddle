@@ -88,3 +88,40 @@ def test_different_labels_for_one_year_cannot_supply_both_ends_of_a_span():
     beat = beat_cues.Beat(6.0, (("In", 0.0), ("1962", 0.5)))
     entries = [{"year": 1962, "label": label} for label in ["Flight", "Return"]]
     assert not beat_cues.plan("timeline", entries, beat).holds
+
+
+@pytest.mark.parametrize("line", [
+    "From 1754 to 1932 workers mined the site.",
+    "In 1754 workers began and in 1932 workers stopped.",
+    "The 1754 census counted them. Another followed in 1932.",
+    "From 1754 until 1932 people kept looking.",
+    "A 1754 study shows why. In 1932 it was rediscovered.",
+    "From 1754 to 1932.",
+])
+def test_a_year_can_precede_a_subject_or_modify_a_noun(line):
+    from src import beat_cues
+    entries = [{"year": y} for y in (1754, 1932)]
+    words = timed(line)
+    assert not graphic_log.timeline_omission(entries, line, words)
+    assert not graphic_log.timeline_omission(entries, line, ())
+    if line.count(".") == 1:
+        beat = beat_cues.Beat(6.0, tuple((w["word"], w["start"]) for w in words))
+        assert beat_cues.plan("timeline", entries, beat).items == (0, 1)
+
+
+@pytest.mark.parametrize("line", [
+    "They found 1,754 ancient gold coins in 1932.",
+    "They found 1,754 children in 1932.",
+    "In 1754 it stood 1932ft tall.",
+    "The pit sank 1754cm in 1932.",
+    "They needed 1754kg in 1932.",
+    "In 1754 rooms, they found gold in 1932.",
+    "Around 1754 feet of cable arrived in 1932.",
+])
+def test_a_number_with_a_unit_or_a_count_is_not_a_date(line):
+    from src import beat_cues
+    entries = [{"year": y} for y in (1754, 1932)]
+    words = timed(line)
+    assert graphic_log.timeline_omission(entries, line, words)
+    beat = beat_cues.Beat(6.0, tuple((w["word"], w["start"]) for w in words))
+    assert not beat_cues.plan("timeline", entries, beat).holds

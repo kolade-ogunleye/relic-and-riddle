@@ -99,3 +99,27 @@ def test_second_sentence_of_a_saved_fact_is_checked(monkeypatch, held):
     assert fb_text_supply.sheet_of(TOPIC)["facts"] == sheet()["facts"]
     assert fact_scope.filtered(record, {})["facts"] == sheet()["facts"]
     assert len(record["facts"]) == 3
+
+
+@pytest.mark.parametrize("bad", [
+    "One Latin word put horns on Moses’ head; the carving may have taken years.",
+    "One Latin word put horns on Moses’ head; how long did the carving take?",
+    "The carving may date to 1545; the horns stand for divine radiance.",
+    "The horns stand for divine radiance, and the work may date to 1545.",
+    "So the horns stand for divine radiance: the Hebrew word, qeren, may also indicate rays of light.",
+    "One Latin word put horns on Moses' head; according to one theory, the tomb was delayed.",
+])
+def test_a_hedge_about_a_different_claim_does_not_clear_the_assertion(bad):
+    assert fact_scope.held(bad, fact_scope.applicable(TOPIC))
+    with pytest.raises(trace_check.FactCheckRefused, match="meaning of Moses"):
+        trace_check.confirm_readings({"narration_script": bad}, sheet())
+
+
+@pytest.mark.parametrize("text", [
+    "The horns stand for divine radiance, though that claim is disputed.",
+    "A reading: the horns represent divine radiance.",
+    "The statue: the horns represent divine radiance, in one interpretation.",
+])
+def test_retain_explicit_attribution_even_with_a_heading(text):
+    assert not fact_scope.held(text, fact_scope.applicable(TOPIC))
+    trace_check.confirm_readings({"caption": text}, sheet())

@@ -43,8 +43,10 @@ def claim_patterns(row: dict[str, Any]) -> list[re.Pattern[str]]:
         qualifier = row["sentence_qualifier"]
         if not isinstance(qualifier, str) or not qualifier.strip():
             raise ValueError("Empty sentence qualifier")
-        prefix = (rf"(?:^|(?<=[.!?]))\s*(?![^.!?]*(?:\?|{qualifier}))"
-                  r"(?:[^.!?:]{1,120}:\s+)?")
+        # A qualification in a slide heading or its body matters. A later clause's question,
+        # estimate or attribution does not reach back across a semicolon or a colon.
+        unqualified = rf"(?![^.!?;:]*(?:\?|{qualifier}))"
+        prefix = rf"(?:^|(?<=[.!?;]))\s*{unqualified}(?:[^.!?;:]{{1,120}}:\s+{unqualified})?"
     return [re.compile(prefix + pattern, re.I) for pattern in row["says"]]
 
 

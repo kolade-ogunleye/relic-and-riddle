@@ -55,6 +55,6 @@
   ],
   "why": "The meaning of Moses’ horns is debated. Distinguish Jerome’s Latin wording from interpretations of the Hebrew and the sculpture.",
   "source": "https://thetorah.com/article/moses-shining-or-horned-face",
-  "sentence_qualifier": "\\b(?:interpretations?|readings?|theor(?:y|ies)|according\\s+to|some\\s+(?:historians?|scholars?|readers?|critics?)|(?:it\\s+is|remains?)\\s+(?:disputed|unclear|debated)|may|might|perhaps|possibly|suggests?|argues?|argued|arguably)\\b"
+  "sentence_qualifier": "\\b(?:interpretations?|readings?|theor(?:y|ies)|according\\s+to|some\\s+(?:historians?|scholars?|readers?|critics?)|(?:is|are|remains?)\\s+(?:disputed|unclear|debated|contested)|suggests?|argues?|argued|arguably)\\b"
  }
 ]

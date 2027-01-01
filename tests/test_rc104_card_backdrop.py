@@ -144,7 +144,7 @@ def test_a_sentence_said_twice_names_no_one_photo(tmp_path):
 # ------------------------------------------------------------------ what the graphics draw on
 PAYLOAD = {"stat_cards": [{"value": "13 feet", "label": "Height of one bronze tree"}],
            "timeline": [{"year": -1200, "label": "Buried"}, {"year": 1986, "label": "Found"}],
-           "narration_script": TREE}
+           "narration_script": TREE + " Buried in 1200 BC and found in 1986."}
 
 
 @pytest.fixture

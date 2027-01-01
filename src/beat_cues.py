@@ -147,7 +147,24 @@ def _range_eras(words: Sequence[tuple[str, float]], after: Sequence[str]) -> dic
     return eras
 
 
-def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> list[Said]:
+def _counted(last: str, following: tuple[str, ...]) -> bool:
+    """A bare year can also be a measurement or a count. Keep the punctuation in
+    "In 1986, workers ..." separate from "1986 workers" and inspect units across a beat cut."""
+    if last.endswith((".", ",")) or not following:
+        return False
+    from .figures import COUNT_UNITS
+    noun = following[0].lower().rstrip(".,")
+    if measured(noun) or noun in COUNT_UNITS or noun in {"m", "ft", "cm", "km", "kg", "mi"}:
+        return True
+    if noun in {"of", "in", "and", "or", "to", "when", "by", "from", "as", "was", "is", "has",
+                "this", "its", "his", "they", "it", "the", "a", "an", "he", "she", "with"}:
+        return False
+    # A direct count ("1754 samples") or an intervening modifier ("1754 bronze coins").
+    return any(w.lower().rstrip(".,") in _PEOPLE or re.fullmatch(r"[a-z]{3,}s[.,]?", w)
+               for w in following[:2])
+
+
+def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = (), *, years_only: bool = False) -> list[Said]:
     """Every number the words say, in order: in digits ("2,670", "144-foot", "10 million", "17th") or spelled ("two
     thousand", "seventy-three"), a year with its era. A lone "one" is no number ("by one estimate")."""
     shared = _range_eras(words, after)
@@ -176,7 +193,8 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
             value *= _SUFFIX.get(suffix, 1.0)
             before = toks[i - 1][0].lower().rstrip(".,") if i else ""
             e = era(j) or shared.get(i) or ("AD" if before in ("ad", "a.d", "ce") else "")
-            out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
+            if not years_only or e or not _counted(toks[j - 1][0], then(j)):
+                out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
             i = j
             continue
         if low in _ORDINAL and i + 1 < len(toks) and (low != "second" or _is_century(toks, i)):
@@ -200,7 +218,8 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
                           and toks[j - 1][0].lower().rstrip(".,") in _SCALES):
                     break
                 last, j = toks[j][1], j + 1
-            if not (j == i + 1 and low == "one"):
+            if not (j == i + 1 and low == "one") and (
+                    not years_only or era(j) or not _counted(toks[j - 1][0], then(j))):
                 out.append(Said(total + current, at, era=era(j), then=then(j)))
             i = max(j, i + 1)
             continue
@@ -331,7 +350,7 @@ def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
 def year_said_at(year: int, beat: Beat) -> float | None:
     """When the beat says the year: its number, with BC said for a year before Christ, never a plain quantity of the
     same size for an early year ("73 days" is no AD 73). None: not said."""
-    for s in numbers(beat.words, beat.after):
+    for s in numbers(beat.words, beat.after, years_only=True):
         if s.ordinal or not math.isclose(s.value, abs(year)):
             continue
         if (year < 0) != (s.era == "BC"):
@@ -793,7 +812,10 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
                  for at, k in cued for st in (cards[k],)]
         return next((p for p in plans if p.holds), plans[0])
     if kind == "timeline":
-        cued = [(at, k) for k, e in enumerate(spec or ()) if (at := year_said_at(int(e["year"]), beat)) is not None]
+        first_event = {}
+        for k, event in enumerate(spec or ()):
+            first_event.setdefault(int(event["year"]), k)
+        cued = [(at, k) for year, k in first_event.items() if (at := year_said_at(year, beat)) is not None]
         if len(cued) < 2:
             return Plan(beat, why="its beat does not say two of its dates")
         if cued != sorted(cued):      # said out of their order: a line that builds the other way reads wrong

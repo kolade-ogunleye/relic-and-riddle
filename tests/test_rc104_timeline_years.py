@@ -54,3 +54,37 @@ def test_without_word_times_check_the_script_but_leave_an_undated_preview_alone(
     graphics.make_all({"timeline": years, "narration_script": "In 1754. Later in 1932."}, {}, tmp_path)
     graphics.make_all({"timeline": years}, {}, tmp_path)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("count", ["1,754 coins", "1754 samples", "1754 feet", "1754-foot walls",
+                                    "1754 meters", "1754 years", "1754 kg", "1754 bronze coins",
+                                    "1754 gold pieces", "1754 people", "1754 coins", "1754 cm"])
+def test_counts_do_not_become_dates_in_any_of_the_three_decisions(count):
+    from src import beat_cues
+    text = f"They found {count} in 1932."
+    events = [{"year": 1754}, {"year": 1932}]
+    words = timed(text)
+    beat = beat_cues.Beat(6.0, tuple((w["word"], w["start"]) for w in words))
+    assert beat_cues.year_said_at(1754, beat) is None
+    assert graphic_log.timeline_omission(events, text, words)
+    assert graphic_log.timeline_omission(events, text, [])
+    assert not beat_cues.plan("timeline", events, beat).holds
+    payload = {"timeline": events}
+    graphic_log.record(payload, [], [], [], {}, words)
+    assert payload["graphics_ledger"]["timeline"]["dates_matched"] == 1
+
+
+def test_dates_before_nouns_and_a_later_true_year_survive():
+    from src import beat_cues
+    text = "They found 1986 coins. In 1986, workers returned. A 2023 soil study followed."
+    words = timed(text)
+    beat = beat_cues.Beat(9.0, tuple((w["word"], w["start"]) for w in words))
+    assert beat_cues.year_said_at(1986, beat) == pytest.approx(1.5)
+    assert beat_cues.year_said_at(2023, beat) == pytest.approx(2.7)
+
+
+def test_different_labels_for_one_year_cannot_supply_both_ends_of_a_span():
+    from src import beat_cues
+    beat = beat_cues.Beat(6.0, (("In", 0.0), ("1962", 0.5)))
+    entries = [{"year": 1962, "label": label} for label in ["Flight", "Return"]]
+    assert not beat_cues.plan("timeline", entries, beat).holds

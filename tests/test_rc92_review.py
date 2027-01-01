@@ -191,7 +191,8 @@ def test_the_review_card_names_a_lead_figure_no_graphic_shows(tmp_path, monkeypa
 # ------------------------------------------------------------------------- 7. a clip is drawn whole once: for its beat
 EVENTS = [{"year": -500, "approximate": True, "label": "Begins"}, {"year": 500, "approximate": True, "label": "Ends"},
           {"year": 1994, "approximate": False, "label": "Listed"}]
-PAYLOAD = {"stat_cards": [{"value": "72", "label": "Openwork stupas"}], "timeline": EVENTS, "narration_script": "x",
+PAYLOAD = {"stat_cards": [{"value": "72", "label": "Openwork stupas"}], "timeline": EVENTS,
+           "narration_script": "From about 500 BC to about AD 500. Listed in 1994.",
            "scale_fact": {"value": 280, "unit": "ft", "dimension": "depth", "subject": "City", "approximate": False},
            "cross_section": {"subject": "City", "levels": [{"depth_ft": 20, "label": "Stables"},
                                                           {"depth_ft": 280, "label": "Well"}], "total_depth_ft": 280}}

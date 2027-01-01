@@ -3138,6 +3138,13 @@ def never_end_lines(phrases) -> list[dict[str, Any]]:
     return out
 
 
+def _reported_cps(value: float) -> float:
+    rounded = round(value, 1)
+    if rounded in (CAPTION_MAX_CPS, 20) and value > rounded + 1e-7:
+        return round(value, 3) if round(value, 3) > rounded else round(value, 7)
+    return rounded
+
+
 def reading_rates(phrases: list[list[dict[str, Any]]], timings: list[tuple[float, float, list[float]]],
                   widescreen: bool = False, bond_extra: list[dict[str, Any]] | None = None,
                   line_split: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -3156,17 +3163,19 @@ def reading_rates(phrases: list[list[dict[str, Any]]], timings: list[tuple[float
         spoken_s = _speech_window(phrases, i)
         shown = len(text) / (hide - show)
         spoken = len(text) / spoken_s if spoken_s > 0 else float("inf")
-        rows.append({"at": round(show, 2), "text": text, "shown_cps": round(shown, 1),
-                     "spoken_cps": round(spoken, 1) if spoken != float("inf") else None,
+        # Count before formatting. A displayed 17.0 used to hide a 17.01 cps line. Keep the extra
+        # precision only at a threshold, ignoring floating point noise at exact limits.
+        rows.append({"at": round(show, 2), "text": text, "shown_cps": _reported_cps(shown),
+                     "spoken_cps": _reported_cps(spoken) if spoken != float("inf") else None,
+                     "shown": shown, "spoken": spoken,
                      "defect": rate_defect(phrases, i, show, hide)})
-    fast = [r for r in rows if r["shown_cps"] > CAPTION_MAX_CPS]
-    worst = max(rows, key=lambda r: r["shown_cps"], default=None)
-    # round 8: why each burst over the cap is over it: its own words are spoken that fast (the narration's pace; no
-    # hold within its spoken window or split can slow it), or not (a timing the cps rule should have held: a defect)
-    pace = [r for r in fast if r["spoken_cps"] is None or r["spoken_cps"] > CAPTION_MAX_CPS]
+    fast = [r for r in rows if r["shown"] > CAPTION_MAX_CPS + 1e-7]
+    worst = max(rows, key=lambda r: r["shown"], default=None)
+    # A line held slightly short can still be within the timing tolerance. Report the two causes separately.
+    pace = [r for r in fast if r["spoken"] > CAPTION_MAX_CPS + 1e-7]
     return {"max_cps": CAPTION_MAX_CPS, "bursts": len(rows), "over_max": len(fast),
             "over_max_pace": len(pace), "over_max_held_short": len(fast) - len(pace),
-            "over_20": sum(r["shown_cps"] > 20 for r in rows),
+            "over_20": sum(r["shown"] > 20 + 1e-7 for r in rows),
             "worst": {k: worst[k] for k in ("at", "text", "shown_cps", "spoken_cps")} if worst else None,
             "timing_defects": [{k: r[k] for k in ("at", "text", "shown_cps", "spoken_cps")} for r in rows if r["defect"]],
             # spoken faster than any voice speaks: the word timings are broken (rc-wordtiming)
@@ -5904,7 +5913,8 @@ def snap_to_cuts(
     CAPTION_CUT_CLEAR_FRAMES before it), one after it out to CAPTION_CUT_CLEAR_FRAMES after it, so no boundary is
     left one to three frames off a cut where a move is valid. A move also keeps each burst whole for
     CAPTION_DWELL_AFTER_LAST_S after its last word appears (or no less than it had), and (QF-88) never makes a burst
-    a reading-rate defect (rate_defect) it was not."""
+    a reading-rate defect (rate_defect) it was not. A cut also preserves the reading-rate minimum
+    or the original duration if the words already went by faster."""
     if not cuts or not timings:
         return timings
     frame = 1.0 / fps
@@ -5917,6 +5927,10 @@ def snap_to_cuts(
             show, hide, rev = cand[j]
             old = timings[j][1] - timings[j][0]
             if show < 0 or hide - show < min(reading_need(phrases[j]), old) - 1e-9 or hide < rev[-1] + 0.02 - 1e-9:
+                return False
+            # A move can cost less than the timing-defect tolerance and still push the line past the
+            # reading limit. Preserve what the unsnapped speech allowed, on both sides of a shared cut.
+            if hide - show < min(cps_need(phrases[j]), old) - 1e-9:
                 return False
             # freeze cycle 5 (D7): a snap never takes a burst under CAPTION_SPLIT_MIN_S that was not under it (the
             # 0.8 s floor of the 2026-11-26 ruling was checked before the snap only: FROM SPACE 0.74 s on a cut)

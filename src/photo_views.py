@@ -134,15 +134,11 @@ def general(images: list[dict[str, Any]], subject: str = "") -> list[dict[str, A
 def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The photos to look at: those whose record says no view."""
     from .scene_planner import _stand_in_view
-    # Bound the candidate set before excluding prior answers, including "unclear" on later passes.
-    # File order is stable across re-sorting the editor page.
-    ordered = sorted(images, key=lambda im: str(im.get("file", "")))
-    candidates = [im for im in _own(ordered)
-                  if _stand_in_view({k: v for k, v in im.items() if k != KEY}) == "unknown"]
-    # A later review can describe a picture better or change its tier. Its earlier answer still counts.
-    used = sum(_looked_at(im) and not yours(im) for im in images)
-    remaining = max(0, LOOK_MOST - used)
-    return [im for im in candidates[:LOOK_MOST] if not _looked_at(im)][:remaining]
+    # Fix the file set before considering eligibility, descriptions or answers. An operator can correct
+    # or undo an answer and a scheduled review can change tiers without freeing another paid slot.
+    window = sorted(images, key=lambda im: str(im.get("file", "")))[:LOOK_MOST]
+    return [im for im in _own(window) if not _looked_at(im)
+            and _stand_in_view({k: v for k, v in im.items() if k != KEY}) == "unknown"]
 
 
 @llm_task("photo_views")

@@ -302,11 +302,17 @@ def test_view_look_budget_covers_the_set_across_calls(assets, monkeypatch, switc
     data["images"][0]["vision_review"]["reason"] = "Wide view from outside."
     save_credits(folder, data)
     assert photo_views.look(PILLAR) == 0
+    pic = next(p for p in picture_set.pictures(folder) if p.row["file"] == first.name)
+    assert photo_views.say(folder, pic.token, "inside") == "interior"
+    assert photo_views.look(PILLAR) == 0
+    assert photo_views.say(folder, pic.token, "") == "exterior"
+    assert photo_views.look(PILLAR) == 0
+    data = load_credits(folder)
     data["images"][1]["vision_review"]["usable"] = False
     save_credits(folder, data)
     assert photo_views.look(PILLAR) == 0
     assert calls == [2, 2]
-    assert sum(photo_views.KEY in im for im in load_credits(folder)["images"]) == 4
+    assert sum(photo_views.KEY in im for im in load_credits(folder)["images"]) == 3
 
 
 def test_a_view_correction_arriving_during_review_survives(assets, monkeypatch):

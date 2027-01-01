@@ -1916,7 +1916,13 @@ class TelegramApprovalBot:
         lookup = (callback.startswith("page:") or callback == "cpause:"
                   or replayable(callback) or opens_only(callback))
         revision = cq.get("_revision") if lookup else None
-        return self._show_current_navigation(cq["message"]["message_id"], text, buttons, is_media, revision)
+        message_id = (cq.get("message") or {}).get("message_id")
+        shown = self._show_current_navigation(message_id, text, buttons, is_media, revision)
+        if not shown and revision is not None:
+            with self._panel_lock:
+                if self._panel_revisions.get(self._current_panel(message_id), 0) != revision:
+                    return None  # superseded lookup, no fallback notification
+        return bool(shown)
 
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
         """A text screen must not keep an unrelated cover/audio attachment. No screen names an asset by its file or
@@ -6249,14 +6255,15 @@ class TelegramApprovalBot:
                     if 'ask' in tap:   # U-09: a long or paid job asks first; ← goes to Jobs
                         self._item_asked()   # from an item: it stays open until Yes, cancel or Keep running (r5)
                         text, buttons = self.job_cancel_question(target, tap['ask'])
-                        self.show_navigation_panel(msg_id, text, with_nav(buttons, 'jobs:'), is_media)
+                        self._show_current_navigation(msg_id, text, with_nav(buttons, 'jobs:'), is_media,
+                                                      cq.get("_revision"))
                         self._answer_callback(cq['id'], 'Cancel this job?')
                         return
                     note = self.job_tap_note(tap, target)
                     text, buttons = self.jobs_view()
                     buttons = with_nav([row for row in buttons if row != [DONE_BUTTON]], self.back_for(msg_id, "jobs:"),
                                        extra=None)
-                    self.show_navigation_panel(msg_id, note + text, buttons, is_media)
+                    self._show_tapped_screen(cq, note + text, buttons, is_media)
                     self._answer_callback(cq['id'], 'Updated')
                     return
                 if action == 'rerender':
@@ -6474,7 +6481,7 @@ class TelegramApprovalBot:
                             text = (f'⚠️ Could not open {label}{self._whom(action, target, ": ")}. '
                                     + (html.escape(why[:300]) if why else 'Please try again.'))
                             buttons = [[{'text': 'Try again', 'callback_data': f'{action}:{target}'}], [DONE_BUTTON]]
-                        if not self.show_navigation_panel(msg_id, text, buttons, is_media):
+                        if self._show_tapped_screen(cq, text, buttons, is_media) is False:
                             self.notify(text, buttons=buttons, record_alert=False, group="studio")
                     else:
                         log.warning('The action %s failed: %s', action, _MASKER.mask(str(e)))
@@ -6497,7 +6504,7 @@ class TelegramApprovalBot:
                             photos = "cimages:" if action in PHOTO_SET_ACTIONS else None
                             back = photos if isinstance(e, UnknownReference) else (
                                 self.answer_back(msg_id, f"{action}:{target}") or photos)   # never to itself (A11)
-                            self.show_navigation_panel(msg_id, text, is_media=is_media, buttons=nav(back))
+                            self._show_tapped_screen(cq, text, nav(back), is_media)
                         else:
                             self.notify(text, group="studio")
             return
@@ -6967,8 +6974,14 @@ class TelegramApprovalBot:
         if command == 'progress' and self.bring_progress_down():
             return
         if command == 'jobs':
+            # Capture the destination before reading running jobs. A later Home can supersede this lookup.
+            destination = self._typed_panel("jobs:") if clean_chat() else None
             text, buttons = self.jobs_view()
-            self.answer_typed(text, buttons)
+            if destination:
+                shown = self.update_navigation_target(destination, text, buttons)
+                self._shown_or_on_the_card(shown, text)
+            else:
+                self.answer_typed(text, buttons)
             return
         if command == 'images':
             verb, _, ref = args.partition(' ')

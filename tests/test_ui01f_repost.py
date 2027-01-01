@@ -331,6 +331,65 @@ def test_navigation_counts_a_deferred_repost_only_if_its_answer_survived(db, mon
     assert shown is (kind == "text" or change == "automatic")
 
 
+@pytest.mark.parametrize("change", ["same", "automatic", "home"])
+@pytest.mark.parametrize("way", ["typed", "tap", "question", "kept", "cancelled"])
+def test_slow_jobs_refresh_never_hides_home_or_loses_an_action_receipt(db, monkeypatch, change, way):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+
+    def build(*args):
+        if change == "automatic":
+            assert bot.layout.rebuild()
+        if change == "home":
+            _open_home(bot, "/home")
+        return "Jobs answer", [[{"text": "Home", "callback_data": "cdash:"}]]
+
+    monkeypatch.setattr(bot, "jobs_view", build)
+    monkeypatch.setattr(bot, "job_cancel_question", build)
+    if way == "typed":
+        _open_home(bot, "/jobs")
+    else:
+        callback, answer = {"tap": ("jobs:", {}), "question": ("jobcancel:7", {"ask": {}}),
+                            "kept": ("jobkeep:7", {"kept": True}), "cancelled": ("jobok:7", {"cancelled": True})}[way]
+        update = {"callback_query": {"id": "old-jobs", "data": callback, "from": {"id": 7},
+                                     "message": {"message_id": old, "chat": {"id": 100}},
+                                     "_revision": 1, "_jobtap": answer}}
+        bot._process_update(update, lambda *a: "")
+        bot.drain()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    text = chat.messages[shown]["text"]
+    assert ("Jobs answer" in text) == (change != "home" or way in {"kept", "cancelled"})
+    if way in {"kept", "cancelled"}:
+        assert ("Still running" if way == "kept" else "Cancellation requested") in text
+
+
+@pytest.mark.parametrize("callback", ["chelp:Everyday", "qrefresh:", "v2.done:7"])
+@pytest.mark.parametrize("leave", [False, True])
+def test_a_late_lookup_failure_cannot_displace_home_but_action_errors_are_visible(db, monkeypatch, callback, leave):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    notices = []
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: notices.append(text))
+
+    def failed(*args):
+        if leave:
+            _open_home(bot, "/home")
+        raise RuntimeError("check delayed reply")
+
+    update = {"callback_query": {"id": "late-error", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, failed)
+    bot.drain()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    reply = chat.messages[shown]["text"]
+    assert "check delayed reply" not in reply  # internal errors stay in the log
+    visible = "Could not open" in reply or "did not work" in reply
+    assert visible == (not leave or callback == "v2.done:7")
+    assert not notices
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

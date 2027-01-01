@@ -889,11 +889,17 @@ def _reading_rate_checks(composition: dict | None) -> list:
                  f"Captions shown faster than {limit:g} characters a second and faster than they are spoken: "
                  f"{shown}. " + hold_advice.CAPTION_RATE}]
     if rate.get("over_max"):
-        return [{"name": "caption_rate", "status": "pass", "minor": True, "note": True, "rate": rate, "detail":
-                 f"{rate['over_max']} of {rate['bursts']} caption bursts go by faster than {limit:g} characters a "
-                 f"second because the narration is that fast (worst {worst.get('shown_cps')} cps at "
-                 f"{_clock(worst.get('at') or 0)}, \"{worst.get('text')}\"). The captions keep pace with the voice; "
-                 "a shorter script line there would slow them."}]
+        pace, short = rate.get("over_max_pace"), rate.get("over_max_held_short")
+        reasons = []
+        if pace:
+            reasons.append(f"{pace} also exceed the limit in the narration." if pace != 1
+                           else "1 also exceeds the limit in the narration.")
+        if short:
+            reasons.append(f"{short} had less time on screen than in the narration.")
+        detail = (f"{rate['over_max']} of {rate['bursts']} caption groups above {limit:g} characters a second. "
+                  f"Fastest at {_clock(worst.get('at') or 0)}, “{worst.get('text')}” ({worst.get('shown_cps')} cps).")
+        return [{"name": "caption_rate", "status": "pass", "minor": True, "note": True, "rate": rate,
+                 "detail": " ".join([detail, *reasons])}]
     return [{"name": "caption_rate", "status": "pass", "rate": rate,
              "detail": f"Every caption burst reads at {limit:g} characters a second or slower."}]
 

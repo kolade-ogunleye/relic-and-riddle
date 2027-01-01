@@ -1896,14 +1896,19 @@ class TelegramApprovalBot:
                 if self._panel_revisions.get(current, 0) != revision:
                     return False
             shown = self.show_navigation_panel(current, text, buttons=buttons, is_media=is_media)
+            gone = current in self._missing_messages
         self._repost_if_asked()  # a media replacement takes the rebuild lock before the dashboard lock
+        if gone:
+            # A held media replacement can wait on its old panel. A missing panel has no such fallback.
+            return shown and self._current_panel(current) != current
         return shown
 
     def _show_tapped_screen(self, cq, text, buttons, is_media):
-        from .telegram_ui import SCREENS
-        action = cq.get("data", "").partition(":")[0]
-        # Guard navigation results only. A decision or action still reports its outcome.
-        revision = cq.get("_revision") if action == "page" or action in SCREENS else None
+        from .telegram_ui import opens_only, replayable
+        callback = cq.get("data", "")
+        # Some screens apply a change and carry Undo. Only pure navigation can be superseded.
+        lookup = callback.startswith("page:") or replayable(callback) or opens_only(callback)
+        revision = cq.get("_revision") if lookup else None
         return self._show_current_navigation(cq["message"]["message_id"], text, buttons, is_media, revision)
 
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
@@ -3455,7 +3460,8 @@ class TelegramApprovalBot:
                     self._panel_note.pop(mid, None)
                     self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
                     self._last_opened = time.monotonic()
-                    self._last_home = (mid, self._panel_revisions[mid])
+                    copied = self.__dict__.get("_copied", {}).get(name)
+                    self._last_home = (mid, self._panel_revisions[mid], copied)
                     if getattr(self, "_lead", None) is self.__dict__.pop("_copied_lead", None):
                         self._lead = None
                 self._panel_media[int(new)] = False
@@ -6908,9 +6914,9 @@ class TelegramApprovalBot:
                 repeat = time.monotonic() - self._last_opened < 5
                 if ordered:
                     # Suppress only a duplicate of the last successful opening still visible.
+                    view = (mid, self._panel_revisions.get(mid), getattr(self, "_content", {}).get(mid))
                     repeat = (repeat and self._panel_screen.get(mid) == "cdash:"
-                              and getattr(self, "_last_home", None) == (mid, self._panel_revisions.get(mid))
-                              and not getattr(self, "_lead", None))
+                              and getattr(self, "_last_home", None) == view and not getattr(self, "_lead", None))
                 elif not repeat:
                     self._last_opened = time.monotonic()
             if not repeat and ordered:

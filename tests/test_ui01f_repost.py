@@ -249,6 +249,57 @@ def test_home_does_not_unbind_an_open_review_until_the_full_swap(db, tmp_path, m
     assert db.get_approval("rev")["decision"] == "pending"
 
 
+@pytest.mark.parametrize(("callback", "acted"), [
+    ("v2.done:7", True), ("cpause:making", True), ("qrefresh:", False), ("v2.older:", False),
+])
+def test_home_supersedes_a_lookup_but_an_action_still_returns_its_result(db, monkeypatch, callback, acted):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    _open_home(bot, "/home")
+    home = int(db.get_setting("telegram_dashboard_id"))
+    assert home != old
+    update = {"callback_query": {"id": "late-answer", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    calls = []
+
+    def respond(action, target):
+        calls.append(action)
+        return "Earlier reply", [[{"text": "Undo", "callback_data": "v2.undone:7"}]]
+
+    bot._process_update(update, respond)
+    bot.drain()
+    assert calls == [callback.partition(":")[0]]
+    assert ("Earlier reply" in chat.messages[home]["text"]) is acted
+    if acted:
+        assert "v2.undone:7" in str(chat.messages[home]["reply_markup"])
+        _open_home(bot, "/home")
+        shown = int(db.get_setting("telegram_dashboard_id"))
+        assert "Earlier reply" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("kind", ["known missing", "media"])
+@pytest.mark.parametrize("outcome", ["held", "failed", "delivered"])
+def test_navigation_job_waits_for_replacement_of_a_missing_dashboard(db, monkeypatch, kind, outcome):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    if kind == "media":
+        bot._record_kind(old, media=True)
+    else:
+        bot._missing_messages.add(old)
+    if outcome == "held":
+        monkeypatch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+    if outcome == "failed":
+        monkeypatch.setattr(bot.layout.repost, "_copy", lambda row: None)
+    target = (old, kind == "media", bot._panel_revisions.get(old, 0))
+    delivered = bot.update_navigation_target(target, "Ready", [])
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert (shown != old) == (outcome == "delivered")
+    if shown != old:
+        assert "Ready" in chat.messages[shown]["text"]
+    assert delivered is (kind == "media" or outcome == "delivered")
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

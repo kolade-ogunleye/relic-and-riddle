@@ -1,5 +1,5 @@
 """rc104: a photograph fills the 9:16 frame on every beat; only a head no covering window can hold is shown as a
-band on the plain ground.
+band on a blurred copy of the photograph.
 
 The six spans are the band clips recorded in production composition records (full_image_spans) with their beat's line
 and the topic's title as recorded. Their photographs and the look's answers were not recorded with the runs: the wide
@@ -80,13 +80,13 @@ def test_a_named_part_with_a_head_falls_to_the_head_not_to_a_band(tmp_path, look
 
 
 def test_the_band_of_a_head_is_measured_for_bars_and_has_none(tmp_path, look, monkeypatch):
-    """The ground is the house ink, not padding: the bar check reads the clip like any other and finds nothing."""
+    """The bar check measures the blurred background like any other part of the picture."""
     monkeypatch.setattr(parallax, "chosen_box", lambda *a, **k: None)
     photo = _photo(tmp_path / "close.jpg")
     look["focus"] = _focus(heads=[(0.05, 0.15, 0.95, 0.85)])
     out = parallax.render_scenes([photo], [1.5], tmp_path / "px", 0.0, lines=["x"])
     frame = cv2.VideoCapture(str(out[0])).read()[1]
-    assert frame[5].std(axis=0).max() < 3 and frame[960].std() > 10     # plain ground above, the picture in the band
+    assert frame[5].std(axis=0).max() < 3 and frame[960].std() > 10     # soft ground above, picture in the band
     assert full_image_spans([out[0]], [0.0], [1.5]) == []
     bars = next(c for c in picture_qa.measure(out[0])["checks"] if c["name"] == "picture_bars")
     assert bars["status"] == "pass" and "not checked" not in bars["detail"]

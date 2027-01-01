@@ -32,9 +32,10 @@ from . import config, url_guard
 # asked_no_hold: why its set is never held for a picture of what it asks to see (asked_pictures): it cannot be shown
 # free_photos: how many large, freely licensed files the fullest of them held when measured (the night's order)
 EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries", "season", "commons_categories",
-                  "free_photos", "asked_no_hold", "traps", "record_stamp", "loaded_key_facts")
+                  "free_photos", "asked_no_hold", "traps", "record_stamp", "loaded_key_facts", "category")
 # traps: what is never said of the topic (topic_updates.traps_note); record_stamp: the version of a record changed by a
 # file (topic_store.STAMP), loaded_key_facts: whether that change supplied the facts (topic_store.LOADED)
+# category: the subject used to vary the queue (src/variety.py)
 UNASSESSED = "Editorial sensitivity assessment pending"   # a topic nobody has assessed is treated as sensitive
 UNCLASSIFIED = "unclassified"
 VIRAL_TAG = "#reelsviral"

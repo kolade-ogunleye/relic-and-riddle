@@ -417,6 +417,7 @@ def test_a_day_that_rested_says_the_stock_as_it_is_now(due_today, monkeypatch):
     db = due_today
     db.set_setting(autopilot.LIVE, "1")
     db.set_setting(autopilot.LOG, json.dumps({**autopilot.day(db, datetime.now(UTC)), "full": 3}))
+    stock.set_target(db, "3")
     ahead = [3]
     monkeypatch.setattr(stock, "count", lambda db: ahead[0])
     assert "3 finished videos are ahead" in today.video(db).line

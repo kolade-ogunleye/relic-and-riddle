@@ -941,5 +941,5 @@ def test_produce_renders_a_batch_through_the_bots_launcher(db):
     db.set_setting(control.BATCH_STARTED_KEY, control.datetime.now(control.UTC).isoformat())   # a batch of today
     db.set_setting(control.RUN_STARTING_KEY, json.dumps({"topic": db.get_next_topic()["id"], "at": control.clock.time()}))
     text, panel = h("qrefresh", "")
-    assert ("2 more start after it, each after your decision" in text
+    assert ("2 more start after it" in text and "each after your decision" not in text
             and not any(b["callback_data"].startswith("produce:") for row in panel for b in row))

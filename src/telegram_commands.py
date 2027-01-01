@@ -29,7 +29,7 @@ GROUPS = {
                    "voice, music, clips). reuse N: what run N made and passed, for its own topic. It works while "
                    "paused "
                    "too]"),
-        ("produce", "Make several videos, each after you decide on the last one · 3 · [from 1 to 14]"),
+        ("produce", "Make several videos, one after the other · 3 · [from 1 to 14]"),
         ("status", "What is wrong now, and whether each part works · [Money and counts: /figures. The disk: /storage]"),
         ("pause", "No video starts and no post goes out by itself · [A video that is being made goes on. /render and "
                   "Post now still work]"),

@@ -23,6 +23,7 @@ from typing import Any
 from . import config, picture_set, review_card
 from .image_review import required_photos
 from .credits import PHOTO_RECORD_ERRORS, PoolBusy, author_name, load_credits
+from .fitting import UNOPENED, unopened
 from .review_card import bold, head, para, photo
 from .telegram_ui import HOME
 
@@ -210,6 +211,14 @@ class PictureCard:
                 "A sentence that no picture shows gets one of the whole, never a part. Tap a wrong one to change it.",
             )
         shown = listed[page * PER_PAGE : (page + 1) * PER_PAGE]
+        left_out: dict[str, list[str]] = {}
+        for p in shown:
+            if p.state == "spare" or (p.state == "off" and not p.row.get(picture_set.OFF)):
+                left_out.setdefault(picture_set.not_counted(p.row), []).append(str(p.number))
+        if unopened(data["images"]) and not missing:
+            out.append(para(f"⛔ {UNOPENED}. Find more, or send your own."))
+        if left_out:
+            out.append(para("Not counted: " + "; ".join(f"{', '.join(n)}: {why}" for why, n in left_out.items()) + "."))
         numbers = self._numbers(shown)
         for at in range(0, len(shown), 2):
             pair = shown[at : at + 2]

@@ -759,7 +759,8 @@ class PipelineCoordinator:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
                 intake = topic_intake.choose(ranked)[1]   # as the topics stand after this run looked for their pictures
-                unusable = [(t, why) for t, why in skipped if t["id"] in intake and intake[t["id"]].pictures_ready]
+                unusable = [(t, why) for t, why in skipped if t["id"] in intake and (
+                    intake[t["id"]].pictures_ready or intake[t["id"]].pending)]
                 left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
                 raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
                                   "No topic in the queue has enough pictures yet.")
@@ -11034,7 +11035,7 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         replaced = left > 0 and not batch_expired(db)
         if replaced and batch_live(db):
             return notifications.Outcome(f"A batch is already in progress: {left} more episode(s) to start, each after "
-                                         "your review decision. Nothing new was started.", done=False)
+                                         "the one before is with you for review. Nothing new was started.", done=False)
         reason = busy()
         if reason:
             return notifications.Outcome(reason, done=False)
@@ -11067,9 +11068,10 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
     notifications.resolve(db, "batch-stopped", "batch-failed", RESEARCH_WAIT)
     if replaced:
         log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
-    return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-            f"your decision. {started}" + (f" It replaces the earlier batch ({left} left), which had no episode "
-                                           "in progress any more." if replaced else ""))
+    timing = " The next one can start while you review this one." if n > 1 else ""
+    return (f"🎬 Producing {n} episode(s). Each comes to you for review and nothing posts without your approval."
+            f"{timing} {started}" + (f" It replaces the earlier batch ({left} left), which had no episode "
+                                      "in progress any more." if replaced else ""))
 
 
 BATCH_EPISODE_KEY = "produce_episode"     # the batch's episode whose outcome moves it on (batch, run_id, topic, done)
@@ -11077,8 +11079,13 @@ BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row
 # The same failure this many times in a row is systemic: one repeat can be two topics failing one check (two short
 # voiceovers, 2026-12-09), a third in a row is the setup (a provider, a setting), and each costs a paid episode.
 BATCH_SAME_FAILURE_LIMIT = 3
-BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", "publish_unknown", "ended")
+IN_REVIEW = "in_review"   # rc104: its video is made and with you; the next one need not wait for your decision
+BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", "publish_unknown", "ended", IN_REVIEW)
+WORKER_START_FAILURE = "worker_start_failure"
+WORKER_RESULT_UNKNOWN = "worker_result_unknown"
 BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and says why
+    WORKER_START_FAILURE: "the worker could not start. Please check Status before trying again",
+    WORKER_RESULT_UNKNOWN: "could not confirm the worker's result. Check the run before trying again",
     "crashed": "the program that makes the video crashed",
     "queue_empty": "no queued topic is ready to make",
     WAITED: "what it would make next needs research, and Wikimedia asked us to slow down",
@@ -11131,13 +11138,21 @@ def claim_batch_launch(db, run_id: str, attempt: str) -> None:
             db.set_setting(BATCH_LAUNCH_KEY, json.dumps({**record, "run_id": run_id}), connection=conn)
 
 
-def note_batch_episode(db, run_id: str | None) -> None:
+def note_batch_episode(db, run_id: str | None, expected_batch: str | None = None) -> None:
     """The run a batch launch made (or the new version of the batch's episode): its outcome moves the batch on."""
     if not run_id or _batch_remaining(db) <= 0:
         return
+    started = db.get_setting(BATCH_STARTED_KEY)
+    if expected_batch is not None and started != expected_batch:
+        return
+    previous = db.get_setting(BATCH_EPISODE_KEY)
+    record = _batch_setting(db, BATCH_EPISODE_KEY)
+    if record.get("run_id") == run_id:
+        return   # the sweep may already have completed this episode before the worker handed it over
     run = db.get_run(run_id) if hasattr(db, "get_run") else None
-    db.set_setting(BATCH_EPISODE_KEY, json.dumps({"batch": db.get_setting(BATCH_STARTED_KEY), "run_id": run_id,
-                                                  "topic": (run or {}).get("topic_id"), "done": False}))
+    value = {"batch": started, "run_id": run_id, "topic": (run or {}).get("topic_id"), "done": False}
+    db.commit_batch_step({BATCH_STARTED_KEY: started, BATCH_EPISODE_KEY: previous},
+                         {BATCH_EPISODE_KEY: json.dumps(value)}, None, None)
 
 
 def handoff_batch_review(db, run_id: str, batch: bool, stamp: str | None, *, attempt: str = "") -> None:
@@ -11155,7 +11170,7 @@ def handoff_batch_review(db, run_id: str, batch: bool, stamp: str | None, *, att
                 return
         elif not batch_owns(db, run_id):
             return
-        note_batch_episode(db, run_id)
+        note_batch_episode(db, run_id, stamp if batch else db.get_setting(BATCH_STARTED_KEY))
 
 
 def batch_owns(db, run_id: str | None) -> bool:
@@ -11287,7 +11302,8 @@ def run_made_since(db, since: float) -> str | None:
 
 
 def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str | None = None, launched: bool = False,
-               error: str | None = None, *, batch_at: str | None = None, attempt: str = "") -> bool:
+               error: str | None = None, *, batch_at: str | None = None, attempt: str = "",
+               waiting_revision: int | None = None, expected_batch: str | None = None) -> bool:
     """A worker may finish after its slot passed to another batch, even for a one-episode order."""
     with _BATCH_LOCK:
         if batch_at is not None and batch_at != db.get_setting(BATCH_STARTED_KEY):
@@ -11295,11 +11311,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         if launched and attempt and (_batch_setting(db, BATCH_LAUNCH_KEY).get("attempt") != attempt
                                      or _batch_setting(db, BATCH_EPISODE_KEY).get("done")):
             return False
-        return _settle_batch(db, status, notify, run_id, launched, error)
+        return _settle_batch(db, status, notify, run_id, launched, error, waiting_revision,
+                             expected_batch if expected_batch is not None else batch_at)
 
 
 def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: str | None, launched: bool,
-                  error: str | None) -> bool:
+                  error: str | None, waiting_revision: int | None, expected_batch: str | None) -> bool:
     """/produce N moves on by its own episode's outcome (both launchers; `launched`: this run was the batch's launch,
     else the run must be the batch's episode, batch_owns). A decision (Approve, Reject; at the decision, before the
     Undo window, item 4) queues the next episode. A failed episode is said, with its reason, and the next topic is
@@ -11309,8 +11326,20 @@ def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: st
     from src.asset_pipeline import rate_limit_hold
     if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
         return False
+    expected = {key: db.get_setting(key) for key in
+                (BATCH_STARTED_KEY, BATCH_EPISODE_KEY, "produce_remaining", BATCH_FAILURES_KEY)}
     remaining = _batch_remaining(db)
-    begun = db.get_setting(BATCH_STARTED_KEY)
+    begun = expected[BATCH_STARTED_KEY]
+    if expected_batch is not None and expected_batch != begun:
+        return False
+    if status == IN_REVIEW and (waiting_revision is None or not run_id or not begun or expected_batch != begun):
+        return False
+    if remaining <= 0 and launched and status in (WORKER_START_FAILURE, WORKER_RESULT_UNKNOWN):
+        reason = BATCH_STOPS[status]
+        notify(f"⚠️ <b>Batch ended</b>. Its last episode needs attention. {reason[:1].upper() + reason[1:]}.",
+               group="needs", key="batch-failed", replace=True, matter=f"{begun} ended",
+               buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        return False
     if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
         why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
         notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why.rstrip('.'))}."
@@ -11322,17 +11351,38 @@ def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: st
         return False
     if not (launched or batch_owns(db, run_id)):
         return False
-    if run_id:
-        note_batch_episode(db, run_id)
-    # Its outcome counts once. An episode that failed before making a run is recorded too: the no-record fallback in
-    # batch_owns is then never applied to a batch that has stepped (it adopted the daily run; review F6).
-    record = _batch_setting(db, BATCH_EPISODE_KEY) if run_id else {"batch": db.get_setting(BATCH_STARTED_KEY),
-                                                                    "run_id": None}
-    db.set_setting(BATCH_EPISODE_KEY, json.dumps({**record, "done": True}))
+    record = _batch_setting(db, BATCH_EPISODE_KEY)
+    if run_id and record.get("run_id") == run_id and record.get("done"):
+        return False
+    current = db.get_run(run_id) if run_id else None
+    episode = {"batch": begun, "run_id": run_id, "topic": (current or {}).get("topic_id"), "done": True}
+    changes = {BATCH_EPISODE_KEY: json.dumps(episode)}
+
+    def commit(advance: bool) -> bool:
+        from src.control import _MANUAL_QUEUE_LOCK
+        changes["produce_remaining"] = str(remaining - 1) if advance else "0"
+        item = {"content_format": "reel", "extra": None, "resume": None, "batch": True}
+        waiting = None
+        if status == IN_REVIEW:
+            item["review_batch"] = begun
+            waiting = (run_id, waiting_revision)
+        with _MANUAL_QUEUE_LOCK:
+            if not advance:
+                # End only this batch's queued work. A stale decision must not discard a replacement batch
+                # or operator-requested versions that arrived while the worker was running.
+                before = db.get_setting(MANUAL_QUEUE_KEY)
+                queued = json.loads(before or "[]")
+                keep = [row for row in queued if not row.get("batch") or row.get("review_batch", begun) != begun]
+                if len(keep) != len(queued):
+                    expected[MANUAL_QUEUE_KEY] = before
+                    changes[MANUAL_QUEUE_KEY] = json.dumps(keep)
+            return db.commit_batch_step(expected, changes, waiting, (MANUAL_QUEUE_KEY, item) if advance else None)
+
     label = html.escape(db.run_label(run_id)) if run_id and hasattr(db, "run_label") else "The episode"
 
     def stop(why: str) -> bool:
-        db.set_setting("produce_remaining", "0")
+        if not commit(False):
+            return False
         hold = rate_limit_hold() if status == WAITED else None
         after = f" Start it again after {html.escape(until_words(hold))}." if hold else ""
         # a batch a Wikimedia hold stops is one item with the episode's own (rc89: replaced, never beside it)
@@ -11341,7 +11391,8 @@ def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: st
         if status == WAITED and not hold:
             over.pop("matter")
         # what stopped it has rung by itself; an episode with no run to speak for it has not
-        silent = status == "paused" or (status not in BATCH_STOPS and not run_id)
+        silent = (status in ("paused", WORKER_START_FAILURE, WORKER_RESULT_UNKNOWN)
+                  or (status not in BATCH_STOPS and not run_id))
         if not silent:
             notifications.resolve(db, "batch-failed")   # "The batch goes on" is no longer true
         last = f" Its last episode: {label}." if run_id else ""
@@ -11361,14 +11412,12 @@ def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: st
         same = failure_signature(error, (run.get("topic_id"), (topic or {}).get("title")))
         streak = _batch_setting(db, BATCH_FAILURES_KEY)
         count = streak.get("count", 0) + 1 if streak.get("reason") == same else 1
-        db.set_setting(BATCH_FAILURES_KEY, json.dumps({"batch": db.get_setting(BATCH_STARTED_KEY), "reason": same,
-                                                       "count": count}))
+        changes[BATCH_FAILURES_KEY] = json.dumps({"batch": begun, "reason": same, "count": count})
         if count >= BATCH_SAME_FAILURE_LIMIT:
             return stop(f"the same failure {count} times in a row ({html.escape(reason)})")
     else:
-        db.set_setting(BATCH_FAILURES_KEY, "")
-    from src.control import queue_batch_episode
-    if not queue_batch_episode(db, begun, remaining):
+        changes[BATCH_FAILURES_KEY] = ""
+    if not commit(True):
         return False
     # Queued, which is all that is known here: the run itself says when it starts (a release install restarted the
     # daemon a minute after this said "starting", and nothing started; 2026-10-28)
@@ -11381,6 +11430,65 @@ def _settle_batch(db, status: str | None, notify: Callable[..., Any], run_id: st
         notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its progress card shows when "
                f"it starts.{_next_in_queue(db)}", group="runs", key="batch-next")
     return True
+
+
+def batch_goes_on(db, notify: Callable[..., Any], quota: Callable[[], Any]) -> bool:
+    """rc104: /produce's next video starts once the last one is with you, not after your decision on it. It waited
+    because the review held the one run slot (ended on 9 December 2026), and because your decision was the only brake:
+    on the money, on a fault that only you see, on more reviews than you can look at. Each keeps its own brake here,
+    and where one holds the batch waits for your decision as before: the day's money and the voice plan
+    (autopilot.money), two of today's videos rejected, as many that can be approved as are to be kept ahead
+    (stock.batch_ahead), or the last ones all blocked by the checks (stock.none_passes). Pause, an install, the daily
+    run and a new version you asked for go first, as they do for any queued run.
+    True when the next one was queued."""
+    begun = db.get_setting(BATCH_STARTED_KEY)
+    record = _batch_setting(db, BATCH_EPISODE_KEY)
+    run_id = record.get("run_id")
+    if (_batch_remaining(db) <= 0 or not run_id or record.get("done") or making_paused(db)
+            or (db.get_run(run_id) or {}).get("status") != "pending_approval"):
+        return False
+    approval = db.get_approval(run_id)
+    if not approval or approval.get("decision") != "pending" or db.review_stale(run_id):
+        return False
+    if not review_batch_ready(db, {"review_batch": begun}, quota):
+        return False
+    return batch_step(db, IN_REVIEW, notify, run_id=run_id, waiting_revision=approval["revision"],
+                      expected_batch=begun)
+
+
+def review_batch_ready(db, entry: dict[str, Any], quota: Callable[[], Any]) -> bool:
+    """An episode queued before a decision still needs its original batch and budget when the slot opens."""
+    from src import autopilot, stock
+    if "review_batch" not in entry:
+        return True
+    if (not entry["review_batch"] or entry["review_batch"] != db.get_setting(BATCH_STARTED_KEY)
+            or batch_expired(db) or making_paused(db)):
+        return False
+    now = datetime.now(UTC)
+    why = ("two of today's videos were rejected" if autopilot.rejected(db, now) >= autopilot.REJECTED_ENOUGH else
+           "enough finished videos wait or are booked" if stock.batch_ahead(db) else
+           stock.none_passes(db) or autopilot.money(db, now, quota))
+    if why:
+        log.info("The batch waits: %s.", why)
+    return not why
+
+
+def next_manual_run(coordinator) -> dict[str, Any] | None:
+    """A temporary limit on an automatic continuation must not trap an operator's own version."""
+    def ready(entry):
+        if "review_batch" not in entry:
+            return True
+        try:
+            return review_batch_ready(coordinator.db, entry, voice_quota_of(coordinator))
+        except Exception as e:  # noqa: BLE001 - this entry waits, other jobs can still proceed
+            log.warning("Could not check the batch limits: %s", e)
+            return False
+    return startable_manual_run(coordinator.db, ready)
+
+
+def voice_quota_of(coordinator) -> Callable[[], Any]:
+    voice = coordinator.audio_engine
+    return voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
 
 
 def resume_mode(db, run_id: str, dry_run: bool) -> bool:
@@ -11555,6 +11663,10 @@ def say_update_report(bot, plan) -> None:
 
 
 
+class WorkerNotStarted(OSError):
+    """The daemon could not create the process. Only this case is safe to retry."""
+
+
 def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, timeout: Optional[float] = None,
                   extra: Optional[List[str]] = None, resume: Optional[str] = None, db=None, *,
                   attempt: str = "", dispatch: Callable | None = None) -> Dict[str, Any]:
@@ -11571,8 +11683,11 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
     if not 0 < limit < float("inf"):
         raise ValueError("The worker's limit must be a positive number of seconds")
     attempt = attempt or uuid.uuid4().hex  # the runs this worker claims carry it (claim_run)
-    fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
-    os.close(fd)
+    try:
+        fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
+        os.close(fd)
+    except OSError as e:
+        raise WorkerNotStarted(str(e)) from e
     # `resume`: re-render that failed run in place (its script, voice and clips are reused).
     command = ["resume", resume, "--require-live"] if resume else ["run", "--require-live", "--format", content_format]
     cmd = ([sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
@@ -11587,7 +11702,10 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
                                     stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env=environment, **options)
 
-        proc = dispatch(spawn) if dispatch else spawn()
+        try:
+            proc = dispatch(spawn) if dispatch else spawn()
+        except (OSError, ValueError) as e:
+            raise WorkerNotStarted(str(e)) from e
         if proc is None:
             return {"status": "deferred"}
         try:
@@ -13381,6 +13499,7 @@ def main(argv=None) -> int:
                         "🎬 Queued: it starts when the current run finishes.", done=True)
                 return notifications.Outcome(busy_reply(db, worker_proc.pid if worker_proc else None), done=False)
 
+
             def monitor_worker(proc, attempt, limits, result_path, started_at):
                 deadline, hard_stop = limits  # seconds: the worker's deadline, and that plus its grace
                 handed_off = None
@@ -13430,6 +13549,10 @@ def main(argv=None) -> int:
                     if result.get("handed_off") and run_id:
                         handed_off = run_id
                         handoff_batch_review(db, run_id, batch, started, attempt=attempt)
+                        try:
+                            batch_goes_on(db, bot.notify, voice_quota_of(coordinator))
+                        except Exception as e:  # noqa: BLE001 - a review can still advance on its decision
+                            log.warning("The batch waits for the decision: %s", e)
                     else:
                         try:
                             batch_step(db, status, bot.notify, run_id=run_id, launched=batch,
@@ -13469,6 +13592,9 @@ def main(argv=None) -> int:
 
             launched = None
             try:
+                if pending and "review_batch" in pending and not review_batch_ready(
+                        db, pending, voice_quota_of(coordinator)):
+                    return notifications.Outcome("The queued run is waiting.", done=False)
                 launched = launch_if_current(db, pending if pending is not None else entry,
                                              pending is not None, started, spawn,
                                              record=(lambda conn: record_batch_launch(db, conn, started, attempt))
@@ -13492,7 +13618,7 @@ def main(argv=None) -> int:
             """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, at startup and every 2
             minutes. It leaves the queue only once its worker is launched: a launch that fails or finds the slot taken
             keeps its place (F5); a release install holds the queue and the pause a batch's episode (F8, item 6)."""
-            queued = startable_manual_run(db)
+            queued = next_manual_run(coordinator)
             if not queued or run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
                 return   # the worker holding the slot starts it when it ends; a held queue waits for the sweep
             try:
@@ -13508,8 +13634,7 @@ def main(argv=None) -> int:
 
         def produce_batch(n: int) -> str:
             """/produce N (operator, 2026-10-24: a week of episodes in one go): the next N queued topics,
-            one worker at a time; each comes to review, and the next starts once that worker has ended
-            cleanly, i.e. after your decision."""
+            one worker at a time; each comes to review, and the next starts then (batch_goes_on)."""
             def busy() -> str | None:
                 if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
                     return busy_reply(db, worker_proc.pid if worker_proc else None)
@@ -13738,7 +13863,7 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - it still waits; the next run's end, or 10 minutes, tries again
                 log.warning("The daily run that waits could not be started: %s", e)
             try:
-                queued = startable_manual_run(coordinator.db)
+                queued = next_manual_run(coordinator)
                 if not queued or run_lock.locked() or daily_due_soon():
                     return
             except Exception as e:  # noqa: BLE001 - the queue is kept; the next run's end tries again
@@ -13749,7 +13874,7 @@ def main(argv=None) -> int:
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
-                           batch_at: str | None = None,
+                           batch_at: str | None = None, review_batch: str | None = None,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
                            waited: bool = False, wait_due: datetime | None = None,
                            own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
@@ -13760,6 +13885,10 @@ def main(argv=None) -> int:
             from src import today
             db = coordinator.db
             entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
+            if review_batch is not None:
+                if not batch or not queued:
+                    return
+                entry["review_batch"] = review_batch
             if batch:
                 current = db.get_setting(BATCH_STARTED_KEY)
                 if batch_at is not None and batch_at != current:
@@ -13798,7 +13927,7 @@ def main(argv=None) -> int:
                 starting_batches.discard(batch_at)
                 if not acquired:
                     return
-            if acquired and queued and startable_manual_run(db) is None:
+            if acquired and queued and next_manual_run(coordinator) is None:
                 run_lock.release()
                 return
             if acquired and second and today.waiting(coordinator.db):
@@ -13888,6 +14017,8 @@ def main(argv=None) -> int:
                     worker_launched = True
                     return proc
 
+                if review_batch is not None and not review_batch_ready(db, entry, voice_quota_of(coordinator)):
+                    return None
                 proc = launch_if_current(db, entry, queued, batch_at, launch,
                                          automatic=not manual, record=record, park_first=batch and not queued)
                 if wait_ended:
@@ -13921,6 +14052,10 @@ def main(argv=None) -> int:
                     handed_off, daily_hand_off = True, daily_due_soon()
                     ping_healthcheck()
                     handoff_batch_review(db, result["run_id"], batch, batch_at, attempt=attempt)
+                    try:
+                        batch_goes_on(coordinator.db, bot.notify, voice_quota_of(coordinator))
+                    except Exception as e:  # noqa: BLE001 - a review can still advance on its decision
+                        log.warning("The batch waits for the decision: %s", e)
                     # no drain from the daily hand-off's wait: the daily run it is for starts the queue when it ends
                     # (a late drain from this wait put a queued run ahead of it)
                     follow_review(result["run_id"], resend=False, drain=not daily_hand_off)
@@ -13929,7 +14064,7 @@ def main(argv=None) -> int:
                         name = html.escape(coordinator.db.run_name(result["run_id"]))
                         notifications.say(bot.notify, f"🎬 <b>Review still waiting</b> · {name}\n\n{label} still "
                                           "waits for your review; the daily run can start meanwhile."
-                                          + (" The batch's next episode starts after your decision." if batch_owns(
+                                          + (" The batch can continue while you review this one." if batch_owns(
                                               coordinator.db, result["run_id"]) else ""),
                                           group="runs", run=result["run_id"], key=f"review-still:{result['run_id']}")
                 elif status in ("published", "simulated", "rejected", "scheduled"):
@@ -13966,16 +14101,20 @@ def main(argv=None) -> int:
                     else:
                         say_worker_crash(coordinator.db, bot, code, cleared,
                                          result.get("run_id") or run_made_since(coordinator.db, worker_began))
-            except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
-                log.exception("Run failed: %s", e)
+            except BaseException as e:  # A failure after Popen must never replay an uncertain worker.
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
                 failed_launch = not worker_launched
+                if manual and status is None:
+                    status = WORKER_START_FAILURE if failed_launch else WORKER_RESULT_UNKNOWN
+                if failed_launch and manual:
+                    result["error"] = "The worker could not start. " + result["error"]
                 if failed_launch and batch and not queued:
                     try:
                         if keep_first_batch(db, entry, batch_at):
                             result["error"] += " The first episode is queued for another attempt."
                     except Exception as failure:
                         log.warning("Could not put the batch's first episode back in the queue: %s", failure)
+                log.exception("Run failed: %s", e)
             finally:
                 try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
                     from src.control import end_run_starting
@@ -13983,10 +14122,24 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
+                if not batch and status == WORKER_RESULT_UNKNOWN:
+                    job = "Re-render" if resume or queued_run_id(entry) else "Manual run"
+                    try:
+                        reason = BATCH_STOPS[status]
+                        notifications.say(bot.notify, f"⚠️ <b>{job}</b>. {reason[:1].upper() + reason[1:]}.",
+                                          group="needs", key="rerender-refused", replace=True, matter=str(run_started),
+                                          actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
+                    except Exception as e:  # noqa: BLE001 - still settle a batch and release the next job
+                        log.warning("Could not report the worker failure: %s", e)
                 if failed_launch or (status in (None, "failed", "paused") and not batch and not resume):
                     why = str(result.get("error") or result.get("reason") or "")
                     say_run_not_begun(coordinator, bot, not manual and not second and (
                         not own or own["what"] == "again"), why, run_started)
+                try:
+                    if by_itself and status not in ("pending_approval", "simulated"):
+                        recovery.sweep(coordinator.db)   # rc104: a crash is noted before the next run chooses its topic
+                except Exception as e:  # noqa: BLE001 - the ten-minute look notes it
+                    log.warning("How the run ended could not be noted: %s", e)
                 try:
                     # Without a worker there was no run to settle. The next periodic check
                     # handles work that is still queued, without a tight launch loop.
@@ -14258,6 +14411,10 @@ def main(argv=None) -> int:
             if run_lock.locked():
                 return  # this daemon's own run: its worker is checked by its own supervision
             _report_interrupted(coordinator, bot)
+            try:   # rc104: what held a /produce batch back (reviews waiting, the day's money) may have ended
+                batch_goes_on(coordinator.db, bot.notify, voice_quota_of(coordinator))
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.warning("Whether the batch goes on was not looked up: %s", e)
             drain_manual_queue()   # a queue held by a pause, an install or the daily run starts once that ends
             if by_itself and not run_lock.locked():
                 watch_the_outcome()

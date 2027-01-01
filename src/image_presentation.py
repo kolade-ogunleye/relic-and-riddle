@@ -92,26 +92,56 @@ def prepared_source(path: Path) -> Path:
     return derivative
 
 
-def fit_filter(path: Path, width: int, height: int) -> str:
-    """Whole image at native size or smaller, centred without a moving crop."""
+GROUND_BLUR, GROUND_INK = 0.04, 0.45   # the blur (of the width) and the brand's ink over a photograph's own ground
+
+
+def own_ground(photo, width: int, height: int):
+    """The photograph itself, filling the frame, out of focus and darkened (RGB arrays): what an upright video shows
+    round a picture that does not fill it. Plain bands above and below it read as a letterboxed video (rc104)."""
+    import cv2
+    import numpy as np
+
+    from . import brand
+    h, w = photo.shape[:2]
+    scale = max(width / w, height / h) / 8   # blurred small: the same picture at a fraction of the work
+    small = cv2.resize(photo, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+    tw, th = round(width / 8), round(height / 8)
+    x, y = max(0, (small.shape[1] - tw) // 2), max(0, (small.shape[0] - th) // 2)
+    soft = cv2.GaussianBlur(small[y:y + th, x:x + tw], (0, 0), width * GROUND_BLUR / 8)
+    full = cv2.resize(soft, (width, height), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    return np.uint8(np.clip(full * (1 - GROUND_INK) + np.float32(brand.INK) * GROUND_INK, 0, 255))
+
+
+def fit_filter(path: Path, width: int, height: int, tag: int = 0) -> str:
+    """Whole image at native size or smaller, centred without a moving crop: on black in a 16:9 video, on its own
+    ground (own_ground's look) in an upright one. `tag`: the scene's number, which keeps its pads apart."""
     with Image.open(path) as image:
         w, h = ImageOps.exif_transpose(image).size
     scale = min(1.0, width / w, height / h)
     fw, fh = max(1, int(w * scale)), max(1, int(h * scale))
-    return f"scale={fw}:{fh}:flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
+    if width >= height:
+        return f"scale={fw}:{fh}:flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
+    from . import brand
+    ink = "0x{:02X}{:02X}{:02X}".format(*brand.INK)
+    return (f"split[whole{tag}][under{tag}];[under{tag}]scale={width // 8}:{height // 8}:"
+            f"force_original_aspect_ratio=increase,crop={width // 8}:{height // 8},"
+            f"gblur=sigma={width * GROUND_BLUR / 8},scale={width}:{height}:flags=bicubic,"
+            f"drawbox=color={ink}@{GROUND_INK}:t=fill[ground{tag}];"
+            f"[whole{tag}]scale={fw}:{fh}:flags=lanczos[fitted{tag}];"
+            f"[ground{tag}][fitted{tag}]overlay=(W-w)/2:(H-h)/2:format=gbrp")
 
 
-def full_image_spans(items, starts, ends, bridge: tuple[float, float] | None = None) -> list:
+def full_image_spans(items, starts, ends, bridge: tuple[float, float] | None = None, upright: bool = False) -> list:
     """The master's intervals (start, end in seconds) that show an essential image whole, padded by fit_filter, for
     the composition record: the release gate's bar check reads them instead of guessing from pixels (QF-10). A
     loop bridge (start, end) that leaves or lands on an essential first or last scene shows its padding too. A clip
-    drawn as a wide window (footage.frame_filter, its record's "framing") stands on a plain ground as well. A
-    photograph's head on the ground (photo_focus.plan) is no such span: its ground is the house ink, not padding, so
-    the bar check reads it like any other shot."""
+    drawn as a wide window (footage.frame_filter, its record's "framing") stands on a plain ground as well.
+    Camera moves around a wide head use a blurred photograph in both orientations and always get checked.
+    In an upright Reel, fit_filter also fills behind whole stills. Older masters keep their recorded spans."""
     from .footage import clip_record
     from .typography import is_video
-    whole = [clip_record(item).get("framing") == "window" if is_video(Path(item)) else full_image(Path(item))
-             for item in items]
+    whole = [clip_record(item).get("framing") == "window"
+             if is_video(Path(item)) else not upright and full_image(Path(item)) for item in items]
     spans = [[round(a, 3), round(b, 3)] for keep, a, b in zip(whole, starts, ends) if keep]
     if bridge and whole and (whole[0] or whole[-1]):
         spans.append([round(bridge[0], 3), round(bridge[1], 3)])

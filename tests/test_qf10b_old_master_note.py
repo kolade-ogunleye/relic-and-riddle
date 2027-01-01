@@ -128,6 +128,9 @@ def test_every_render_writes_full_image_spans(tmp_path, profile):
         assert isinstance(record["full_image_spans"], list)
         spans[name] = record["full_image_spans"]
     assert spans["plain"] == []
+    if profile == "reel":   # rc104: it stands on its own ground there, so the bar check looks at it as at any other
+        assert spans["essential"] == []
+        return
     assert len(spans["essential"]) == 1 and spans["essential"][0][0] == pytest.approx(1.0, abs=0.2)
 
 

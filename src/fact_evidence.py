@@ -535,6 +535,8 @@ def run_recheck(payload, approved):
             t_passed, _, t_audits, t_notes = trace_check.check(work, sheet)
     except Exception as e:  # quota, rate limit, network: no verdict on the copy
         raise RecheckUnavailable(_no_verdict_words("trace check", e)) from e
+    if not t_passed and isinstance(t_notes, trace_check.EditorialHold):
+        return recheck_record(payload, approved, False, notes=f"trace check: {t_notes}")
     if not t_audits:
         raise RecheckUnavailable(f"trace check gave no verdict: {t_notes}")
     if not t_passed:
@@ -544,6 +546,8 @@ def run_recheck(payload, approved):
             e_status, _, e_audits, e_notes = trace_check.evidence_check(work, sheet)
     except Exception as e:
         raise RecheckUnavailable(_no_verdict_words("evidence check", e)) from e
+    if e_status == "fail" and isinstance(e_notes, trace_check.EditorialHold):
+        return recheck_record(payload, approved, False, notes=f"evidence check: {e_notes}")
     if e_status not in ("pass", "fail") or not e_audits:
         raise RecheckUnavailable(f"evidence check gave no verdict: {e_notes}")
     if e_status != "pass":

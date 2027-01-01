@@ -291,8 +291,7 @@ def needs_research(topic: dict[str, Any], deep: bool = False) -> bool:
         return True
     try:
         saved = load(topic["id"], deep=True) if deep else load(topic["id"])
-        return not (saved and not outdated(saved, topic) and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS
-                    and topic_subject.trimmed(saved, topic, MIN_VERIFIED_FACTS) is not None)
+        return not (saved and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS and on_subject(saved, topic))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         log.warning("Fact sheet %s could not be read (%s).", topic.get("id"), e)
         return True

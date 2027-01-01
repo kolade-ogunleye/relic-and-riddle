@@ -348,6 +348,10 @@ class Findings(str):
         return self
 
 
+class EditorialHold(Findings):
+    """A final refusal from the deterministic estimate checks, even when no provider was needed."""
+
+
 class FactCheckRefused(ValueError):
     """The final public copy failed a fact check (main._verify_final_copy): the message as before, and `findings`,
     each refused claim as Findings.items holds it."""
@@ -744,9 +748,10 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
                    pairs: list[tuple[str, str]]) -> Findings | None:
     """Apply the same holds to generated, edited and retained copy before calling either model."""
     subject = fact_scope.context(sheet) + " " + fact_scope.context(payload, (t for _, t in pairs))
-    rules = fact_scope.applicable(subject)
+    rules = fact_scope.applicable(subject + " " + str(sheet.get("_held_subject") or ""))
     quotes = [str(e.get("quote") or "") for f in sheet.get("facts") or [] if isinstance(f, dict)
               for e in f.get("evidence") or [] if isinstance(e, dict)]
+    quotes.extend(sheet.get("_held_quotes") or [])
     items = []
     for where, text in pairs:
         for line in sentences(" ".join(text.split())):
@@ -756,7 +761,7 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
     if not items:
         return None
     summary = "; ".join(f"'{i['claim']}' ({i['where']}, {i['why']})" for i in items)
-    return Findings("Estimate scope: " + summary, items)
+    return EditorialHold("Estimate scope: " + summary, items)
 
 
 def confirm_readings(payload: dict[str, Any], sheet: dict[str, Any] | None) -> None:

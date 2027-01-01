@@ -52,6 +52,23 @@ _GROUP = re.compile(r"\b(?:combined|together|in all|collectively|across|between 
 _AREAS = re.compile(r"\b(?:regions|provinces|districts|countries|territories|sites|mines|quarries)\b", re.I)
 _MASS = re.compile(r"\b(?:tonnes?|tons?|pounds?|lbs?|kg|kilograms?|ounces?)\b", re.I)
 _DIGITS = re.compile(r"(?<![\d.,])\b(\d+(?:[,\s]\d{3})*(?:\.\d+)?)\s*(" + _MASS.pattern + ")", re.I)
+_SEPARATE = re.compile(r"\b(?:each of|(?:each|per|every) (?:region|province|district|country|site|mine|quarry)|"
+                       r"apiece)\b", re.I)
+
+
+def _group(text: str) -> tuple[str, float | None] | None:
+    """Bind the group word to the areas and the quantity, not to a second action or destination."""
+    areas = _AREAS.search(text)
+    if not areas or not _ANNUAL.search(text) or not _GROUP.search(text) or _SEPARATE.search(text):
+        return None
+    mass = _MASS.search(text)
+    if mass and re.search(r"\b(?:and|but|then|which|before|after)\b|[;.]",
+                          text[min(mass.end(), areas.end()):max(mass.start(), areas.start())], re.I):
+        return None
+    before = text[:areas.start()].strip()
+    digits = re.search(r"\b(\d+)$", before)
+    n = next((w.readings[0] for w in number_words.said(text) if w.after.casefold() == areas[0].casefold()), None)
+    return areas[0].casefold(), float(digits[1]) if digits else n
 
 
 def _amounts(text: str) -> set[tuple[float, str]]:
@@ -73,22 +90,33 @@ def narrowed(text: str, quotes: list[str]) -> str:
     sources = [s for q in quotes for s in re.split(r"(?<=[.!?])\s+|\n", q) if _MASS.search(s)]
     for amount in _amounts(text):
         matching = [s for s in sources if amount in _amounts(s)]
-        if matching and all(_GROUP.search(s) and _AREAS.search(s) and _ANNUAL.search(s) for s in matching):
-            if not (_GROUP.search(text) and _AREAS.search(text) and _ANNUAL.search(text)):
-                return "The cited quantity is an annual estimate for multiple areas. Keep both limits or omit it."
+        groups = {scope for s in matching if (scope := _group(s))}
+        if not groups or _group(text) in groups:
+            continue
+        # A second quote about a different object with the same weight does not support this claim.
+        if not any(text.casefold().strip(" .") == s.casefold().strip(" .") for s in matching):
+            return "The cited quantity is an annual estimate for multiple areas. Keep both limits or omit it."
     return ""
 
 
 def filtered(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any]:
     """Filter a cached copy without altering a signed input or its original evidence."""
-    rules = applicable(context(topic) + " " + context(sheet))
+    subject = context(topic) + " " + context(sheet)
+    rules = applicable(subject)
     kept, dropped = [], []
+    excluded = list(sheet.get("_held_quotes") or [])
     for fact in sheet.get("facts") or []:
         text = str(fact.get("statement") or "")
-        why = held(text, rules) or held(str(fact.get("hedge") or ""), rules) or narrowed(
-            text, [str(e.get("quote") or "") for e in fact.get("evidence") or [] if isinstance(e, dict)])
+        quotes = [str(e.get("quote") or "") for e in fact.get("evidence") or [] if isinstance(e, dict)]
+        why = held(text, rules) or held(str(fact.get("hedge") or ""), rules) or narrowed(text, quotes)
         if why:
             dropped.append({"id": fact["id"], "reason": why})
+            excluded.extend(quotes)
         else:
             kept.append(fact)
-    return dict(sheet, facts=kept, dropped=[*(sheet.get("dropped") or []), *dropped]) if dropped else sheet
+    if not dropped:
+        return sheet
+    # Rejected evidence is visible only to deterministic screening of retained text. It cannot support a claim.
+    aliases = [m[0] for rule in rules if (m := rule.about.search(subject))]
+    return dict(sheet, facts=kept, dropped=[*(sheet.get("dropped") or []), *dropped],
+                _held_quotes=excluded, _held_subject=" ".join(aliases))

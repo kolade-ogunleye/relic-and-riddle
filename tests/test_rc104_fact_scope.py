@@ -1,5 +1,7 @@
 """N21. A repeated regional production estimate survived both checks. All providers are offline here."""
 import copy
+import json
+from itertools import permutations
 
 import pytest
 
@@ -131,3 +133,61 @@ def test_accurately_scoped_or_unrelated_figures_reach_both_checkers(agreeable, t
     assert trace_check.check(payload, sheet)[0]
     assert trace_check.evidence_check(payload, sheet)[0] == "pass"
     assert len(agreeable) == 2
+
+
+def test_region_order_is_immaterial_and_total_cannot_be_assigned_to_each(agreeable):
+    sheet = sheet_for(REGIONAL, "las_medulas")
+    for a, b, c in permutations(["Asturia", "Gallaecia", "Lusitania"]):
+        claim = f"{a}, {b} and {c} together yielded 20,000 Roman pounds of gold each year."
+        trace_check.confirm_readings({"caption": claim}, sheet)
+    trace_check.confirm_readings(
+        {"caption": "Pliny reported 20,000 Roman pounds a year for three regions, not for this mine."}, sheet)
+    for bad in ("Each of the three regions yielded 20,000 Roman pounds per year.",
+                "Las Médulas employed an estimated workforce of 60,000.",
+                "The mine used a labour force of sixty thousand."):
+        with pytest.raises(trace_check.FactCheckRefused):
+            trace_check.confirm_readings({"caption": bad}, sheet)
+
+
+def test_the_matching_figure_must_name_the_same_group_and_describe_the_same_quantity():
+    source = "The four provinces together yielded 32,000 tonnes a year. A bridge weighed 32,000 tonnes."
+    for bad in ("Two provinces together yielded 32,000 tonnes a year.",
+                "This quarry mined 32,000 tonnes a year and sold it across four provinces.",
+                "One quarry yielded about 32,000 tonnes annually."):
+        assert not rules(bad, source)[0]
+    assert rules("A bridge weighed 32,000 tonnes.", source)[0]
+    assert rules("All four provinces together yielded 32,000 tonnes annually.", source)[0]
+
+
+def test_a_rejected_cached_claim_remains_blocked_when_only_its_evidence_was_filtered(monkeypatch):
+    bad = "One quarry yielded about 32,000 tonnes annually."
+    sheet = sheet_for(bad, quote="The four provinces together yielded 32,000 tonnes a year.")
+    sheet["facts"].extend({**sheet_for("A ship sailed.")["facts"][0], "id": f"F{i}"} for i in range(2, 7))
+    topic = {"id": "other"}
+    monkeypatch.setattr(fact_sheet, "load", lambda *a, **k: sheet)
+    monkeypatch.setattr("src.script_library.reuses", lambda *_: True)
+    assert fact_sheet.needs_research(topic)
+    sheet["facts"].append({**sheet_for("A jetty.")["facts"][0], "id": "F7"})
+    assert not fact_sheet.needs_research(topic)
+    used = fact_sheet.used_sheet("other", topic, sheet)
+    assert len(used["facts"]) == 6 and "32,000" not in fact_sheet.as_prompt(used)
+    with pytest.raises(trace_check.FactCheckRefused):
+        trace_check.confirm_readings({"caption": bad}, used)
+
+
+def test_deterministic_refusals_are_final_and_never_attributed_to_a_provider(monkeypatch, tmp_path, agreeable):
+    from src import fact_evidence, second_check
+
+    sheet = tmp_path / "facts.json"
+    sheet.write_text(json.dumps(sheet_for(BAD)), encoding="utf-8")
+    payload = {"narration_script": BAD}
+    monkeypatch.setattr(fact_evidence, "recheck_sheet", lambda _: sheet)
+    monkeypatch.setattr(fact_evidence, "recheck_record", lambda *args, **kw: (args[2], kw["notes"]))
+    passed, reason = fact_evidence.run_recheck(payload, "old")
+    assert not passed and "33.78" in reason
+    monkeypatch.setattr(second_check, "key_missing", lambda: "")
+    monkeypatch.setattr(fact_evidence, "checker_run", lambda *a: dict(model=a[2], passed=a[3], summary=a[5]))
+    assert second_check.make_up(payload, tmp_path) == second_check.FAILED
+    assert second_check.made_by(tmp_path) == "editorial hold"
+    assert "33.78" in second_check.why_failed(tmp_path)
+    assert not agreeable

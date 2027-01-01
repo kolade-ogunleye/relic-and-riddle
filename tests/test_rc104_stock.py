@@ -324,6 +324,48 @@ def test_supervision_failure_does_not_put_a_started_job_back(db, monkeypatch):
     assert not json.loads(db.get_setting(main.MANUAL_QUEUE_KEY))
 
 
+@pytest.mark.parametrize("started,kind", [
+    (False, "first"), (False, "single"), (False, "resume"),
+    (True, "first"), (True, "single"), (True, "middle"), (True, "last"), (True, "resume"),
+])
+def test_worker_loss_never_silently_strands_a_batch_or_replays_an_uncertain_job(
+        db, monkeypatch, started, kind):
+    from test_rc_regenqueue import _daemon
+    topic = db.ranked_topics()[0]["id"]
+    daemon = _daemon(db, monkeypatch, None, topic)
+    last, queued = kind in ("single", "last"), kind in ("middle", "last")
+    is_batch = kind != "resume"
+    if is_batch:
+        db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+        db.set_setting("produce_remaining", "0" if last else "2")
+    if queued:
+        main.queue_manual_run(db, {"content_format": "reel", "batch": True})
+
+    def fail(*args, **kw):
+        if started:
+            raise OSError("lost worker after creation")
+        raise main.WorkerNotStarted("no worker")
+
+    monkeypatch.setattr(main, "run_in_worker", fail)
+    daemon.run(manual=True, batch=is_batch, resume=None if is_batch else "run_b", queued=queued)
+    assert not json.loads(db.get_setting(main.MANUAL_QUEUE_KEY) or "[]")
+    assert not daemon.started()
+    assert any(("could not confirm" if started else "could not start") in s.lower() for s in daemon.said)
+    if is_batch:
+        assert db.get_setting("produce_remaining") == "0"
+        assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
+
+
+def test_stopping_a_batch_retires_its_waiting_jobs_but_keeps_requested_versions(batch):
+    db = batch.db
+    main.queue_manual_run(db, {"content_format": "reel", "resume": "one"})
+    main.queue_manual_run(db, {"content_format": "reel", "batch": True})
+    main.queue_manual_run(db, {"content_format": "reel", "resume": "two"})
+    assert not main.batch_step(db, "crashed", lambda *a, **kw: None, launched=True)
+    assert [item["resume"] for item in batch.queued()] == ["one", "two"]
+    assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
+
+
 def test_closed_reviews_never_hide_the_last_two_blockers(batch, ways):
     db = batch.db
     for i in range(6):

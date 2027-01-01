@@ -10650,7 +10650,11 @@ BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row
 BATCH_SAME_FAILURE_LIMIT = 3
 IN_REVIEW = "in_review"   # rc104: its video is made and with you; the next one need not wait for your decision
 BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", "publish_unknown", "ended", IN_REVIEW)
+WORKER_START_FAILURE = "worker_start_failure"
+WORKER_RESULT_UNKNOWN = "worker_result_unknown"
 BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and says why
+    WORKER_START_FAILURE: "the worker could not start. Please check Status before trying again",
+    WORKER_RESULT_UNKNOWN: "could not confirm the worker's result. Check the run before trying again",
     "crashed": "the program that makes the video crashed",
     "queue_empty": "no queued topic is ready to make",
     WAITED: "what it would make next needs research, and Wikimedia asked us to slow down",
@@ -10838,6 +10842,11 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         return False
     if status == IN_REVIEW and (waiting_revision is None or not run_id or not begun or expected_batch != begun):
         return False
+    if remaining <= 0 and launched and status in (WORKER_START_FAILURE, WORKER_RESULT_UNKNOWN):
+        notify(f"⚠️ <b>Batch ended</b>. Its last episode needs attention. {BATCH_STOPS[status].capitalize()}.",
+               group="needs", key="batch-failed", replace=True, matter=f"{begun} ended",
+               buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        return False
     if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
         why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
         notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why.rstrip('.'))}."
@@ -10865,6 +10874,15 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
             item["review_batch"] = begun
             waiting = (run_id, waiting_revision)
         with _MANUAL_QUEUE_LOCK:
+            if not advance:
+                # End only this batch's queued work. A stale decision must not discard a replacement batch
+                # or operator-requested versions that arrived while the worker was running.
+                before = db.get_setting(MANUAL_QUEUE_KEY)
+                queued = json.loads(before or "[]")
+                keep = [row for row in queued if not row.get("batch") or row.get("review_batch", begun) != begun]
+                if len(keep) != len(queued):
+                    expected[MANUAL_QUEUE_KEY] = before
+                    changes[MANUAL_QUEUE_KEY] = json.dumps(keep)
             return db.commit_batch_step(expected, changes, waiting, (MANUAL_QUEUE_KEY, item) if advance else None)
 
     label = html.escape(db.run_label(run_id)) if run_id and hasattr(db, "run_label") else "The episode"
@@ -10880,7 +10898,8 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         if status == WAITED and not hold:
             over.pop("matter")
         # what stopped it has rung by itself; an episode with no run to speak for it has not
-        silent = status == "paused" or (status not in BATCH_STOPS and not run_id)
+        silent = (status in ("paused", WORKER_START_FAILURE, WORKER_RESULT_UNKNOWN)
+                  or (status not in BATCH_STOPS and not run_id))
         if not silent:
             notifications.resolve(db, "batch-failed")   # "The batch goes on" is no longer true
         last = f" Its last episode: {label}." if run_id else ""
@@ -13442,8 +13461,12 @@ def main(argv=None) -> int:
                     restore_manual_run(coordinator.db, entry, position)
                     log.warning("Process creation failed. The job waits for the next sweep: %s", e)
                 else:
+                    if manual:
+                        status = WORKER_START_FAILURE
                     log.exception("Worker could not start: %s", e)
-            except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
+            except BaseException as e:  # keep the daemon alive; a process may have started already
+                if manual and status is None:
+                    status = WORKER_RESULT_UNKNOWN
                 log.exception("Run failed: %s", e)
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
             finally:
@@ -13453,6 +13476,14 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
+                if not batch and status in (WORKER_START_FAILURE, WORKER_RESULT_UNKNOWN):
+                    job = "Re-render" if resume or queued_run_id(entry) else "Manual run"
+                    try:
+                        notifications.say(bot.notify, f"⚠️ <b>{job}</b>. {BATCH_STOPS[status].capitalize()}.",
+                                          group="needs", key="rerender-refused", replace=True, matter=str(run_started),
+                                          actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
+                    except Exception as e:  # noqa: BLE001 - still settle a batch and release the next job
+                        log.warning("Could not report the worker failure: %s", e)
                 if status in (None, "failed", "paused") and not batch and not resume and not deferred:
                     why = str(result.get("error") or result.get("reason") or "")
                     say_run_not_begun(coordinator, bot, not manual and not second and (

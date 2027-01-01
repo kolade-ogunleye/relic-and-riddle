@@ -390,6 +390,14 @@ def available_pictures(photos: Any, mark: str, rule: str = PICTURES_RULE, with_n
             + prompt_fence.fence("available_pictures", "\n".join(lines), mark) + "\n" + rule)
 
 
+_SITE_OPENING = """\
+An OPENING finding is about how the narration starts: place the site (its region or country) in one of the first
+sentences, open on the story the title and caption tell, or cut the first sentence to the words the finding gives,
+each with verified facts only and every hedge kept. Never add a sentence for it: name the place inside an existing
+sentence ("Beneath a house in <place>, <country>, ..."), and let the discovery replace a measurement sentence. If the
+first sentence changes, apply the same edit to hook_sentence."""
+
+
 REVISE_SYSTEM = """You fix a short history video package so it passes fact-checking. For each finding, replace ONLY
 the rejected sentence or phrase: hedge it naturally using fluent English (e.g. 'models suggest', 'scientists calculate', 'roughly'), or replace it with a verified
 fact, or remove it. A hedged claim stays in the body: never in the first sentence, the payoff or the final loop sentence.
@@ -435,11 +443,7 @@ for example by reordering the clause or splitting a long run of names and phrase
 wide for a caption, use shorter common words in that phrase (never a shorter name); keep every fact, figure, name, date
 and hedge, and exactly the same number of words. Never add or remove a sentence or a word. If the sentence is the
 first, the penultimate or the last, apply the same edit to hook_sentence, payoff_sentence or closing_sentence.
-An OPENING finding is about how the narration starts: place the site (its region or country) in one of the first
-sentences, open on the story the title and caption tell, or cut the first sentence to the words the finding gives,
-each with verified facts only and every hedge kept. Never add a sentence for it: name the place inside an existing
-sentence ("Beneath a house in <place>, <country>, ..."), and let the discovery replace a measurement sentence. If the
-first sentence changes, apply the same edit to hook_sentence.
+""" + _SITE_OPENING + """
 A PAYOFF finding is about the narration's penultimate sentence: it answers the opening (its question or its tension)
 with verified facts and names again one of the first sentence's nouns, the same word. Edit that sentence (by
 its number), keeping it the penultimate one; never add a sentence for it. When the penultimate sentence already
@@ -3493,10 +3497,16 @@ def copy_problem_fields(problem: str, pkg: ScriptPackage) -> Optional[Tuple[str,
 
 
 
-def _field_rules(fields: Tuple[str, ...]) -> str:
+def _sample_edit(sheet: dict[str, Any] | None) -> bool:
+    """Edits can run after the draft context has ended. The saved sheet identifies those edits."""
+    return fact_scope.spans_sites(sheet) or fact_scope.spans_sites(_draft_topic.get())
+
+
+def _field_rules(fields: Tuple[str, ...], sheet: dict[str, Any] | None = None) -> str:
     """The writer's own rules for these fields (USER_PROMPT_TEMPLATE's), with the rules every text follows."""
     rules = {}
-    for line in caption_rules(USER_PROMPT_TEMPLATE).split("\n- ")[1:]:
+    template = _research_template(_SAMPLE_RULE, "", "") if _sample_edit(sheet) else USER_PROMPT_TEMPLATE
+    for line in caption_rules(template).split("\n- ")[1:]:
         name = line.split(":", 1)[0].strip()
         rules[name] = "- " + line.strip()
     general = [r for n, r in rules.items() if n.startswith("No ")]
@@ -4380,8 +4390,14 @@ class ScriptEngine:
         mark = prompt_fence.new_token()
         pictures = (self._picture_brief(mark, sheet, edit=True, brief=findings)
                     if self.__dict__.get("_edit_sees_pictures") else "")
+        system = REVISE_SYSTEM
+        if _sample_edit(sheet):
+            system = system.replace(_SITE_OPENING, "An OPENING finding concerns the first sentences. "
+                                    "Use only verified facts, retain every hedge and the opening word limit. "
+                                    "If the first sentence changes, apply the same edit to hook_sentence. "
+                                    + _SAMPLE_RULE)
         result = _structured(
-            REVISE_SYSTEM,
+            system,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
             f"<draft>\n{json.dumps(shown_draft(draft), ensure_ascii=False, indent=1)}\n</draft>\n\n"
             + "<narration_sentences>\n" + script_edits.numbered(draft.get("narration_script") or "")
@@ -4772,7 +4788,7 @@ class ScriptEngine:
                   f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
                   f"<fields>\n{json.dumps(current, ensure_ascii=False, indent=1)}\n</fields>\n\n"
                   f"<problems>\n" + "\n".join(f"- {p}" for p in faults) + "\n</problems>\n\n"
-                  f"<field_rules>\n{_field_rules(fields)}\n</field_rules>"
+                  f"<field_rules>\n{_field_rules(fields, sheet)}\n</field_rules>"
                   + mandatory_hedges_note(sheet, texts=texts) + unit_trace.us_note(sheet)
                   + repeat_rules(pkg.narration_script)
                   + "\nThe copy may restate the narration's facts, but no field says one phrase twice."
@@ -5637,6 +5653,8 @@ def _outline_of(pkg: DeepDivePackage) -> DocumentaryOutline:
 
 
 def _place(topic: dict[str, Any]) -> str:
+    if fact_scope.spans_sites(topic):
+        return "no single site. " + _SAMPLE_RULE
     loc = topic.get("location", {}) or {}
     return ", ".join(v for v in (loc.get("name"), loc.get("city"), loc.get("country")) if v)
 

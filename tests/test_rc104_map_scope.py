@@ -50,6 +50,11 @@ def test_verified_sample_has_no_site_order_or_paid_opening_rewrite():
     assert not script_engine.place_problems("The tomb is in Egypt.", SITE, SHEET)
 
 
+def test_documentary_writer_also_gets_the_correct_scope():
+    assert "no single site" in script_engine._place(SAMPLE)
+    assert script_engine._place(SITE) == "Saqqara, Egypt"
+
+
 def test_research_and_writer_are_never_told_to_place_the_sample_at_the_pin(monkeypatch):
     engine = script_engine.ScriptEngine()
     prompts = []
@@ -71,3 +76,25 @@ def test_research_and_writer_are_never_told_to_place_the_sample_at_the_pin(monke
     assert len(prompts) == 2
     assert all("Saqqara" not in p and "Place the site" not in p for p in prompts)
     assert "sample" in prompts[1]
+
+
+@pytest.mark.parametrize("in_context", [True, False])
+def test_later_opening_and_caption_edits_keep_the_sample_scope(monkeypatch, in_context):
+    engine = script_engine.ScriptEngine()
+    systems = []
+
+    def inspect(system, prompt, schema, **kw):
+        systems.append(system)
+        raise StopIteration
+
+    monkeypatch.setattr(script_engine, "_structured", inspect)
+    handle = script_engine._draft_topic.set(SAMPLE if in_context else None)
+    sheet = {"facts": [], "topic_id": None if in_context else SAMPLE["id"]}
+    try:
+        with pytest.raises(StopIteration):
+            engine._revise_surgically({"narration_script": "Some had no bones."}, "OPENING: shorten.", sheet)
+        assert "place the site" not in systems[0] and "sample" in systems[0]
+        assert "with the place worked" not in script_engine._field_rules(("caption",), sheet)
+    finally:
+        script_engine._draft_topic.reset(handle)
+    assert "with the place worked" in script_engine._field_rules(("caption",), {"topic_id": "one_tomb"})

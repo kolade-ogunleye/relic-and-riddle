@@ -3342,7 +3342,7 @@ _FB_SWIPE = [
      lambda m: _cased(m.group(0), m.group(1) or m.group(2))),
     # "Swipe through the evidence" -> "Explore the evidence"
     (re.compile(r"\b(?:keep\s+swiping|swipe)\s+(?:through|along|across)\s+(?=(?:the|these|this|those|our|all|each|every"
-                r"|its|his|her|their|\d)\b)", re.I), lambda m: _cased(m.group(0), "explore ")),
+                r"|a|an|its|his|her|their|\d)\b)", re.I), lambda m: _cased(m.group(0), "explore ")),
     # any other: "Swipe." -> "See the photos.", "start swiping" -> "start looking through the photos"
     (re.compile(r"\b(keep\s+)?swip(e|es|ed|ing)\b(?:\s+(?:through|along|across|on)\b)?", re.I),
      lambda m: _cased(m.group(0), (m.group(1) or "") + {"e": "see", "es": "sees", "ed": "looked through",

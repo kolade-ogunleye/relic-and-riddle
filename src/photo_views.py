@@ -109,6 +109,12 @@ def say(folder: Path, wanted: str, view: str, *, expected: str | None = None) ->
     return _stand_in_view(row)
 
 
+def portrait_limit(shots: int) -> int:
+    """Maximum likenesses before another portrait is refused as a general view."""
+    from .image_review import PORTRAITS_MAX
+    return max(PORTRAITS_MAX, shots // 2)
+
+
 def likeness(entry: dict[str, Any]) -> bool:
     """Whether the photo review found it to be the likeness of the person the topic is about, and little else."""
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}

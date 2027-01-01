@@ -383,3 +383,28 @@ def test_the_plan_of_a_run_that_goes_on_records_them_too(monkeypatch):
     coordinator = SimpleNamespace(_progress_note=lambda *a: None, _check_cancel=lambda run: None)
     main.PipelineCoordinator._fit_pictures(coordinator, "run_x", MARY, [], [], [], [], [])
     assert seen == ["mary"]
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize("needed", [1, 2])
+def test_before_voice_reserve_and_pinned_portraits_share_the_limit(tmp_path, pinned, needed):
+    from src.picture_supply import gaps
+
+    images = rows("mary", 10)
+    for im in images[4:9]:
+        im["vision_review"].update(portrait=False, reason="Close detail of a door.")
+    ready = {im["file"]: im for im in images}
+    # The fifth portrait is a reserve already cited by the fourth line.
+    numbers = [1, 2, 3, 10, 5, 6, 7, 8] if needed == 1 else [1, 2, 10, 5, 6, 7, 8]
+    used = [{"sentence": line, "kind": "shown", "photo": n} for line, n in zip(LINES, numbers, strict=False)]
+    orders = {}
+    if pinned:
+        item = used[numbers.index(10)]
+        item.update(kind="unshown", photo=None)
+        orders[item["sentence"]] = tmp_path / images[9]["file"]
+    missing = [{"sentence": line, "kind": "unshown", "visual": "named_subject"}
+               for line in LINES[len(used):]]
+    verdicts = used + missing
+    assert gaps(MARY, tmp_path, verdicts, images, orders, ready=ready) == [missing[-1]]
+    images[8]["vision_review"]["reason"] = "Wide view of the whole castle from outside."
+    assert not gaps(MARY, tmp_path, verdicts, images, orders, ready=ready)

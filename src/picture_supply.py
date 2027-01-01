@@ -32,9 +32,7 @@ def unassigned(rows: list[Row], orders: dict[str, Path]) -> list[Row]:
     return [v for v in rows if " ".join(v["sentence"].split()) not in orders]
 
 
-def _available(folder: Path, files: set[str], claimed: set[str],
-               ready: dict[str, Row] | None = None) -> tuple[list[Row], list[Path]]:
-    available = picture_sources.own(folder, files) if ready is None else ready
+def _available(folder: Path, claimed: set[str], available: dict[str, Row]) -> tuple[list[Row], list[Path]]:
     unique = distinct_photos(sorted(available.values(), key=lambda r: r["file"] not in claimed))
     return ([r for r in unique if r["file"] not in claimed and r.get("vision_review")],
             [folder / name for name in available if (folder / name).is_file()])
@@ -64,14 +62,16 @@ def gaps(topic: Row, folder: Path, verdicts: list[Row], photos: list[Row], order
     from .picture_coverage import KIND_OF_THING
 
     subject = str(topic.get("title") or "")
-    claimed = {path.name for path in orders.values()}
+    assigned = [path.name for path in orders.values()]
+    claimed = set(assigned)
     needed = []
     for row in unassigned(verdicts, orders):
         if row.get("kind") == "shown":
             n = row.get("photo")
             if type(n) is not int or not 1 <= n <= len(photos):
                 raise MissingAssetsError(UNVERIFIED)
-            claimed.add(photos[n - 1]["file"])
+            assigned.append(photos[n - 1]["file"])
+            claimed.add(assigned[-1])
         elif row.get("kind") in ("generable", "unshown"):
             needed.append(row)
     if ready is not None and not claimed.issubset(ready):
@@ -81,7 +81,8 @@ def gaps(topic: Row, folder: Path, verdicts: list[Row], photos: list[Row], order
     # Give a sourced, protected sentence its first choice. A flexible one can go back to the writer.
     needed.sort(key=lambda v: not (v.get("protected") and v.get("sourced")))
     try:
-        unclaimed, paths = _available(folder, {p["file"] for p in photos}, claimed, ready)
+        available = picture_sources.own(folder, {p["file"] for p in photos}) if ready is None else ready
+        unclaimed, paths = _available(folder, claimed, available)
     except picture_sources.ERRORS as exc:
         raise MissingAssetsError(UNVERIFIED) from exc
     views = photo_views.general(unclaimed, subject)
@@ -96,7 +97,13 @@ def gaps(topic: Row, folder: Path, verdicts: list[Row], photos: list[Row], order
         allowed = sp.stand_in_views(line, kind, subject, places, paths)
         options.append([j for j, view in enumerate(views) if not sp.stand_in_refusal(
             view, line, kind, sp._stand_in_view(view), allowed, subject, places)])
-    return [needed[i] for i in _unmatched(options)]
+    # Reserve the excess likenesses as a group. Matching can move these reservations so a
+    # protected sentence still gets its only suitable portrait while another uses a wider view.
+    used = sum(photo_views.likeness(available.get(name, {})) for name in assigned)
+    portraits = [i for i, view in enumerate(views) if photo_views.likeness(view)]
+    room = max(0, photo_views.portrait_limit(len(verdicts)) - used)
+    held = max(0, len(portraits) - room)
+    return [needed[i - held] for i in _unmatched([portraits] * held + options)]
 
 
 def rewrite(missing: list[Row], topic: Row, folder: Path, verdicts: list[Row], photos: list[Row],

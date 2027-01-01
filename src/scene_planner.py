@@ -2384,7 +2384,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     reserve holds the portraits beyond what a set counts, and a Reel would be one face over and over."""
     from . import photo_views
     from .credits import rights_gap
-    from .image_review import PORTRAITS_MAX, tier
+    from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
     allowed = stand_in_views(line, kind, subject, places, [*out, *pool, *(reserve or [])])
@@ -2417,7 +2417,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if source in never:
             refused(entry, "flagged")
             continue
-        if faces >= max(PORTRAITS_MAX, len(out) // 2) and photo_views.likeness(entry):
+        if faces >= photo_views.portrait_limit(len(out)) and photo_views.likeness(entry):
             refused(entry, "portraits")
             continue
         refusal = stand_in_refusal(entry, line, kind, view, allowed, subject, places)

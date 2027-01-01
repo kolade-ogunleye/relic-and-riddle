@@ -47,7 +47,7 @@ from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, Q
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
-                         queued_run_ids, queued_wait_text, remove_manual_run)
+                         queued_run_ids, queued_wait_text, claim_manual_run, restore_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import autopilot, recovery
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
@@ -11151,6 +11151,10 @@ def say_update_report(bot, plan) -> None:
 
 
 
+class WorkerNotStarted(OSError):
+    """The daemon could not create the process. Only this case is safe to retry."""
+
+
 def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, timeout: Optional[float] = None,
                   extra: Optional[List[str]] = None, resume: Optional[str] = None, db=None) -> Dict[str, Any]:
     """Runs one production cycle in its own process (main.py run), as the development bot already does.
@@ -11166,16 +11170,23 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
     if not 0 < limit < float("inf"):
         raise ValueError("The worker's limit must be a positive number of seconds")
     attempt = uuid.uuid4().hex  # the runs this worker claims carry it (claim_run); nothing else is ever stopped
-    fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
-    os.close(fd)
+    try:
+        fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
+        os.close(fd)
+    except OSError as e:
+        raise WorkerNotStarted(str(e)) from e
     # `resume`: re-render that failed run in place (its script, voice and clips are reused).
     command = ["resume", resume, "--require-live"] if resume else ["run", "--require-live", "--format", content_format]
     cmd = ([sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
            + (["--dry-run"] if dry_run else []) + (["--schedule-posts"] if schedule_posts else []) + list(extra or []))
     try:
-        proc = subprocess.Popen(cmd, cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace",
-                                env=dict(os.environ, RELIC_WORKER_ATTEMPT=attempt), **worker_deadline.launch_options())
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8", errors="replace",
+                                    env=dict(os.environ, RELIC_WORKER_ATTEMPT=attempt),
+                                    **worker_deadline.launch_options())
+        except (OSError, ValueError) as e:
+            raise WorkerNotStarted(str(e)) from e
         try:
             _, stderr, stopped = worker_deadline.supervise(proc, limit, db, attempt)
         except BaseException:  # never leave an unsupervised worker behind
@@ -12980,7 +12991,6 @@ def main(argv=None) -> int:
             fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
             os.close(fd)
             started_at = time.time()
-            from src.control import claim_manual_run, restore_manual_run
             position = None
             launched = False
             try:
@@ -13191,7 +13201,8 @@ def main(argv=None) -> int:
             queued next episode starts now (a decision on a review the daemon follows; a run's end drains anyway)."""
             if batch_step(coordinator.db, status, bot.notify, run_id=run_id, launched=batch, error=error,
                           expected_batch=expected_batch):
-                batch_starting.set()   # the next episode is starting: a /produce meanwhile is refused (QF-174)
+                # The persistent queue holds this reservation, including while paused. Only an unscheduled
+                # first episode needs batch_starting. An expired continuation must not leave that event set.
                 if drain:
                     drain_manual_queue()
 
@@ -13276,15 +13287,22 @@ def main(argv=None) -> int:
             run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
             batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
             entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
+            position = None
             try:
                 started_batch = coordinator.db.get_setting(BATCH_STARTED_KEY) if acquired and batch else None
                 if acquired and queued:
+                    if not batch:
+                        entry.pop("batch")
                     if review_batch is not None:
                         entry["review_batch"] = review_batch
-                    if (queue_wait_reason(coordinator.db, entry)
-                            or (review_batch is not None and not review_batch_ready(
-                                coordinator.db, entry, voice_quota_of(coordinator)))
-                            or not remove_manual_run(coordinator.db, entry)):
+                    if batch and started_batch and batch_expired(coordinator.db):
+                        end_expired_batch(coordinator.db)
+                        run_lock.release()
+                        return
+                    if not queue_wait_reason(coordinator.db, entry) and (review_batch is None or review_batch_ready(
+                            coordinator.db, entry, voice_quota_of(coordinator))):
+                        position = claim_manual_run(coordinator.db, entry)
+                    if position is None:
                         run_lock.release()
                         return
             except BaseException:
@@ -13341,7 +13359,7 @@ def main(argv=None) -> int:
                                   group="info", key="daily-skipped", replace=True)
                 return
             status, result = None, {}
-            handed_off = daily_hand_off = False
+            handed_off = daily_hand_off = deferred = False
             try:
                 if second:
                     cadence.claim(coordinator.db, second)
@@ -13417,6 +13435,14 @@ def main(argv=None) -> int:
                     else:
                         say_worker_crash(coordinator.db, bot, code, cleared,
                                          result.get("run_id") or run_made_since(coordinator.db, worker_began))
+            except WorkerNotStarted as e:
+                result = {"error": str(e)}
+                if position is not None:
+                    deferred = True
+                    restore_manual_run(coordinator.db, entry, position)
+                    log.warning("Process creation failed. The job waits for the next sweep: %s", e)
+                else:
+                    log.exception("Worker could not start: %s", e)
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
@@ -13427,7 +13453,7 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
-                if status in (None, "failed", "paused") and not batch and not resume:
+                if status in (None, "failed", "paused") and not batch and not resume and not deferred:
                     why = str(result.get("error") or result.get("reason") or "")
                     say_run_not_begun(coordinator, bot, not manual and not second and (
                         not own or own["what"] == "again"), why, run_started)
@@ -13437,13 +13463,13 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the ten-minute look notes it
                     log.warning("How the run ended could not be noted: %s", e)
                 try:
-                    if not handed_off:   # a handed-off review's wait continues the batch once it is decided
+                    if not handed_off and not deferred:   # a restored job has not started
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"),
                                        expected_batch=started_batch)
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
-                if by_itself:
+                if by_itself and not deferred:
                     try:
                         if not manual:
                             died = status == "crashed" and not resume and not run_made_since(
@@ -13453,7 +13479,7 @@ def main(argv=None) -> int:
                         scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
                     except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
                         log.warning("What comes after this run was not looked up: %s", e)
-                if not daily_hand_off:   # F2: that hand-off freed the slot for the daily run, which drains when it ends
+                if not daily_hand_off and not deferred:   # no immediate retry after a failed process start
                     drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
 
         def waits_until(result: dict[str, Any]) -> datetime | None:

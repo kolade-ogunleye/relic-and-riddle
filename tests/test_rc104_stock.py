@@ -155,6 +155,18 @@ def test_expiry_includes_the_queued_review_and_preserves_manual_order(batch, lef
     assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
 
 
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_an_expired_decided_job_leaves_the_manual_version_first(batch, decision):
+    db = batch.db
+    db.set_setting("produce_remaining", "1")
+    assert main.batch_step(db, decision, lambda *a, **kw: None, run_id="run_a")
+    main.queue_manual_run(db, {"content_format": "reel", "resume": "one"})
+    db.set_setting(main.BATCH_STARTED_KEY, (datetime.now(UTC) - timedelta(hours=25)).isoformat())
+    assert main.startable_manual_run(db)["resume"] == "one"
+    assert len(batch.queued()) == 1
+    assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
+
+
 def test_delayed_handoff_preserves_a_completed_episode(batch):
     db = batch.db
     assert main.batch_step(db, "approved", lambda *a, **kw: None, run_id="run_a")
@@ -264,6 +276,52 @@ def test_failed_worker_creation_restores_the_previous_position(db, monkeypatch):
     monkeypatch.setattr(main.subprocess, "Popen", refused)
     _end_worker(bot, bot.procs[0])
     assert [r["resume"] for r in json.loads(db.get_setting(main.MANUAL_QUEUE_KEY))] == ["one", "two", "new"]
+
+
+@pytest.mark.parametrize("left", [None, 0, 1])
+def test_daemon_preserves_the_job_on_process_creation_failure(batch, monkeypatch, left):
+    from test_rc_regenqueue import _daemon
+    db = batch.db
+    if left is None:
+        main.queue_manual_run(db, {"content_format": "reel", "resume": "run_b"})
+    else:
+        db.set_setting("produce_remaining", str(left + 1))
+        assert batch.go()
+    before = batch.queued()
+    worker = main.run_in_worker
+    daemon = _daemon(db, monkeypatch, None, db.ranked_topics()[0]["id"])
+    jobs = len(daemon.started())
+    monkeypatch.setattr(main, "voice_quota_of", lambda *a: lambda: None)
+    popen = main.subprocess.Popen
+
+    def fail(cmd, **kw):
+        if "main.py" in cmd:
+            raise OSError("no process created")
+        return popen(cmd, **kw)
+
+    with monkeypatch.context() as launch:
+        launch.setattr(main, "run_in_worker", worker)
+        launch.setattr(main.subprocess, "Popen", fail)
+        daemon.run(manual=True, queued=True, **before[0])
+    assert batch.queued() == before and len(daemon.started()) == jobs
+    if left is not None:
+        assert db.get_setting("produce_remaining") == str(left)
+    daemon.run(manual=True, queued=True, **before[0])
+    assert before[0] not in batch.queued()
+
+
+def test_supervision_failure_does_not_put_a_started_job_back(db, monkeypatch):
+    from test_rc_regenqueue import _daemon
+    main.queue_manual_run(db, {"content_format": "reel", "resume": "run_b"})
+    entry = json.loads(db.get_setting(main.MANUAL_QUEUE_KEY))[0]
+    daemon = _daemon(db, monkeypatch, None, db.ranked_topics()[0]["id"])
+
+    def lost(*a, **kw):
+        raise OSError("worker already started")
+
+    monkeypatch.setattr(main, "run_in_worker", lost)
+    daemon.run(manual=True, queued=True, **entry)
+    assert not json.loads(db.get_setting(main.MANUAL_QUEUE_KEY))
 
 
 def test_closed_reviews_never_hide_the_last_two_blockers(batch, ways):

@@ -1110,8 +1110,10 @@ def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
         before = db.get_setting(MANUAL_QUEUE_KEY)
         queued = json.loads(before or "[]")
         expired = batch_expired(db)
-        keep = [row for row in queued if "review_batch" not in row or
-                (not expired and row["review_batch"] == started)]
+        # A decided episode also has a deadline. Old, unbound manual entries have no batch clock.
+        keep = [row for row in queued if not (
+            (row.get("batch") and started and expired) or
+            ("review_batch" in row and (expired or row["review_batch"] != started)))]
         try:
             left = max(0, int(raw or 0)) if expired else 0
         except (TypeError, ValueError):
@@ -1167,14 +1169,14 @@ def queue_manual_run(db, run: dict[str, Any]) -> int:
 
 
 def startable_manual_run(db, ready: Callable[[dict], bool] | None = None) -> dict[str, Any] | None:
-    """The first queued manual run nothing holds (queue_wait_reason), left on the queue: it is taken off only once it
-    has started (remove_manual_run), so a launch that fails or loses the slot keeps its place (U-26 round 2, F5). A
+    """Select the first eligible job without moving it. Both launchers claim just before starting work and
+    restore a failed start in place (U-26 round 2, F5). A
     batch's next episode held by the pause never blocks a version queued behind it (b1209 L3 review F3)."""
     try:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
-    if any("review_batch" in entry for entry in queued):
+    if any(entry.get("batch") for entry in queued):
         end_expired_batch(db)
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     return next((entry for entry in queued if not queue_wait_reason(db, entry)
@@ -1199,21 +1201,6 @@ def restore_manual_run(db, entry: dict[str, Any], position: int) -> None:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
         queued.insert(position, entry)
         db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
-
-
-def remove_manual_run(db, entry: dict[str, Any]) -> bool:
-    """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
-    the same entry, or a Cancel that came first)."""
-    with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}
-        for i, e in enumerate(queued):
-            if e.get("review_batch") != entry.get("review_batch"):
-                continue
-            if {k: e.get(k) for k in wanted} | {"batch": bool(e.get("batch"))} == wanted:
-                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
-                return True
-        return False
 
 
 RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart

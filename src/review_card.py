@@ -704,7 +704,13 @@ def voice_flag(r: Review) -> str:
     return overclaim_flag(_run_json(r.run_dir, "voice.json"), short=True)
 
 
-def notes(r: Review) -> list[str]:
+def _source_lines(r: Review) -> list[str]:
+    from . import source_warn
+
+    return source_warn.card_lines(r.payload, r.run_dir, r.sources)
+
+
+def notes(r: Review, source_lines: list[str] | None = None) -> list[str]:
     """Every note the run left for this decision, but the checks' own: whole, each on its own line. The voice's licence
     and a change of the voice come first (QF-127, QF-77), then a sensitive topic (QF-73)."""
     from .asset_names import operator_text
@@ -730,9 +736,7 @@ def notes(r: Review) -> list[str]:
     kept = [plain_text(card_note(str(p[k]), p, r.run_dir) if k == "models_note" else p[k]) for k in NOTE_KEYS
             if p.get(k) and not (flag and k == "voice_note") and not (done and k == "carousel_review_note")]
     out += [n for n in kept if SENSITIVE_CHIP in n]
-    from . import source_warn   # rc102: sentences that may say more than their sources, as the texts are now
-
-    out += source_warn.card_lines(p, r.run_dir, r.sources)
+    out += _source_lines(r) if source_lines is None else source_lines
     out += [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
     out += [
@@ -772,11 +776,11 @@ def notes(r: Review) -> list[str]:
     return list(dict.fromkeys(operator_text(n) for n in out if n))
 
 
-def _review_notes(r: Review) -> tuple[list[str], list[str]]:
+def _review_notes(r: Review, source_lines: list[str] | None = None) -> tuple[list[str], list[str]]:
     """Count the same notes in both places. A magnifier alone can also mean a check never ran."""
     findings: list[str] = []
     summaries: list[str] = []
-    for line in notes(r):
+    for line in notes(r, source_lines):
         summary = re.fullmatch(
             rf"{CLEAN} (?:\d+ sentences compared with their sources: none says more than they do\."
             r"|Automated video check: (?:no issues found|\d+ issue\(s\)))", line
@@ -785,19 +789,28 @@ def _review_notes(r: Review) -> tuple[list[str], list[str]]:
     return findings, summaries
 
 
-def integrity(r: Review) -> str:
-    """How many claims the fact check read, and how many it disputes or hedges."""
+def integrity(r: Review, source_lines: list[str] | None = None) -> str:
+    """Keep the claim audit distinct from any warnings about the finished sentences."""
     from .models import GOOD_VERDICTS
 
+    lines = _source_lines(r) if source_lines is None else source_lines
+    flagged = sum(line.startswith(UNSETTLED) for line in lines)
+    incomplete = any(line.startswith("⚠") and not line.startswith(UNSETTLED) for line in lines)
+    warning = ""
+    if flagged:
+        warning += f" Source check flagged {flagged} sentence{'s' if flagged != 1 else ''}."
+    if incomplete:
+        warning += " Source check incomplete or unavailable."
     audits, sure = r.payload.get("fact_audits") or [], r.payload.get("consensus_confidence")
     if not audits or sure is None:
-        return "⚠️ Facts: no fact check is on record."
+        return "⚠️ Facts: no fact check is on record." + warning
     odd = sum(a.get("verdict") not in GOOD_VERDICTS for a in audits)
     return (
-        ("⚠️ " if odd else "")
+        ("⚠️ " if odd or warning else "")
         + f"Facts: {len(audits)} claims checked, "
-        + (f"{odd} disputed or hedged" if odd else "all in order")
+        + (f"{odd} disputed or hedged" if odd or warning else "all in order")
         + f" ({sure}%)"
+        + warning
     )
 
 
@@ -838,8 +851,10 @@ def checks(r: Review) -> list[dict[str, Any]]:
         facts.append("rights " + ("✅" if good else "⚠️"))
     if facts:
         out.append(para(" · ".join(facts)))
-    out.append(para(integrity(r)))
-    said, summaries = _review_notes(r)
+    # Use one snapshot even when another check finishes during the redraw.
+    source_lines = _source_lines(r)
+    out.append(para(integrity(r, source_lines)))
+    said, summaries = _review_notes(r, source_lines)
     if summaries:
         out.append(para(bold("Check summaries"), "".join(f"\n• {n}" for n in summaries)))
     if said:

@@ -78,7 +78,7 @@ def answers(monkeypatch, view="whole", limit=99):
 def plan(topic, photos, monkeypatch, shown=(0, 1, 4, 7)):
     """The gate's answer on the plan: only the lines of `shown` have a photo of their own."""
     own = {LINES[k]: photos[i].name for i, k in enumerate(shown)}
-    monkeypatch.setattr(beat_images, "line_fit", lambda p, line, subject, cache, digest=None: {
+    monkeypatch.setattr(beat_images, "line_fit", lambda p, line, subject, cache, digest=None, context=None: {
         "fits": own.get(line) == p.name, "reason": "It does not show it.", "cached": True})
     beats = [{"text": t, "start": 3.5 * i, "end": 3.5 * (i + 1), "visual": "named_subject"}
              for i, t in enumerate(LINES)]
@@ -221,6 +221,97 @@ def test_a_view_is_no_change_of_the_set_you_looked_at(assets, monkeypatch, switc
     data["images"][0]["license"] = "CC BY 4.0"
     save_credits(folder, data)
     assert review_digest(folder) != seen
+
+
+@pytest.mark.parametrize("digest_key", [None, "sha256", "source_sha256", "vision_review"])
+def test_view_belongs_to_these_file_bytes_on_the_card_and_in_the_plan(assets, digest_key):
+    from src.credits import StalePhotoSelection, sha256_file
+    from src.picture_card import PictureCard
+
+    folder = assets / "pillar"
+    first, = make(folder, "pillar", 1)
+    _, other = make(assets / "replacement", "pillar", 2)
+    if digest_key:
+        data = load_credits(folder)
+        row = data["images"][0]
+        if digest_key == "vision_review":
+            row["vision_review"]["sha256"] = sha256_file(first)
+        else:
+            row[digest_key] = sha256_file(first)
+        save_credits(folder, data)
+    picture = picture_set.pictures(folder)[0]
+    assert photo_views.say(folder, picture.token, "whole") == "exterior"
+    assert scene_planner._stand_in_view(scene_planner._photo_entry(first)) == "exterior"
+    first.write_bytes(other.read_bytes())
+    new = picture_set.pictures(folder)[0]
+    assert "not known" in PictureCard._view_button("1", new)["text"]
+    for fresh in (False, True):
+        if fresh:
+            scene_planner._folder_credits.cache_clear()
+        assert scene_planner._stand_in_view(scene_planner._photo_entry(first)) == "unknown"
+    if digest_key:
+        with pytest.raises(StalePhotoSelection):
+            photo_views.say(folder, new.token, "inside")
+    else:
+        assert photo_views.say(folder, new.token, "inside") == "interior"
+
+
+@pytest.mark.parametrize("legacy", ["bare", "absent", "normal"])
+def test_editing_a_view_does_not_change_an_older_sets_review_digest(assets, legacy):
+    import json
+
+    folder = assets / "pillar"
+    make(folder, "pillar", 1)
+    rows = load_credits(folder)["images"]
+    if legacy == "bare":
+        (folder / "credits.json").write_text(json.dumps(rows), encoding="utf-8")
+    elif legacy == "absent":
+        (folder / "credits.json").write_text(json.dumps({"images": rows}), encoding="utf-8")
+    before = review_digest(folder)
+    pic = picture_set.pictures(folder)[0]
+    assert photo_views.say(folder, pic.token, "part") == "detail"
+    assert review_digest(folder) == before
+    data = load_credits(folder)
+    data["reviewed"] = not data["reviewed"]
+    save_credits(folder, data)
+    assert review_digest(folder) != before
+
+
+def test_view_look_budget_covers_the_set_across_calls(assets, monkeypatch, switched_on):
+    make(assets / "pillar", "pillar", 7)
+    monkeypatch.setattr(photo_views, "LOOK_MOST", 4)
+    monkeypatch.setattr(photo_views, "LOOK_BATCH", 2)
+    calls = answers(monkeypatch, "unclear")
+    assert [photo_views.look(PILLAR) for _ in range(3)] == [4, 0, 0]
+    assert calls == [2, 2]
+
+
+def test_a_swapped_picture_never_seeds_the_originals_view_cache(assets, monkeypatch, switched_on):
+    first, = make(assets / "pillar", "pillar", 1)
+    original = first.read_bytes()
+
+    def swap(*args, **kwargs):
+        first.write_bytes(b"another file")
+        return {0: "whole"}
+
+    with monkeypatch.context() as changing:
+        changing.setattr(photo_views, "_ask", swap)
+        assert photo_views.look(PILLAR) == 0
+    first.write_bytes(original)
+    calls = answers(monkeypatch, "part")
+    assert photo_views.look(PILLAR) == 1 and calls == [1]
+    assert scene_planner._stand_in_view(scene_planner._photo_entry(first)) == "detail"
+
+
+def test_a_context_model_counts_only_as_a_plan_with_rights():
+    model = rows("pillar", 1)[0]
+    model["vision_review"].update(shows_topic="partly", reason="Scale model of the whole site.")
+    assert photo_views.general([model]) == [model]
+    model["license"] = "All rights reserved"
+    assert not photo_views.general([model])
+    model["license"] = "CC0"
+    model["vision_review"]["reason"] = "Wide view of the whole site."
+    assert not photo_views.general([model])
 
 
 def test_the_rule_counts_by_the_plan_s_own_words(assets):

@@ -315,6 +315,9 @@ def _without_views(record: Path) -> str | None:
     from .photo_views import KEY
     try:
         data = json.loads(record.read_bytes())
+        if isinstance(data, list):
+            data = {"images": data}
+        data.setdefault("reviewed", False)
         for key in ("images", "rejected_by_review", "diversity_reserve"):
             for row in data.get(key) or []:
                 row.pop(KEY, None)

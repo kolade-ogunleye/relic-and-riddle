@@ -10,6 +10,8 @@ look by the model (`look`: twelve to a call, LOOK_MOST a set, kept by the photo'
 in, by the planner's own rule; it is only logged: nothing is refused for it."""
 from __future__ import annotations
 
+import hashlib
+import io
 import logging
 from pathlib import Path
 from typing import Any, Literal
@@ -56,27 +58,50 @@ def known(entry: dict[str, Any]) -> str:
 
 
 def _looked_at(entry: dict[str, Any]) -> bool:
-    kept, now = entry.get(KEY), entry.get("source_sha256")
-    return isinstance(kept, dict) and (not now or kept.get("sha256") == now)
+    kept = entry.get(KEY)
+    return isinstance(kept, dict) and _matches(entry, kept.get("sha256"))
+
+
+def _matches(entry: dict[str, Any], digest: str | None) -> bool:
+    review = entry.get("vision_review")
+    seen = review.get("sha256") if isinstance(review, dict) else None
+    return bool(digest) and all(not value or value == digest
+                                for value in (entry.get("sha256"), entry.get("source_sha256"), seen))
+
+
+def current(entry: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Only carry a saved label into a decision about the same photo, including on a warm cache."""
+    from .credits import sha256_file
+    if KEY not in entry:
+        return entry
+    if _looked_at(entry) and entry[KEY]["sha256"] == sha256_file(path):
+        return entry
+    return {k: v for k, v in entry.items() if k != KEY}
 
 
 def yours(entry: dict[str, Any]) -> bool:
     return _looked_at(entry) and entry[KEY].get("by") == YOU
 
 
-def say(folder: Path, wanted: str, view: str) -> str:
+def say(folder: Path, wanted: str, view: str, *, expected: str | None = None) -> str:
     """Your word on what a picture shows ("" takes it back), bound to its bytes; returns the view it has now, in
     scene_planner's words. `wanted`: its token on the page (picture_set). Raises as picture_set.switch does."""
     from . import picture_set
-    from .credits import load_credits, pool_lock, save_credits, sha256_file
+    from .credits import StalePhotoSelection, load_credits, pool_lock, save_credits, sha256_file
     from .scene_planner import _folder_credits, _stand_in_view
     if view and view not in VIEWS:
         raise ValueError("That is no view of a picture.")
     with pool_lock(folder):
         data = load_credits(folder, include_missing=True)
         _, row = picture_set._find(folder, data, wanted)
+        path = Path(folder) / row["file"]
+        digest = sha256_file(path)
+        if not _matches(row, digest) or digest[:16] != wanted:
+            raise StalePhotoSelection(picture_set.GONE)
+        if expected is not None and _stand_in_view(current(row, path)) != expected:
+            raise StalePhotoSelection("The picture has a newer description. Nothing was changed.")
         if view:
-            row[KEY] = {"view": view, "sha256": sha256_file(Path(folder) / row["file"]), "by": YOU}
+            row[KEY] = {"view": view, "sha256": digest, "by": YOU}
         else:
             row.pop(KEY, None)
         save_credits(folder, data)
@@ -93,8 +118,9 @@ def likeness(entry: dict[str, Any]) -> bool:
 def _own(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     from .credits import rights_gap
     from .image_review import distinct_photos, tier
-    from .scene_planner import STAND_IN_TIERS
-    return distinct_photos([im for im in images if tier(im) in STAND_IN_TIERS and not rights_gap(im)])
+    from .scene_planner import STAND_IN_TIERS, _stand_in_view
+    return distinct_photos([im for im in images if (tier(im) in STAND_IN_TIERS or
+                            (tier(im) == "context" and _stand_in_view(im) == "plan")) and not rights_gap(im)])
 
 
 def general(images: list[dict[str, Any]], subject: str = "") -> list[dict[str, Any]]:
@@ -108,20 +134,26 @@ def general(images: list[dict[str, Any]], subject: str = "") -> list[dict[str, A
 def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The photos to look at: those whose record says no view."""
     from .scene_planner import _stand_in_view
-    return [im for im in _own(images) if not _looked_at(im) and _stand_in_view(im) == "unknown"][:LOOK_MOST]
+    # Bound the candidate set before excluding prior answers, including "unclear" on later passes.
+    candidates = [im for im in _own(images)
+                  if _stand_in_view({k: v for k, v in im.items() if k != KEY}) == "unknown"]
+    return [im for im in candidates[:LOOK_MOST] if not _looked_at(im)]
 
 
 @llm_task("photo_views")
-def _ask(topic: dict[str, Any], folder: Path, images: list[dict[str, Any]]) -> dict[int, str]:
+def _ask(topic: dict[str, Any], folder: Path, images: list[dict[str, Any]], digests: dict[str, str]) -> dict[int, str]:
     from . import commons
     mark = prompt_fence.new_token()
     content: list[dict] = [{"type": "text", "text": f"Topic: {topic.get('title', topic['id'])}\n"
                             f"{prompt_fence.fence_note(mark)}\n\nPictures:"}]
     for i, im in enumerate(images, 1):
+        raw = (folder / im["file"]).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digests[im["file"]]:
+            return {}
         caption = prompt_fence.safe_caption(commons.caption(im))
         content += [{"type": "text",
                      "text": f'Picture {i}: <caption fence="{mark}">{caption}</caption fence="{mark}">'},
-                    image_block(folder / im["file"], 512)]
+                    image_block(io.BytesIO(raw), 512)]
     content.append({"type": "text", "text": f"Return one entry for each of the {len(images)} pictures."})
     for role in ("checker", "writer"):
         try:
@@ -137,7 +169,7 @@ def _ask(topic: dict[str, Any], folder: Path, images: list[dict[str, Any]]) -> d
 
 def _cache_key(topic: dict[str, Any], digest: str) -> str:
     from .beat_images import fit_key
-    return fit_key(digest, f"view v1|{topic['id']}")
+    return fit_key(digest, f"view v2|{topic['id']}")
 
 
 def look(topic: dict[str, Any], folder: Path | None = None) -> int:
@@ -150,10 +182,9 @@ def look(topic: dict[str, Any], folder: Path | None = None) -> int:
         return 0
     folder, done = Path(folder or config.ASSETS_DIR / topic["id"]), 0
     try:
-        images = due(load_credits(folder).get("images") or [])
+        images = due([current(im, folder / im["file"]) for im in load_credits(folder)["images"]])
         digests = {f: digest for f, digest, _ in photo_identity(folder, images)}
-        images = [im for im in images if digests.get(im["file"]) and (
-            im.get("source_sha256") or digests[im["file"]]) == digests[im["file"]]]
+        images = [im for im in images if _matches(im, digests.get(im["file"]))]
         cache = load_fit_cache()
         known_ = {im["file"]: hit["view"] for im in images
                   if isinstance(hit := cache.get(_cache_key(topic, digests[im["file"]])), dict) and hit.get("view")}
@@ -162,10 +193,13 @@ def look(topic: dict[str, Any], folder: Path | None = None) -> int:
         asked = [im for im in images if im["file"] not in known_]
         for at in range(0, len(asked), LOOK_BATCH):
             batch = asked[at:at + LOOK_BATCH]
-            answer = _ask(topic, folder, batch)
+            answer = _ask(topic, folder, batch, digests)
             if not answer:
                 break
-            said = {batch[i]["file"]: view for i, view in answer.items()}
+            still = {f for f, digest, _ in photo_identity(folder, batch) if digest and digest == digests.get(f)}
+            said = {batch[i]["file"]: view for i, view in answer.items() if batch[i]["file"] in still}
+            if not said:
+                continue
             save_fit_cache({_cache_key(topic, digests[f]): {"view": view, "file": f} for f, view in said.items()})
             done += _record(folder, said, digests)
             log.info("The view of %d photo(s) of %s: %s.", len(said), topic["id"],
@@ -186,7 +220,8 @@ def _record(folder: Path, said: dict[str, str], digests: dict[str, str]) -> int:
         data = load_credits(folder, include_missing=True)
         for row in data["images"]:
             name = row.get("file")
-            if name in said and not yours(row) and photo_identity(folder, [row])[0][1] == digests.get(name):
+            if (name in said and _matches(row, digests.get(name)) and not yours(current(row, folder / name))
+                    and photo_identity(folder, [row])[0][1] == digests[name]):
                 row[KEY] = {"view": said[name], "sha256": digests[name]}
                 n += 1
         save_credits(folder, data)
@@ -201,7 +236,8 @@ def short(topic: dict[str, Any], folder: Path | None = None) -> str:
     from .credits import load_credits
     folder = Path(folder or config.ASSETS_DIR / topic["id"])
     try:
-        images, title = load_credits(folder).get("images") or [], str(topic.get("title") or "")
+        images = [current(im, folder / im["file"]) for im in load_credits(folder)["images"]]
+        title = str(topic.get("title") or "")
         have = len(general(images, title))
         if not images or have >= NEED or (config.PHOTO_VIEWS_LOOK and due(images)):
             return ""

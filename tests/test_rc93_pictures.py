@@ -255,6 +255,11 @@ def test_the_page_says_what_view_each_picture_shows_and_a_tap_corrects_it(page, 
     assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✎ 2 · the whole"   # still on this page
     tap(bot, under(bot, fake, topic[1], "02_commons.jpg")["callback_data"])
     assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✎ 2 · inside"
+    old = second["callback_data"]
+    for bad in (old, old.rsplit(":", 1)[0], old.rsplit(":", 1)[0] + ":", old.rsplit(":", 1)[0] + ":bad"):
+        tap(bot, bad)
+        assert "Nothing was changed" in answers(fake)[-1]
+        assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✎ 2 · inside"
     assert states(topic[1])["02_commons.jpg"] == "used"   # the set is as it was
     tap(bot, next(b for b in rows(bot, fake) if b["text"] == "▦ On or off")["callback_data"])
     assert under(bot, fake, topic[1], "02_commons.jpg")["text"] == "✓ 2 · used"

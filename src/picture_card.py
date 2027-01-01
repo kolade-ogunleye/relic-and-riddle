@@ -279,11 +279,12 @@ class PictureCard:
     @staticmethod
     def _view_button(ref: str, p: picture_set.Picture) -> dict[str, str]:
         """The view on its record, "✎" where it is your word; a tap makes it the next one."""
-        from .photo_views import yours
+        from .photo_views import current, yours
         from .scene_planner import _stand_in_view
 
-        now = _stand_in_view(p.row)
-        mark = "✎ " if yours(p.row) else ""
+        row = current(p.row, p.path)
+        now = _stand_in_view(row)
+        mark = "✎ " if yours(row) else ""
         return {
             "text": f"{mark}{p.number} · {VIEW_WORDS.get(now, 'not known')}",
             "callback_data": f"v2.view:{ref}:{p.token}:{NEXT_VIEW.get(now, 'whole')}",
@@ -522,13 +523,18 @@ class PictureCard:
         try:
             with publication_lock(self.db.db_path, "topic-images:" + topic["id"]):
                 if action == "v2.view":
-                    from .photo_views import say
+                    from .photo_views import current, say
+                    from .scene_planner import _stand_in_view
 
                     wanted, _, to = arg.partition(":")
                     before = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
                     if not before:
                         raise StalePhotoSelection(picture_set.GONE)
-                    said = f"{before.number} shows {VIEW_WORDS[say(folder, wanted, to)]} now"
+                    expected = _stand_in_view(current(before.row, before.path))
+                    if to != NEXT_VIEW.get(expected, "whole"):
+                        raise StalePhotoSelection("Open the current view button. Nothing was changed.")
+                    now = say(folder, wanted, to, expected=expected)
+                    said = f"{before.number} shows {VIEW_WORDS[now]} now"
                 elif action == "v2.use":
                     said = f"In use: {_count(picture_set.use(folder, arg), 'picture')}."
                 else:

@@ -245,6 +245,8 @@ def _photo_record(p: Path) -> Tuple[Optional[Dict[str, Any]], bool]:
         credited = credited or host_state.exists(p.parent / "credits.json")
         entry = next((e for e in _folder_credits(str(p.parent)) if e.get("file") == p.name), None)
         if entry:
+            from .photo_views import current
+            entry = current(entry, p)
             break
         try:
             from .lineage import sidecar

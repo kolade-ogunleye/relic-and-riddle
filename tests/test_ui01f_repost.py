@@ -250,7 +250,8 @@ def test_home_does_not_unbind_an_open_review_until_the_full_swap(db, tmp_path, m
 
 
 @pytest.mark.parametrize(("callback", "acted"), [
-    ("v2.done:7", True), ("cpause:making", True), ("qrefresh:", False), ("v2.older:", False),
+    ("v2.done:7", True), ("cpause:making", True), ("cpause:all", True), ("cpause:", False),
+    ("qrefresh:", False), ("v2.older:", False),
 ])
 def test_home_supersedes_a_lookup_but_an_action_still_returns_its_result(db, monkeypatch, callback, acted):
     bot, chat = make_bot(db, monkeypatch)
@@ -298,6 +299,36 @@ def test_navigation_job_waits_for_replacement_of_a_missing_dashboard(db, monkeyp
     if shown != old:
         assert "Ready" in chat.messages[shown]["text"]
     assert delivered is (kind == "media" or outcome == "delivered")
+
+
+@pytest.mark.parametrize("change", ["automatic", "home"])
+@pytest.mark.parametrize("kind", ["known missing", "media", "text"])
+def test_navigation_counts_a_deferred_repost_only_if_its_answer_survived(db, monkeypatch, kind, change):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    if kind == "media":
+        bot._record_kind(old, media=True)
+    elif kind == "known missing":
+        bot._missing_messages.add(old)
+    target = (old, kind == "media", bot._panel_revisions.get(old, 0))
+    original = bot._repost_if_asked
+
+    def intervene():
+        # The competing rebuild wins the lock after the job queues its update and before the deferred send.
+        assert not bot._dashboard_lock._is_owned()
+        monkeypatch.setattr(bot, "_repost_if_asked", original)
+        if change == "home":
+            _open_home(bot, "/home")
+        else:
+            assert bot.layout.rebuild()
+        original()
+
+    monkeypatch.setattr(bot, "_repost_if_asked", intervene)
+    shown = bot.update_navigation_target(target, "Job result", [])
+    panel = int(db.get_setting("telegram_dashboard_id"))
+    assert old != panel
+    assert ("Job result" in chat.messages[panel]["text"]) == (change == "automatic")
+    assert shown is (kind == "text" or change == "automatic")
 
 
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):

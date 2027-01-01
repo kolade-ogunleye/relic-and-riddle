@@ -1897,17 +1897,24 @@ class TelegramApprovalBot:
                     return False
             shown = self.show_navigation_panel(current, text, buttons=buttons, is_media=is_media)
             gone = current in self._missing_messages
+            deferred = getattr(self, "_repost_from", None) == "dashboard"
         self._repost_if_asked()  # a media replacement takes the rebuild lock before the dashboard lock
-        if gone:
-            # A held media replacement can wait on its old panel. A missing panel has no such fallback.
-            return shown and self._current_panel(current) != current
+        if shown and (gone or deferred):
+            # Home can win that lock. Its new panel is no proof that the queued answer got through.
+            with self._panel_lock:
+                latest = self._current_panel(current)
+                if self._panel_revisions.get(latest, 0) != revision:
+                    return False
+                # A held media edit can wait on the existing panel. A missing panel has no such fallback.
+                return not gone or latest != current
         return shown
 
     def _show_tapped_screen(self, cq, text, buttons, is_media):
         from .telegram_ui import opens_only, replayable
         callback = cq.get("data", "")
         # Some screens apply a change and carry Undo. Only pure navigation can be superseded.
-        lookup = callback.startswith("page:") or replayable(callback) or opens_only(callback)
+        lookup = (callback.startswith("page:") or callback == "cpause:"
+                  or replayable(callback) or opens_only(callback))
         revision = cq.get("_revision") if lookup else None
         return self._show_current_navigation(cq["message"]["message_id"], text, buttons, is_media, revision)
 

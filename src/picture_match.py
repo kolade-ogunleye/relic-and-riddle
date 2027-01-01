@@ -16,33 +16,39 @@ DECISIONS = ("fits", "neutral", "against")
 # https://www.metmuseum.org/art/collection/search/552443
 _MET_CAT = re.compile(r"^Title: [^\n]* \(The Met 552443\)$", re.I | re.M)
 _MATERIAL = re.compile(r"^Description: (?:[^\n]*[,;]\s*)?animal remains\s*(?:[,;]|\.?$)", re.I | re.M)
+_CAT = r"cat(?:[-\u2010\u2011 ]shaped)?"
 _EMPTY_OBJECT = re.compile(
-    r"^(?:one|an?|this|that|the)\s+(?:(?:cat[-\u2010\u2011 ]shaped|cat|pictured|wrapped)\s+){0,3}"
-    r"(?:mummy|bundle|packet|specimen),?\s+(?:(?:shown|pictured)\s+here\s+)?"
-    r"(?:(?:at|in|from)\s+(?:the\s+)?(?P<museum>(?:[\w’'-]+\s+){1,6}museum"
+    rf"^(?:one|an?|this|that|the)\s+(?:(?:(?P<cat>{_CAT})|pictured|wrapped)\s+){{0,3}}"
+    r"(?P<object>mummy|bundle|packet|specimen),?\s+(?:(?:shown|pictured)\s+here\s+)?"
+    r"(?:(?:at|in|from)\s+(?:the\s+)?(?P<museum>(?:[\w’'-]+\s+){0,6}museum"
     r"(?:\s+of\s+(?:[\w’'-]+\s+){0,5}[\w’'-]+)?),?\s+)?"
     r"(?:(?:with|has|had|holds?|held|contains?|contained)\s+no\s+"
-    r"(?:animal\s+material|(?:animal\s+)?remains|(?P<bones>bones?))|(?:is|was)\s+empty)"
+    r"(?:(?P<material>animal\s+material)|(?:animal\s+)?remains|(?P<bones>bones?))|(?:is|was)\s+(?P<empty>empty))"
     # A bare absence or the specific identification in #122. A longer phrase
     # like 'no bones missing' or 'empty of gold' needs the normal visual check.
     r"(?:\s+inside)?(?:,?\s+(?:has been|was)\s+called\s+an?\s+(?:elaborate\s+)?fake)?[.!]?$", re.I)
 
 
-def _documented(museum: str, evidence: str, bones: bool) -> bool:
+def _documented(claim: re.Match[str], evidence: str) -> bool:
     """Read only the source record. The reviewer's visual guess cannot establish hidden contents."""
     title = next((s for s in evidence.splitlines() if s.startswith("Title: ")), "")
     description = next((s.removeprefix("Description: ") for s in evidence.splitlines()
                         if s.startswith("Description: ")), "")
-    institution = " ".join(museum.split()).casefold()
-    if not re.search(rf"\b{re.escape(institution)}\b", title, re.I) or re.search(
-            r"\b(?:replica|copy|reproduction|unlike)\b", title, re.I):
+    institution = " ".join(claim["museum"].split()).casefold()
+    subject = (rf"{_CAT} " if claim["cat"] else "") + claim["object"]
+    # Match a positive collection attribution for this subject, never a mention in prose.
+    collection = rf"(?:the )?{re.escape(institution)}"
+    if institution == "museum" or not re.fullmatch(
+            rf"Title: (?:Wrapped )?{subject}(?:, {collection}| \({collection}(?: [\w.-]*\d[\w.-]*)?\))",
+            title, re.I):
         return False
     record = _EMPTY_OBJECT.fullmatch(description)
-    if not record or (record["museum"] and record["museum"].casefold() != institution):
+    if not record or not description.casefold().startswith("this ") or (
+            record["object"].casefold() != claim["object"].casefold() or
+            (record["museum"] and record["museum"].casefold() != institution)):
         return False
-    if bones:
-        return bool(record["bones"])
-    return bool(re.search(r"\bno (?:animal (?:remains|material)|remains)\b", description, re.I))
+    # Empty, no remains, no animal material and no bones are four distinct findings.
+    return all(bool(claim[k]) == bool(record[k]) for k in ("bones", "material", "empty"))
 
 
 def _specimen_conflict(line: str, evidence: str) -> str:
@@ -58,7 +64,7 @@ def _specimen_conflict(line: str, evidence: str) -> str:
             return "The Met 552443 contains animal remains (a cat skeleton)."
         if not match["bones"] and _MATERIAL.search(evidence):
             return "The archive lists animal remains among the materials of this object."
-        if match["museum"] and not _documented(match["museum"], evidence, bool(match["bones"])):
+        if match["museum"] and not _documented(match, evidence):
             return "The archive does not confirm the named museum and the contents of this object."
     return ""
 

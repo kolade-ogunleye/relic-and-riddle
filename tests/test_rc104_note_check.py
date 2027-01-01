@@ -761,3 +761,20 @@ def test_typed_picture_and_voice_note_still_excludes_banned_subjects(db, monkeyp
     all_kept(monkeypatch, note, words)
     with pytest.raises(notes.NoteConflict, match="kings"):
         notes.check(fb, copy(words), SHEET)
+
+
+@pytest.mark.parametrize("order,where", [
+    ("Only rewrite the cover text.", "on-screen cover"),
+    ("Only change the caption.", "caption"),
+    ("Change only the caption.", "caption"),
+    ("Only change slide 3.", "slide 3"),
+    ("Revise the caption.", "caption"),
+    ("Rewrite the cover text.", "on-screen cover"),
+])
+def test_edit_to_one_surface_does_not_ban_words_in_the_voice(monkeypatch, order, where):
+    payload = {**copy("Kings visited later."), "caption": "Water.", "thumbnail": {"line1": "Water."},
+               "carousel_slides": [{"heading": "Well", "body": "Water."}] * 3}
+    ban = "No priests, kings or queens."
+    reply(monkeypatch, item(order=order, where=where, words="Water."),
+          item(line=2, order=ban, where=where, words="Water."))
+    notes.check(request(order + "\n" + ban, "cover"), payload, SHEET)

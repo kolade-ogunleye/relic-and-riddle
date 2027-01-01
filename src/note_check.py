@@ -110,7 +110,7 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     if not (request := identity(fb)):
         return
     # An earlier comparison could miss a whole list of excluded subjects.
-    inputs = {"version": 13, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    inputs = {"version": 14, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -203,16 +203,23 @@ _LIST_SCOPE = re.compile(
 )
 
 
+def _narrows_list(line: str) -> bool:
+    # A heading or instruction can govern several following sentences. Once
+    # split, the list alone cannot tell us which copy the author meant.
+    if _EXTEND.fullmatch(line) or _LIST_START.fullmatch(line):
+        return False
+    return bool(line.endswith(":") or _surface(line) or _SPAN.search(line)
+                or re.search(r"\b(?:only|solely|exclusively|captions?|slides?|cover|opening|closing)\b", line)
+                or re.match(r"(?:for|on|in|during|before|after|within)\b", line))
+
+
 def _excluded_subjects(lines: list[str], copy: dict[str, str]) -> list[str]:
-    # A heading can govern several following sentences. The sentence splitter
-    # removes line breaks, so leave these notes to the whole-note comparison.
-    if any(re.search(r"(?::|\bonly)[.!]?$", _plain(line))
-           or re.match(r"^(?:for|on|in|during|before|after|within)\b", _plain(line)) for line in lines):
+    plain = [_plain(line).rstrip(".!") for line in lines]
+    if any(_narrows_list(line) for line in plain):
         return []
     issues = []
     targets = {"narration"}
-    for raw in reversed(lines):
-        line = _plain(raw).rstrip(".!")
+    for line in reversed(plain):
         if _EXTEND.fullmatch(line):
             if "caption" in line:
                 targets.update(("caption", "carousel caption"))

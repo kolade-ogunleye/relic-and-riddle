@@ -83,6 +83,53 @@ def _gaps(plates):
     return [nxt[0] - cur[1] for cur, nxt in zip(ordered, ordered[1:])]
 
 
+def test_a_comma_inside_a_line_keeps_the_gap_and_the_checked_words(tmp_path):
+    """Animal Mummies #122. The tail of the comma touched the next line, reading 1:1."""
+    photo = _photos(tmp_path)[1]
+    g = MultiFormatGenerator()
+    card = {"heading": "SCANNED, NOT UNWRAPPED", "body": "Researchers looked inside the bundles."}
+    for facebook in (False, True):
+        for tight in (False, True):
+            _, lay = g._render_carousel_slide("immersive", photo, photo, card, 2, 7, {}, "", facebook, tight=tight)
+            plates = lay.plates["heading"]
+            assert " ".join(p.text for p in plates) == card["heading"]
+            assert len(_gaps(plates)) == 1 and min(_gaps(plates)) > 0
+            assert min(p.contrast for p in plates) >= 4.5
+            assert not lay.problems()
+
+
+def test_a_deck_reserves_the_comma_gap_once_and_keeps_it_on_redraw(tmp_path):
+    from src.multi_format import redraw_carousel_slide
+
+    headings = ["ANIMAL MUMMIES", "A CAT", "SAQQARA MUMMIES", "SCANNED, NOT UNWRAPPED", "BONE", "YOUR TAKE"]
+    cards = [{"heading": h, "body": "Researchers looked inside the bundles."} for h in headings]
+    payload = {"title": "Animal Mummies", "carousel_slides": cards}
+    g = MultiFormatGenerator()
+
+    def foot(rec, role):
+        return next(e["box"][3] for e in rec["elements"] if e["name"] == role)
+
+    slides = g.generate_carousel_sequence(_photos(tmp_path) * 2, payload, tmp_path / "run")
+    records = [still_layout.load(p) for p in slides[1:-1]]
+    assert len(records) == 4 and all(not r["problems"] for r in records)
+    feet = [foot(r, "kicker") for r in records]
+    assert feet[0] == feet[3] > feet[1] == feet[2]
+    assert len({foot(r, "body") for r in records}) == 1
+    assert _drawn(records[2], "heading") == headings[3]
+    redraw_carousel_slide(slides[2], records[1]["recipe"])
+    assert foot(still_layout.load(slides[2]), "kicker") == feet[2]
+
+
+def test_a_highlighted_quantity_shares_its_line_and_the_deck_gap():
+    g = MultiFormatGenerator()
+    mixed = [{"heading": h} for h in ("CAT", "ANIMAL MUMMIES", "OVER 1,000 ANIMAL BUNDLES")]
+    for fb in (False, True):
+        frame, gap = g._deck_heading_layout(mixed, ["immersive"] * len(mixed), fb)
+        assert frame == 2 and gap > 0
+        single = [{"heading": "AT 1,000 FEET"}]
+        assert g._deck_heading_layout(single, ["immersive"], fb) == (1, 0)
+
+
 def test_an_accented_second_heading_line_keeps_the_line_gap(tmp_path):
     photo = _photos(tmp_path)[1]
     g = MultiFormatGenerator()

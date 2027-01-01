@@ -264,7 +264,7 @@ class Repost:
                 self.layout._drawn[NOTIFICATIONS] = (text, rows)
                 self.layout._pin(mid)
             return mid
-        if name == DASHBOARD and self.bot.review.message():
+        if name == DASHBOARD and not row.get("leaving_review") and self.bot.review.message():
             return self.bot.review.copy_card()   # rc93: a card whose Undo runs is posted again as it is
         data = self.bot.panel_copy(row.get("message_id"), name)
         if data is None:
@@ -310,9 +310,15 @@ class Repost:
             self.recover()
             review = self.bot.review
             kept = review.message() if not urgent and review.rest() else None   # its Undo runs
-            if not kept:
+            # A failed typed Home must leave the old card and its video bound to the pending review.
+            leaving = review.message() if urgent and self.bot.opening_home() else None
+            if not kept and not leaving:
                 review.close()
             plan = self.plan(from_slot)
+            if leaving:
+                for row in plan:
+                    if row["name"] == "dashboard":
+                        row["leaving_review"] = leaving
             if not plan:
                 return {}
             sent: dict[str, int] = {}
@@ -331,6 +337,8 @@ class Repost:
                 sent[row["name"]] = int(new)
                 self._mark_next(row, new)
             old = self._swap(plan, sent)
+            if leaving and sent.get("dashboard"):
+                review.left(leaving)
             if kept and sent.get("dashboard"):
                 review.moved(kept, sent["dashboard"])
             self._delete_old(old)

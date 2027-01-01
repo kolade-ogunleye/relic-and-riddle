@@ -1560,12 +1560,13 @@ class TelegramApprovalBot:
             said = f"✋ {html.escape(str(what))} was waiting for your words. Nothing was sent to it. {left}"
             self._lead = (said, time.time())
 
-    def _with_lead(self, text: str) -> str:
+    def _with_lead(self, text: str, *, consume: bool = True) -> str:
         """The page a command draws, led by what _passed_by has to say, once."""
         lead, at = getattr(self, "_lead", None) or ("", 0.0)
         if not lead or str(text or "").lstrip().startswith("⏳"):   # "Working…": the page itself comes next
             return text
-        self._lead = None
+        if consume:
+            self._lead = None
         return f"{lead}\n\n{text}" if time.time() - at < self.LEAD_SECONDS else text
 
     DASHBOARD_ASK_KEY = "dashboard-redraw"   # a dashboard another process asked the renderer to draw (UI-01f)
@@ -1885,6 +1886,26 @@ class TelegramApprovalBot:
                 self._panel_screen[message_id] = screen
         return message_id, media, self._panel_revisions.get(message_id, 0)
 
+    def _show_current_navigation(self, message_id, text, buttons, is_media, revision):
+        """Follow ordinary reposts. A later screen choice supersedes an earlier page or job result."""
+        if revision is None:
+            return self.show_navigation_panel(message_id, text, buttons=buttons, is_media=is_media)
+        with self._dashboard_lock:
+            with self._panel_lock:
+                current = self._current_panel(message_id)
+                if self._panel_revisions.get(current, 0) != revision:
+                    return False
+            shown = self.show_navigation_panel(current, text, buttons=buttons, is_media=is_media)
+        self._repost_if_asked()  # a media replacement takes the rebuild lock before the dashboard lock
+        return shown
+
+    def _show_tapped_screen(self, cq, text, buttons, is_media):
+        from .telegram_ui import SCREENS
+        action = cq.get("data", "").partition(":")[0]
+        # Guard navigation results only. A decision or action still reports its outcome.
+        revision = cq.get("_revision") if action == "page" or action in SCREENS else None
+        return self._show_current_navigation(cq["message"]["message_id"], text, buttons, is_media, revision)
+
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
         """A text screen must not keep an unrelated cover/audio attachment. No screen names an asset by its file or
         a host path (asset_names.operator_text, r5 item 6)."""
@@ -2155,12 +2176,7 @@ class TelegramApprovalBot:
     def update_navigation_target(self, target, text, buttons):
         if target:
             message_id, is_media, revision = target
-            with self._panel_lock:
-                message_id = self._current_panel(message_id)
-                current = self._panel_revisions.get(message_id, 0) == revision
-            if current:
-                return self.show_navigation_panel(message_id, text, buttons=buttons, is_media=is_media)
-            return False
+            return self._show_current_navigation(message_id, text, buttons, is_media, revision)
         return self.notify(text, buttons=buttons, record_alert=False, group="studio")
 
     def start_operator_job(self, title, work, resource="", navigation=None, late=False, subject=None):
@@ -3373,6 +3389,10 @@ class TelegramApprovalBot:
         if str(sender.get("id", "")) in self.approver_ids:
             self._last_activity = time.time()
 
+    def opening_home(self) -> bool:
+        """Only this operator's ordered Home request, never an automatic copy."""
+        return _OPEN_HOME.get() is self
+
     def panel_copy(self, message_id: int | None, name: str) -> dict[str, Any] | None:
         """A layout panel as it shows now, as sendMessage data (silent is added by the caller): the content last
         drawn in it, or for a dashboard with none recorded its home screen, for a progress panel its run's
@@ -3381,7 +3401,7 @@ class TelegramApprovalBot:
         content = None
         if message_id:
             content = (getattr(self, "_content", {}) or {}).get(self._current_panel(int(message_id)))
-        if name == "dashboard" and _OPEN_HOME.get() is self:
+        if name == "dashboard" and self.opening_home():
             content = None   # build Home below, even when the old dashboard was showing another screen
         elif name == "dashboard" and getattr(self, "_pending_dashboard", None):
             content = self._pending_dashboard
@@ -3402,6 +3422,9 @@ class TelegramApprovalBot:
                        self._progress_buttons(run_id))
         if content is None:
             return None
+        if name == "dashboard" and self.opening_home():
+            content = (self._with_lead(content[0], consume=False), content[1])
+            self._copied_lead = getattr(self, "_lead", None)
         self.__dict__.setdefault("_copied", {})[name] = content   # what the new copy shows (adopt_copies)
         text, buttons = content
         text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
@@ -3423,7 +3446,7 @@ class TelegramApprovalBot:
                                   self.__dict__.setdefault("_content", {})):
                         if before in cache:
                             cache[int(new)] = cache[before]
-                if name == "dashboard" and _OPEN_HOME.get() is self:
+                if name == "dashboard" and self.opening_home():
                     # Only after a successful swap. Old taps and outstanding redraws belong to the previous view.
                     mid = int(new)
                     self._panel_screen[mid] = "cdash:"
@@ -3431,6 +3454,10 @@ class TelegramApprovalBot:
                     self._panel_origin.pop(mid, None)
                     self._panel_note.pop(mid, None)
                     self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
+                    self._last_opened = time.monotonic()
+                    self._last_home = (mid, self._panel_revisions[mid])
+                    if getattr(self, "_lead", None) is self.__dict__.pop("_copied_lead", None):
+                        self._lead = None
                 self._panel_media[int(new)] = False
                 copied = self.__dict__.setdefault("_copied", {}).pop(name, None)
                 if copied is not None:
@@ -6118,8 +6145,7 @@ class TelegramApprovalBot:
                 from .telegram_pages import render
                 key, _, number = target.partition(':')
                 text, buttons = render(self.db, key, int(number))
-                self.show_navigation_panel(cq['message']['message_id'], text, buttons,
-                                           bool(cq['message'].get('photo')))
+                self._show_tapped_screen(cq, text, buttons, bool(cq['message'].get('photo')))
                 return
             if action in {'upload', 'uploadcancel', 'uploadlic', 'uploadown', 'uploadnew'}:
                 from .image_upload import TopicSwitch
@@ -6364,7 +6390,7 @@ class TelegramApprovalBot:
                         if action in SCREENS and action != "cdash":  # ← back where it came from and 🏠, on every screen
                             buttons = with_nav(buttons, self.back_for(msg_id, f"{action}:{target}"))
                         if msg_id and action not in DELETE_FIRST:
-                            self.show_navigation_panel(msg_id, text, is_media=is_media, buttons=buttons)
+                            self._show_tapped_screen(cq, text, buttons, is_media)
                         else:
                             self.notify(text, buttons=buttons, record_alert=False, group="studio")
                     elif action == 'cdash' and msg_id:
@@ -6372,7 +6398,7 @@ class TelegramApprovalBot:
                         from .config import ASSETS_DIR
                         next_fn = getattr(self, 'next_run_func', lambda: None)
                         dash_text, dash_buttons = dashboard_text_and_buttons(self.db, next_fn(), assets_dir=ASSETS_DIR)
-                        self.show_navigation_panel(msg_id, dash_text, is_media=is_media, buttons=dash_buttons)
+                        self._show_tapped_screen(cq, dash_text, dash_buttons, is_media)
                     elif action in NUDGE_REPLIES and clean_chat():
                         self._say_reply(cq, reply)   # a toast, or a dashboard line: never a message (design §6.1)
                     elif action in NUDGE_REPLIES:
@@ -6397,7 +6423,8 @@ class TelegramApprovalBot:
                     elif reply:
                         from .telegram_ui import nav
                         if msg_id and action in PANEL_ACTIONS:
-                            self.show_navigation_panel(msg_id, reply, is_media=is_media, buttons=nav(self.back_for(msg_id, f"{action}:{target}")))
+                            back = self.back_for(msg_id, f"{action}:{target}")
+                            self._show_tapped_screen(cq, reply, nav(back), is_media)
                         elif _ITEM_ACTION.get() is not None:   # an item's action: its answer in the dashboard
                             if _ITEM_ACTION.get()["done"] is not False:   # a refusal: the item's page says why
                                 self.show_dashboard(reply, [[DONE_BUTTON]])
@@ -6405,8 +6432,8 @@ class TelegramApprovalBot:
                             # rc84 item 4: an action tapped on a screen answers on that screen, as the screens do,
                             # never as a message of its own under a panel still asking the question; ← goes back to
                             # the screen the question was asked from
-                            self.show_navigation_panel(msg_id, reply, is_media=is_media,
-                                                       buttons=nav(self.answer_back(msg_id, f"{action}:{target}")))
+                            back = self.answer_back(msg_id, f"{action}:{target}")
+                            self._show_tapped_screen(cq, reply, nav(back), is_media)
                         else:
                             self.notify(reply, buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
                 except Exception as e:
@@ -6874,11 +6901,19 @@ class TelegramApprovalBot:
             # Always a new panel at the bottom: after Telegram's "Clear history" the old one is no longer
             # visible to the operator, and editing it would leave an empty chat (and its START button) again.
             # Telegram can send /start and /dashboard together: one panel answers both.
+            ordered = clean_chat()
+            stored = self.db.get_setting("telegram_dashboard_id") if ordered else None
+            mid = int(stored) if stored and stored.isdigit() else None
             with self._panel_lock:
                 repeat = time.monotonic() - self._last_opened < 5
-                if not repeat:
+                if ordered:
+                    # Suppress only a duplicate of the last successful opening still visible.
+                    repeat = (repeat and self._panel_screen.get(mid) == "cdash:"
+                              and getattr(self, "_last_home", None) == (mid, self._panel_revisions.get(mid))
+                              and not getattr(self, "_lead", None))
+                elif not repeat:
                     self._last_opened = time.monotonic()
-            if not repeat and clean_chat():
+            if not repeat and ordered:
                 # The recovery after a Telegram "Clear history" too: the layout is posted again in order, the
                 # old copies deleted (design §5.3, §6.7).
                 opening = _OPEN_HOME.set(self)

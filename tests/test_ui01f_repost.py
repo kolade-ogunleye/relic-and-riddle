@@ -139,6 +139,116 @@ def test_failed_home_rebuild_keeps_the_old_panel_and_automatic_reposts_preserve_
     assert bot._panel_screen[new] == "cstat:"
 
 
+@pytest.mark.parametrize("step", ["same", "left", "held", "failed"])
+def test_fast_home_only_suppresses_a_successful_request_still_on_home(db, monkeypatch, step):
+    from types import SimpleNamespace
+
+    bot, chat = make_bot(db, monkeypatch)
+    initial = int(db.get_setting("telegram_dashboard_id"))
+    clock = [400.0]
+    monkeypatch.setattr(telegram_bot, "time", SimpleNamespace(
+        **{**vars(telegram_bot.time), "monotonic": lambda: clock[0]}))
+    with monkeypatch.context() as patch:
+        if step == "held":
+            patch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+        elif step == "failed":
+            patch.setattr(bot.layout, "rebuild", lambda **kw: None)
+        _open_home(bot, "/start")
+    first = int(db.get_setting("telegram_dashboard_id"))
+    assert (first == initial) == (step in {"held", "failed"})
+    if step == "left":
+        bot._panel_screen[first] = "rvolder:"
+        assert bot.show_navigation_panel(first, "Older reviews", [])
+    clock[0] += 1.0
+    _open_home(bot, "/home")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert (shown == first) == (step == "same")
+    assert bot._panel_screen[shown] == "cdash:"
+    assert "Older reviews" not in chat.messages[shown]["text"]
+
+
+def test_home_shows_the_interrupted_prompt_once(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    bot._awaiting = ("issue", telegram_bot.time.time() + 240)
+    _open_home(bot, "/home")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert "Nothing was sent" in chat.messages[shown]["text"]
+    assert bot._awaiting is None and not bot._lead
+    assert bot.show_navigation_panel(shown, "Queue", [])
+    assert "Nothing was sent" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_page_answer_follows_a_repost_but_cannot_overwrite_a_new_home(db, monkeypatch, explicit):
+    from src import telegram_pages
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    monkeypatch.setattr(telegram_pages, "render", lambda *a: ("Page two", []))
+    if explicit:
+        _open_home(bot, "/home")
+    else:
+        assert bot.layout.rebuild()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert shown != old
+    update = {"callback_query": {"id": "late-page", "data": "page:existing:2", "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, lambda *a: "")
+    bot.drain()
+    assert ("Page two" in chat.messages[shown]["text"]) is not explicit
+
+
+def test_job_answer_waiting_for_dashboard_lock_sees_the_new_revision(db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, get_ident
+
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    target = (old, False, bot._panel_revisions.get(old, 0))
+    lock, main, waiting = bot._dashboard_lock, get_ident(), Event()
+
+    class ObservedLock:
+        def __enter__(self):
+            if get_ident() != main:
+                waiting.set()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+        def __getattr__(self, name):
+            return getattr(lock, name)
+
+    monkeypatch.setattr(bot, "_dashboard_lock", ObservedLock())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with lock:
+            future = pool.submit(bot.update_navigation_target, target, "Late result", [])
+            assert waiting.wait(5)
+            _open_home(bot, "/home")
+        assert future.result(timeout=5) is False
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert old != shown and "Late result" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("failure", ["notifications", "dashboard", "progress:prog"])
+def test_home_does_not_unbind_an_open_review_until_the_full_swap(db, tmp_path, monkeypatch, failure):
+    bot, chat = full_layout(db, tmp_path, monkeypatch)
+    bot.review.open("rev")
+    original = slots(db, bot)
+    board, video = bot.review.board(), bot.review.video_message()
+    assert board and video and db.get_approval("rev")["telegram_message_id"] == board
+    copy_row = bot.layout.repost._copy
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.layout.repost, "_copy", lambda row: None if row["name"] == failure else copy_row(row))
+        _open_home(bot, "/home")
+    assert slots(db, bot) == original and bot.review.board() == board
+    assert video not in chat.deleted and db.get_approval("rev")["telegram_message_id"] == board
+    _open_home(bot, "/home")
+    assert slots(db, bot)[1] != original[1] and not bot.review.board()
+    assert video in chat.deleted and db.get_approval("rev")["telegram_message_id"] is None
+    assert db.get_approval("rev")["decision"] == "pending"
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

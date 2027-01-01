@@ -14,13 +14,16 @@ DECISIONS = ("fits", "neutral", "against")
 # #122 the wrapping stood in for a different museum's imitation. The outside
 # looks plausible even to a model that correctly recognises a cat mummy.
 # https://www.metmuseum.org/art/collection/search/552443
-_MET_CAT = re.compile(r"^Title: [^\n]*\bThe Met 552443\b", re.I)
+_MET_CAT = re.compile(r"^Title: [^\n]* \(The Met 552443\)$", re.I | re.M)
 _MATERIAL = re.compile(r"^Description: (?:[^\n]*[,;]\s*)?animal remains\s*(?:[,;]|\.?$)", re.I | re.M)
 _EMPTY_OBJECT = re.compile(
-    r"^(?:one|an?|this|that|the)\s+(?:(?:cat[- ]shaped|cat|pictured|wrapped)\s+){0,3}"
-    r"(?:mummy|bundle|packet|specimen)\s+(?:(?:shown|pictured)\s+here\s+)?"
-    r"(?:(?:with|has|had|holds?|held|contains?|contained)\s+no\s+(?:animal\s+(?:material|remains)|(?P<bones>bones?))"
-    r"|(?:is|was)\s+empty)\b", re.I)
+    r"^(?:one|an?|this|that|the)\s+(?:(?:cat[-\u2010\u2011 ]shaped|cat|pictured|wrapped)\s+){0,3}"
+    r"(?:mummy|bundle|packet|specimen),?\s+(?:(?:shown|pictured)\s+here\s+)?"
+    r"(?:(?:with|has|had|holds?|held|contains?|contained)\s+no\s+"
+    r"(?:animal\s+material|(?:animal\s+)?remains|(?P<bones>bones?))|(?:is|was)\s+empty)"
+    # A bare absence or the specific identification in #122. A longer phrase
+    # like 'no bones missing' or 'empty of gold' needs the normal visual check.
+    r"(?:\s+inside)?(?:,?\s+(?:has been|was)\s+called\s+an?\s+(?:elaborate\s+)?fake)?[.!]?$", re.I)
 
 
 def checked_fit(answer: dict[str, Any], line: str, evidence: str) -> dict[str, Any]:
@@ -33,12 +36,14 @@ def checked_fit(answer: dict[str, Any], line: str, evidence: str) -> dict[str, A
     if not cat and not _MATERIAL.search(evidence):
         return answer
     from .trace_check import sentences
-    if not any((m := _EMPTY_OBJECT.match(s)) and (cat or not m["bones"]) and not s.rstrip().endswith("?")
+    if not any((m := _EMPTY_OBJECT.fullmatch(s.strip())) and (cat or not m["bones"])
                for s in sentences(line)):
         return answer
     reason = ("The Met 552443 contains animal remains (a cat skeleton)." if cat
               else "The archive lists animal remains among the materials of this object.")
-    result = {**answer, "line": "against", "fits": False, "topic": False, "reason": reason}
+    # A crop marked off-topic excludes the whole source on later lines.
+    # Keep that independent judgement, including any genuine off-topic refusal.
+    result = {**answer, "line": "against", "fits": False, "reason": reason}
     if "grade" in answer:
         result["grade"] = ""
     return result

@@ -436,10 +436,10 @@ def _merit(img: dict[str, Any]) -> tuple:
 def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> List[Dict[str, Any]]:
     """The photos a video may use, best first: the topic's own (most relevant first), those you kept, then at
     most `context_max` context shots; at most PORTRAITS_MAX portraits. Unchecked and weak photos are left out, and so
-    are photos whose rights would not verify at render (credits.rights_gap): the release holds a video that
+    are photos whose rights would not verify at render (credits.selection_gap): the release holds a video that
     shows one (production 2026-12-18)."""
-    from .credits import rights_gap
-    return _by_tier([im for im in images if not rights_gap(im)], context_max)
+    from .credits import selection_gap
+    return _by_tier([im for im in images if not selection_gap(im)], context_max)
 
 
 def _by_tier(images: list[dict[str, Any]], context_max: int) -> list[dict[str, Any]]:
@@ -495,11 +495,11 @@ def _surplus(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The photos of a set still short that leave it: of those that do not count (further portraits and context shots),
     all but the best SURPLUS_MAX. Never one you kept, an essential one, or one held back for its rights (an older
     episode may show it). Without this a set that stays short grew by a fetch each night (review, 26 December 2026)."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     if len(counting := usable_photos(kept)) >= MIN_SCENE_IMAGES:
         return []
     used = {id(im) for im in counting}
-    spare = [im for im in kept if id(im) not in used and not photo_pool.protected(im) and not rights_gap(im)]
+    spare = [im for im in kept if id(im) not in used and not photo_pool.protected(im) and not selection_gap(im)]
     return sorted(spare, key=lambda im: (tier(im) == "topic", _merit(im)), reverse=True)[SURPLUS_MAX:]
 
 
@@ -507,8 +507,8 @@ def full(images: list[dict[str, Any]]) -> bool:
     """Whether a set still short holds as many pictures as it may (HELD_MAX): a fetch then downloads nothing more. Those
     held back for their rights are not counted: they never leave (_surplus), no fetch brings one, and sixteen of them
     shut a set one picture short for good (review, 26 December 2026)."""
-    from .credits import rights_gap
-    return (sum(1 for im in images if not rights_gap(im)) >= HELD_MAX
+    from .credits import selection_gap
+    return (sum(1 for im in images if not selection_gap(im)) >= HELD_MAX
             and len(usable_photos(images)) < MIN_SCENE_IMAGES)
 
 
@@ -565,10 +565,10 @@ def remove_surplus(topic_id: str, topic_dir: Path) -> int:
 
 def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> dict[str, int]:
     """The photos that would count as usable but for their rights, by reason ({"author unknown": 13})."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     held: dict[str, int] = {}
     for im in _by_tier(images, context_max):
-        gap = rights_gap(im)
+        gap = selection_gap(im)
         if gap:
             held[gap] = held.get(gap, 0) + 1
     return held
@@ -623,8 +623,8 @@ def reserve_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOT
     only where a picture would otherwise be shown twice (src/scene_planner.no_repeats), never to open it or be
     animated. Readiness and approval still count at most `context_max` (Nazca, 2026-10-28: its fifth context photo
     went unused while four photos were shown twice)."""
-    from .credits import rights_gap
-    by = {t: sorted((im for im in images if tier(im) == t and not rights_gap(im)), key=_merit, reverse=True)
+    from .credits import selection_gap
+    by = {t: sorted((im for im in images if tier(im) == t and not selection_gap(im)), key=_merit, reverse=True)
           for t in ("topic", "context")}
     return _portraits_over(by["topic"]) + by["context"][context_max:]
 
@@ -643,16 +643,16 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     but for their rights, by reason (they never count: the release would hold the video). `unchecked_usable`: the
     unchecked photos whose rights would verify. `rights_short`: photos are held back for rights and the set is short
     even if every such unchecked photo passes (a review cannot make it ready)."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     counts = {t: 0 for t in TIER_LABELS}
     for im in images:
         counts[tier(im)] += 1
     usable = len(usable_photos(images, context_max))
     reviewed = reviewed is True   # an approval is a real true, never a damaged value's truthiness
     ready = reviewed and usable >= need
-    unchecked = sum(1 for im in images if tier(im) == "unchecked" and not rights_gap(im))
+    unchecked = sum(1 for im in images if tier(im) == "unchecked" and not selection_gap(im))
     held = rights_held_back(images, context_max)
-    over = _portraits_over(sorted((im for im in images if tier(im) == "topic" and not rights_gap(im)),
+    over = _portraits_over(sorted((im for im in images if tier(im) == "topic" and not selection_gap(im)),
                                   key=_merit, reverse=True))
     return {**counts, "portraits_over": len(over), "usable": usable, "need": need, "context_max": context_max,
             "short": max(0, need - usable),
@@ -663,8 +663,8 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
 
 def short_by_rule(images: list[dict[str, Any]], need: int = MIN_SCENE_IMAGES) -> bool:
     """Whether the set has fewer usable photos than a video needs only since share-alike ones are no longer used."""
-    from .credits import rights_gap
-    before = [im for im in images if not rights_gap(im, share_alike=True)]
+    from .credits import selection_gap
+    before = [im for im in images if not selection_gap(im, share_alike=True)]
     return len(usable_photos(images)) < need <= len(_by_tier(before, CONTEXT_SHOTS_MAX))
 
 
@@ -720,7 +720,9 @@ def strong_stems(topic_dir: Path) -> Optional[set]:
     slide or a cover uses (no context shots there). None for a folder without credits (photos you supplied)."""
     if not host_state.exists(Path(topic_dir) / "credits.json"):
         return None
-    return {Path(im["file"]).stem for im in load_credits(topic_dir).get("images", []) if tier(im) in ("topic", "kept")}
+    from .credits import missing_credit_author
+    return {Path(im["file"]).stem for im in load_credits(topic_dir).get("images", [])
+            if tier(im) in ("topic", "kept") and not missing_credit_author(im)}
 
 
 def only_strong(paths: List[Path], stems: Optional[set]) -> List[Path]:
@@ -832,11 +834,11 @@ def fingerprint_matches(recorded: str, images: list[dict[str, Any]]) -> bool:
 def _old_rule(img: dict[str, Any], about: str) -> bool:
     """A photo judged before RULE, or against other subjects than `about`, whose answer that can change: not one you
     kept or dropped, nor one refused for its quality, its safety, as a copy of another or for its rights."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     v = img.get("vision_review")
     return (isinstance(v, dict) and "shows_topic" in v and (v.get("rule") != RULE or v.get("about") != about)
             and v.get("usable") is True and v.get("safe") is True and v.get("duplicate_of") is None
-            and not img.get("operator_keep") and not img.get("operator_drop") and not rights_gap(img))
+            and not img.get("operator_keep") and not img.get("operator_drop") and not selection_gap(img))
 
 
 def _to_rate_again(credits: dict[str, Any], topic_dir: Path, about: str

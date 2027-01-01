@@ -102,9 +102,10 @@ def reason(img: dict[str, Any]) -> str:
 
 def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The pictures that count, or may, and were judged before these questions."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     from .image_review import tier
-    return [im for im in images if tier(im) in ("topic", "kept", "context") and not judged(im) and not rights_gap(im)]
+    return [im for im in images if tier(im) in ("topic", "kept", "context")
+            and not judged(im) and not selection_gap(im)]
 
 
 def unopened(images: list[dict[str, Any]]) -> bool:

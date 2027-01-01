@@ -2280,7 +2280,7 @@ def _set_names_line(line: str, subject: str, photos: list[Path], places: str = "
 
 def _unused_own(out: list[Path], pool: list[Path], reserve: list[Path] | None) -> int:
     """How many rights-clean photos of the topic's own (image review tier topic or kept) no beat of `out` shows."""
-    from .credits import rights_gap
+    from .credits import selection_gap
     from .image_review import tier
     shown = {picture_id(Path(p)) for p in out}
     left = set()
@@ -2289,7 +2289,7 @@ def _unused_own(out: list[Path], pool: list[Path], reserve: list[Path] | None) -
         if source in shown or source in left or _shot_kind(cand) != "photo" or not cand.is_file():
             continue
         entry = _photo_entry(cand)
-        if entry and not rights_gap(entry) and tier(entry) in STAND_IN_TIERS:
+        if entry and not selection_gap(entry) and tier(entry) in STAND_IN_TIERS:
             left.add(source)
     return len(left)
 
@@ -2383,7 +2383,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     rc104: a portrait stands in only while fewer than half of the shots are likenesses (PORTRAITS_MAX at least): the
     reserve holds the portraits beyond what a set counts, and a Reel would be one face over and over."""
     from . import photo_views
-    from .credits import rights_gap
+    from .credits import selection_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
@@ -2405,7 +2405,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             continue
         shown.add(source)   # each photo once
         entry = _photo_entry(cand)
-        if not entry or rights_gap(entry):
+        if not entry or selection_gap(entry):
             continue
         view = _stand_in_view(entry)
         own = tier(entry) in STAND_IN_TIERS or (view == "plan" and tier(entry) == "context")

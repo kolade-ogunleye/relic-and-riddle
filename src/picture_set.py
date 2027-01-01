@@ -21,8 +21,8 @@ from .credits import (
     load_credits,
     pool_lock,
     review_dropped,
-    rights_gap,
     save_credits,
+    selection_gap,
     set_rows,
     sha256_file,
 )
@@ -68,7 +68,7 @@ class Picture:
     def why(self) -> str:
         """What the picture check said of it, or why it is not used."""
         if self.state in ("licence", "barred"):
-            return rights_gap(self.row)
+            return selection_gap(self.row)
         if self.state == "spare":
             return not_counted(self.row)
         return str((self.row.get("vision_review") or {}).get("reason") or "")
@@ -112,8 +112,8 @@ def pictures(topic_dir: Path, data: dict[str, Any] | None = None) -> list[Pictur
         inside = any(row["file"] == im.get("file") for im in data["images"])
         if not inside:
             state = "off"
-        elif rights_gap(row) and tier(row) in ("topic", "kept", "context", "unchecked"):
-            state = "barred" if SHARE_ALIKE_GAP in rights_gap(row) else "licence"
+        elif selection_gap(row) and tier(row) in ("topic", "kept", "context", "unchecked"):
+            state = "barred" if SHARE_ALIKE_GAP in selection_gap(row) else "licence"
         elif row["file"] in used:
             state = "people" if _people(row, data) else "used"
         elif tier(row) == "unchecked":
@@ -153,7 +153,7 @@ def _off(topic_dir: Path, data: dict[str, Any], row: dict[str, Any]) -> None:
 
 
 def _on(topic_dir: Path, data: dict[str, Any], key: str, row: dict[str, Any]) -> None:
-    if gap := rights_gap(row):
+    if gap := selection_gap(row):
         raise ValueError(f"It stays off: its licence cannot be shown to be in order ({gap}).")
     if fitting.extremist(row):
         raise ValueError(f"It stays off: {fitting.EXTREMIST}.")

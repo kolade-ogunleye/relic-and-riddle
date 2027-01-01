@@ -216,6 +216,40 @@ def _booking_of(run: dict[str, Any], at: datetime) -> Callable[[Any], Any]:
     return change
 
 
+def queue_spacing(db: Any, topic_id: str, now: datetime | None = None) -> str:
+    """Show a sensitive Reel's effect before rendering. Only its Reel is known at this point.
+    The review forecasts again with the actual assets, carousel and latest calendar."""
+    from .publishable import schedule
+    from .topic_policy import sensitivity_note
+    if not config.POST_SCHEDULING or not sensitivity_note(db.get_topic_by_id(topic_id) or {}):
+        return ""
+    now = now or datetime.now(UTC)
+    ref = "queue-spacing-preview"
+    unavailable = "The effect on other carousels could not be checked. Check Posting before starting."
+    if db.get_run(ref):
+        return unavailable
+    planned = schedule(db, now, posting="slot", topic_id=topic_id)
+    if planned.get("scheduling_hold"):
+        return str(planned["scheduling_hold"])
+    if not planned["slot"]:
+        return unavailable
+    slot = datetime.fromisoformat(planned["slot"])
+
+    def preview(conn: Any) -> None:
+        # Only this connection sees the added run and booking. Keep the full runs table on disk.
+        # The regular spacing query joins scheduled_posts to runs and topics on these two IDs.
+        conn.execute("CREATE TEMP TABLE preview_run AS SELECT * FROM main.runs WHERE 0")
+        conn.execute("INSERT INTO temp.preview_run(run_id, topic_id, status) VALUES (?, ?, 'scheduled')",
+                     (ref, topic_id))
+        conn.execute("CREATE TEMP VIEW runs AS SELECT * FROM main.runs UNION ALL SELECT * FROM temp.preview_run")
+        conn.execute("INSERT INTO temp.scheduled_posts (id, run_id, kind, due_at, status, files_json, created_at) "
+                     "SELECT COALESCE(MAX(id), 0) + 1, ?, 'reel', ?, 'pending', '[]', ? FROM temp.scheduled_posts",
+                     (ref, slot.astimezone(UTC).isoformat(), now.isoformat()))
+
+    effect = _others(db, ref, *_plans(db, ref, preview, now), now)
+    return f"If approved for {_short(slot, now)}, this Reel could change the plan. {effect}" if effect else ""
+
+
 def approve_effect(db: Any, run_id: str, now: datetime | None = None) -> str:
     """For the review page: one plain line (not HTML) saying what Approve would do to other episodes' carousels
     ("Gol Gumbaz carousel moves from today 11:00 to Mon 28 Dec 18:00."), or "". It holds nothing: you decide."""

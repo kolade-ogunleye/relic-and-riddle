@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import re
+import sqlite3
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -400,6 +401,14 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             lines.append(f"⚠️ Only the minimum of {state.need} pictures. The final edit may need more.")
         if t["id"] != busy and (shortage := last_picture_shortage(db, t["id"])):
             lines.append("⚠️ " + shortage)
+        if not busy and config.POST_SCHEDULING:
+            from . import own_time
+            try:
+                spacing = own_time.queue_spacing(db, t["id"])
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError, sqlite3.Error):
+                spacing = "Check Posting first. The effect on other carousels is unavailable."
+            if spacing:
+                lines.append("⚠️ <b>Before rendering</b> · " + html.escape(spacing))
         lines.append("The video comes to you for review; nothing goes out without your yes.")
         if (seconds := _usual()) is not None:
             lines.append(f"It takes about {round(seconds / 60)} minutes.")

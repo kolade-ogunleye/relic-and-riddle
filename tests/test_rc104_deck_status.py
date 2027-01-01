@@ -90,6 +90,16 @@ def test_failed_preview_job_does_not_promise_slides(tmp_path):
     assert v.ok and "Carousel preview unavailable" in v.short and "carousel" not in v.brief[0]
 
 
+def test_drawn_preview_with_inconclusive_posting_check_is_neither_held_nor_ready(tmp_path):
+    from src.control import carousel_preview_verdict
+    draw(tmp_path, slides={"carousel": [{"name": "slide.jpg"}]})
+    r = review(tmp_path)
+    r.record["carousel"] = {"note": carousel_preview_verdict({"rehearsal_passed": False})}
+    v = review_card.verdict(r, seen=True)
+    assert v.ok and "posting check incomplete" in v.short and "carousel" not in v.brief[0]
+    assert "held" not in v.short and "unavailable" not in v.short
+
+
 def test_only_a_verified_preview_answers_carousel_rehearsal(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from src import control, review_panel

@@ -538,6 +538,8 @@ def _review_package(r: Review) -> tuple[dict[str, Any], str]:
         warning = held
     elif not drawn.get("slides") and note.startswith("🖼 The carousel will not post as it is"):
         warning = held
+    elif preview.startswith("⚠️ The slides were drawn."):
+        warning = "⚠️ Carousel posting check incomplete. Try Preview carousel again."
     elif preview and not preview.startswith("✅"):
         warning = "⚠️ Carousel preview unavailable. Check the preview before approving."
     elif note and not drawn.get("slides"):

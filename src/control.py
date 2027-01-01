@@ -3705,6 +3705,8 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
 def carousel_preview_verdict(record: dict[str, Any]) -> str:
     """Whether the drawing would post, in the preview's words (the dashboard's preview and the review panel's)."""
     held = record.get("held")
+    if not held and record.get("rehearsal_passed") is False:
+        return "⚠️ The slides were drawn. The posting check could not be completed. Try Preview carousel again."
     return (f"⛔ Held: {html.escape(str(held)[:300])}. It will not post like this." if held else
             "✅ Its checks pass: this is what posts when it takes its carousel slot.")
 

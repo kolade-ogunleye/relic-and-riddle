@@ -286,6 +286,26 @@ def test_the_preview_says_what_the_slot_would_refuse(booked, monkeypatch):
     assert checked["held"] == "" and checked["rehearsal_passed"] is True
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_drawn_preview_is_not_a_confirmed_post_when_the_rehearsal_is_uncertain(booked, monkeypatch, broken):
+    from src import control
+
+    _own_map(monkeypatch, [])
+    booked.make("r1", TUE - timedelta(days=3))
+
+    def uncertain(*args):
+        if broken:
+            raise RuntimeError("could not check")
+        return {"carousel": rehearsal.Result(sure=False)}
+
+    monkeypatch.setattr(rehearsal, "asked", uncertain)
+    result = booked.preview_carousel("r1")
+    assert result["slides"] and not result["held"]
+    verdict = control.carousel_preview_verdict(result)
+    assert "posting check could not be completed" in verdict and "checks pass" not in verdict
+    assert "rehearsal_passed" not in carousel_lazy.load(result["run_dir"])
+
+
 def test_a_rehearsal_that_breaks_never_costs_the_review(booked, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("no room")

@@ -10046,6 +10046,8 @@ class PipelineCoordinator:
             elif found and found.sure:
                 rehearsal.answered(self.db, run_id)
                 record = {**record, "rehearsal_passed": True}
+            else:
+                record = {**record, "rehearsal_passed": False}
         return {**record, "run_dir": str(home or run_dir)}   # the folder its drawing is in
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:

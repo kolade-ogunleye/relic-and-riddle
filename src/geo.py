@@ -27,7 +27,7 @@ from typing import Any, NamedTuple, NotRequired, TypedDict
 
 import requests
 
-from . import map_geometry, map_layers
+from . import fact_scope, map_geometry, map_layers
 from .config import BASE_DIR, DATA_DIR
 
 log = logging.getLogger(__name__)
@@ -444,6 +444,8 @@ def locate(topic: dict[str, Any], *, local_only: bool = False) -> dict[str, Any]
     """{"lat", "lon", "qid", "label", "country", "approximate", "matched"} for the topic's place, or None if no
     Wikidata candidate falls inside the stated country. `matched` says which of the topic's names the point is for
     ("name", "city" or "region"; 2026-11-02: the map draws a region's point as an area, not a precise pin)."""
+    if fact_scope.spans_sites(topic):
+        return None  # Even an accurate, cached pin would give the whole sample one provenance.
     loc = topic.get("location", {})
     name, country_name = (loc.get("name") or "").strip(), (loc.get("country") or "").strip()
     if not (name and country_name and available()):

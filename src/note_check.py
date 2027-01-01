@@ -105,7 +105,7 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     if not (request := identity(fb)):
         return
     # Earlier decisions could skip a claim about a pictured object as a shot cue.
-    inputs = {"version": 9, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    inputs = {"version": 10, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -285,6 +285,33 @@ def _surface(order: str) -> str:
     return ""
 
 
+_SHOT_ACTION = re.compile(
+    r"^[,;:\s]*(?:(?:and|then|but|instead)\s+)*(?:please\s+)?(?:(?:do not|don't|never)\s+)?"
+    r"(?:show|use|move|place|cut|pan|zoom|hold|play|mute|fade|crop|swap|replace|remove|skip|hide|avoid)\b")
+
+
+def _shot_only(order: str, line: str) -> bool:
+    """A separate shot instruction needs its own verb on a line with a wording request.
+
+    The model can split 'Never claim X or that Y' after X. The second part still
+    requires evidence even if it refers to something in the photograph.
+    """
+    part = _plain(order)
+    if _ORDER.search(part) or _COPY.search(part):
+        return False
+    whole = _plain(line)
+    if not (_ORDER.search(whole) or _COPY.search(whole)):
+        return True
+    # A verb cut from 'the photos show ...' is not a separate imperative.
+    start = whole.find(part)
+    if start < 0 or whole.rfind(part) != start:
+        return False
+    boundary = (not start or whole[:start].rstrip().endswith((",", ";", ":"))
+                or re.match(r"(?:[,;]|(?:and|then|but|instead)\b)", part)
+                or re.search(r"\b(?:and|then|but|instead)\s*$", whole[:start]))
+    return bool(boundary and _SHOT_ACTION.match(_outside(part)))
+
+
 def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> list[str]:
     covered: dict[int, list[str]] = {}
     scopes: dict[int, _Scope] = {}
@@ -296,8 +323,7 @@ def _conflicts(report: Comparison, lines: list[str], copy: dict[str, str]) -> li
         if not item.why.strip() or not item.order.strip() or item.order not in line:
             raise ValueError("missing direction or reason")
         if item.verdict == "visual":
-            if (_ORDER.search(item.order.replace("’", "'")) or _COPY.search(item.order)
-                    or item.where or item.words):
+            if item.where or item.words or not _shot_only(item.order, line):
                 raise ValueError("wording instruction skipped")
         else:
             scope = scopes.get(item.line, _Scope())

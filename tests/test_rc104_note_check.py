@@ -98,6 +98,29 @@ def test_specific_object_conflict_still_stops_speech(monkeypatch, verdict):
         notes.check(request(PICTURED, reason="facts"), copy(words), SHEET)
 
 
+@pytest.mark.parametrize("first,second", [
+    ("Never claim fraud, a proven shortage", "or that any pictured bundle is empty."),
+    ("Never assert fraud or that", "this pictured bundle is empty."),
+    ("Never claim fraud,", "a proven shortage or that any pictured bundle is empty."),
+    ("Never claim fraud or that this photo", "shows an empty bundle."),
+    ("Never claim fraud or that the photos", "show an empty bundle."),
+])
+def test_split_prohibition_cannot_lose_its_verb(monkeypatch, first, second):
+    words = "This pictured bundle is empty."
+    reply(monkeypatch, item(order=first, words=words, why="No fraud."),
+          item("visual", order=second, where="", words="", why="Picture reference."))
+    with pytest.raises(notes.NoteConflict, match="could not verify"):
+        notes.check(request(first + " " + second), copy(words), SHEET)
+
+
+@pytest.mark.parametrize("cue", ["and show the linen.", "then use the museum photo.", "move the map later."])
+def test_a_separate_shot_cue_can_follow_a_prohibition(monkeypatch, cue):
+    first = "Never claim fraud,"
+    reply(monkeypatch, item(order=first, words=GENERAL, why="No fraud."),
+          item("visual", order=cue, where="", words="", why="Shot cue."))
+    notes.check(request(first + " " + cue), copy(GENERAL), SHEET)
+
+
 @pytest.mark.parametrize("reason", ["facts", "hook", "cover", "pacing", "pictures", "other", "sound", "voice", ""])
 @pytest.mark.parametrize("text", [NOTE, "Weight: do not say 1,200 short tons.",
                                   "Please mention Paris.", "Don't call the heads masks.",

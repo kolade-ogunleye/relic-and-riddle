@@ -298,6 +298,13 @@ def test_view_look_budget_covers_the_set_across_calls(assets, monkeypatch, switc
     finally:
         offline.rename(first)
     assert photo_views.look(PILLAR) == 0
+    data = load_credits(folder)
+    data["images"][0]["vision_review"]["reason"] = "Wide view from outside."
+    save_credits(folder, data)
+    assert photo_views.look(PILLAR) == 0
+    data["images"][1]["vision_review"]["usable"] = False
+    save_credits(folder, data)
+    assert photo_views.look(PILLAR) == 0
     assert calls == [2, 2]
     assert sum(photo_views.KEY in im for im in load_credits(folder)["images"]) == 4
 

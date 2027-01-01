@@ -139,7 +139,10 @@ def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(images, key=lambda im: str(im.get("file", "")))
     candidates = [im for im in _own(ordered)
                   if _stand_in_view({k: v for k, v in im.items() if k != KEY}) == "unknown"]
-    return [im for im in candidates[:LOOK_MOST] if not _looked_at(im)]
+    # A later review can describe a picture better or change its tier. Its earlier answer still counts.
+    used = sum(_looked_at(im) and not yours(im) for im in images)
+    remaining = max(0, LOOK_MOST - used)
+    return [im for im in candidates[:LOOK_MOST] if not _looked_at(im)][:remaining]
 
 
 @llm_task("photo_views")
@@ -186,7 +189,7 @@ def look(topic: dict[str, Any], folder: Path | None = None) -> int:
     try:
         # A temporarily offline photo still occupies its place. Only present, verified bytes are sent.
         rows = load_credits(folder, include_missing=True)["images"]
-        images = due([current(im, folder / im["file"]) for im in rows])
+        images = due([current(im, path) if (path := folder / im["file"]).is_file() else im for im in rows])
         digests = {f: digest for f, digest, _ in photo_identity(folder, images)}
         images = [im for im in images if _matches(im, digests.get(im["file"]))]
         cache = load_fit_cache()

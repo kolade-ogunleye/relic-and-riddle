@@ -838,6 +838,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         buttons += own_time.buttons(db, None, run_id)
     key = db.run_key(run_id)
     shorts = [x for x in db.list_publications(run_id) if x.get("channel") == "youtube-shorts"]
+    if run.get("status") == "publish_unknown":
+        from . import reel_history
+        if reel_history.pending(db, run_id):
+            buttons.append([{"text": "🔎 Check Reel history", "callback_data": f"v2.reelhistory:{key}"}])
     if not any(p["kind"] == "reel" for p in posts):
         _unbooked_reel(db, run_id, shorts, lines, buttons)
     for p in posts:

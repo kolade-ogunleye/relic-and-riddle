@@ -5379,6 +5379,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
             return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
                     + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
+        if command == "v2.reelhistory":
+            history_action = (run_actions or {}).get(command)
+            if history_action is None:
+                return "Checking Reel history works while the bot is running."
+            text, buttons = history_action(db.resolve_run(args.strip()))
+            return text, buttons + [[HOME]]
         if command in ("shfind", "shlive", "shnot", "shundo"):
             # A Short of unknown or failed outcome (operator ruling 2026-12-19): the lookup, then your answer in
             # YouTube Studio; only "Not there, post it" sends anything, with its one-use confirmation. "It's on

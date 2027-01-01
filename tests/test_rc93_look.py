@@ -1120,6 +1120,7 @@ def test_every_action_that_can_post_is_named_a_start_or_not():
     blocks = re.findall(r"run_actions=\{(.*?)\n?\s*\},?\s*\n", text, re.S)
     actions = {k for block in blocks for k in re.findall(r'"([a-z0-9.]+)":', block)}
     records = {"pubok", "pubno", "resend", "cancelpost", "npqueue", "rpok", "rpno", "carexpire"}
+    records |= {"v2.reelhistory"}  # one read of an unconfirmed Reel, no decision or upload
     records |= {"edit", "shfind", "shlive", "shundo", "carpreview"}  # a form, a look, your answer, its Undo, a preview
     records |= {"slidefix"}  # the pages of a correction; its one start is a button of its own: v2.slideuse
     assert "v2.slideuse" in telegram_ui.STARTS

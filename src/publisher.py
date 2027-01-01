@@ -1726,8 +1726,9 @@ class MetaPublisher:
             except PublishUnknown as e:
                 log.error("%s outcome UNKNOWN; not failing over to avoid a duplicate post: %s", pub.name, e)
                 failed, ok = getattr(e, "failed", {}) or {}, getattr(e, "ok", {}) or {}  # a partial names its sides
-                self.db.record_publication(tid, run_id, pub.name, "unknown", {"error": str(e), "failed": failed, "ok": ok,
-                                                                               "platforms": sorted(covers)})
+                from .reel_history import lookup
+                self.db.record_publication(tid, run_id, pub.name, "unknown", {
+                    "error": str(e), "failed": failed, "ok": ok, "platforms": sorted(covers), **lookup(pub, e, covers)})
                 if done:   # an earlier publisher did post it: that much is known (QF-127)
                     self.voice_posted(run_id, "Reel", gate, channel="+".join(r["channel"] for r in done))
                 return {"status": "unknown", "channel": pub.name, "error": str(e), "published": done, "failed": failed, "ok": ok}

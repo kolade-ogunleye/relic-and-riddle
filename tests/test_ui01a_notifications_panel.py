@@ -1018,12 +1018,12 @@ def test_the_earlier_chat_keeps_its_weekly_update_message_with_apply(db, monkeyp
 
 
 @pytest.mark.parametrize("environment, declared, why", [
-    ("development", True, "A production run is in progress"),
+    ("development", True, "A run is in progress"),
     ("production", True, "not applied in production"),
     ("development", False, "does not say that it is one"),
 ])
 def test_a_refused_apply_updates_keeps_its_item_open_saying_why(db, monkeypatch, environment, declared, why):
-    """Review 3 (UI-01a blocking 1): "A production run is in progress" (or production itself) is not done: the item
+    """Review 3 (UI-01a blocking 1): "A run is in progress" (or production itself) is not done: the item
     stays open with "Not done: <reason>", the toast says it, nothing is sent and nothing starts."""
     import main
     from src.control import make_command_handler

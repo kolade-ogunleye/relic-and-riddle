@@ -59,3 +59,14 @@ def test_a_previous_sentences_era_does_not_claim_the_range(previous):
     b = _beat(f"In {previous} 1479–1458 BCE.")
     assert bc.year_said_at(-1479, b) == pytest.approx(1.2)
     assert bc.year_said_at(1479, b) is None
+
+
+@pytest.mark.parametrize("line", [
+    "AD: 1479 to 1458 BCE", "AD (1479–1458 BCE)", "CE: 1479 to 1458 BCE",
+    "A.D.: 1479-1458 BCE", "AD, 1479–1458 BCE",
+])
+def test_punctuation_does_not_overrule_an_explicit_prefix(line):
+    b = _beat(line)
+    assert bc.year_said_at(-1479, b) is None
+    assert bc.year_said_at(1479, b) == pytest.approx(0.4)
+    assert not bc.plan("timeline", [{"year": -1479}, {"year": -1458}], b).holds

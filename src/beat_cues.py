@@ -138,11 +138,12 @@ def _range_eras(words: Sequence[tuple[str, float]], after: Sequence[str]) -> dic
         prefix = text[:match.start()]
         # "AD 1479" is explicitly dated. In "1800 CE. 1479–1458 BCE", CE belongs
         # to the preceding sentence, so only the new range supplies its era.
-        prior = re.search(rf"\b{_ERA.pattern}\.?\s*$", prefix, re.IGNORECASE)
-        if prior and not re.search(rf"\b{_YEAR}\s+{_ERA.pattern}\.\s*$", prefix, re.IGNORECASE):
+        pieces = _pieces([(w, 0.0) for w in prefix.split()])
+        prior = " ".join(t.rstrip(".,") for t, _ in pieces[-3:])
+        if (re.search(rf"\b{_ERA.pattern}$", prior, re.IGNORECASE)
+                and not re.search(rf"\b{_YEAR}\s+{_ERA.pattern}\.\s*$", prefix, re.IGNORECASE)):
             continue
-        index = len(_pieces([(w, 0.0) for w in prefix.split()]))
-        eras[index] = "BC" if _ERA_BC.match(match[1]) else "AD"
+        eras[len(pieces)] = "BC" if _ERA_BC.match(match[1]) else "AD"
     return eras
 
 

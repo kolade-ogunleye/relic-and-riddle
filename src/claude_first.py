@@ -115,6 +115,7 @@ THRESHOLDS_ON_GEMINI: dict[str, str] = {
     "photo_callouts": "confidence high in 3 passes: callouts.SPREAD_A 24 px, SPREAD_MAX 60 px, EXTENT_MAX_SHARE 0.35",
     "photo_callout_verify": "blind box agreement, confidence high, the decoy question",
     "image_review": "role and quality tiers behind the counts of a ready photo set",
+    "photo_views": "which photos may stand under a sentence no photo shows: to be measured on Gemini's answers first",
     "illustration_rubric": "the descriptor checklist, all must pass",
     "illustration_reference": "likeness: image_gen.REFERENCE_MIN_CONFIDENCE",
     "then_now_check": "confidence high",

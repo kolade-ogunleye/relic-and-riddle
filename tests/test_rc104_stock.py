@@ -138,6 +138,134 @@ def test_the_last_queued_job_holds_its_batch_even_when_no_more_remain(batch, mon
     assert not main.review_batch_ready(db, batch.queued()[0], lambda: None)
 
 
+@pytest.mark.parametrize("left", [0, 2])
+def test_expiry_includes_the_queued_review_and_preserves_manual_order(batch, left):
+    from src import control
+    db = batch.db
+    old = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
+    db.set_setting(main.BATCH_STARTED_KEY, old)
+    db.set_setting("produce_remaining", str(left))
+    db.set_setting(main.MANUAL_QUEUE_KEY, json.dumps([{"batch": True, "review_batch": old},
+                                                    {"resume": "one"}, {"resume": "two"}]))
+    assert main.end_expired_batch(db, lambda text, **kw: batch.said.append(text)) == left + 1
+    assert main.end_expired_batch(db) == 0
+    assert len(batch.said) == 1 and f"{left + 1} episode" in batch.said[0]
+    assert control.startable_manual_run(db) == {"resume": "one"}
+    assert batch.queued() == [{"resume": "one"}, {"resume": "two"}]
+    assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
+
+
+def test_delayed_handoff_preserves_a_completed_episode(batch):
+    db = batch.db
+    assert main.batch_step(db, "approved", lambda *a, **kw: None, run_id="run_a")
+    main.note_batch_episode(db, "run_a")
+    assert not main.batch_step(db, "approved", lambda *a, **kw: None, run_id="run_a")
+    assert len(batch.queued()) == 1
+
+
+def test_old_worker_cannot_finish_another_batch(batch):
+    db = batch.db
+    current = db.get_setting(main.BATCH_STARTED_KEY)
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    assert not main.batch_step(db, "approved", lambda *a, **kw: None, run_id="run_a", launched=True,
+                               expected_batch=current)
+    assert not batch.queued()
+
+
+@pytest.mark.parametrize("state", ["recording", "undelivered", "review-lost"])
+def test_delivery_can_still_fail_as_the_batch_commits(batch, monkeypatch, state):
+    import time
+    from src import notifications as notes, review_state
+    db = batch.db
+    original = db.commit_batch_step
+
+    def failed(*args):
+        if state == "recording":
+            db.set_setting(review_state.RECORDING + "run_a", str(time.time()))
+        else:
+            notes.post(db, notes.INFO, state + ":run_a", "Delivery failed")
+        return original(*args)
+
+    monkeypatch.setattr(db, "commit_batch_step", failed)
+    assert not batch.go() and not batch.queued()
+    db.set_setting(review_state.RECORDING + "run_a", "")
+    notes.resolve(db, state + ":run_a")
+    monkeypatch.setattr(db, "commit_batch_step", original)
+    assert batch.go()
+
+
+def test_superseded_batch_discards_just_its_own_job(batch):
+    db = batch.db
+    assert batch.go()
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    main.queue_manual_run(db, {"resume": "one"})
+    assert main.startable_manual_run(db)["resume"] == "one"
+    assert len(batch.queued()) == 1 and db.get_setting("produce_remaining") == "1"
+
+
+def test_budget_hold_lets_the_requested_version_pass_in_the_bot(batch, monkeypatch):
+    from test_rc_regenqueue import _bot
+    db = batch.db
+    assert batch.go()
+    main.queue_manual_run(db, {"content_format": "reel", "resume": "run_b"})
+    monkeypatch.setattr(main, "voice_quota_of", lambda *a: lambda: None)
+    monkeypatch.setattr(autopilot, "money", lambda *a: "no budget")
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert len(bot.launched) == 1 and "run_b" in bot.launched[0]
+    assert len(batch.queued()) == 1 and batch.queued()[0]["review_batch"]
+
+
+@pytest.mark.parametrize("launcher", ["bot", "daemon"])
+def test_a_failed_queue_write_never_starts_a_worker_or_leaves_the_slot_busy(db, monkeypatch, launcher):
+    import sqlite3
+    from test_rc_regenqueue import _bot, _daemon
+    entry = {"content_format": "reel", "extra": None, "resume": None}
+    main.queue_manual_run(db, entry)
+    saved = db.set_setting
+
+    def refuse(key, value):
+        if key == main.MANUAL_QUEUE_KEY:
+            raise sqlite3.OperationalError("test write refused")
+        saved(key, value)
+
+    monkeypatch.setattr(db, "set_setting", refuse)
+    if launcher == "bot":
+        bot = _bot(db, monkeypatch, {"decision": "pending"})
+        assert not bot.launched
+        monkeypatch.undo()
+        bot = _bot(db, monkeypatch, {"decision": "pending"})
+        assert len(bot.launched) == 1
+    else:
+        calls = []
+        daemon = _daemon(db, monkeypatch, lambda _: calls.append(1), db.ranked_topics()[0]["id"])
+        with pytest.raises(sqlite3.OperationalError, match="test write refused"):
+            daemon.run(manual=True, queued=True, **entry)
+        assert not calls
+        monkeypatch.setattr(db, "set_setting", saved)
+        daemon.run(manual=True, queued=True, **entry)
+        assert calls == [1]
+    assert json.loads(db.get_setting(main.MANUAL_QUEUE_KEY)) == []
+
+
+def test_failed_worker_creation_restores_the_previous_position(db, monkeypatch):
+    from test_rc_regenqueue import _bot, _end_worker
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    bot.trigger()
+    for name in ["one", "two"]:
+        main.queue_manual_run(db, {"content_format": "reel", "resume": name})
+    popen = main.subprocess.Popen
+
+    def refused(command, **kwargs):
+        if "main.py" in command:
+            main.queue_manual_run(db, {"content_format": "reel", "resume": "new"})
+            raise OSError("worker could not be created")
+        return popen(command, **kwargs)
+
+    monkeypatch.setattr(main.subprocess, "Popen", refused)
+    _end_worker(bot, bot.procs[0])
+    assert [r["resume"] for r in json.loads(db.get_setting(main.MANUAL_QUEUE_KEY))] == ["one", "two", "new"]
+
+
 def test_closed_reviews_never_hide_the_last_two_blockers(batch, ways):
     db = batch.db
     for i in range(6):

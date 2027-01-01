@@ -1592,6 +1592,9 @@ class PipelineDatabase:
     def commit_batch_step(self, expected: dict[str, str | None], changes: dict[str, str],
                           waiting: tuple[str, int] | None, enqueue: tuple[str, dict] | None) -> bool:
         """Claim this episode once. Its decision, counter and queue append become visible together."""
+        if waiting is not None:
+            from . import notifications, review_state
+            notifications.ensure(self)
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
 
@@ -1602,6 +1605,15 @@ class PipelineDatabase:
             if any(setting(k) != v for k, v in expected.items()):
                 return False
             if waiting is not None:
+                # A pending revision is stored before the bot finishes sending it. A clean-chat
+                # review can legitimately have no message ID. Test the actual delivery signals.
+                run_id = waiting[0]
+                began = float(setting(review_state.RECORDING + run_id) or 0)
+                if 0 <= time.time() - began < review_state.RECORDS_WITHIN:
+                    return False
+                if conn.execute("SELECT 1 FROM notifications WHERE state='open' AND dedupe_key IN (?, ?) LIMIT 1",
+                                (f"undelivered:{run_id}", f"review-lost:{run_id}")).fetchone():
+                    return False
                 # A closed card, decision or newer revision supersedes this advance.
                 row = conn.execute(f"SELECT a.revision {_PENDING_REVIEWS} AND a.run_id=? "
                                    "AND r.status='pending_approval' AND a.revision=? "

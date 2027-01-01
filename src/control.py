@@ -1104,23 +1104,37 @@ def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
     processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
     Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
     the item is written to the panel directly."""
-    raw = db.get_setting(BATCH_REMAINING_KEY)
-    try:
-        left = int(raw or 0)
-    except (TypeError, ValueError):
-        left = 0
-    if left <= 0 or not batch_expired(db):
-        return 0
-    conn_of = getattr(db, "_conn", None)
-    if conn_of is None:   # a settings stand-in
-        db.set_setting(BATCH_REMAINING_KEY, "0")
-    else:
-        with conn_of() as conn:
-            if conn.execute("UPDATE settings SET value = '0' WHERE key = ? AND value = ?",
-                            (BATCH_REMAINING_KEY, raw)).rowcount != 1:
-                return 0   # another process ended it (and said so)
+    with _MANUAL_QUEUE_LOCK:
+        started = db.get_setting(BATCH_STARTED_KEY)
+        raw = db.get_setting(BATCH_REMAINING_KEY)
+        before = db.get_setting(MANUAL_QUEUE_KEY)
+        queued = json.loads(before or "[]")
+        expired = batch_expired(db)
+        keep = [row for row in queued if "review_batch" not in row or
+                (not expired and row["review_batch"] == started)]
+        try:
+            left = max(0, int(raw or 0)) if expired else 0
+        except (TypeError, ValueError):
+            left = 0
+        dropped = len(queued) - len(keep)
+        if not left and not dropped:
+            return 0
+        expected = {BATCH_STARTED_KEY: started, BATCH_REMAINING_KEY: raw, MANUAL_QUEUE_KEY: before}
+        changes = {BATCH_REMAINING_KEY: "0"} if left else {}
+        if dropped:
+            changes[MANUAL_QUEUE_KEY] = json.dumps(keep)
+        if hasattr(db, "commit_batch_step"):
+            if not db.commit_batch_step(expected, changes, None, None):
+                return 0
+        else:   # a settings stand-in
+            for key, value in changes.items():
+                db.set_setting(key, value)
+        if not expired:
+            log.info("Removed %d queued episode(s) from a replaced batch.", dropped)
+            return 0
+        left += dropped
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
-    text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
+    text = batch_ended_notice(left, started)
     try:
         from .notifications import resolve
         resolve(db, "batch-failed")   # "The batch goes on" is no longer true (rc92)
@@ -1152,7 +1166,7 @@ def queue_manual_run(db, run: dict[str, Any]) -> int:
         return len(queued)
 
 
-def startable_manual_run(db) -> dict[str, Any] | None:
+def startable_manual_run(db, ready: Callable[[dict], bool] | None = None) -> dict[str, Any] | None:
     """The first queued manual run nothing holds (queue_wait_reason), left on the queue: it is taken off only once it
     has started (remove_manual_run), so a launch that fails or loses the slot keeps its place (U-26 round 2, F5). A
     batch's next episode held by the pause never blocks a version queued behind it (b1209 L3 review F3)."""
@@ -1160,7 +1174,31 @@ def startable_manual_run(db) -> dict[str, Any] | None:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
-    return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
+    if any("review_batch" in entry for entry in queued):
+        end_expired_batch(db)
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    return next((entry for entry in queued if not queue_wait_reason(db, entry)
+                 and (ready is None or ready(entry))), None)
+
+
+def claim_manual_run(db, entry: dict[str, Any]) -> int | None:
+    """Claim immediately before creating a process. A failed write must never leave a runnable duplicate."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        if entry not in queued:
+            return None
+        position = queued.index(entry)
+        queued.pop(position)
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
+        return position
+
+
+def restore_manual_run(db, entry: dict[str, Any], position: int) -> None:
+    """Only after a known failure to create the process, preserve the order and any concurrent additions."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        queued.insert(position, entry)
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
 
 
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:

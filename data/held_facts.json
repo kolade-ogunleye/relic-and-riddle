@@ -6,5 +6,27 @@
    "\\b1995\\b(?:(?!excavat|\\bdig|\\bdug|\\bbegan\\b|\\bbegun\\b|\\bstart|\\bafter\\b|\\bbefore\\b|\\bsince\\b|\\buntil\\b)[^.;]){0,80}\\b(?:discover\\w*|found|find|unearth\\w*|uncover\\w*|(?:came|come|brought)\\s+to\\s+light)\\b"
   ],
   "why": "a survey named the hill in 1963, its age was recognised in 1994, and the digging began in 1995"
+ },
+ {
+  "about": "(?:las[\\s_-]+m[ée]dulas|ruina[\\s_-]+montium)",
+  "review": true,
+  "says": [
+   "(?<![\\d.,])\\b(?:5[,\\s.]?000[,\\s.]?000|(?:5(?:\\.0+)?|five)[\\s-]*million|5\\s*m)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b",
+   "^(?!.*\\b(?:asturia\\w*.*[cg]all?aecia\\w*.*lusitania\\w*|(?:three|3)\\s+(?:regions|provinces))\\b)(?=.*\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)",
+   "^(?!.*\\b(?:annual(?:ly)?|yearly|(?:a|per|each|every)\\s+year)\\b)(?=.*\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)",
+   "^(?=.*\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?=.*\\b(?:at|from|by|for)\\s+(?:las m[ée]dulas|(?:this|the) mine)\\b)"
+  ],
+  "why": "Pliny, Natural History 33.78, gives an annual estimate for three regions. Omit the projection for one mine.",
+  "source": "https://s3.amazonaws.com/loebolus/L394.pdf#page=73"
+ },
+ {
+  "about": "(?:las[\\s_-]+m[ée]dulas|ruina[\\s_-]+montium)",
+  "review": true,
+  "says": [
+   "\\b(?:60[,\\s.]?000|60\\s*k|(?:sixty|60)[\\s-]+thousand)[\\s:–—-]*(?:(?:roman|enslaved|forced|mine|gold)[\\s-]+)?(?:workers?|miners?|slaves?|labou?rers?|men|people)\\b",
+   "\\b(?:250|two[\\s-]+hundred(?:[\\s-]+and)?[\\s-]+fifty)[\\s:–—-]*(?:years?|yrs?)\\b(?!\\s+ago)"
+  ],
+  "why": "Omit the disputed workforce and duration estimates for this mine. Use the documented mining process instead.",
+  "source": "https://museomine.unizar.es/las-medulas/"
  }
 ]

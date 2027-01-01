@@ -63,6 +63,96 @@ def batch(db, monkeypatch):
         main.MANUAL_QUEUE_KEY) or "[]"))
 
 
+@pytest.mark.parametrize("change", ["missing", "stale", "regenerate", "reopened"])
+def test_advance_requires_the_same_open_review_at_commit(batch, monkeypatch, change):
+    db = batch.db
+
+    def change_during_check(*args):
+        if change == "missing":
+            with db._conn() as conn:
+                conn.execute("DELETE FROM approvals WHERE run_id = 'run_a'")
+        elif change == "stale":
+            assert db.mark_review_stale("run_a")
+        elif change == "regenerate":
+            assert db.update_approval_decision("run_a", "regenerate")
+        else:
+            with db._conn() as conn:
+                conn.execute("UPDATE approvals SET revision = revision + 1 WHERE run_id = 'run_a'")
+        return ""
+
+    monkeypatch.setattr(autopilot, "money", change_during_check)
+    assert not batch.go()
+    assert not batch.queued() and db.get_setting("produce_remaining") == "2"
+
+
+def test_concurrent_approval_and_review_can_queue_only_one_episode(batch, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    db = batch.db
+    original = main.batch_owns
+    both = threading.Barrier(2, timeout=15)
+
+    def checked(*args):
+        ok = original(*args)
+        both.wait()
+        return ok
+
+    monkeypatch.setattr(main, "batch_owns", checked)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        earlier = pool.submit(batch.go)
+        decision = pool.submit(main.batch_step, db, "approved", lambda *a, **k: None, run_id="run_a")
+        assert sorted([earlier.result(timeout=25), decision.result(timeout=25)]) == [False, True]
+    assert len(batch.queued()) == 1 and db.get_setting("produce_remaining") == "1"
+
+
+def test_queue_failure_rolls_back_the_episode_and_counter(batch):
+    import sqlite3
+
+    db = batch.db
+    with db._conn() as conn:
+        conn.execute("CREATE TRIGGER refuse_append BEFORE INSERT ON settings "
+                     "WHEN new.key = 'manual-runs-queued' BEGIN SELECT RAISE(ABORT, 'test queue failure'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="test queue failure"):
+        batch.go()
+    assert not batch.queued() and db.get_setting("produce_remaining") == "2"
+    assert main.batch_owns(db, "run_a")
+    with db._conn() as conn:
+        conn.execute("DROP TRIGGER refuse_append")
+    assert batch.go() and len(batch.queued()) == 1
+
+
+def test_the_last_queued_job_holds_its_batch_even_when_no_more_remain(batch, monkeypatch):
+    db = batch.db
+    db.set_setting("produce_remaining", "1")
+    started = db.get_setting(main.BATCH_STARTED_KEY)
+    assert batch.go() and db.get_setting("produce_remaining") == "0"
+    result = main.reserve_batch(db, 2, lambda: pytest.fail("second launch"), lambda: None)
+    assert "Nothing new was started" in result and db.get_setting(main.BATCH_STARTED_KEY) == started
+    assert len(batch.queued()) == 1
+    monkeypatch.setattr(autopilot, "money", lambda *a: "no budget")
+    assert not main.review_batch_ready(db, batch.queued()[0], lambda: None)
+    monkeypatch.setattr(autopilot, "money", lambda *a: "")
+    assert main.review_batch_ready(db, batch.queued()[0], lambda: None)
+    db.set_setting(main.BATCH_STARTED_KEY, "another batch")
+    assert not main.review_batch_ready(db, batch.queued()[0], lambda: None)
+
+
+def test_closed_reviews_never_hide_the_last_two_blockers(batch, ways):
+    db = batch.db
+    for i in range(6):
+        finished(db, f"run_closed_{i}", ways, "new")
+        if i >= 2:
+            assert db.mark_review_stale(f"run_closed_{i}")
+    assert stock.none_passes(db)
+    assert not batch.go() and not batch.queued()
+
+
+def test_launch_says_when_a_batch_can_continue(db):
+    reply = main.reserve_batch(db, 3, lambda: "Started.", lambda: None)
+    assert "can start while you review" in reply and "nothing posts without your approval" in reply
+
+
 def test_produce_goes_on_while_its_last_video_waits_for_you(batch):
     assert batch.go() and [q["batch"] for q in batch.queued()] == [True]
     assert batch.db.get_setting("produce_remaining") == "1"

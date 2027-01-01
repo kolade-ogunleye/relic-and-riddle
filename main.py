@@ -10610,6 +10610,8 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         except (TypeError, ValueError):
             left = 0
         replaced = left > 0 and not batch_expired(db)
+        if not replaced and any(r.get("batch") for r in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")):
+            return notifications.Outcome("A batch episode is already queued. Nothing new was started.", done=False)
         if replaced and batch_live(db):
             return notifications.Outcome(f"A batch is already in progress: {left} more episode(s) to start, each after "
                                          "the one before is with you for review. Nothing new was started.", done=False)
@@ -10634,9 +10636,10 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
     notifications.resolve(db, "batch-stopped", "batch-failed", RESEARCH_WAIT)
     if replaced:
         log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
-    return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-            f"your decision. {started}" + (f" It replaces the earlier batch ({left} left), which had no episode "
-                                           "in progress any more." if replaced else ""))
+    timing = " The next one can start while you review this one." if n > 1 else ""
+    return (f"🎬 Producing {n} episode(s). Each comes to you for review and nothing posts without your approval."
+            f"{timing} {started}" + (f" It replaces the earlier batch ({left} left), which had no episode "
+                                      "in progress any more." if replaced else ""))
 
 
 BATCH_EPISODE_KEY = "produce_episode"     # the batch's episode whose outcome moves it on (batch, run_id, topic, done)
@@ -10807,7 +10810,8 @@ def run_made_since(db, since: float) -> str | None:
 
 
 def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str | None = None, launched: bool = False,
-               error: str | None = None) -> bool:
+               error: str | None = None, *, waiting_revision: int | None = None,
+               expected_batch: str | None = None) -> bool:
     """/produce N moves on by its own episode's outcome (both launchers; `launched`: this run was the batch's launch,
     else the run must be the batch's episode, batch_owns). A decision (Approve, Reject; at the decision, before the
     Undo window, item 4) queues the next episode. A failed episode is said, with its reason, and the next topic is
@@ -10817,8 +10821,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     from src.asset_pipeline import rate_limit_hold
     if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
         return False
+    expected = {key: db.get_setting(key) for key in
+                (BATCH_STARTED_KEY, BATCH_EPISODE_KEY, "produce_remaining", BATCH_FAILURES_KEY)}
     remaining = _batch_remaining(db)
-    begun = db.get_setting(BATCH_STARTED_KEY)
+    begun = expected[BATCH_STARTED_KEY]
+    if status == IN_REVIEW and (waiting_revision is None or not run_id or not begun or expected_batch != begun):
+        return False
     if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
         why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
         notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why.rstrip('.'))}."
@@ -10830,17 +10838,29 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         return False
     if not (launched or batch_owns(db, run_id)):
         return False
-    if run_id:
-        note_batch_episode(db, run_id)
-    # Its outcome counts once. An episode that failed before making a run is recorded too: the no-record fallback in
-    # batch_owns is then never applied to a batch that has stepped (it adopted the daily run; review F6).
-    record = _batch_setting(db, BATCH_EPISODE_KEY) if run_id else {"batch": db.get_setting(BATCH_STARTED_KEY),
-                                                                    "run_id": None}
-    db.set_setting(BATCH_EPISODE_KEY, json.dumps({**record, "done": True}))
+    record = _batch_setting(db, BATCH_EPISODE_KEY)
+    if run_id and record.get("run_id") == run_id and record.get("done"):
+        return False
+    current = db.get_run(run_id) if run_id else None
+    episode = {"batch": begun, "run_id": run_id, "topic": (current or {}).get("topic_id"), "done": True}
+    changes = {BATCH_EPISODE_KEY: json.dumps(episode)}
+
+    def commit(advance: bool) -> bool:
+        from src.control import _MANUAL_QUEUE_LOCK
+        changes["produce_remaining"] = str(remaining - 1) if advance else "0"
+        item = {"content_format": "reel", "extra": None, "resume": None, "batch": True}
+        waiting = None
+        if status == IN_REVIEW:
+            item["review_batch"] = begun
+            waiting = (run_id, waiting_revision)
+        with _MANUAL_QUEUE_LOCK:
+            return db.commit_batch_step(expected, changes, waiting, (MANUAL_QUEUE_KEY, item) if advance else None)
+
     label = html.escape(db.run_label(run_id)) if run_id and hasattr(db, "run_label") else "The episode"
 
     def stop(why: str) -> bool:
-        db.set_setting("produce_remaining", "0")
+        if not commit(False):
+            return False
         hold = rate_limit_hold() if status == WAITED else None
         after = f" Start it again after {html.escape(until_words(hold))}." if hold else ""
         # a batch a Wikimedia hold stops is one item with the episode's own (rc89: replaced, never beside it)
@@ -10869,14 +10889,13 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         same = failure_signature(error, (run.get("topic_id"), (topic or {}).get("title")))
         streak = _batch_setting(db, BATCH_FAILURES_KEY)
         count = streak.get("count", 0) + 1 if streak.get("reason") == same else 1
-        db.set_setting(BATCH_FAILURES_KEY, json.dumps({"batch": db.get_setting(BATCH_STARTED_KEY), "reason": same,
-                                                       "count": count}))
+        changes[BATCH_FAILURES_KEY] = json.dumps({"batch": begun, "reason": same, "count": count})
         if count >= BATCH_SAME_FAILURE_LIMIT:
             return stop(f"the same failure {count} times in a row ({html.escape(reason)})")
     else:
-        db.set_setting(BATCH_FAILURES_KEY, "")
-    db.set_setting("produce_remaining", str(remaining - 1))
-    queue_manual_run(db, {"content_format": "reel", "batch": True})   # behind any version queued first
+        changes[BATCH_FAILURES_KEY] = ""
+    if not commit(True):
+        return False
     # Queued, which is all that is known here: the run itself says when it starts (a release install restarted the
     # daemon a minute after this said "starting", and nothing started; 2026-10-28)
     if failed:
@@ -10899,20 +10918,36 @@ def batch_goes_on(db, notify: Callable[..., Any], quota: Callable[[], Any]) -> b
     (stock.batch_ahead), or the last ones all blocked by the checks (stock.none_passes). Pause, an install, the daily
     run and a new version you asked for go first, as they do for any queued run.
     True when the next one was queued."""
-    from src import autopilot, stock
+    begun = db.get_setting(BATCH_STARTED_KEY)
     record = _batch_setting(db, BATCH_EPISODE_KEY)
     run_id = record.get("run_id")
     if (_batch_remaining(db) <= 0 or not run_id or record.get("done") or is_paused(db)
             or (db.get_run(run_id) or {}).get("status") != "pending_approval"):
+        return False
+    approval = db.get_approval(run_id)
+    if not approval or approval.get("decision") != "pending" or db.review_stale(run_id):
+        return False
+    if not review_batch_ready(db, {"review_batch": begun}, quota):
+        return False
+    return batch_step(db, IN_REVIEW, notify, run_id=run_id, waiting_revision=approval["revision"],
+                      expected_batch=begun)
+
+
+def review_batch_ready(db, entry: dict[str, Any], quota: Callable[[], Any]) -> bool:
+    """An episode queued before a decision still needs its original batch and budget when the slot opens."""
+    from src import autopilot, stock
+    if "review_batch" not in entry:
+        return True
+    if (not entry["review_batch"] or entry["review_batch"] != db.get_setting(BATCH_STARTED_KEY)
+            or batch_expired(db) or is_paused(db)):
         return False
     now = datetime.now(UTC)
     why = ("two of today's videos were rejected" if autopilot.rejected(db, now) >= autopilot.REJECTED_ENOUGH else
            "enough finished videos wait or are booked" if stock.batch_ahead(db) else
            stock.none_passes(db) or autopilot.money(db, now, quota))
     if why:
-        log.info("The batch waits for the decision on %s: %s.", run_id, why)
-        return False
-    return batch_step(db, IN_REVIEW, notify, run_id=run_id)
+        log.info("The batch waits: %s.", why)
+    return not why
 
 
 def voice_quota_of(coordinator) -> Callable[[], Any]:
@@ -12946,6 +12981,8 @@ def main(argv=None) -> int:
             if not queued or run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
                 return   # the worker holding the slot starts it when it ends; a held queue waits for the sweep
             try:
+                if "review_batch" in queued and not review_batch_ready(db, queued, voice_quota_of(coordinator)):
+                    return
                 started = launch_worker(queued.get("content_format") or "reel", queued.get("extra"),
                                         queued.get("resume"), batch=bool(queued.get("batch")))
             except Exception as e:  # noqa: BLE001 - kept at the front; the next worker's end or the sweep tries again
@@ -13179,6 +13216,7 @@ def main(argv=None) -> int:
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
+                           review_batch: str | None = None,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
                            waited: bool = False,
                            own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
@@ -13199,6 +13237,15 @@ def main(argv=None) -> int:
             run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
             batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
             entry = {"content_format": content_format, "extra": extra, "resume": resume, "batch": batch}
+            if acquired and queued and review_batch is not None:
+                entry["review_batch"] = review_batch
+                try:
+                    if not review_batch_ready(coordinator.db, entry, voice_quota_of(coordinator)):
+                        run_lock.release()
+                        return
+                except Exception:
+                    run_lock.release()
+                    raise
             if acquired and queued and not remove_manual_run(coordinator.db, entry):
                 run_lock.release()   # started already by another drain, or cancelled meanwhile
                 return

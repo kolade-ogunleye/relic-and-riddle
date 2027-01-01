@@ -1170,6 +1170,8 @@ def remove_manual_run(db, entry: dict[str, Any]) -> bool:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
         wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}
         for i, e in enumerate(queued):
+            if e.get("review_batch") != entry.get("review_batch"):
+                continue
             if {k: e.get(k) for k in wanted} | {"batch": bool(e.get("batch"))} == wanted:
                 db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
                 return True

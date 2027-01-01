@@ -186,22 +186,24 @@ def look(topic: dict[str, Any], topic_dir: Path) -> int:
         with pool_lock(topic_dir, wait=60):
             data = load_credits(topic_dir, include_missing=True)
             was = video_ready(data["images"]) and not unopened(data["images"])
+            applied = {}
             for row in data["images"]:
                 fit = answers.get(row.get("file"))
-                if fit is None or photo_identity(topic_dir, [row])[0][1] != seen.get(row["file"]):
+                if (fit is None or not seen.get(row["file"])
+                        or photo_identity(topic_dir, [row])[0][1] != seen[row["file"]]):
                     continue
                 row["vision_review"] = {**_verdict(row), **fit.model_dump(exclude={"index", "copy_of"})}
-            by_name = {row.get("file"): row for row in data["images"]}
+                applied[row["file"]] = row
             for name, better in copies.items():   # only of a picture that counts itself, and that is no copy
-                if better not in copies and better in by_name and name in by_name and not reason(by_name[better]):
-                    by_name[name]["vision_review"]["copy_of"] = better
+                if better not in copies and better in applied and name in applied and not reason(applied[better]):
+                    applied[name]["vision_review"]["copy_of"] = better
             if was and (not video_ready(data["images"]) or unopened(data["images"])):
                 data[SHORTENED] = datetime.now(UTC).isoformat()
             save_credits(topic_dir, data)
     except PoolBusy:   # a search holds the set: asked again next time
         log.info("What the look at the pictures of %s said was not kept: its set is being changed.", topic["id"])
         return 0
-    out = [f"{row['file']}: {why}" for row in data["images"] if row.get("file") in answers and (why := reason(row))]
-    log.info("Looked once more at %d pictures of %s; %d no longer count%s.", len(answers), topic["id"], len(out),
+    out = [f"{row['file']}: {why}" for row in data["images"] if row.get("file") in applied and (why := reason(row))]
+    log.info("Looked once more at %d pictures of %s; %d no longer count%s.", len(applied), topic["id"], len(out),
              f" ({'; '.join(out)})" if out else "")
-    return len(answers)
+    return len(applied)

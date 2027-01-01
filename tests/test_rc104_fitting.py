@@ -170,6 +170,34 @@ def test_a_set_judged_before_gets_one_small_look_and_the_answer_is_kept(assets, 
     assert ti.search_from(ti.pictures("t_rex"), data) != ti.LONG_AGO
 
 
+@pytest.mark.parametrize("changed", [0, 1])
+def test_replacing_either_picture_during_a_comparison_discards_the_pair(assets, monkeypatch, changed):
+    folder = assets / "nebra"
+    before(folder, "nebra")
+    files = [r["file"] for r in fitting.due(load_credits(folder)["images"])]
+    swapped = False
+
+    def call(system, content, schema, **kw):
+        nonlocal swapped
+        first = not swapped
+        if first:
+            swapped = True
+            (folder / files[changed]).write_bytes((folder / files[2]).read_bytes())
+            data = load_credits(folder)
+            next(r for r in data["images"] if r["file"] == files[changed]).pop("vision_review")
+            save_credits(folder, data)
+        n = sum(c["type"] == "image" for c in content)
+        return fitting.Fits(pictures=[{
+            "index": i, **dict.fromkeys(fitting.FIELDS, False), "can_open": True,
+            "copy_of": 1 if first and i == 2 else None} for i in range(1, n + 1)])
+
+    monkeypatch.setattr(fitting.free_llm, "call", call)
+    assert fitting.look({"id": "nebra", "title": "Disc"}, folder) == len(files) - 1
+    rows = {r["file"]: r for r in load_credits(folder)["images"]}
+    assert not rows[files[1]].get("vision_review", {}).get("copy_of")
+    assert "vision_review" not in rows[files[changed]]
+
+
 def test_copies_of_one_painting_count_once(assets, monkeypatch):
     before(assets / "nebra", "nebra")
     files = [r["file"] for r in fitting.due(load_credits(assets / "nebra")["images"])]

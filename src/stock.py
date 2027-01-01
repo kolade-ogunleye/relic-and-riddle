@@ -133,7 +133,7 @@ def none_passes(db: Any) -> str:
         rows = conn.execute(
             "SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND status IN "
             "('pending_approval', 'approved', 'scheduled', 'published', 'simulated') ORDER BY created_at DESC, "
-            "rowid DESC LIMIT ?", (BLOCKED_ENOUGH + 3,)).fetchall()
+            "rowid DESC").fetchall()  # closed and unclassified rows do not use up the two outcomes
     mine, blocked = set(yours(db)), 0
     waiting = {run for run, _ in db.waiting_reviews()}
     for run_id, status in rows:

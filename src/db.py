@@ -1589,6 +1589,37 @@ class PipelineDatabase:
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """, (key, value, _now()))
 
+    def commit_batch_step(self, expected: dict[str, str | None], changes: dict[str, str],
+                          waiting: tuple[str, int] | None, enqueue: tuple[str, dict] | None) -> bool:
+        """Claim this episode once. Its decision, counter and queue append become visible together."""
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            def setting(key):
+                row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+                return row["value"] if row else None
+
+            if any(setting(k) != v for k, v in expected.items()):
+                return False
+            if waiting is not None:
+                # A closed card, decision or newer revision supersedes this advance.
+                row = conn.execute(f"SELECT a.revision {_PENDING_REVIEWS} AND a.run_id=? "
+                                   "AND r.status='pending_approval' AND a.revision=? "
+                                   "AND (a.expires_at IS NULL OR a.expires_at>?)",
+                                   (REVIEW_STALE_PREFIX, *waiting, time.time())).fetchone()
+                if row is None:
+                    return False
+            if enqueue is not None:
+                name, item = enqueue
+                queue = json.loads(setting(name) or "[]")
+                queue.append(item)
+                changes = {**changes, name: json.dumps(queue)}
+            for key, value in changes.items():
+                conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                             (key, meta_tokens(value), _now()))
+        return True
+
     def request_run_cancel(self, run_id):
         """Accept only while producing; never cancel an upload or infer its outcome."""
         with self._conn() as conn:

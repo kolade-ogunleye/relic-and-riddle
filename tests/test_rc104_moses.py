@@ -62,3 +62,40 @@ def test_cache_and_daily_copy_exclude_disputed_claim(monkeypatch):
     assert fb_text_supply.sheet_of(TOPIC)["facts"] == sheet()["facts"]
     assert fact_scope.filtered(record, {})["facts"] == sheet()["facts"]
     assert len(record["facts"]) == 2
+
+
+@pytest.mark.parametrize("qualified", [
+    "One interpretation: The horns stand for divine radiance.",
+    "The horns represent divine light, according to one interpretation.",
+    "Jerome mistranslated the Hebrew, some historians argue.",
+    "An early reading: the horns were a translation mistake.",
+    "One theory: A single Latin word gave Moses horns.",
+    "According to one account, horns became his traditional mark, though an inaccurate one.",
+    "The horns stand for divine radiance, in one reading.",
+    "Jerome mistranslated the Hebrew, or did he?",
+    "Some scholars think the horns represent divine light.",
+])
+def test_qualification_is_preserved(qualified):
+    assert not fact_scope.held(qualified, fact_scope.applicable(TOPIC))
+    trace_check.confirm_readings({"caption": qualified}, sheet())
+
+
+@pytest.mark.parametrize("held", [
+    "The horns stand for divine radiance.",
+    "His horns represent divine light.",
+    "Jerome mistranslated the Hebrew.",
+    "Those horns resulted from a translation error.",
+    HOOK,
+    AMBIGUOUS,
+])
+def test_second_sentence_of_a_saved_fact_is_checked(monkeypatch, held):
+    from src import fact_sheet, feed_facts
+    record = sheet()
+    before = "Some scholars propose a different interpretation."
+    record["facts"].append({"id": "F2", "statement": before + " " + held})
+    record["facts"].append({"id": "F3", "statement": LATIN + "\n" + held})
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda tid: record)
+    monkeypatch.setattr(feed_facts, "over", lambda tid, value: value)
+    assert fb_text_supply.sheet_of(TOPIC)["facts"] == sheet()["facts"]
+    assert fact_scope.filtered(record, {})["facts"] == sheet()["facts"]
+    assert len(record["facts"]) == 3

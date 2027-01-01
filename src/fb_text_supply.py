@@ -158,10 +158,10 @@ def held_facts() -> list[tuple[re.Pattern[str], list[re.Pattern[str]]]]:
     """[(what it is about, what it says)] of data/held_facts.json: facts of the sheets found wrong, never told here in
     whatever words. `about` is looked for in the topic's id and the fact, `says` in the fact: any one of them holds
     it."""
-    from . import config
+    from . import config, fact_scope
     try:
         read = json.loads((config.DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
-        return [(re.compile(h["about"], re.IGNORECASE), [re.compile(x, re.IGNORECASE) for x in h["says"]])
+        return [(re.compile(h["about"], re.IGNORECASE), fact_scope.claim_patterns(h))
                 for h in read]
     except (OSError, ValueError, KeyError, TypeError, re.error) as e:
         raise HeldUnreadable(f"{type(e).__name__}: {e}") from e

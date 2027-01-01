@@ -33,12 +33,27 @@ class Hold(NamedTuple):
     why: str
 
 
+def claim_patterns(row: dict[str, Any]) -> list[re.Pattern[str]]:
+    """Use the same rule for the fact sheet, review and daily copy. A hedge only qualifies its own sentence.
+    Unqualified assertions can follow a slide heading or a second sentence in one stored fact.
+    Existing rules without this option still match across the whole statement.
+    """
+    prefix = ""
+    if "sentence_qualifier" in row:
+        qualifier = row["sentence_qualifier"]
+        if not isinstance(qualifier, str) or not qualifier.strip():
+            raise ValueError("Empty sentence qualifier")
+        prefix = (rf"(?:^|(?<=[.!?]))\s*(?![^.!?]*(?:\?|{qualifier}))"
+                  r"(?:[^.!?:]{1,120}:\s+)?")
+    return [re.compile(prefix + pattern, re.I) for pattern in row["says"]]
+
+
 @cache
 def _holds() -> tuple[Hold, ...]:
     """The reviewed rules shipped with the code. Older entries apply only to daily text posts."""
     path = Path(__file__).resolve().parents[1] / "data" / "held_facts.json"
     rows = json.loads(path.read_text(encoding="utf-8"))
-    return tuple(Hold(re.compile(row["about"], re.I), tuple(re.compile(x, re.I) for x in row["says"]), row["why"])
+    return tuple(Hold(re.compile(row["about"], re.I), tuple(claim_patterns(row)), row["why"])
                  for row in rows if row.get("review"))
 
 

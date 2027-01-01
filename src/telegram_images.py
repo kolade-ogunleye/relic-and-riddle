@@ -258,13 +258,22 @@ def last_picture_shortage(db, topic_id: str) -> str:
     if not error.startswith("MissingAssetsError: Reel photo coverage: "):
         return ""
     detail = error.partition(" What to do:")[0]
-    if ". The photo set is too thin: no unused photo of the topic was left for " in detail:
+    report, unused, _ = detail.partition(". Unused photos of the topic are left, but none may stand in for ")
+    if ". The photo set is too thin: no unused photo of the topic was left for " in report:
         return ("The last Reel stopped because a line had no unused matching photo. "
                 "Check the pictures for that line before retrying.")
     counts = re.search(r"\. The photo set is too thin \(([0-9]{1,4}) distinct photos for "
-                       r"([0-9]{1,4}) photo beats\)", detail)
+                       r"([0-9]{1,4}) photo beats\)", report)
     if not counts:
-        return ""
+        # Report only the first explicit pair. Later problems can refer to a
+        # different shot. Quoted narration is not evidence of a pool count.
+        pair = re.match(r"MissingAssetsError: Reel photo coverage: a photo shown again: "
+                        r"beat ([1-9][0-9]{0,3}) repeats beat ([1-9][0-9]{0,3})(?=[,;.] |\.?$)", detail)
+        if not pair or int(pair[1]) <= int(pair[2]):
+            return ""
+        reason = "The unused pictures did not fit. " if unused else ""
+        return (f"In the last failed Reel, shot {pair[1]} repeated shot {pair[2]}. "
+                f"{reason}Check for a matching picture before retrying.")
     have, shots = map(int, counts.groups())
     if have >= shots:
         return ""

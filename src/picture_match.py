@@ -78,14 +78,21 @@ _LAND_MAP = re.compile(
     r"(?:the coast (?:connected|joined)|(?:the disputed territory|(?:Baja )?California) "
     r"(?:(?:was|is|as) a peninsula|connected to the mainland))"
     r"(?:, correcting (?:earlier|global) maps)?[.!]?", re.I)
+# Keep a direct depiction separate from a description of what a different
+# chart got wrong. Permit a byline and date, not a free-form intervening clause.
+_NAME = r"(?-i:[A-Z][\w-]*(?: (?:de|van|von|[A-Z][\w-]*)){0,4})"
 _ISLAND_MAP = re.compile(
-    r"[^.?!]*\b(?:map|globe|chart)\b[^.?!]*\b(?:showing|depicting|shows|depicts) "
-    r"(?:(?:[\w'-]+,? ){1,5}and )?(?:the Island of California|"
+    rf"(?:close-up view of )?(?:{_NAME}['’]s )?"
+    r"(?:(?:historic|late|early|manuscript|sea|terrestrial|[0-9]{4}|\d{1,2}th-century) ){0,4}"
+    r"(?:map|globe|chart)(?: of California(?: and New Mexico)?)?"
+    rf"(?: by {_NAME})? (?:showing|depicting|shows|depicts) "
+    r"(?:(?:New Mexico, Florida,|New Granada) and )?(?:the Island of California|"
     r"(?:Baja )?California (?:represented )?as an island"
     r"(?: separated (?:from the mainland|by the Mar Vermejo))?)\.?", re.I)
 _MIXED_MAP = re.compile(
     r"\b(?:compar\w*|inset|maps|globes|charts|panels|"
-    r"peninsula|connected|neither|unlike|rather|multiple|different)\b", re.I)
+    r"peninsul\w*|connect\w*|join\w*|overland|land (?:bridge|link|route|passage)|"
+    r"neither|unlike|rather|multiple|different)\b", re.I)
 
 
 def _map_conflict(line: str, evidence: str, subject: str) -> str:

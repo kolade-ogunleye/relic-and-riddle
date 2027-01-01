@@ -409,6 +409,12 @@ def test_a_specific_contradiction_in_the_archive_vetoes_the_positive_look(reason
     "Map showing Baja connected instead of depicting California as an island.",
     "Map showing California as an island? No.",
     "Map not showing California as an island.",
+    "Map correcting an earlier chart showing California as an island.",
+    "Map that stopped showing California as an island.",
+    "Map mistakenly described as showing California as an island.",
+    "Map avoiding the error of showing California as an island.",
+    "Map by Nicolas de Fer disputing a globe depicting California as an island.",
+    "Map showing a debate about charts depicting California as an island.",
     "The 1705 map proving that California was a peninsula rather than an island.",
     "Map of the California coast.",
     "Island of California",
@@ -440,3 +446,11 @@ def test_unrelated_photography_permissions_do_not_mask_the_map_description():
                             "vision_review": {"reason": "1656 map showing New Mexico, Florida, and California "
                                                         "as an island."}})
     assert not pm.checked_fit({"fits": True}, CONNECTED, evidence, "California")["fits"]
+
+
+@pytest.mark.parametrize("opposite", ["the coast joined", "a land bridge", "an overland route", "a peninsula"])
+def test_conflicting_catalogue_and_review_leave_the_decision_to_the_visual_check(opposite):
+    from src import picture_match as pm
+    answer = {"fits": True}
+    evidence = pm.describe({"description": f"A map showing {opposite}.", "vision_review": {"reason": ISLAND_MAP}})
+    assert pm.checked_fit(answer, CONNECTED, evidence, "California") is answer

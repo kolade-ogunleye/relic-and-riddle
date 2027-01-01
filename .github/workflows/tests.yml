@@ -43,6 +43,7 @@ jobs:
     # r3: the cache key as this LF checkout hashes it, for the Windows shards, whose CRLF tree hashes other bytes.
     outputs:
       key: ${{ steps.key.outputs.key }}
+      bundle: geodata-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +51,7 @@ jobs:
       - name: Map data cache key (for the Windows shards)
         id: key
         run: echo "key=geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}" >> "$GITHUB_OUTPUT"
-      - name: Map data cache (lookup)
+      - name: Restore map data for verification and distribution
         id: geo
         uses: actions/cache/restore@v4
         with:
@@ -58,13 +59,12 @@ jobs:
             tools/geo/*.geojson
             tools/geo/relief/SR_HR.tif
           key: geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}
-          lookup-only: true
       - uses: actions/setup-python@v5
         if: steps.geo.outputs.cache-hit != 'true'
         with:
           python-version: "3.11"
           cache: pip
-      - name: Fetch the map data (fetch_geodata.py --10m, fetch_marine.py, fetch_relief.py) and check its hashes
+      - name: Fetch the map data (fetch_geodata.py --10m, fetch_marine.py, fetch_relief.py)
         if: steps.geo.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
@@ -74,8 +74,25 @@ jobs:
           python scripts/fetch_geodata.py --10m
           python scripts/fetch_marine.py
           python scripts/fetch_relief.py
+      - name: Verify the complete map set before sharing it
+        run: |
+          set -euo pipefail
           sha256sum tools/geo/*.geojson tools/geo/relief/SR_HR.tif
           grep -v '^#' .github/geodata.sha256 | sha256sum --check --strict
+      # A queued shard can outlive the shared cache entry. Keep the five
+      # checked files together for this attempt, including on a cache hit.
+      - name: Keep a copy for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: geodata-${{ github.run_attempt }}
+          path: |
+            tools/geo/ne_10m_admin_0_map_subunits.geojson
+            tools/geo/ne_10m_geography_marine_polys.geojson
+            tools/geo/ne_50m_admin_0_countries.geojson
+            tools/geo/ne_50m_antarctic_ice_shelves_polys.geojson
+            tools/geo/relief/SR_HR.tif
+          if-no-files-found: error
+          retention-days: 1
       - name: Map data cache (save)
         if: steps.geo.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -146,13 +163,19 @@ jobs:
             "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
           echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  tools/yunet.onnx" | sha256sum --check --strict
       - name: Map data (the geodata job's cache)
+        id: maps
         uses: actions/cache/restore@v4
         with:
           path: |
             tools/geo/*.geojson
             tools/geo/relief/SR_HR.tif
           key: geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}
-          fail-on-cache-miss: true
+      - name: Recover map data if the cache was evicted
+        if: steps.maps.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.geodata.outputs.bundle }}
+          path: tools/geo
       - name: Map data matches .github/geodata.sha256
         run: grep -v '^#' .github/geodata.sha256 | sha256sum --check --strict
       - name: ffmpeg is the 8.1 release with every filter, encoder and format src/ uses
@@ -404,6 +427,7 @@ jobs:
           echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  tools/yunet.onnx" | sha256sum --check --strict
       # The Linux geodata job's cache, by the key that job computed: hashFiles here would hash the CRLF files.
       - name: Map data (the geodata job's cache)
+        id: maps
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -411,7 +435,12 @@ jobs:
             tools/geo/relief/SR_HR.tif
           key: ${{ needs.geodata.outputs.key }}
           enableCrossOsArchive: true
-          fail-on-cache-miss: true
+      - name: Recover map data if the cache was evicted
+        if: steps.maps.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.geodata.outputs.bundle }}
+          path: tools/geo
       - name: Map data matches .github/geodata.sha256
         shell: bash
         run: grep -v '^#' .github/geodata.sha256 | tr -d '\r' | sha256sum --check --strict

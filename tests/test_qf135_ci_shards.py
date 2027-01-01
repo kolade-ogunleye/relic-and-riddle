@@ -41,6 +41,36 @@ def _if(step):
     return m.group(1).strip() if m else None
 
 
+def test_geodata_producer_publishes_only_verified_inputs_even_on_cache_hit():
+    job = _job("geodata")
+    steps = _steps(job)
+    restore, = [s for s in steps if "actions/cache/restore@" in s]
+    assert "lookup-only: true" not in restore
+    verify, = [s for s in steps if "sha256sum --check --strict" in s]
+    upload, = [s for s in steps if "actions/upload-artifact@" in s]
+    assert _if(verify) is None and _if(upload) is None
+    assert steps.index(restore) < steps.index(verify) < steps.index(upload)
+    assert "bundle: geodata-${{ github.run_attempt }}" in job
+    assert "name: geodata-${{ github.run_attempt }}" in upload
+    assert "if-no-files-found: error" in upload and "retention-days: 1" in upload
+    lines = (ROOT / ".github/geodata.sha256").read_text(encoding="utf-8").splitlines()
+    files = {line.split()[1] for line in lines if line and not line.startswith("#")}
+    assert set(re.findall(r"^            (\S+)$", upload, re.MULTILINE)) == files
+
+
+@pytest.mark.parametrize("name", ["shard", "windows"])
+def test_geodata_eviction_uses_same_run_copy_before_mandatory_check(name):
+    steps = _steps(_job(name))
+    restore, = [s for s in steps if "actions/cache/restore@" in s and "tools/geo/" in s]
+    assert "id: maps" in restore and "fail-on-cache-miss: true" not in restore
+    download, = [s for s in steps if "actions/download-artifact@" in s and "needs.geodata.outputs.bundle" in s]
+    assert _if(download) == "steps.maps.outputs.cache-hit != 'true'"
+    assert "path: tools/geo" in download
+    verify, = [s for s in steps if ".github/geodata.sha256" in s and "sha256sum --check --strict" in s]
+    assert _if(verify) is None and "continue-on-error" not in verify
+    assert steps.index(restore) < steps.index(download) < steps.index(verify)
+
+
 def test_the_suite_runs_as_a_matrix_of_shards_and_one_aggregate_test_check():
     text = WORKFLOW.read_text(encoding="utf-8")
     m = re.search(r"^env:\n(?:  .*\n)*?  SHARDS: (\d+)$", text, re.MULTILINE)

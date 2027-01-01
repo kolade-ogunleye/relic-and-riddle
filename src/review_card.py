@@ -490,7 +490,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     unsettled = [n for n in findings if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
     groups = ((open_checks, "open check"), (held_copy, "held text"), (findings, "note"))
     said = " · ".join(f"{len(rows)} {name}{'s' if len(rows) != 1 else ''}" for rows, name in groups if rows)
-    said = said or "nothing blocks it"
+    said = said or ("check the carousel" if package[1] else "nothing blocks it")
     return Verdict(
         True,
         "⚠️ Voice not commercially licensed · Approve will not post it" if held else f"✅ Can be approved · {said}",
@@ -508,6 +508,15 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     )
 
 
+def _current_rehearsal(r: Review) -> str:
+    """A redraw alone cannot clear a refusal about captions or photo credits."""
+    note = str(r.payload.get("rehearsal_note") or "")
+    preview = r.record.get("carousel") or {}
+    if preview.get("rehearsal_passed") is True:
+        return "\n".join(line for line in note.splitlines() if not line.startswith("🎭 The carousel "))
+    return note
+
+
 def _review_package(r: Review) -> tuple[dict[str, Any], str]:
     """Describe the current slide drawing without changing a booking or disabling Preview."""
     from .carousel_lazy import load
@@ -522,15 +531,19 @@ def _review_package(r: Review) -> tuple[dict[str, Any], str]:
     if posted.get("carousel_held"):
         return posted, held
     drawn = (load(r.run_dir) if r.run_dir is not None else None) or {}
+    preview = str((r.record.get("carousel") or {}).get("note") or "")
     note = str(r.payload.get("carousel_review_note") or "")
-    if drawn.get("held"):
+    if (drawn.get("held") or preview.startswith("⛔ Held:") or
+            any(line.startswith("🎭 The carousel would not post") for line in _current_rehearsal(r).splitlines())):
         warning = held
-    elif drawn.get("slides") or not note:
-        return posted, ""
-    elif note.startswith("🖼 The carousel will not post as it is"):
+    elif not drawn.get("slides") and note.startswith("🖼 The carousel will not post as it is"):
         warning = held
-    else:
+    elif preview and not preview.startswith("✅"):
+        warning = "⚠️ Carousel preview unavailable. Check the preview before approving."
+    elif note and not drawn.get("slides"):
         warning = "⚠️ Carousel preview unavailable. Try Preview carousel again."
+    else:
+        return posted, ""
     # Only the displayed channel list changes. The original evidence is used for
     # Preview, approval, booking effects and the receipt after a decision.
     return {**posted, "carousel_held": warning}, warning
@@ -704,7 +717,7 @@ def notes(r: Review) -> list[str]:
     )
     from .video_qa import REEL_GRAPHIC
 
-    p, flag = r.payload, voice_flag(r)
+    p, flag = {**r.payload, "rehearsal_note": _current_rehearsal(r)}, voice_flag(r)
     out = [flag, plain_text(voice_change_line(p.get("voice_provider_review")))]
     from .carousel_lazy import load as slides
 

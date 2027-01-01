@@ -3742,7 +3742,8 @@ def carousel_preview_pages(db: PipelineDatabase, ref: str, preview: Callable[[st
         pages.append({"path": str(path), "caption": f"Slide {n} of {len(slides)}" + nl
                       + f"Alt text (Instagram): {html.escape(ig or 'none')}"
                       + (nl + f"Alt text (Facebook): {html.escape(fb)}" if fb != ig else "")})
-    return {"pages": pages, "note": verdict + (nl * 2 + html.escape(found) if found else "")}
+    return {"pages": pages, "note": verdict + (nl * 2 + html.escape(found) if found else ""),
+            **({"rehearsal_passed": True} if record.get("rehearsal_passed") and not record.get("held") else {})}
 
 
 NOTICES_SHOWN = 10   # lines a page of 📊 Status › 🗒️ What happened, each with its number

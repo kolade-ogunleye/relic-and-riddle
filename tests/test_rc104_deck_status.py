@@ -69,3 +69,48 @@ def test_only_a_planned_carousel_is_described(tmp_path):
     assert "Carousel held" in review_card.when_line(r)
     r.posted["documentary"] = True
     assert "carousel" not in review_card.when_line(r).lower()
+
+
+def test_preview_refusal_survives_a_good_drawing(tmp_path):
+    from src.control import carousel_preview_verdict
+    draw(tmp_path, slides={"carousel": [{"name": "slide.jpg"}]})
+    r = review(tmp_path)
+    r.record["carousel"] = {"note": carousel_preview_verdict({"held": "the credits do not fit"})}
+    v = review_card.verdict(r, seen=True)
+    assert v.ok and "nothing blocks it" not in v.head
+    assert "Carousel held" in v.short and "carousel" not in v.brief[0]
+    r.record["carousel"] = {"note": carousel_preview_verdict({})}
+    assert "carousel" in review_card.when_brief(r)[0]
+
+
+def test_failed_preview_job_does_not_promise_slides(tmp_path):
+    r = review(tmp_path)
+    r.record["carousel"] = {"pages": [], "note": "⚠️ It could not be drawn. Tap 🖼 Preview carousel to try again."}
+    v = review_card.verdict(r, seen=True)
+    assert v.ok and "Carousel preview unavailable" in v.short and "carousel" not in v.brief[0]
+
+
+def test_only_a_verified_preview_answers_carousel_rehearsal(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src import control, review_panel
+
+    r = review(tmp_path)
+    draw(tmp_path, slides={"carousel": [{"name": "slide.jpg"}]})
+    video = "🎭 The video would not post like this: check the date."
+    slides = "🎭 The carousel would not post like this: its credits do not fit."
+    r.payload["rehearsal_note"] = video + "\n" + slides
+    original = deepcopy(r.payload)
+    db = SimpleNamespace(resolve_run=lambda ref: "r")
+    panel = SimpleNamespace(db=db, record=lambda key: r.record, _files=lambda record: [], view=lambda: {})
+    monkeypatch.setattr("src.telegram_state.put", lambda *a: None)
+    for sure in (False, True):
+        result = control.carousel_preview_pages(
+            db, "122", lambda _, passed=sure: {"run_dir": str(tmp_path), "rehearsal_passed": passed}
+        )
+        review_panel.ReviewPanel._preview_done(panel, "r", result)
+        v = review_card.verdict(r, seen=True)
+        assert ("Carousel held" in v.short) == (not sure)
+        assert ("carousel" in v.brief[0]) == sure
+        notes = "\n".join(review_card.notes(r))
+        assert (slides in notes) == (not sure) and video in notes
+        assert r.payload == original

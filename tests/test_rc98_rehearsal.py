@@ -282,7 +282,8 @@ def test_the_preview_says_what_the_slot_would_refuse(booked, monkeypatch):
     assert "nothing says what credit" in booked.preview_carousel("r1")["held"]
     assert carousel_lazy.load(booked.preview_carousel("r1")["run_dir"])["held"] == ""      # the drawing is not to blame
     _own_map(monkeypatch, [])
-    assert booked.preview_carousel("r1")["held"] == ""
+    checked = booked.preview_carousel("r1")
+    assert checked["held"] == "" and checked["rehearsal_passed"] is True
 
 
 def test_a_rehearsal_that_breaks_never_costs_the_review(booked, monkeypatch):

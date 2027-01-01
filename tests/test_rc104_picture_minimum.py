@@ -174,3 +174,34 @@ def test_first_verified_pair_is_useful_even_for_a_mixed_failure(db, problems, un
     assert "shot 7 repeated shot 6" in warning
     assert ("unused pictures" in warning) == unused
     assert all(word not in warning for word in ("caption", "beats", "1 distinct", "shot 9"))
+
+
+@pytest.mark.parametrize("action,suffix", [
+    ("v2.pic", ""), ("v2.pic", ":use"), ("v2.pic", ":old"), ("v2.say", ""), ("v2.say", ":on"),
+])
+def test_a_stale_licence_label_cannot_toggle_a_corrected_picture(page, topic, action, suffix):
+    from test_rc93_pictures import tap
+    from src import picture_set
+
+    bot, _, ref = page
+    _, folder = topic
+    good = load_credits(folder)
+    original = good["images"][0]["file"]
+    bad = load_credits(folder)
+    bad["images"][0].update(license="CC BY-SA 4.0", attribution_required=True)
+    save_credits(folder, bad)
+    before = next(p for p in picture_set.pictures(folder) if p.path.name == original)
+    assert before.state == "barred"
+    token = before.token
+    save_credits(folder, good)
+    assert next(p for p in picture_set.pictures(folder) if p.token == token).state == "used"
+    corrected = load_credits(folder)
+    tap(bot, f"{action}:{ref}:{token}{suffix}")
+    assert load_credits(folder) == corrected
+    tap(bot, f"v2.pic:{ref}:{token}:off")
+    assert next(p for p in picture_set.pictures(folder) if p.token == token).state == "off"
+    excluded = load_credits(folder)
+    tap(bot, f"{action}:{ref}:{token}{suffix}")
+    assert load_credits(folder) == excluded
+    tap(bot, f"v2.pic:{ref}:{token}:on")
+    assert next(p for p in picture_set.pictures(folder) if p.token == token).state == "used"

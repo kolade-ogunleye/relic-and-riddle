@@ -553,11 +553,16 @@ class PictureCard:
                     said = f"In use: {_count(picture_set.use(folder, arg), 'picture')}."
                 else:
                     wanted, _, answer = arg.partition(":")
+                    # Old licence labels carried only a token. A rights correction
+                    # can leave the token unchanged without authorizing a switch.
+                    choices = ("use", "out") if action == "v2.say" else ("on", "off")
+                    if answer not in choices:
+                        raise StalePhotoSelection("Open the current picture button. Nothing was changed.")
                     before = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
                     if not before:
                         raise StalePhotoSelection(picture_set.GONE)
                     # the button says what it was drawn to do: a second tap on it changes nothing
-                    on = answer in ("use", "on") if answer else before.state not in picture_set.ON
+                    on = answer in ("use", "on")
                     if action == "v2.say" or on != (before.state in picture_set.ON):
                         picture_set.switch(folder, wanted, on)
                     now = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)

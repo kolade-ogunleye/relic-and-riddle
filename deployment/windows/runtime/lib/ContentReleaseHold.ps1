@@ -24,7 +24,22 @@ function Write-ContentHoldState {
     }
     $temporary = "$Path.tmp"
     $record | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8
-    Move-Item -LiteralPath $temporary -Destination $Path -Force
+    # The deployer may be reading the previous state. Windows can report an existing
+    # destination (80/183) instead of a sharing violation (32/33) during replacement.
+    # Retry only the rename, for up to four 50 ms waits. Never repeat a verification.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            Move-Item -LiteralPath $temporary -Destination $Path -Force -ErrorAction Stop
+            return
+        } catch [System.IO.IOException] {
+            $code = $_.Exception.HResult -band 0xffff
+            if ($attempt -ge 4 -or $code -notin @(32, 33, 80, 183) -or
+                -not [IO.File]::Exists($Path) -or -not [IO.File]::Exists($temporary)) {
+                throw
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    }
 }
 
 function Get-ContentVerifyRequest {

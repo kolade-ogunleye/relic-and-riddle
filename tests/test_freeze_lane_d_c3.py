@@ -120,6 +120,16 @@ def test_a_deck_reserves_the_comma_gap_once_and_keeps_it_on_redraw(tmp_path):
     assert foot(still_layout.load(slides[2]), "kicker") == feet[2]
 
 
+def test_a_highlighted_quantity_shares_its_line_and_the_deck_gap():
+    g = MultiFormatGenerator()
+    mixed = [{"heading": h} for h in ("CAT", "ANIMAL MUMMIES", "OVER 1,000 ANIMAL BUNDLES")]
+    for fb in (False, True):
+        frame, gap = g._deck_heading_layout(mixed, ["immersive"] * len(mixed), fb)
+        assert frame == 2 and gap > 0
+        single = [{"heading": "AT 1,000 FEET"}]
+        assert g._deck_heading_layout(single, ["immersive"], fb) == (1, 0)
+
+
 def test_an_accented_second_heading_line_keeps_the_line_gap(tmp_path):
     photo = _photos(tmp_path)[1]
     g = MultiFormatGenerator()

@@ -1833,11 +1833,13 @@ class MultiFormatGenerator:
         except TextFitError:
             return 2, 0
         heads = [r for r in rows if r["name"] == "heading" and r.get("text")]
+        # A highlighted quantity is a separate colour run on the same line.
+        baselines = sorted({r["y"] for r in heads})
         extra = 0
-        if len(heads) == 2:
+        if len(baselines) == 2:
             pitch = round(cap_height(heads[0]["font"]) * brand_system.SPEC["lead.display"])
-            extra = max(0, heads[1]["y"] - heads[0]["y"] - pitch)
-        return max(1, len(heads)), extra
+            extra = max(0, baselines[1] - baselines[0] - pitch)
+        return max(1, len(baselines)), extra
 
     def _deck_masthead_form(self, cards, archetypes, photos, total, poll, share, subject, lead) -> str:
         """Freeze cycle 6 (MASTHEAD M1, lander rulings 2026-11-27): the post's ONE masthead form. Both copies' covers

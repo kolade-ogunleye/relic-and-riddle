@@ -354,7 +354,9 @@ def test_a_slot_an_approval_named_is_free_for_nobody_else(db, tmp_path, monkeypa
     assert main.PipelineCoordinator._reel_slot(SimpleNamespace(db=db), "aa", now, taken) == named
 
 
-def test_what_it_moves_is_said_only_while_it_goes_out_at_the_time_it_named(db, tmp_path, monkeypatch, slots):
+@pytest.mark.parametrize("seconds_left", [1, 0, -1])
+def test_what_it_moves_is_said_only_while_it_goes_out_at_the_time_it_named(
+        db, tmp_path, monkeypatch, slots, seconds_left):
     from src import own_time
     line = "Gol Gumbaz carousel moves from today 11:00 to Mon 28 Dec 18:00."
     monkeypatch.setattr("src.own_time.approve_effect", lambda db, run_id, now=None: line)
@@ -363,8 +365,16 @@ def test_what_it_moves_is_said_only_while_it_goes_out_at_the_time_it_named(db, t
     named = slot_of(db, "aa")
     db.update_run("aa", "scheduled")
     booking = db.add_scheduled_post("aa", "reel", named.astimezone(UTC).isoformat(), [])
+    # Real bookings can be inside the final 15 minutes when this test runs.
+    # Exercise the same slot both while Undo is available and after it closes.
+    cutoff = named.timestamp() - config.REVIEW_APPROVE_UNDO_LEAD_MINUTES * 60
+    bot.review.clock = lambda: cutoff - seconds_left
     bot.review.booked("aa")
-    assert line in caption(fake, bot.review.board())                    # booked where it said
+    booked = caption(fake, bot.review.board())
+    if seconds_left > 0:
+        assert line in booked and "Undo until" in booked
+    else:
+        assert line not in booked and "Undo time is over" in booked
     own_time.move(db, own_time._target(db, f"b{booking}"), named + timedelta(days=2, hours=3, minutes=7))
     bot.review.tick()
     said = caption(fake, bot.review.board())

@@ -127,6 +127,15 @@ def test_each_refused_quantity_names_the_offending_sentence_without_the_captions
     assert failure and [item["claim"] for item in failure.items] == [first, second]
 
 
+def test_a_site_exclusion_keeps_its_specific_reason_without_double_counting_the_same_quantity():
+    group = "Three regions together yielded 20,000 pounds of gold each year."
+    text = "Las Médulas yielded 20,000 pounds of gold each year."
+    payload = {"caption": text}
+    failure = trace_check._scope_failure(payload, sheet_for(group), trace_check.surfaces(payload))
+    assert failure and len(failure.items) == 1
+    assert failure.items[0]["claim"] == text and "33.78" in failure.items[0]["why"]
+
+
 @pytest.mark.parametrize("field", [
     "narration_script", "title", "youtube_title", "description", "first_comment", "carousel_caption", "caption",
 ])

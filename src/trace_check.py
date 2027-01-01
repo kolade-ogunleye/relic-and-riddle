@@ -755,10 +755,11 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
     items = []
     for where, text in pairs:
         # Keep line breaks for quantity scope. Site exclusions still span a title and its label.
-        items.extend(_finding(claim, where, why) for claim, why in fact_scope.narrowed_claims(text, quotes))
+        reasons = dict(fact_scope.narrowed_claims(text, quotes))
         for line in sentences(" ".join(text.split())):
             if why := fact_scope.held(line, rules):
-                items.append(_finding(line, where, why))
+                reasons[line] = why  # the specific historical correction wins for the same sentence
+        items.extend(_finding(claim, where, why) for claim, why in reasons.items())
     if not items:
         return None
     summary = "; ".join(f"'{i['claim']}' ({i['where']}, {i['why']})" for i in items)

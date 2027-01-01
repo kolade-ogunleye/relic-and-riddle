@@ -76,6 +76,32 @@ def test_a_spoken_location_restriction_also_applies_under_pictures(monkeypatch, 
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("first", [
+    item("visual", order="No place names", where="", words=""),
+    item(order="No place names", where="title", words="The photographs"),
+])
+def test_splitting_the_restriction_cannot_hide_the_spoken_request(monkeypatch, first):
+    reply(monkeypatch, first, item("visual", order="in narration or map.", where="", words=""))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(PLACE_ORDER), copy("The site is in Egypt."), SHEET)
+
+
+def test_a_separate_map_suffix_can_follow_the_checked_spoken_restriction(monkeypatch):
+    calls = reply(monkeypatch, item(order="No place names in narration"),
+                  item("visual", order="or map.", where="", words=""))
+    notes.check(request(PLACE_ORDER), copy(), SHEET)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("order", ["No place names on the map or in the narration.",
+                                   "No city names in the map and voice-over."])
+def test_a_map_first_request_still_needs_narration_evidence(monkeypatch, order):
+    calls = reply(monkeypatch, item("visual", order=order, where="", words=""))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(order), copy(), SHEET)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("verdict,words", [
     ("kept", "The Egyptians wrapped offerings."),
     ("clash", "The Egyptians wrapped offerings in Egypt."),

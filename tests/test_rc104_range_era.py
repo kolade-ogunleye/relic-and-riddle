@@ -70,3 +70,14 @@ def test_punctuation_does_not_overrule_an_explicit_prefix(line):
     assert bc.year_said_at(-1479, b) is None
     assert bc.year_said_at(1479, b) == pytest.approx(0.4)
     assert not bc.plan("timeline", [{"year": -1479}, {"year": -1458}], b).holds
+
+
+@pytest.mark.parametrize("text", [
+    "In 1800 BCE? 1479–1458 BCE.", "In 1800 CE. (1479–1458 BCE)",
+    "In 1800 CE! 1479 to 1458 BCE.", "They said “1800 BCE.” 1479–1458 BCE.",
+])
+def test_a_completed_dated_sentence_can_end_with_punctuation_or_quotes(text):
+    b = _beat(text)
+    assert bc.year_said_at(1479, b) is None
+    assert bc.year_said_at(-1479, b) is not None
+    assert bc.plan("timeline", [{"year": -1479}, {"year": -1458}], b).holds

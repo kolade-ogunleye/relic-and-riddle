@@ -2,12 +2,51 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from . import prompt_fence
 
 DECISIONS = ("fits", "neutral", "against")
+
+# The Met's catalogue reports an intact cat skeleton in 552443. In production
+# #122 the wrapping stood in for a different museum's imitation. The outside
+# looks plausible even to a model that correctly recognises a cat mummy.
+# https://www.metmuseum.org/art/collection/search/552443
+_MET_CAT = re.compile(r"^Title: [^\n]* \(The Met 552443\)$", re.I | re.M)
+_MATERIAL = re.compile(r"^Description: (?:[^\n]*[,;]\s*)?animal remains\s*(?:[,;]|\.?$)", re.I | re.M)
+_EMPTY_OBJECT = re.compile(
+    r"^(?:one|an?|this|that|the)\s+(?:(?:cat[-\u2010\u2011 ]shaped|cat|pictured|wrapped)\s+){0,3}"
+    r"(?:mummy|bundle|packet|specimen),?\s+(?:(?:shown|pictured)\s+here\s+)?"
+    r"(?:(?:with|has|had|holds?|held|contains?|contained)\s+no\s+"
+    r"(?:animal\s+material|(?:animal\s+)?remains|(?P<bones>bones?))|(?:is|was)\s+empty)"
+    # A bare absence or the specific identification in #122. A longer phrase
+    # like 'no bones missing' or 'empty of gold' needs the normal visual check.
+    r"(?:\s+inside)?(?:,?\s+(?:has been|was)\s+called\s+an?\s+(?:elaborate\s+)?fake)?[.!]?$", re.I)
+
+
+def checked_fit(answer: dict[str, Any], line: str, evidence: str) -> dict[str, Any]:
+    """Veto a specific object contradiction on both fresh and replayed looks.
+
+    Keep the raw look in the cache. A claim about a sample does not identify
+    this specimen, and animal material on its own is not proof of bones.
+    """
+    cat = _MET_CAT.search(evidence)
+    if not cat and not _MATERIAL.search(evidence):
+        return answer
+    from .trace_check import sentences
+    if not any((m := _EMPTY_OBJECT.fullmatch(s.strip())) and (cat or not m["bones"])
+               for s in sentences(line)):
+        return answer
+    reason = ("The Met 552443 contains animal remains (a cat skeleton)." if cat
+              else "The archive lists animal remains among the materials of this object.")
+    # A crop marked off-topic excludes the whole source on later lines.
+    # Keep that independent judgement, including any genuine off-topic refusal.
+    result = {**answer, "line": "against", "fits": False, "reason": reason}
+    if "grade" in answer:
+        result["grade"] = ""
+    return result
 
 
 def _words(value: Any, limit: int) -> str:

@@ -53,6 +53,103 @@ def _answers(monkeypatch, **fields):
     return calls
 
 
+CAT = "Sacred animal mummy of a cat (The Met 552443)"
+MATERIALS = "664 BCE–1st century CE, Egypt, Linen, paint, animal remains, mummification materials, Egyptian Art"
+IMITATION = "One cat-shaped mummy with no animal remains has been called an elaborate fake."
+
+
+def test_a_reference_to_a_museum_number_does_not_identify_the_specimen():
+    from src import picture_match
+    evidence = picture_match.describe({"title": "Replica of The Met 552443", "description": "Wooden copy, 2010"})
+    verdict = picture_match.checked_fit({"fits": True, "line": "fits"}, IMITATION, evidence)
+    assert verdict["fits"]
+
+
+@pytest.mark.parametrize("line,conflict", [
+    ("This mummy has no bones missing.", False),
+    ("This mummy has no animal remains visible from the outside.", False),
+    ("This bundle is empty of gold.", False),
+    ("This bundle is empty only in the replica.", False),
+    ("This mummy contained no remains.", True),
+    (IMITATION.replace("-", "\u2011"), True),
+    (IMITATION.replace(" with no animal remains", ", with no animal remains,"), True),
+])
+def test_absence_depends_on_the_whole_phrase(line, conflict):
+    from src import picture_match
+    entry = picture_match.describe({"title": CAT, "description": MATERIALS})
+    positive = {"fits": True, "topic": True, "line": "fits"}
+    verdict = picture_match.checked_fit(positive, line, entry)
+    assert (verdict["line"] == "against") is conflict
+    assert verdict["fits"] is not conflict and verdict["topic"]
+
+
+@pytest.mark.parametrize("description", ["Linen, animal remains, pigment", "Animal remains", "Textile; animal remains"])
+def test_materials_field_beats_a_positive_answer_without_a_known_museum_number(tmp_path, monkeypatch, description):
+    _answers(monkeypatch)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": "Wrapped mummy", "description": description}]})
+    answer = bi.line_fit(photo, "This mummy held no animal material.", "Animal mummies", {})
+    assert answer["line"] == "against" and not answer["fits"]
+
+
+@pytest.mark.parametrize("crop", [True, False])
+@pytest.mark.parametrize("sentence", [
+    IMITATION, "This mummy contains no animal remains.", "This bundle has no bones inside.",
+])
+def test_recorded_animal_remains_veto_a_false_identification_even_on_replay(
+        tmp_path, monkeypatch, crop, sentence):
+    from src import picture_checks
+    calls = _answers(monkeypatch)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": CAT, "description": MATERIALS}]})
+    shown = _detail(tmp_path, photo) if crop else photo
+    cache = {}
+    checks = picture_checks.Checks({}, cache, [sentence], "Animal mummies", tmp_path, 1)
+    first = checks.look(0, shown)
+    repeat = checks.cached(0, shown)
+    for decision in (first, repeat):
+        assert decision and decision["line"] == "against" and not decision["fits"]
+        assert "animal remains" in decision["reason"] and decision["topic"]
+    assert first["key"] == repeat["key"] and repeat["cached"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("shows", [True, False])
+def test_a_sentence_mismatch_does_not_change_whether_the_source_belongs_to_the_topic(
+        tmp_path, monkeypatch, shows):
+    _answers(monkeypatch, shows=shows)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": CAT, "description": MATERIALS}]})
+    crop = _detail(tmp_path, photo)
+    cache = {}
+    wrong = pc.crop_look(crop, "Animal mummies", cache, tmp_path, line=IMITATION)
+    assert not wrong["fits"] and wrong["topic"] is shows
+    correct = pc.crop_look(crop, "Animal mummies", cache, tmp_path, line="This mummy holds a cat skeleton.")
+    assert correct["fits"] is shows and correct["topic"] is shows
+
+
+@pytest.mark.parametrize("title,description,line", [
+    (CAT, MATERIALS, "Some animal mummies contain no animal remains."),
+    (CAT, MATERIALS, "This mummy holds the skeleton of a cat."),
+    (CAT, MATERIALS, "Did this mummy contain no animal remains?"),
+    (CAT, MATERIALS, "The scan disproved the claim that this mummy contains no animal remains."),
+    ("Falcon-shaped mummy", "Linen, unidentified contents (no animal remains), Egyptian Art", IMITATION),
+    ("Cat-shaped bundle", "Linen, paint", IMITATION),
+    ("Packet of feathers", "Linen, animal remains, feather", "This bundle has no bones inside."),
+    ("Another object (The Met 5524430)", "Linen, paint", "This bundle has no bones inside."),
+])
+def test_a_general_observation_or_no_positive_record_keeps_the_visual_check(
+        tmp_path, monkeypatch, title, description, line):
+    _answers(monkeypatch)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": title, "description": description,
+         "vision_review": {"reason": "Linen, animal remains, pigment"}}]})
+    assert bi.line_fit(photo, line, "Animal mummies", {})["fits"]
+
+
 @pytest.mark.parametrize("crop", [True, False])
 def test_record_words_and_the_complete_sentence_share_a_fresh_marker(tmp_path, monkeypatch, crop):
     calls = _answers(monkeypatch)

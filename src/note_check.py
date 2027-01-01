@@ -41,8 +41,8 @@ _ORDER = re.compile(
     r"tell the viewer|give no weight|leave out the sentence)\b", re.I)
 _SPOKEN_PLACE = re.compile(
     r"\bno\s+(?:place|location|country|city)\s+names?\s+"
-    r"(?:(?:on|in)\s+(?:the\s+)?map\s+(?:or|and)\s+(?:in\s+)?|in\s+)"
-    r"(?:the\s+)?(?:narration|script|voice[- ]?over)\b", re.I)
+    r"(?:(?:on|in)\s+(?:(?:the|your|our)\s+)?map\s+(?:or|and)\s+(?:in\s+)?|in\s+)"
+    r"(?:(?:the|your|our)\s+)?(?:narration|script|voice[- ]?over)\b", re.I)
 _COPY = re.compile(
     rf"\b(?:{_SPOKEN_PLACE.pattern}|"
     r"cover text|closing words|wording|(?:opening sentence|first sentence|last sentence|narration|"
@@ -316,7 +316,7 @@ def _shot_only(order: str, line: str) -> bool:
     start = whole.find(part)
     if start < 0 or whole.rfind(part) != start:
         return False
-    if re.fullmatch(r"(?:or|and) (?:on )?(?:the )?map[.!?]?", part):
+    if re.fullmatch(r"(?:or|and) (?:on )?(?:(?:the|your|our) )?map[.!?]?", part):
         if any(not whole[m.end():start].strip(" ,") for m in _SPOKEN_PLACE.finditer(whole[:start])):
             return True
     if not (_ORDER.search(whole[:start]) or _COPY.search(whole[:start])):

@@ -94,8 +94,10 @@ def test_a_separate_map_suffix_can_follow_the_checked_spoken_restriction(monkeyp
 
 
 @pytest.mark.parametrize("order", ["No place names on the map or in the narration.",
+                                   "No place names in your narration or map.",
+                                   "No location names on our map or in our narration.",
                                    "No city names in the map and voice-over."])
-def test_a_map_first_request_still_needs_narration_evidence(monkeypatch, order):
+def test_a_mixed_request_still_needs_narration_evidence(monkeypatch, order):
     calls = reply(monkeypatch, item("visual", order=order, where="", words=""))
     with pytest.raises(notes.NoteConflict):
         notes.check(request(order), copy(), SHEET)

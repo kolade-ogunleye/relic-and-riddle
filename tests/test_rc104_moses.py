@@ -1,0 +1,64 @@
+"""Incident 127. Keep alternative readings distinct from claims that the translation was a mistake."""
+import pytest
+
+from src import fact_scope, fb_text_supply, trace_check
+
+TOPIC = "moses_michelangelo_horns"
+AMBIGUOUS = "In European art, horns became his traditional mark, though an inaccurate one."
+HOOK = "One Latin word put horns on Moses' head."
+LATIN = "In his Latin Bible, Jerome described the prophet's face as cornuta, literally horned."
+
+
+def sheet():
+    return {"topic_id": TOPIC, "facts": [{"id": "F1", "statement": LATIN}]}
+
+
+@pytest.mark.parametrize("payload", [
+    {"narration_script": LATIN + " " + AMBIGUOUS},
+    {"narration_script": "So the horns stand for divine radiance: "
+                         "the Hebrew word, qeren, also indicates rays of light."},
+    {"caption": HOOK},
+    {"description": "Why Michelangelo Gave Moses Horns: " + HOOK},
+    {"carousel_caption": "Those horns resulted from a translation error."},
+    {"carousel_slides": [{"heading": "The horns", "body": "Jerome mistranslated the Hebrew word."}]},
+    {"title": "A single Latin word gave Moses horns"},
+    {"carousel_slides": [{"heading": "A statue", "body": "His horns represent divine light."}]},
+    {"carousel_slides": [{"heading": "The story", "body": "The horns came from a translation mistake."}]},
+    {"card_copy": [HOOK]},
+    {"first_comment": "The horns came from a simple mistranslation."},
+])
+def test_unsupported_certainty_is_held(payload):
+    with pytest.raises(trace_check.FactCheckRefused, match="meaning of Moses"):
+        trace_check.confirm_readings(payload, sheet())
+
+
+@pytest.mark.parametrize("text", [
+    LATIN, "Horns were a traditional attribute of Moses in European art.",
+    "Many translations describe the face of Moses as shining.",
+    "Did a single Latin word give Moses horns?",
+    "Were the horns the result of a mistranslation?",
+    "It is debated whether Jerome mistranslated the Hebrew.",
+    "Some see the horns as rays of divine radiance.",
+    "The horns may stand for divine radiance.",
+    "Jerome did not simply mistranslate the Hebrew.",
+    "The horns are not the result of a simple mistranslation.",
+    "The Hebrew noun qeren can also describe rays.",
+])
+def test_retains_source_supported_readings_and_questions(text):
+    trace_check.confirm_readings({"caption": text}, sheet())
+
+
+def test_no_unrelated_topic_hold():
+    text = "The horns stand for divine radiance."
+    assert not fact_scope.held(text, fact_scope.applicable("ancient symbols " + text))
+
+
+def test_cache_and_daily_copy_exclude_disputed_claim(monkeypatch):
+    from src import fact_sheet, feed_facts
+    record = sheet()
+    record["facts"].append({"id": "F2", "statement": AMBIGUOUS})
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda tid: record)
+    monkeypatch.setattr(feed_facts, "over", lambda tid, value: value)
+    assert fb_text_supply.sheet_of(TOPIC)["facts"] == sheet()["facts"]
+    assert fact_scope.filtered(record, {})["facts"] == sheet()["facts"]
+    assert len(record["facts"]) == 2

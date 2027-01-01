@@ -42,5 +42,18 @@
   ],
   "why": "Bronze statues and animal mummies coexisted. Some statues held mummies. Omit the unsupported replacement and price explanation.",
   "source": "https://www.metmuseum.org/art/collection/search/544118"
+ },
+ {
+  "about": "(?:\\bmoses_michelangelo_horns\\b|\\b(?:moses|michelangelo)\\b[^.!?]{0,70}\\bhorns?\\b|\\bhorns?\\b[^.!?]{0,70}\\bmoses\\b|\\bmichelangelo[’']s\\s+moses\\b)",
+  "review": true,
+  "says": [
+   "\\bhorns?\\b[^.!?;]{0,60}\\b(?:traditional\\s+)?(?:mark|attribute|symbol|sign)\\b,?\\s+(?:though|but|albeit)\\s+an?\\s+(?:inaccurate|incorrect|mistaken)\\s+one\\b(?![^.!?]*\\?)",
+   "(?:^|(?<=:\\s))\\b(?:one|a single)\\s+latin\\s+word\\s+(?:put\\s+(?:the\\s+)?horns?\\s+on\\s+moses|gave\\s+moses\\s+horns?)\\b(?![^.!?]*\\?)",
+   "(?:^|(?<=:\\s))(?:so\\s+)?\\b(?:the|those|his)\\s+horns\\s+(?:are|were|came\\s+from|resulted\\s+from)\\s+(?:just\\s+|simply\\s+)?(?:the\\s+result\\s+of\\s+)?an?\\s+(?:accidental\\s+|latin\\s+|simple\\s+)?(?:mistranslation|translation\\s+(?:mistake|error))\\b(?![^.!?]*\\?)",
+   "(?:^|(?<=:\\s))(?:so\\s+)?\\bjerome\\s+(?:simply\\s+|accidentally\\s+)?mistranslated\\s+(?:the\\s+(?:hebrew|word|verse)|exodus)\\b(?![^.!?]*\\?)",
+   "(?:^|(?<=:\\s))(?:so\\s+)?(?:the|his|those)\\s+horns\\s+(?:stand\\s+for|represent|symboli[sz]e)\\s+divine\\s+(?:radiance|light)\\b(?![^.!?]*\\?)"
+  ],
+  "why": "The meaning of Moses’ horns is debated. Distinguish Jerome’s Latin wording from interpretations of the Hebrew and the sculpture.",
+  "source": "https://thetorah.com/article/moses-shining-or-horned-face"
  }
 ]

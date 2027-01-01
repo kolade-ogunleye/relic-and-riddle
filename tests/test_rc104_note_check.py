@@ -630,3 +630,104 @@ def test_real_sentence_limit_requires_local_evidence(monkeypatch, limit):
         notes.check(request(note), copy(first + " " + last), SHEET)
     reply(monkeypatch, one, item(order=second, words=first))
     notes.check(request(note), copy(first + " " + last), SHEET)
+
+
+# In the January 1 re-cut a list of exclusions survived the draft loop, but the
+# narrated answer still repeated one of the subjects. Simulate a false all-clear.
+STEPWELL = "No dates, step count, depth, records, kings, destruction, pilgrims, shrines or carved figures."
+ICE_ROAD = "Avoid cart limits, crew counts, wells, the dragon carving and river claims."
+
+
+def all_kept(monkeypatch, note, narration):
+    return reply(monkeypatch, *[
+        item(order=part, line=idx, words=narration)
+        for idx, part in enumerate(notes.trace_check.sentences(note), 1)
+    ])
+
+
+@pytest.mark.parametrize("order,term,words", [
+    (STEPWELL, "pilgrims", "Why did pilgrims gather here?"),
+    (STEPWELL, "carved figures", "There were CARVED figures outside."),
+    (ICE_ROAD, "wells", "Workers dug wells for the journey."),
+    (ICE_ROAD, "dragon carving", "This dragon carving is much larger."),
+    ("Omit priests, kings, and queens.", "queens", "The queens used the rooms."),
+    ("Leave out priests, kings, queens.", "kings", "Kings visited the site."),
+])
+def test_clear_exclusions_survive_a_false_all_clear(monkeypatch, order, term, words):
+    all_kept(monkeypatch, order, words)
+    with pytest.raises(notes.NoteConflict, match=term):
+        notes.check(request(order, "facts"), copy(words), SHEET)
+
+
+@pytest.mark.parametrize("field,value,label", [
+    ("caption", "Pilgrims gathered in the heat.", "caption"),
+    ("carousel_caption", "The pilgrims were resting.", "carousel caption"),
+    ("carousel_slides", [{"heading": "Water", "body": "Cooler air"},
+                         {"heading": "Steps", "body": "Pilgrims came."}], "slide 2"),
+])
+def test_exclusions_explicitly_extended_to_post_copy(monkeypatch, field, value, label):
+    note = "Vary views. " + STEPWELL + " Short lines. Apply to captions and slides too."
+    all_kept(monkeypatch, note, WORDS)
+    with pytest.raises(notes.NoteConflict, match=label):
+        notes.check(request(note, "facts"), {**copy(), field: value}, SHEET)
+
+
+def test_old_comparison_cannot_skip_the_new_exclusion_check(monkeypatch, tmp_path):
+    from src.checkpoints import Checkpoints
+    saved = tmp_path / "verified_script.json"
+    saved.write_text("saved", encoding="utf-8")
+    stages = Checkpoints(tmp_path)
+    instruction = request(STEPWELL, "facts")
+    words = "Locals and travelling pilgrims gathered there."
+    payload = copy(words)
+    stages.complete("operator_note", {"version": 11, "request": notes.identity(instruction),
+                                     "copy": notes.trace_check.surfaces(payload), "sheet": SHEET}, [saved])
+    all_kept(monkeypatch, STEPWELL, words)
+    with pytest.raises(notes.NoteConflict, match="pilgrims"):
+        notes.before_voice(instruction, payload, SHEET, stages, saved)
+
+
+@pytest.mark.parametrize("note,words", [
+    (STEPWELL, "A kingfisher at another stepwell."),
+    (ICE_ROAD, "Neither Maxwell nor Wellspring published a count."),
+    ("No photographs, maps or pilgrims in the opening.", "The pilgrims arrived later."),
+    ("Avoid pilgrims, dates or kings unless verified.", "Pilgrims were recorded here."),
+    ("No pilgrims, dates or kings on screen.", "Some pilgrims stayed here."),
+    ("No maps, photos or drawings.", "The old maps show an island."),
+    ("Avoid dates, kings and pilgrims in the caption.", "Pilgrims crossed the river."),
+    ("No dates, kings or pilgrims before the reveal.", "After that the pilgrims returned."),
+    ("No dragon carving, wells or crew counts if the source is unclear.", "The wells were described."),
+    ("No pilgrims, dates or kings except for the narration.", "Pilgrims crossed the river."),
+])
+def test_exclusion_lists_respect_scope_and_word_boundaries(monkeypatch, note, words):
+    calls = all_kept(monkeypatch, note, words)
+    notes.check(request(note, "facts"), {**copy(words), "title": "Pilgrims", "caption": "Kings"}, SHEET)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("apply,field", [
+    ("Apply to the caption.", "caption"),
+    ("Apply to slides and captions.", "carousel caption"),
+    ("Apply this to slides too.", "slide 1"),
+    ("Apply to the slides and the captions too.", "caption"),
+])
+def test_extend_an_exclusion_to_the_specified_copy_only(monkeypatch, apply, field):
+    note = "Omit priests, kings and queens. " + apply
+    all_kept(monkeypatch, note, WORDS)
+    payload = copy()
+    if field == "slide 1":
+        payload["carousel_slides"] = [{"heading": "Kings", "body": "Three kings."}]
+    else:
+        payload[field.replace(" ", "_")] = "The queens were here."
+    with pytest.raises(notes.NoteConflict, match=field):
+        notes.check(request(note, "facts"), payload, SHEET)
+
+
+@pytest.mark.parametrize("note", [
+    "Omit priests, kings and queens. Apply to captions.",
+    "Apply to the slides. Omit priests, kings and queens.",
+])
+def test_caption_only_or_unrelated_scope_leaves_slides_alone(monkeypatch, note):
+    all_kept(monkeypatch, note, WORDS)
+    payload = {**copy(), "carousel_slides": [{"heading": "Kings", "body": "Three kings."}]}
+    notes.check(request(note, "facts"), payload, SHEET)

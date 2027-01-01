@@ -109,8 +109,8 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     """Reuse only a successful check of the same words, evidence, request and saved script."""
     if not (request := identity(fb)):
         return
-    # Earlier decisions could classify a ban on spoken place names as a map-only request.
-    inputs = {"version": 11, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    # An earlier comparison could miss a whole list of excluded subjects.
+    inputs = {"version": 12, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -184,6 +184,47 @@ def _literals(lines: list[str], copy: dict[str, str], sheet: dict[str, Any] | No
         for plain in _commands(line):
             scope = _scope(plain, scope)
             issues.extend(_literal(plain, scope, copy, sheet))
+    return list(dict.fromkeys(issues))
+
+
+# A standalone list in a Facts / story revision can be contradicted verbatim
+# even when the comparison accepts the whole line. Keep ambiguous instructions
+# (conditions, screen directions, narrower scopes) with the comparison.
+_LIST_START = re.compile(r"^(?:please )?(?:no|omit|avoid|leave out) (.+)$")
+_EXTEND = re.compile(
+    r"apply(?: this)? to (?:the )?(?:captions?|slides?)(?: and (?:the )?(?:captions?|slides?))?(?: too)?"
+)
+_LIST_SCOPE = re.compile(
+    r"\b(?:if|unless|except|only|when|while|until|before|after|during|without|instead|but|then|"
+    r"from|on|of|in|to|at|for|with|as|by|above|below|over|under|about|within|outside|"
+    r"first|last|opening|closing|hook|reveal|title|captions?|slides?|comments?|cover|"
+    r"maps?|shots?|screens?|footage|images?|photos?|photographs?|pictures?|drawings?|"
+    r"clips?|visuals?|graphics?|frames?|music|sounds?|audio|bars?|background|foreground)\b"
+)
+
+
+def _excluded_subjects(lines: list[str], copy: dict[str, str]) -> list[str]:
+    issues = []
+    targets = {"narration"}
+    for raw in reversed(lines):
+        line = _plain(raw).rstrip(".!")
+        if _EXTEND.fullmatch(line):
+            if "caption" in line:
+                targets.update(("caption", "carousel caption"))
+            if "slide" in line:
+                targets.update(k for k in copy if k.startswith("slide "))
+            continue
+        order = _LIST_START.fullmatch(line)
+        if not order or "," not in line or _LIST_SCOPE.search(order[1]):
+            continue
+        parts = re.split(r", *(?:(?:and|or) )?| (?:and|or) ", order[1])
+        if len(parts) < 3 or not all(re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", p) for p in parts):
+            continue
+        for part in parts:
+            term = part.removeprefix("the ")
+            for label, words in copy.items():
+                if label in targets and _contains(words, term):
+                    issues.append(f'Your exclusion list includes “{term}”, but the {label} still says it.')
     return list(dict.fromkeys(issues))
 
 
@@ -388,6 +429,8 @@ def check(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, Any] | N
     if not lines or not copy.get("narration"):
         raise NoteConflict("The final narration or your wording request is missing. No voice was requested.")
     conflicts = _literals(lines, copy, sheet)
+    if fb.get("reason") in ("facts", "hook"):
+        conflicts.extend(_excluded_subjects(lines, copy))
     # A single clear-cut conflict needs no model. A mixed note can have
     # independent problems to report alongside the literal ones.
     if not conflicts or len(lines) > 1:

@@ -52,7 +52,7 @@ _GROUP = re.compile(r"\b(?:combined|together|in all|collectively|across|between 
 _AREAS = re.compile(r"\b(?:regions|provinces|districts|countries|territories|sites|mines|quarries)\b", re.I)
 _MASS = re.compile(r"\b(?:tonnes?|tons?|pounds?|lbs?|kg|kilograms?|ounces?)\b", re.I)
 _DIGITS = re.compile(r"(?<![\d.,])\b(\d+(?:[,\s]\d{3})*(?:\.\d+)?)\s*(" + _MASS.pattern + ")", re.I)
-_SEPARATE = re.compile(r"\b(?:each of|(?:each|per|every) (?:region|province|district|country|site|mine|quarry)|"
+_SEPARATE = re.compile(r"\b(?:each(?!\s+year\b)|(?:per|every) (?:region|province|district|country|site|mine|quarry)|"
                        r"apiece)\b", re.I)
 _CLAUSE_BREAK = re.compile(r"\b(?:and|but|then|which|before|after|than|compared|versus|unlike|whereas|"
                            r"rather|twice|less|more|exceeding|surpassing)\b|;|\.(?!\d)", re.I)
@@ -64,12 +64,15 @@ def _group(text: str) -> tuple[str, float | None] | None:
     if not areas or not _ANNUAL.search(text) or not _GROUP.search(text) or _SEPARATE.search(text):
         return None
     mass = _MASS.search(text)
-    if mass and _CLAUSE_BREAK.search(text[min(mass.end(), areas.end()):max(mass.start(), areas.start())]):
-        return None
+    if mass and areas.end() < mass.start():
+        # A bound immediately before a number is part of the quantity ("more than 32 tonnes").
+        lead = re.sub(r"\b(?:no )?(?:more|less|fewer) than (?=\d)", "", text[areas.end():mass.start()], flags=re.I)
+        if _CLAUSE_BREAK.search(lead):
+            return None
     if mass and mass.end() < areas.start():
         # A following destination or comparison does not identify who produced the amount.
-        tail = _ANNUAL.sub("", text[mass.end():areas.start()]).strip(" ,")
-        if not re.fullmatch(r"(?:(?:combined|in total)\s+)?(?:across|from|for|in|by)\s+"
+        tail = " ".join(_ANNUAL.sub("", text[mass.end():areas.start()]).strip(" ,").split())
+        if not re.fullmatch(r"(?:of [a-z-]+(?: [a-z-]+)? )?(?:(?:combined|in total)\s+)?(?:across|from|for|in|by)\s+"
                             r"(?:(?:the|all)\s+)?(?:\d+|[a-z-]+)", tail, re.I):
             return None
     before = text[:areas.start()].strip()

@@ -14,8 +14,8 @@
    "(?<![\\d.,])\\b(?:5[,\\s.]?000[,\\s.]?000|(?:5(?:\\.0+)?|five)[\\s-]*million|5\\s*m)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b",
    "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?!(?=.*\\basturia\\w*\\b)(?=.*\\b[cg]all?aecia\\w*\\b)(?=.*\\blusitania\\w*\\b))(?!.*\\b(?:3|three)\\s+(?:regions|provinces)\\b)",
    "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?!.*\\b(?:annual(?:ly)?|yearly|(?:a|per|each|every)\\s+year)\\b)",
-   "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?=.*\\b(?:each(?!\\s+year\\b)|(?:per|every)\\s+(?:region|province)|(?:regions|provinces)\\s+each|apiece)\\b)",
-   "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?=.*\\b(?<!not )(?<!not to )(?<!not at )(?<!not for )(?<!not from )(?<!not by )(?:(?:at|from|by|for)\\s+(?:las m[ée]dulas|(?:this|the) mine)|(?:las m[ée]dulas|(?:this|the) mine)\\s+(?:alone|yielded|produced))\\b)"
+   "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?=.*\\b(?:each(?!\\s+year\\b)|(?:per|every)\\s+(?:region|province)|apiece)\\b)",
+   "^(?=.*(?<!\\d[,.])\\b(?:20[,\\s.]?000|20\\s*k|(?:twenty|20)[\\s-]+thousand)[\\s:–—-]*(?:roman[\\s-]+)?(?:pounds?|lbs?|librae?)\\b)(?=.*\\b(?<!not )(?<!not to )(?<!not at )(?<!not for )(?<!not from )(?<!not by )(?:(?:at|from|by|for|(?:yield|output|production|total)\\s+of)\\s+(?:las m[ée]dulas|(?:this|the) mine)|(?:las m[ée]dulas|(?:this|the) mine)\\s+(?:alone|yielded|produced))\\b)"
   ],
   "why": "Pliny, Natural History 33.78, gives an annual estimate for three regions. Omit the projection for one mine.",
   "source": "https://s3.amazonaws.com/loebolus/L394.pdf#page=73"

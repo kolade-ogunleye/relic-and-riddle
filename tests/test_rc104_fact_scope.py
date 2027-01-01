@@ -209,9 +209,15 @@ def test_an_explicit_correction_and_a_separate_direct_source_are_not_conflicts()
 
 def test_a_regional_figure_is_collective_and_units_stay_distinct():
     sheet = sheet_for(REGIONAL, "las_medulas")
+    trace_check.confirm_readings(
+        {"caption": "Pliny recorded a combined output of 20,000 Roman pounds of gold across three regions each year."},
+        sheet)
     wrong = "Pliny wrote that Asturia, Gallaecia and Lusitania each yielded 20,000 Roman pounds of gold per year."
     with pytest.raises(trace_check.FactCheckRefused):
         trace_check.confirm_readings({"caption": wrong}, sheet)
+    comparison = "Pliny put the annual yield of Las Médulas at 20,000 Roman pounds, as much as three regions combined."
+    with pytest.raises(trace_check.FactCheckRefused):
+        trace_check.confirm_readings({"caption": comparison}, sheet)
     trace_check.confirm_readings({"caption": "Roman miners used 60,000 cubic metres of water."}, sheet)
     assert not rules("One quarry yielded 32.5 tonnes a year.",
                      "The four provinces together yielded 32.5 tonnes a year.")[0]
@@ -221,6 +227,19 @@ def test_a_regional_figure_is_collective_and_units_stay_distinct():
     regional = "The four provinces together yielded 32,000 metric tons a year."
     assert not rules("One quarry extracted 32,000 tonnes per year for buyers across four provinces.", regional)[0]
     assert rules("The bridge weighed 32,000 tonnes.", regional + " A bridge weighed 32,000 tonnes.")[0]
+
+
+@pytest.mark.parametrize("source", [
+    "The four provinces together yielded more than 32,000 tonnes a year.",
+    "Annual production was 32,000 tonnes of copper across four provinces.",
+    "The four provinces together mined 32,000 tonnes of copper per year.",
+])
+def test_both_orders_of_annual_output_keep_their_scope(source):
+    assert not rules("A quarry yielded 32,000 tonnes a year.", source)[0]
+    assert rules(source, source)[0]
+    if "copper" in source:
+        assert rules("The four provinces together yielded 32,000 tonnes of copper per year.", source)[0]
+        assert rules("Annual production was 32,000 tonnes of copper across four provinces.", source)[0]
 
 
 def test_recheck_notice_does_not_report_provider_use_for_a_local_hold(tmp_path, monkeypatch, db):

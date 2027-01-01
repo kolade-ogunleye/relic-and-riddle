@@ -139,3 +139,38 @@ def test_g2_the_16x9_drawing_is_not_refused_for_its_landmark(tmp_path, poster, n
     """The refusal is the compact Reel form's: the wide drawing states the landmark in its line of meaning."""
     elements, rows = _draw(tmp_path, SYNTHETIC["height"], "", size=(1920, 1080))
     assert any(str(e.get("name")).startswith("meaning") for e in elements), elements
+
+
+def test_the_final_legend_shows_the_entire_person_note_even_after_the_first_layout_failed(tmp_path, poster):
+    tree = {"value": 13.0, "unit": "ft", "dimension": "height", "subject": "Sanxingdui bronze tree",
+            "approximate": True}
+    out = tmp_path / "graphics" / "graphic_scale.mp4"
+    with refusal.collecting() as rows, graphics.poster_only():
+        graphics.render_scale(tree, out, evidence=[],
+                              narration="One bronze tree stands about 13 feet, or 396 centimetres, tall.")
+    side = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
+    visible = {e["name"]: e["text"] for e in side["elements"] if isinstance(e, dict) and e.get("text")}
+    assert visible["ref_name0"] == "U.S. ADULT MAN"
+    assert visible["ref_label"] == "ABOUT 5 FEET 9 INCHES"
+    omitted = {r["omitted"] for r in rows}
+    assert "the referent note U.S. ADULT MAN" not in omitted
+    assert "the derived figure about 2 times" in omitted
+
+
+def test_only_a_complete_visible_note_on_this_scales_own_plates_is_restored():
+    from types import SimpleNamespace
+
+    label = "U.S. adult man"
+    note = "the referent note U.S. ADULT MAN"
+    full = SimpleNamespace(text="U.S. ADULT MAN")
+    with refusal.collecting() as rows:
+        refusal.omit("scale x", note, "r", "no place")
+        refusal.omit("scale y", note, "r", "no place")
+        refusal.omit("scale x", note + ", STANDING HEIGHT", "r", "no place")
+        unrelated = [("subject_name", full), ("ref_name0", SimpleNamespace(text=full.text, empty=True))]
+        graphics.withdraw_drawn_landmark("scale x", unrelated, label, 5.75, "ft")
+        assert len(rows) == 3
+        legend = [("ref_note0", SimpleNamespace(text="U.S.")), ("ref_note1", SimpleNamespace(text="ADULT MAN"))]
+        graphics.withdraw_drawn_landmark("scale x", legend, label, 5.75, "ft")
+        assert [(r["surface"], r["omitted"]) for r in rows] == [
+            ("scale y", note), ("scale x", note + ", STANDING HEIGHT")]

@@ -3060,6 +3060,7 @@ class ReviewPanel:
         record["carousel"] = {
             "pages": [{**p, "id": known.get(p["sha256"])} for p in pages],
             "note": str(result.get("note") or ""),
+            **({"rehearsal_passed": True} if result.get("rehearsal_passed") else {}),
         }
         put(self.db, STATE, run_id, record)
         if self.view().get("run") == run_id:

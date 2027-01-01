@@ -56,6 +56,65 @@ def _answers(monkeypatch, **fields):
 CAT = "Sacred animal mummy of a cat (The Met 552443)"
 MATERIALS = "664 BCE–1st century CE, Egypt, Linen, paint, animal remains, mummification materials, Egyptian Art"
 IMITATION = "One cat-shaped mummy with no animal remains has been called an elaborate fake."
+NAMED = "One cat-shaped mummy at the Field Museum contains no animal remains."
+
+
+@pytest.mark.parametrize("crop", [True, False])
+@pytest.mark.parametrize("title,description", [
+    ("Cat mummy, Rosicrucian Egyptian Museum", "This mummy contains no animal remains."),
+    ("Wrapped cat", ""),
+    ("Cat mummy, Field Museum", "Linen, paint"),
+    ("Cat mummy, NOT at the Field Museum", "This mummy contains no animal remains."),
+    ("Dog mummy, Field Museum", "This mummy contains no animal remains."),
+    ("Cat mummy, Field Museum", "This packet contains no animal remains."),
+    ("Cat mummy, Field Museum", "One mummy contains no animal remains."),
+    ("Cat mummy, Field Museum", "This mummy at the Other Museum contains no animal remains."),
+    (CAT, MATERIALS),
+])
+def test_a_named_museum_and_hidden_contents_need_archive_support(tmp_path, monkeypatch, crop, title, description):
+    from src import picture_checks
+    calls = _answers(monkeypatch)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": title, "description": description, "vision_review": {"reason": NAMED}}]})
+    shown = _detail(tmp_path, photo) if crop else photo
+    checks = picture_checks.Checks({}, {}, [NAMED], "Animal mummies", tmp_path, 1)
+    first = checks.look(0, shown)
+    again = checks.cached(0, shown)
+    for decision in first, again:
+        assert decision and not decision["fits"] and decision["line"] == "against" and decision["topic"]
+    assert again["cached"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("line", [
+    NAMED, NAMED.replace("mummy at", "mummy in"), NAMED.replace("at the", "from the"),
+    NAMED.replace("Field Museum", "Museum of Natural History"),
+    NAMED.replace("the Field Museum", "Museum of Natural History"),
+])
+def test_no_catalogue_cannot_prove_a_named_claim(line):
+    from src import picture_match
+    assert not picture_match.checked_fit({"fits": True}, line, "")["fits"]
+
+
+def test_the_museum_check_leaves_supported_and_general_lines_to_the_normal_look():
+    from src import picture_match as pm
+    row = {"title": "Cat mummy, Field Museum", "description": "This mummy contains no animal remains."}
+    decision = {"line": "fits", "fits": True, "topic": True}
+    assert pm.checked_fit(decision, NAMED, pm.describe(row)) is decision
+    assert not pm.checked_fit(decision, NAMED, pm.describe(dict(row, title="Replica of a Field Museum cat")))["fits"]
+    assert not pm.checked_fit(decision, NAMED, pm.describe(dict(row, description="This mummy has no bones.")))["fits"]
+    assert pm.checked_fit(decision, "Some mummies contained no animal remains.", "") is decision
+    assert pm.checked_fit(decision, NAMED.replace("remains.", "remains visible from outside."), "") is decision
+
+
+@pytest.mark.parametrize("claim", ["is empty", "has no animal remains", "has no bones", "has no animal material"])
+def test_distinct_archival_findings_are_not_interchangeable(claim):
+    from src import picture_match as pm
+    line = f"One cat-shaped mummy at the Museum of Natural History {claim}."
+    for record in ("is empty", "has no animal remains", "has no bones", "has no animal material"):
+        data = pm.describe({"title": "Cat mummy, Museum of Natural History", "description": f"This mummy {record}."})
+        verdict = pm.checked_fit({"fits": True}, line, data)
+        assert verdict["fits"] == (claim == record)
 
 
 def test_a_reference_to_a_museum_number_does_not_identify_the_specimen():

@@ -361,3 +361,82 @@ def test_an_actual_abstract_question_or_duration_can_still_use_context(text):
 def test_missing_duplicate_or_out_of_range_answers_never_make_a_line_abstract(rows, monkeypatch):
     monkeypatch.setattr(free_llm, "call", lambda system, prompt, schema, **kw: schema(lines=rows))
     assert pl.judge(EVENT, [{"file": "one.jpg", "text": "A stone."}], "Baalbek") is None
+
+
+CONNECTED = "His map, published in 1705, showed the coast connected."
+PENINSULA = "His 1701 drawing proved the disputed territory was a peninsula, correcting global maps."
+ISLAND_MAP = "Nicolas de Fer's map showing California as an island separated from the mainland."
+
+
+@pytest.mark.parametrize("crop", [True, False])
+@pytest.mark.parametrize("line", [CONNECTED, PENINSULA])
+def test_an_island_map_cannot_show_a_land_connection(tmp_path, monkeypatch, crop, line):
+    from src import picture_checks
+    calls = _answers(monkeypatch)
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [
+        {"file": photo.name, "title": "La Californie", "vision_review": {"reason": ISLAND_MAP}}]})
+    shown = _detail(tmp_path, photo) if crop else photo
+    checks = picture_checks.Checks({}, {}, [line], "The California Island", tmp_path, 1)
+    first = checks.look(0, shown)
+    again = checks.cached(0, shown)
+    for decision in first, again:
+        assert decision and not decision["fits"] and decision["line"] == "against" and decision["topic"]
+        assert "island" in decision["reason"]
+        if crop:
+            assert not decision["grade"]
+    assert again["cached"] and len(calls) == 1
+    # The same map still illustrates the earlier mistaken geography.
+    other = picture_checks.Checks({}, checks.cache, ["This map showed California as an island."],
+                                  "The California Island", tmp_path, 1)
+    assert other.look(0, shown)["fits"]
+
+
+@pytest.mark.parametrize("reason", [
+    "Map depicting the Island of California.",
+    "Historic terrestrial globe showing California represented as an island.",
+    "Sea chart showing New Granada and California as an island.",
+])
+def test_a_specific_contradiction_in_the_archive_vetoes_the_positive_look(reason):
+    from src import picture_match as pm
+    result = pm.checked_fit({"fits": True}, CONNECTED, pm.describe({"description": reason}), "California Island")
+    assert result["line"] == "against" and not result["fits"]
+
+
+@pytest.mark.parametrize("reason", [
+    "Comparative map showing California as an island and as a peninsula.",
+    "Map showing California as an island alongside a later edition.",
+    "Map showing Baja connected instead of depicting California as an island.",
+    "Map showing California as an island? No.",
+    "Map not showing California as an island.",
+    "The 1705 map proving that California was a peninsula rather than an island.",
+    "Map of the California coast.",
+    "Island of California",
+    "",
+])
+def test_ambiguous_or_composite_charts_still_need_the_visual_check(reason):
+    from src import picture_match as pm
+    answer = {"fits": True}
+    record = pm.describe({"title": "Island of California", "vision_review": {"reason": reason}})
+    assert pm.checked_fit(answer, CONNECTED, record, "California") is answer
+
+
+@pytest.mark.parametrize("line,subject", [
+    (CONNECTED, "Newfoundland"),
+    ("Did the map show the coast connected?", "California"),
+    ("His map never showed the coast connected.", "California"),
+    ("His map showed the coast connected by ferry.", "California"),
+    ("An earlier map drew it as an island. It was really a peninsula.", "California"),
+])
+def test_the_map_must_be_the_one_claimed_to_show_the_connection(line, subject):
+    from src import picture_match as pm
+    answer = {"fits": True}
+    assert pm.checked_fit(answer, line, pm.describe({"description": ISLAND_MAP}), subject) is answer
+
+
+def test_unrelated_photography_permissions_do_not_mask_the_map_description():
+    from src import picture_match as pm
+    evidence = pm.describe({"description": "Photography was permitted in the museum without restriction.",
+                            "vision_review": {"reason": "1656 map showing New Mexico, Florida, and California "
+                                                        "as an island."}})
+    assert not pm.checked_fit({"fits": True}, CONNECTED, evidence, "California")["fits"]

@@ -88,6 +88,415 @@ def slots(db, bot):
 
 
 # ------------------------------------------------------------------------------------------------ the rebuild
+def _open_home(bot, command):
+    bot._process_update({"update_id": 90, "message": {"message_id": 800, "text": command,
+                                                      "chat": {"id": 100}, "from": {"id": 7}}}, lambda *a: "")
+    bot.drain()
+
+
+@pytest.mark.parametrize(("command", "screen"), [
+    ("/home", "cstat:"), ("/home@relicandriddle_dev_bot", "rvolder:"), ("/dashboard", "cqueue:"),
+    ("/start", "cstat:"),
+])
+def test_typed_home_replaces_the_previous_screen_and_history_in_the_rebuilt_layout(
+        db, tmp_path, monkeypatch, command, screen):
+    bot, chat = full_layout(db, tmp_path, monkeypatch)
+    old = slots(db, bot)
+    mid = old[1]
+    assert bot.show_navigation_panel(mid, "Older screen", [[{"text": "Home", "callback_data": "cdash:"}]])
+    bot._panel_screen[mid] = screen
+    bot._panel_trail[mid] = ["cdash:", screen]
+    bot._panel_origin[mid] = "cstat:"
+    bot._panel_note[mid] = {"before": "cstat:"}
+    prior = bot._panel_revisions.get(mid, 0)
+    _open_home(bot, command)
+    new = slots(db, bot)
+    assert new == sorted(new) and chat.live() == new and set(old) <= chat.deleted
+    shown = new[1]
+    assert "Older screen" not in chat.messages[shown]["text"]
+    rows = json.loads(chat.messages[shown]["reply_markup"])["inline_keyboard"]
+    assert any(b.get("callback_data") == "cstat:" for row in rows for b in row)
+    assert bot._panel_screen[shown] == "cdash:" and bot._panel_trail[shown] == ["cdash:"]
+    assert shown not in bot._panel_origin and shown not in bot._panel_note
+    assert bot._panel_revisions[shown] > prior
+    assert bot._current_panel(mid) == shown
+    assert 800 in chat.deleted
+
+
+def test_failed_home_rebuild_keeps_the_old_panel_and_automatic_reposts_preserve_it(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    mid = int(db.get_setting("telegram_dashboard_id"))
+    assert bot.show_navigation_panel(mid, "Status before home", [[{"text": "Home", "callback_data": "cdash:"}]])
+    bot._panel_screen[mid] = "cstat:"
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+        _open_home(bot, "/home")
+    assert int(db.get_setting("telegram_dashboard_id")) == mid
+    assert mid not in chat.deleted and bot._panel_screen[mid] == "cstat:"
+    bot.layout.rebuild()
+    new = int(db.get_setting("telegram_dashboard_id"))
+    assert new != mid and "Status before home" in chat.messages[new]["text"]
+    assert bot._panel_screen[new] == "cstat:"
+
+
+@pytest.mark.parametrize("step", ["same", "left", "held", "failed"])
+def test_fast_home_only_suppresses_a_successful_request_still_on_home(db, monkeypatch, step):
+    from types import SimpleNamespace
+
+    bot, chat = make_bot(db, monkeypatch)
+    initial = int(db.get_setting("telegram_dashboard_id"))
+    clock = [400.0]
+    monkeypatch.setattr(telegram_bot, "time", SimpleNamespace(
+        **{**vars(telegram_bot.time), "monotonic": lambda: clock[0]}))
+    with monkeypatch.context() as patch:
+        if step == "held":
+            patch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+        elif step == "failed":
+            patch.setattr(bot.layout, "rebuild", lambda **kw: None)
+        _open_home(bot, "/start")
+    first = int(db.get_setting("telegram_dashboard_id"))
+    assert (first == initial) == (step in {"held", "failed"})
+    if step == "left":
+        bot._panel_screen[first] = "rvolder:"
+        assert bot.show_navigation_panel(first, "Older reviews", [])
+    clock[0] += 1.0
+    _open_home(bot, "/home")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert (shown == first) == (step == "same")
+    assert bot._panel_screen[shown] == "cdash:"
+    assert "Older reviews" not in chat.messages[shown]["text"]
+
+
+def test_home_shows_the_interrupted_prompt_once(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    bot._awaiting = ("issue", telegram_bot.time.time() + 240)
+    _open_home(bot, "/home")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert "Nothing was sent" in chat.messages[shown]["text"]
+    assert bot._awaiting is None and not bot._lead
+    assert bot.show_navigation_panel(shown, "Queue", [])
+    assert "Nothing was sent" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_page_answer_follows_a_repost_but_cannot_overwrite_a_new_home(db, monkeypatch, explicit):
+    from src import telegram_pages
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    monkeypatch.setattr(telegram_pages, "render", lambda *a: ("Page two", []))
+    if explicit:
+        _open_home(bot, "/home")
+    else:
+        assert bot.layout.rebuild()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert shown != old
+    update = {"callback_query": {"id": "late-page", "data": "page:existing:2", "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, lambda *a: "")
+    bot.drain()
+    assert ("Page two" in chat.messages[shown]["text"]) is not explicit
+
+
+def test_job_answer_waiting_for_dashboard_lock_sees_the_new_revision(db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, get_ident
+
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    target = (old, False, bot._panel_revisions.get(old, 0))
+    lock, main, waiting = bot._dashboard_lock, get_ident(), Event()
+
+    class ObservedLock:
+        def __enter__(self):
+            if get_ident() != main:
+                waiting.set()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+        def __getattr__(self, name):
+            return getattr(lock, name)
+
+    monkeypatch.setattr(bot, "_dashboard_lock", ObservedLock())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with lock:
+            future = pool.submit(bot.update_navigation_target, target, "Late result", [])
+            assert waiting.wait(5)
+            _open_home(bot, "/home")
+        assert future.result(timeout=5) is False
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert old != shown and "Late result" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("failure", ["notifications", "dashboard", "progress:prog"])
+def test_home_does_not_unbind_an_open_review_until_the_full_swap(db, tmp_path, monkeypatch, failure):
+    bot, chat = full_layout(db, tmp_path, monkeypatch)
+    bot.review.open("rev")
+    original = slots(db, bot)
+    board, video = bot.review.board(), bot.review.video_message()
+    assert board and video and db.get_approval("rev")["telegram_message_id"] == board
+    copy_row = bot.layout.repost._copy
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.layout.repost, "_copy", lambda row: None if row["name"] == failure else copy_row(row))
+        _open_home(bot, "/home")
+    assert slots(db, bot) == original and bot.review.board() == board
+    assert video not in chat.deleted and db.get_approval("rev")["telegram_message_id"] == board
+    _open_home(bot, "/home")
+    assert slots(db, bot)[1] != original[1] and not bot.review.board()
+    assert video in chat.deleted and db.get_approval("rev")["telegram_message_id"] is None
+    assert db.get_approval("rev")["decision"] == "pending"
+
+
+@pytest.mark.parametrize(("callback", "acted"), [
+    ("v2.done:7", True), ("cpause:making", True), ("cpause:all", True), ("cpause:", False),
+    ("qrefresh:", False), ("v2.older:", False),
+])
+def test_home_supersedes_a_lookup_but_an_action_still_returns_its_result(db, monkeypatch, callback, acted):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    _open_home(bot, "/home")
+    home = int(db.get_setting("telegram_dashboard_id"))
+    assert home != old
+    update = {"callback_query": {"id": "late-answer", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    calls = []
+
+    def respond(action, target):
+        calls.append(action)
+        return "Earlier reply", [[{"text": "Undo", "callback_data": "v2.undone:7"}]]
+
+    bot._process_update(update, respond)
+    bot.drain()
+    assert calls == [callback.partition(":")[0]]
+    assert ("Earlier reply" in chat.messages[home]["text"]) is acted
+    if acted:
+        assert "v2.undone:7" in str(chat.messages[home]["reply_markup"])
+        _open_home(bot, "/home")
+        shown = int(db.get_setting("telegram_dashboard_id"))
+        assert "Earlier reply" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("kind", ["known missing", "media"])
+@pytest.mark.parametrize("outcome", ["held", "failed", "delivered"])
+def test_navigation_job_waits_for_replacement_of_a_missing_dashboard(db, monkeypatch, kind, outcome):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    if kind == "media":
+        bot._record_kind(old, media=True)
+    else:
+        bot._missing_messages.add(old)
+    if outcome == "held":
+        monkeypatch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+    if outcome == "failed":
+        monkeypatch.setattr(bot.layout.repost, "_copy", lambda row: None)
+    target = (old, kind == "media", bot._panel_revisions.get(old, 0))
+    delivered = bot.update_navigation_target(target, "Ready", [])
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert (shown != old) == (outcome == "delivered")
+    if shown != old:
+        assert "Ready" in chat.messages[shown]["text"]
+    assert delivered is (kind == "media" or outcome == "delivered")
+
+
+@pytest.mark.parametrize("change", ["automatic", "home"])
+@pytest.mark.parametrize("kind", ["known missing", "media", "text"])
+def test_navigation_counts_a_deferred_repost_only_if_its_answer_survived(db, monkeypatch, kind, change):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    if kind == "media":
+        bot._record_kind(old, media=True)
+    elif kind == "known missing":
+        bot._missing_messages.add(old)
+    target = (old, kind == "media", bot._panel_revisions.get(old, 0))
+    original = bot._repost_if_asked
+
+    def intervene():
+        # The competing rebuild wins the lock after the job queues its update and before the deferred send.
+        assert not bot._dashboard_lock._is_owned()
+        monkeypatch.setattr(bot, "_repost_if_asked", original)
+        if change == "home":
+            _open_home(bot, "/home")
+        else:
+            assert bot.layout.rebuild()
+        original()
+
+    monkeypatch.setattr(bot, "_repost_if_asked", intervene)
+    shown = bot.update_navigation_target(target, "Job result", [])
+    panel = int(db.get_setting("telegram_dashboard_id"))
+    assert old != panel
+    assert ("Job result" in chat.messages[panel]["text"]) == (change == "automatic")
+    assert shown is (kind == "text" or change == "automatic")
+
+
+@pytest.mark.parametrize("change", ["same", "automatic", "home"])
+@pytest.mark.parametrize("way", ["typed", "tap", "question", "kept", "cancelled"])
+def test_slow_jobs_refresh_never_hides_home_or_loses_an_action_receipt(db, monkeypatch, change, way):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+
+    def build(*args):
+        if change == "automatic":
+            assert bot.layout.rebuild()
+        if change == "home":
+            _open_home(bot, "/home")
+        return "Jobs answer", [[{"text": "Home", "callback_data": "cdash:"}]]
+
+    monkeypatch.setattr(bot, "jobs_view", build)
+    monkeypatch.setattr(bot, "job_cancel_question", build)
+    if way == "typed":
+        _open_home(bot, "/jobs")
+    else:
+        callback, answer = {"tap": ("jobs:", {}), "question": ("jobcancel:7", {"ask": {}}),
+                            "kept": ("jobkeep:7", {"kept": True}), "cancelled": ("jobok:7", {"cancelled": True})}[way]
+        update = {"callback_query": {"id": "old-jobs", "data": callback, "from": {"id": 7},
+                                     "message": {"message_id": old, "chat": {"id": 100}},
+                                     "_revision": 1, "_jobtap": answer}}
+        bot._process_update(update, lambda *a: "")
+        bot.drain()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    text = chat.messages[shown]["text"]
+    assert ("Jobs answer" in text) == (change != "home" or way in {"kept", "cancelled"})
+    if way in {"kept", "cancelled"}:
+        assert ("Still running" if way == "kept" else "Cancellation requested") in text
+
+
+@pytest.mark.parametrize("callback", ["chelp:Everyday", "qrefresh:", "v2.done:7"])
+@pytest.mark.parametrize("leave", [False, True])
+def test_a_late_lookup_failure_cannot_displace_home_but_action_errors_are_visible(db, monkeypatch, callback, leave):
+    bot, chat = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    notices = []
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: notices.append(text))
+
+    def failed(*args):
+        if leave:
+            _open_home(bot, "/home")
+        raise RuntimeError("check delayed reply")
+
+    update = {"callback_query": {"id": "late-error", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, failed)
+    bot.drain()
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    reply = chat.messages[shown]["text"]
+    assert "check delayed reply" not in reply  # internal errors stay in the log
+    visible = "Could not open" in reply or "did not work" in reply
+    assert visible == (not leave or callback == "v2.done:7")
+    assert not notices
+
+
+@pytest.mark.parametrize("lower", [False, True])
+def test_typed_jobs_recovers_after_a_refused_edit(db, tmp_path, monkeypatch, lower):
+    bot, chat = full_layout(db, tmp_path, monkeypatch) if lower else make_bot(db, monkeypatch)
+    original = bot.edit_message_text
+    refused = []
+
+    def refuse(mid, text, *args, **kwargs):
+        if "Jobs answer" in text:
+            refused.append(mid)
+            return False
+        return original(mid, text, *args, **kwargs)
+
+    monkeypatch.setattr(bot, "edit_message_text", refuse)
+    monkeypatch.setattr(bot, "jobs_view", lambda: ("Jobs answer", [[{"text": "Home", "callback_data": "cdash:"}]]))
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert refused and "Jobs answer" in chat.messages[shown]["text"]
+
+
+def test_typed_jobs_does_not_borrow_an_intervening_home_revision(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    original = bot._repost_if_asked
+    opened = []
+
+    def intervene():
+        if not opened and not bot._dashboard_lock._is_owned():
+            opened.append(True)
+            _open_home(bot, "/home")
+        original()
+
+    monkeypatch.setattr(bot, "_repost_if_asked", intervene)
+    monkeypatch.setattr(bot, "jobs_view", lambda: ("Jobs answer", None))
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert opened and bot._panel_screen[shown] == "cdash:"
+    assert "Jobs answer" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("leave", [False, True])
+def test_a_failed_typed_jobs_read_returns_the_command_without_hiding_home(db, monkeypatch, leave):
+    bot, chat = make_bot(db, monkeypatch)
+    returned = []
+    monkeypatch.setattr(bot, "_say_not_done", lambda *typed: returned.extend(typed))
+
+    def fail():
+        if leave:
+            _open_home(bot, "/home")
+        raise RuntimeError("inaccessible job store")
+
+    monkeypatch.setattr(bot, "jobs_view", fail)
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    text = chat.messages[shown]["text"]
+    assert "inaccessible job store" not in text
+    assert ("<code>/jobs</code>" in text) == (not leave)
+    assert returned == (["/jobs"] if leave else [])
+    if leave:
+        assert bot._panel_screen[shown] == "cdash:"
+
+
+@pytest.mark.parametrize("callback", ["qrefresh:", "v2.done:7"])
+def test_a_refused_error_edit_sends_one_notice(db, monkeypatch, callback):
+    bot, _ = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    notices = []
+    monkeypatch.setattr(bot, "show_navigation_panel", lambda *a, **kw: False)
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: notices.append((text, kw)))
+
+    def failed(*args):
+        raise RuntimeError("check delayed reply")
+
+    update = {"callback_query": {"id": "late-error", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, failed)
+    bot.drain()
+    assert len(notices) == 1
+    assert "did not work" in notices[0][0] and notices[0][1]["buttons"]
+    assert "check delayed reply" not in notices[0][0]
+
+
+@pytest.mark.parametrize(("missing_notes", "missing_dashboard"), [(False, True), (True, False), (True, True)])
+def test_typed_jobs_restores_missing_panels_outside_dashboard_lock(db, monkeypatch, missing_notes, missing_dashboard):
+    from src.telegram_layout import NOTIFICATIONS, drop_slot, slot_message
+    bot, chat = make_bot(db, monkeypatch)
+    if missing_notes:
+        bot.delete_message(slot_message(db, NOTIFICATIONS))
+        drop_slot(db, NOTIFICATIONS)
+    if missing_dashboard:
+        bot.delete_message(int(db.get_setting("telegram_dashboard_id")))
+        db.set_setting("telegram_dashboard_id", "")
+    held = []
+    for method in ("ensure", "rebuild"):
+        original = getattr(bot.layout, method)
+
+        def watched(*args, call=original, **kwargs):
+            held.append((bot._dashboard_lock._is_owned(), bot.layout._lock._is_owned()))
+            return call(*args, **kwargs)
+
+        monkeypatch.setattr(bot.layout, method, watched)
+    _open_home(bot, "/jobs")
+    assert held and all(pair == (False, False) for pair in held)
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert slot_message(db, NOTIFICATIONS) < shown
+    assert "<b>Jobs</b>" in chat.messages[shown]["text"]
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

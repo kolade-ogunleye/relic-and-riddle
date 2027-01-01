@@ -484,10 +484,12 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     if not undo and r.live and posted.get("posting") == "now" and not posted.get("slot"):
         more.append("⚡ Approve posts at once: there is no Undo.")  # QF-167: said before the tap
     held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
-    sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
-    unsettled = [n for n in notes(r) if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
-    look = len(open_checks) + sum(not n.startswith(CLEAN) for n in notes(r)) + len(held_copy)
-    said = f"{look} note{'s' if look != 1 else ''}" if look else "nothing blocks it"
+    findings, _ = _review_notes(r)
+    sensitive = [n for n in findings if SENSITIVE_CHIP in n]
+    unsettled = [n for n in findings if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
+    groups = ((open_checks, "open check"), (held_copy, "held text"), (findings, "note"))
+    said = " · ".join(f"{len(rows)} {name}{'s' if len(rows) != 1 else ''}" for rows, name in groups if rows)
+    said = said or "nothing blocks it"
     return Verdict(
         True,
         "⚠️ Voice not commercially licensed · Approve will not post it" if held else f"✅ Can be approved · {said}",
@@ -725,6 +727,19 @@ def notes(r: Review) -> list[str]:
     return list(dict.fromkeys(operator_text(n) for n in out if n))
 
 
+def _review_notes(r: Review) -> tuple[list[str], list[str]]:
+    """Count the same notes in both places. A magnifier alone can also mean a check never ran."""
+    findings: list[str] = []
+    summaries: list[str] = []
+    for line in notes(r):
+        summary = re.fullmatch(
+            rf"{CLEAN} (?:\d+ sentences compared with their sources: none says more than they do\."
+            r"|Automated video check: (?:no issues found|\d+ issue\(s\)))", line
+        )
+        (summaries if summary else findings).append(line)
+    return findings, summaries
+
+
 def integrity(r: Review) -> str:
     """How many claims the fact check read, and how many it disputes or hedges."""
     from .models import GOOD_VERDICTS
@@ -779,7 +794,10 @@ def checks(r: Review) -> list[dict[str, Any]]:
     if facts:
         out.append(para(" · ".join(facts)))
     out.append(para(integrity(r)))
-    if said := notes(r):
+    said, summaries = _review_notes(r)
+    if summaries:
+        out.append(para(bold("Check summaries"), "".join(f"\n• {n}" for n in summaries)))
+    if said:
         out.append(para(bold(f"Notes · {len(said)}"), "".join(f"\n• {n}" for n in said)))
     if sources := [str(s.get("url") or "") for s in (r.payload.get("sources") or [])[:4] if isinstance(s, dict)]:
         out.append(para(bold("Sources"), "".join(f"\n📚 {s}" for s in sources if s)))

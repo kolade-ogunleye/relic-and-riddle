@@ -14,6 +14,35 @@ BeforeAll {
 }
 
 Describe 'Release hold' {
+    It 'publishes the new state when a Windows reader finishes with the previous one' -Skip:($env:OS -ne 'Windows_NT') {
+        $path = (New-HoldFixture).StatePath
+        Write-ContentHoldState -Path $path -State resumed
+        $script:reader = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            Mock Start-Sleep { $script:reader.Dispose() }
+            Write-ContentHoldState -Path $path -State held
+            Should -Invoke Start-Sleep -Times 1 -Exactly
+            (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).State | Should -Be 'held'
+            Test-Path -LiteralPath "$path.tmp" | Should -BeFalse
+        } finally {
+            $script:reader.Dispose()
+        }
+    }
+
+    It 'reports a persistent sharing conflict and leaves the previous verdict intact' -Skip:($env:OS -ne 'Windows_NT') {
+        $path = (New-HoldFixture).StatePath
+        Write-ContentHoldState -Path $path -State verifying
+        $reader = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            Mock Start-Sleep {}
+            { Write-ContentHoldState -Path $path -State verified -Passed $true } | Should -Throw
+            Should -Invoke Start-Sleep -Times 4 -Exactly
+            (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).State | Should -Be 'verifying'
+        } finally {
+            $reader.Dispose()
+        }
+    }
+
     It 'runs a verification request once, reports it, and resumes when the hold is removed' {
         $p = New-HoldFixture
         Set-Content -LiteralPath $p.VerifyPath -Value $script:commit

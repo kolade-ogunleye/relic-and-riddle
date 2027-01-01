@@ -96,8 +96,9 @@ def write_release_report(run, dry_run=False):
         # Kept on every outcome, a failed measurement included: the next check that does measure still finds the
         # master gated before QF-10 (a timeout used to remove the operator's note for good).
         next(c for c in checks if c["name"] == "picture_measurement")["gated_before_qf10"] = eligible
-    checks.extend(_reading_rate_checks(_bound_composition(master)))
-    checks.extend(_colour_vision_checks(master.parent))
+    bound = _bound_composition(master)
+    checks.extend(_reading_rate_checks(bound))
+    checks.extend(_colour_vision_checks(master.parent, bound))
     checks.extend(_ingest_notes(master.parent))
 
     # The sound, every sample decoded once (QF-11): a dropout to silence blocks; a phone-speaker loss is a note. A
@@ -1007,7 +1008,7 @@ def _ingest_notes(run_dir: Path) -> list:
              "freeze, flashing) measured every frame they appear in."}]
 
 
-def _colour_vision_checks(run_dir: Path) -> list:
+def _colour_vision_checks(run_dir: Path, composition: dict | None = None) -> list:
     """QF-88, CVD (operator decision, option C): every rendered graphic's meaning colours stay apart for
     protanopia, deuteranopia and tritanopia (colour_vision.check, Machado 2009); a pair under 10 dE00 fails. WCAG
     1.4.11 non-text contrast is measured and noted, never a block. A run without graphics gets no check."""
@@ -1026,10 +1027,17 @@ def _colour_vision_checks(run_dir: Path) -> list:
         return []
     names = {"gold": "the gold figures", "accent": "the accent lines", "teal": "the teal series",
              "coral": "the coral series", "home_fill": "the highlighted country", "land": "its neighbours"}
-    bad = [(r["graphic"], p) for r in results for p in r["pairs"] if not p["pass"]]
+
+    def drawing(result):
+        from .graphic_repair import graphic_location
+
+        place = graphic_location(run_dir, result["clip"], composition) if result.get("clip") else "placement unverified"
+        return f"{result['graphic']} ({place})"
+
+    bad = [(r, p) for r in results for p in r["pairs"] if not p["pass"]]
     if bad:
-        shown = "; ".join(f"{g}: {names[p['pair'][0]]} and {names[p['pair'][1]]} are {p['de00'][p['worst_vision']]} "
-                          f"dE00 apart under {p['worst_vision']}" for g, p in bad[:3])
+        shown = "; ".join(f"{drawing(g)}: {names[p['pair'][0]]} and {names[p['pair'][1]]} are "
+                          f"{p['de00'][p['worst_vision']]} dE00 apart under {p['worst_vision']}" for g, p in bad[:3])
         return [{"name": "graphic_colour_vision", "status": "fail", "graphics": results, "detail":
                  f"A colour-blind viewer would see two meaning colours as one ({shown}; at least "
                  f"{colour_vision.MIN_DE00:g} is needed)" + hold_advice.GRAPHIC_COLOURS}]
@@ -1039,9 +1047,9 @@ def _colour_vision_checks(run_dir: Path) -> list:
     out = [{"name": "graphic_colour_vision", "status": "pass", "graphics": results, "detail":
             f"Every graphic's meaning colours stay apart for colour-blind viewers ({len(results)} checked; at least "
             f"{colour_vision.MIN_DE00:g} dE00 under protanopia, deuteranopia and tritanopia).{skipped}"}]
-    short = [(r["graphic"], n) for r in results for n in r["nontext"] if not n["meets"]]
+    short = [(r, n) for r in results for n in r["nontext"] if not n["meets"]]
     if short:
-        shown = "; ".join(f"{g}: {names[n['mark']]} {n['contrast'][n['worst_vision']]}:1"
+        shown = "; ".join(f"{drawing(g)}: {names[n['mark']]} {n['contrast'][n['worst_vision']]}:1"
                           + ("" if n["worst_vision"] == "normal" else f" under {n['worst_vision']}")
                           for g, n in short[:3])
         out.append({"name": "graphic_contrast", "status": "pass", "minor": True, "note": True, "detail":
@@ -1089,6 +1097,10 @@ def check_problems(check, key: str = "detail", surface: str = "") -> list:
     # A file is named, not its whole path (asset_rights lists the files still awaiting review), and as the operator
     # knows it: a photo by its /photos sheet number, a slide or frame by its name, never a host path (r5 item 6)
     from .asset_names import operator_text
+    if check.get("name") in ("graphic_contrast", "graphic_colour_vision"):
+        # Only a measured redraw named by drawing() above. Keep URLs and the release record intact.
+        redraw = r"(?<![^\s(])(graphic_[a-z][\w-]*)\.(?:beat\d+|x\d+(?:\.\d+)?)(?=\.jpg \()"
+        found = [re.sub(redraw, r"\1", f) for f in found]
     found = [operator_text(Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f)
              for f in found]
     return [hold_advice.for_surface(f, surface) for f in found if f] or ["no detail recorded"]

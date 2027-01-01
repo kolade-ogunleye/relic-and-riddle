@@ -48,8 +48,8 @@ class PassLost(RuntimeError):
 
 def rank(qa: Any, audit: dict[str, Any] | None, coverage: dict[str, Any] | None, pictures: int) -> tuple[Any, ...]:
     """A pass by its findings, lower is better: (what the release gate would hold, critical, major, minus the audit's
-    score, `pictures`: the findings a picture repair answers). A look or an audit that did not run counts as one thing
-    held: a pass nobody saw is never better than one that was seen."""
+    score, `pictures`: the findings a picture repair answers). A missing check puts a pass behind every fully
+    checked one. Among incomplete passes still count the missing checks and the findings we do have."""
     from . import story_retired
     from .release import holding, split_checker_false_positives
     from .video_qa import coverage_severity
@@ -59,8 +59,9 @@ def rank(qa: Any, audit: dict[str, Any] | None, coverage: dict[str, Any] | None,
     seen = [{"type": "video_check", **i} for i in coverage_severity(look, coverage)]      # as the gate reads them
     held = holding([i for i in [*said, *seen] if i.get("severity") != "info"])
     severity = [i.get("severity") for i in [*said, *look]]
-    return (len(held) + (qa is None) + (not audit), severity.count("critical"), severity.count("major"),
-            -float((audit or {}).get("score") or 0), pictures)
+    missing = int(qa is None) + int(not audit)
+    return (float("inf") if missing else len(held), len(held) + missing,
+            severity.count("critical"), severity.count("major"), -float((audit or {}).get("score") or 0), pictures)
 
 
 def _files(run_dir: Path, stem: str) -> list[Path]:

@@ -180,6 +180,15 @@ def test_the_audits_score_decides_between_equal_findings(stage):
     assert len(stage.passes) == 3 and stage.stands(2)
 
 
+@pytest.mark.parametrize("checked", [False, True])
+def test_a_repeated_photo_requires_a_checked_repair_before_replacing_the_review(stage, checked):
+    repeated = QAIssue(beat=2, severity="minor", issue="The photo repeats the view shown on beat 1.")
+    stage([QAReport(summary="", issues=[repeated]), _report() if checked else None])
+    assert len(stage.passes) == 2 and stage.stands(2 if checked else 1)
+    issues = stage.payload["video_check"]["issues"]
+    assert [i["beat"] for i in issues] == ([] if checked else [2])
+
+
 def test_the_order_of_passes(monkeypatch):
     monkeypatch.setattr(config, "MINOR_FINDINGS_BLOCK_RELEASE", False)
 

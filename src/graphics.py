@@ -699,6 +699,9 @@ def withdraw_drawn_landmark(surface: str, plates: Sequence[tuple[str, Any]], ref
     name = re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I).strip().upper()
     if name and re.search(rf"(^|\W){re.escape(name)}(\W|$)", words):
         withdraw(surface, f"the landmark {_landmark_name(ref_label)}")
+        # A compact legend can restore the entire note. Use the full text of its own
+        # visible rows so a name alone never clears a longer note about that landmark.
+        withdraw(surface, f"the referent note {words}")
 
 
 AXIS_YIELD_RULE = ("an axis figure yields to a stated quantity, to another label and to the frame's margin, never "

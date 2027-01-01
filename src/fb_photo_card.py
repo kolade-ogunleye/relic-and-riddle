@@ -148,7 +148,7 @@ def _reviewed_real(entry: dict[str, Any], folder: Path) -> Path | None:
 def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """([{"path", "entry", "words"}], why each other reviewed photo was left out): the photos a card may show."""
     from . import content_ledger
-    from .credits import pool_images, rights_gap
+    from .credits import pool_images, selection_gap
     from .image_review import rights_held_text
     from .run_cost import run_context
     folder = Path(config.ASSETS_DIR) / topic_id
@@ -175,7 +175,7 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
             left.append(f"{path.name}: its credit has no page or licence address to give")
             continue
         with run_context(run.get("run_id")):   # the rule a video's own photos are counted by, as it stands in this run
-            gap = rights_gap(entry)
+            gap = selection_gap(entry)
         if gap:
             left.append(f"{path.name}: {rights_held_text({gap: 1})}")
             continue

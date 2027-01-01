@@ -94,7 +94,12 @@ def world(tmp_path, monkeypatch):
                 f.write_bytes(b"jpg")
                 found.append({"file": str(f), "title": "File:Derinkuyu entrance passage.jpg", "beat": i,
                               "description": "A narrow entrance passage descending into Derinkuyu",
-                              "looked": "An entrance passage cut in the rock.", "license": "CC BY 4.0"})
+                              "looked": "An entrance passage cut in the rock.", "license": "CC BY 4.0",
+                              "artist": "Photographer", "source_url": "https://example.org/entrance",
+                              "license_url": "https://creativecommons.org/licenses/by/4.0/"})
+        if found:
+            from src.credits import save_credits
+            save_credits(work_dir, {"images": [{**r, "file": Path(r["file"]).name} for r in found]})
         return [Path(c["file"]) for c in found], found
     monkeypatch.setattr(beat_images, "source_gaps", search)
     coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)

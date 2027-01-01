@@ -390,6 +390,87 @@ def test_a_late_lookup_failure_cannot_displace_home_but_action_errors_are_visibl
     assert not notices
 
 
+@pytest.mark.parametrize("lower", [False, True])
+def test_typed_jobs_recovers_after_a_refused_edit(db, tmp_path, monkeypatch, lower):
+    bot, chat = full_layout(db, tmp_path, monkeypatch) if lower else make_bot(db, monkeypatch)
+    original = bot.edit_message_text
+    refused = []
+
+    def refuse(mid, text, *args, **kwargs):
+        if "Jobs answer" in text:
+            refused.append(mid)
+            return False
+        return original(mid, text, *args, **kwargs)
+
+    monkeypatch.setattr(bot, "edit_message_text", refuse)
+    monkeypatch.setattr(bot, "jobs_view", lambda: ("Jobs answer", [[{"text": "Home", "callback_data": "cdash:"}]]))
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert refused and "Jobs answer" in chat.messages[shown]["text"]
+
+
+def test_typed_jobs_does_not_borrow_an_intervening_home_revision(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    original = bot._repost_if_asked
+    opened = []
+
+    def intervene():
+        if not opened and not bot._dashboard_lock._is_owned():
+            opened.append(True)
+            _open_home(bot, "/home")
+        original()
+
+    monkeypatch.setattr(bot, "_repost_if_asked", intervene)
+    monkeypatch.setattr(bot, "jobs_view", lambda: ("Jobs answer", None))
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    assert opened and bot._panel_screen[shown] == "cdash:"
+    assert "Jobs answer" not in chat.messages[shown]["text"]
+
+
+@pytest.mark.parametrize("leave", [False, True])
+def test_a_failed_typed_jobs_read_returns_the_command_without_hiding_home(db, monkeypatch, leave):
+    bot, chat = make_bot(db, monkeypatch)
+    returned = []
+    monkeypatch.setattr(bot, "_say_not_done", lambda *typed: returned.extend(typed))
+
+    def fail():
+        if leave:
+            _open_home(bot, "/home")
+        raise RuntimeError("inaccessible job store")
+
+    monkeypatch.setattr(bot, "jobs_view", fail)
+    _open_home(bot, "/jobs")
+    shown = int(db.get_setting("telegram_dashboard_id"))
+    text = chat.messages[shown]["text"]
+    assert "inaccessible job store" not in text
+    assert ("<code>/jobs</code>" in text) == (not leave)
+    assert returned == (["/jobs"] if leave else [])
+    if leave:
+        assert bot._panel_screen[shown] == "cdash:"
+
+
+@pytest.mark.parametrize("callback", ["qrefresh:", "v2.done:7"])
+def test_a_refused_error_edit_sends_one_notice(db, monkeypatch, callback):
+    bot, _ = make_bot(db, monkeypatch)
+    old = int(db.get_setting("telegram_dashboard_id"))
+    bot._panel_revisions[old] = 1
+    notices = []
+    monkeypatch.setattr(bot, "show_navigation_panel", lambda *a, **kw: False)
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: notices.append((text, kw)))
+
+    def failed(*args):
+        raise RuntimeError("check delayed reply")
+
+    update = {"callback_query": {"id": "late-error", "data": callback, "from": {"id": 7},
+                                 "message": {"message_id": old, "chat": {"id": 100}}, "_revision": 1}}
+    bot._process_update(update, failed)
+    bot.drain()
+    assert len(notices) == 1
+    assert "did not work" in notices[0][0] and notices[0][1]["buttons"]
+    assert "check delayed reply" not in notices[0][0]
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

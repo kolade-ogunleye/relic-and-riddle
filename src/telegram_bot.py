@@ -2303,6 +2303,40 @@ class TelegramApprovalBot:
         name = job_names.subject(self.db, f"{action}:{target}")[0]
         return before + html.escape(name) if name else ""
 
+    def _answer_typed_jobs(self):
+        """A slow Jobs read may follow a repost, but a newer screen choice takes precedence."""
+        if not clean_chat():
+            self.answer_typed(*self.jobs_view())
+            return
+
+        def dashboard():
+            stored = self.db.get_setting("telegram_dashboard_id")
+            return self._current_panel(int(stored)) if stored and stored.isdigit() else None
+
+        with self._dashboard_lock:
+            panel = dashboard()
+            with self._panel_lock:
+                revision = self._panel_revisions.get(panel, 0)
+        # No layout or panel locks while we read the jobs.
+        try:
+            text, buttons = self.jobs_view()
+        except Exception as exc:
+            log.warning("Could not read Jobs: %s", _MASKER.mask(str(exc)))
+            text = self._given_back(refusal_screen(exc)[0] + "\nNothing was done.")
+            buttons = None
+
+        # Use the normal typed delivery path. It can replace an uneditable message in order.
+        with self.layout._rebuild_lock, self._dashboard_lock:
+            current = dashboard()
+            with self._panel_lock:
+                superseded = (current != self._current_panel(panel)
+                              or self._panel_revisions.get(current, 0) != revision)
+            if not superseded:
+                self.answer_typed(text, buttons)
+        self._repost_if_asked()
+        if superseded:
+            self._shown_or_on_the_card(False, text)
+
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
         from . import job_names
@@ -6504,7 +6538,8 @@ class TelegramApprovalBot:
                             photos = "cimages:" if action in PHOTO_SET_ACTIONS else None
                             back = photos if isinstance(e, UnknownReference) else (
                                 self.answer_back(msg_id, f"{action}:{target}") or photos)   # never to itself (A11)
-                            self._show_tapped_screen(cq, text, nav(back), is_media)
+                            if self._show_tapped_screen(cq, text, nav(back), is_media) is False:
+                                self.notify(text, buttons=nav(back), record_alert=False, group="studio")
                         else:
                             self.notify(text, group="studio")
             return
@@ -6974,14 +7009,7 @@ class TelegramApprovalBot:
         if command == 'progress' and self.bring_progress_down():
             return
         if command == 'jobs':
-            # Capture the destination before reading running jobs. A later Home can supersede this lookup.
-            destination = self._typed_panel("jobs:") if clean_chat() else None
-            text, buttons = self.jobs_view()
-            if destination:
-                shown = self.update_navigation_target(destination, text, buttons)
-                self._shown_or_on_the_card(shown, text)
-            else:
-                self.answer_typed(text, buttons)
+            self._answer_typed_jobs()
             return
         if command == 'images':
             verb, _, ref = args.partition(' ')

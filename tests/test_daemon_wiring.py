@@ -216,8 +216,11 @@ def test_a_run_started_from_the_bot_is_a_dry_run_unless_switched_off(daemon_env,
     trigger, _ = _bot_mode(monkeypatch, daemon_env, False)
     monkeypatch.setattr(main.subprocess, "Popen", lambda cmd, **k: launched.append(cmd) or SimpleNamespace(
         pid=1, poll=lambda: None, communicate=lambda **kw: ("", ""), returncode=0))
-    trigger()
+    reply = trigger()
     assert ("--dry-run" in launched[0]) is dry
+    assert reply.done is True
+    assert reply == ("🎬 Test run started (PID 1). Follow progress here." if dry else
+                     "🎬 Production run started (PID 1). Follow progress here.")
 
 
 def _daemon_run(monkeypatch, daemon_env, result, dry_run=True):

@@ -201,10 +201,10 @@ def test_produce_refused_by_a_review_wait_names_the_review_and_how_to_free_it(db
     assert refused.done is False
     text = str(refused)
     assert f"run #{db.run_key('run_w')} “The City Inside the Hill” is waiting for your review" in text
-    assert "Decide it on its review card; the slot frees once that run finishes" in text and "PID" not in text
+    assert "Decide on its review card to free the slot." in text and "PID" not in text
+    assert "production" not in text.lower()
     main._lease_review(db, None)   # decided: the wait ends and unmarks the lease
-    assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
-                                         "progress updates.")
+    assert main.busy_reply(db, 4242) == "A run is already in progress (PID 4242). Watch Telegram for progress updates."
 
 
 def test_an_undecided_review_the_lease_does_not_name_is_not_named(db):
@@ -216,7 +216,7 @@ def test_an_undecided_review_the_lease_does_not_name_is_not_named(db):
     db.create_run("run_old", "stone_city")
     db.update_run("run_old", "pending_approval", script_payload={"title": "The Desert Lines"})
     db.record_approval("run_old", "stone_city", None)
-    generic = "A production run is already in progress (PID 4242). Watch Telegram for progress updates."
+    generic = "A run is already in progress (PID 4242). Watch Telegram for progress updates."
     assert main.review_holding_slot(db) is None and main.busy_reply(db, 4242) == generic   # the newest run, unnamed
     db.create_run("run_new", "stone_city")
     db.update_run("run_new", "approved")   # approved: its worker publishes it
@@ -233,7 +233,7 @@ def test_a_run_being_made_is_not_called_a_review_wait(db):
     db.update_run("run_m", "producing")
     db.set_active_progress(run_id="run_m", topic_title="Made", step=2, total_steps=5)
     assert main.review_holding_slot(db) is None
-    assert main.busy_reply(db).startswith("A production run is already in progress.")
+    assert main.busy_reply(db).startswith("A run is already in progress.")
 
 
 # ------------------------------------------------------------------ 5. a queued operator job says what it waits on

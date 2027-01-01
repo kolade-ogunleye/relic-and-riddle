@@ -11557,7 +11557,7 @@ def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
     return notifications.Outcome(rerender_started(coordinator.db, run_id), done=True)
 
 
-UPDATES_BUSY = "A production run is in progress; try again when it finishes."
+UPDATES_BUSY = "A run is in progress. Try again when it finishes."
 UPDATES_ACTING = "A review decision is being acted on (a backup, a booking); try again in a minute."
 
 
@@ -11883,10 +11883,9 @@ def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
     if waiting:
         run = db.get_run(waiting) or {}
         title = (run.get("script_payload") or {}).get("title") or db.run_label(waiting)
-        return (f"Nothing new was started: run #{db.run_key(waiting)} “{html.escape(title)}” is waiting for your "
-                "review, and the production run that made it stays open until you decide: it already holds the one "
-                "production slot. Decide it on its review card; the slot frees once that run finishes.")
-    return (f"A production run is already in progress{f' (PID {pid})' if pid else ''}. Watch Telegram for progress "
+        return (f"Nothing new was started. The current run #{db.run_key(waiting)} “{html.escape(title)}” is waiting "
+                "for your review. Decide on its review card to free the slot.")
+    return (f"A run is already in progress{f' (PID {pid})' if pid else ''}. Watch Telegram for progress "
             "updates.")
 
 
@@ -13582,13 +13581,14 @@ def main(argv=None) -> int:
             attempt = environment["RELIC_WORKER_ATTEMPT"] = uuid.uuid4().hex  # the runs it claims carry it
             # With posting slots on, the worker books the approved Reel like the daemon does.
             command = ["resume", resume, "--require-live"] if resume else ["run", "--require-live", "--format", content_format]
+            dry_run = config.BOT_RUNS_DRY
             fd, result_path = tempfile.mkstemp(prefix="rr-run-", suffix=".json")
             os.close(fd)
             started_at = time.time()
             def spawn():
                 return subprocess.Popen(
                     [sys.executable, "-u", "main.py", *command, "--background-polling", "--result-file", result_path]
-                    + (["--dry-run"] if config.BOT_RUNS_DRY else [])  # nothing posts from a bot-started run by default
+                    + (["--dry-run"] if dry_run else [])
                     + (["--schedule-posts"] if POST_SCHEDULING else []) + list(extra or []),
                     cwd=str(BASE_DIR),
                     env=environment,
@@ -13615,8 +13615,10 @@ def main(argv=None) -> int:
             worker_proc = launched
             threading.Thread(target=monitor_worker, args=(worker_proc, attempt, limits, result_path, started_at),
                              name="worker-monitor", daemon=True).start()
-            return notifications.Outcome(f"🎬 Production run launched in isolated worker (PID {worker_proc.pid}). Live "
-                                         "progress updates will stream here.", done=True)
+            mode = "Test" if dry_run else "Production"
+            return notifications.Outcome(
+                f"🎬 {mode} run started (PID {worker_proc.pid}). Follow progress here.", done=True
+            )
 
         def drain_queue() -> None:
             with launch_lock:   # its look at the queue, the launch and the removal are one step

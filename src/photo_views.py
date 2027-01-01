@@ -117,8 +117,9 @@ def portrait_limit(shots: int) -> int:
 
 def likeness(entry: dict[str, Any]) -> bool:
     """Whether the photo review found it to be the likeness of the person the topic is about, and little else."""
-    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
-    return v.get("portrait") is True and v.get("subject_kind") == "person" and v.get("shows_topic") == "yes"
+    v = entry.get("vision_review")
+    return (isinstance(v, dict) and v.get("portrait") is True and v.get("subject_kind") == "person"
+            and v.get("shows_topic") == "yes")
 
 
 def _own(images: list[dict[str, Any]]) -> list[dict[str, Any]]:

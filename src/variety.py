@@ -75,8 +75,8 @@ def category(topic: dict[str, Any]) -> str:
         for name, words in _WORDS:
             if words.search(str(text or "")):
                 return name
-    location = topic.get("location") if isinstance(topic.get("location"), dict) else {}
-    where = str(location.get("name") or "").casefold()
+    location = topic.get("location")
+    where = str(location.get("name") or "").casefold() if isinstance(location, dict) else ""
     return PLACES if where and where in str(topic.get("title") or "").casefold() else OBJECTS
 
 

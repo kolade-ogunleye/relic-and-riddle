@@ -241,6 +241,43 @@ def test_a_run_that_chooses_does_not_take_a_set_that_could_not_be_looked_at(asse
     assert looked == [("good", assets / "good")]   # inspect views only after automatic selection permits the set
 
 
+@pytest.mark.parametrize("edit", ["opener", "approval", "request"])
+def test_automatic_choice_checks_again_after_views_change_during_lookup(assets, monkeypatch, edit):
+    from src import asked_pictures, photo_views
+    first, backup = {"id": "first"}, {"id": "backup"}
+    for topic in (first, backup):
+        folder = assets / topic["id"]
+        _photo_set(folder, 10)
+        pool = load_credits(folder)
+        for i, image in enumerate(pool["images"]):
+            image["vision_review"] = verdict("yes", "o" if i == 0 else ".")
+        save_credits(folder, pool)
+        assert ap.pool_ready(topic["id"], assets)
+
+    def during_lookup(topic, folder):
+        if topic == first:
+            pool = load_credits(folder)
+            if edit == "opener":
+                picture_set.switch(folder, picture_set.token(folder, pool["images"][0]), False)
+                assert ap.pool_ready("first", assets) and fitting.holds(load_credits(folder))
+            else:
+                if edit == "approval":
+                    pool["reviewed"] = False
+                else:
+                    pool.update(reviewed_by="vision")
+                    pool[asked_pictures.MISSED] = True
+                    pool[asked_pictures.NOTE] = "The requested picture is missing."
+                save_credits(folder, pool)
+        return 0
+
+    monkeypatch.setattr(ap, "ensure_pool", lambda topic, folder: True)
+    monkeypatch.setattr(photo_views, "short", during_lookup)
+    skipped = []
+    with ap.choosing():
+        assert ap.first_ready([first, backup], assets, skipped) is backup
+    assert len(skipped) == 1 and skipped[0][0] == first and skipped[0][1]
+
+
 def test_the_page_says_why_each_picture_does_not_count(assets):
     a_set(assets / "t_rex", "t_rex")
     a_set(assets / "cleopatra", "cleopatra")

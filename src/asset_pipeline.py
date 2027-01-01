@@ -39,8 +39,13 @@ def _load_pool(folder: Path) -> dict:
 def pool_readiness(topic_id: str, assets_dir: Path | None = None, beats=None) -> dict[str, Any]:
     """image_review.readiness of the topic's set as it is now: "ready" is pool_ready's answer, and "pending" an
     approved set whose unchecked photos, screened when a run starts (ensure_pool), could make it ready."""
-    from .image_review import readiness, required_photos
     credits = _load_pool((assets_dir or ASSETS_DIR) / topic_id)
+    return _readiness(credits, beats)
+
+
+def _readiness(credits: dict[str, Any], beats=None) -> dict[str, Any]:
+    """Check readiness against the same picture records used for the other selection rules."""
+    from .image_review import readiness, required_photos
     return readiness(credits.get("images", []), bool(credits.get("reviewed")), need=required_photos(beats))
 
 
@@ -941,6 +946,11 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
                         photo_views.look(topic, folder)
                         if few := photo_views.short(topic, folder):
                             log.info("%s: %s.", topic["id"], few)
+                        # The operator can change the set during either view check.
+                        current = _load_pool(folder)
+                        unseen = missed(current) or fitting.holds(current)
+                        if not unseen and not _readiness(current)["ready"]:
+                            unseen = not_ready_reason(topic["id"], assets_dir)
                 if not unseen:
                     return topic
                 reason = unseen   # rc97: approved just now without what its question asks to see: never by itself

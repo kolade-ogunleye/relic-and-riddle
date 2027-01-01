@@ -731,3 +731,33 @@ def test_caption_only_or_unrelated_scope_leaves_slides_alone(monkeypatch, note):
     all_kept(monkeypatch, note, WORDS)
     payload = {**copy(), "carousel_slides": [{"heading": "Kings", "body": "Three kings."}]}
     notes.check(request(note, "facts"), payload, SHEET)
+
+
+@pytest.mark.parametrize("heading", [
+    "For the caption only:", "For images only:", "For the opening only:",
+    "Slide 3:", "For the first sentence.", "For the cover only", "Images:",
+])
+def test_narrowed_exclusion_on_next_line_defers_to_the_comparison(monkeypatch, heading):
+    words = "These steps reach the water. Kings visited later."
+    note = heading + "\nNo priests, kings or queens."
+    payload = {**copy(words), "caption": "The well."}
+    if heading == "Slide 3:":
+        payload["carousel_slides"] = [{"heading": "Well", "body": "Water."}] * 3
+        reply(monkeypatch, *[item(order=part, line=i, words="Water.", where="slide 3")
+                              for i, part in enumerate(notes.trace_check.sentences(note), 1)])
+    else:
+        all_kept(monkeypatch, note, words)
+    notes.check(request(note, "facts"), payload, SHEET)
+
+
+def test_typed_picture_and_voice_note_still_excludes_banned_subjects(db, monkeypatch):
+    from src import render_note
+
+    note = "Explain the steps. No priests, kings or queens. Show the stepwell."
+    key = render_note.stage(db, "example", note)
+    fb = render_note.consume(db, "example", key)
+    assert fb["reason"] == "pictures"
+    words = "The kings went down these steps."
+    all_kept(monkeypatch, note, words)
+    with pytest.raises(notes.NoteConflict, match="kings"):
+        notes.check(fb, copy(words), SHEET)

@@ -110,7 +110,7 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     if not (request := identity(fb)):
         return
     # An earlier comparison could miss a whole list of excluded subjects.
-    inputs = {"version": 12, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    inputs = {"version": 13, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -204,6 +204,11 @@ _LIST_SCOPE = re.compile(
 
 
 def _excluded_subjects(lines: list[str], copy: dict[str, str]) -> list[str]:
+    # A heading can govern several following sentences. The sentence splitter
+    # removes line breaks, so leave these notes to the whole-note comparison.
+    if any(re.search(r"(?::|\bonly)[.!]?$", _plain(line))
+           or re.match(r"^(?:for|on|in|during|before|after|within)\b", _plain(line)) for line in lines):
+        return []
     issues = []
     targets = {"narration"}
     for raw in reversed(lines):
@@ -429,8 +434,8 @@ def check(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, Any] | N
     if not lines or not copy.get("narration"):
         raise NoteConflict("The final narration or your wording request is missing. No voice was requested.")
     conflicts = _literals(lines, copy, sheet)
-    if fb.get("reason") in ("facts", "hook"):
-        conflicts.extend(_excluded_subjects(lines, copy))
+    # Mixed picture/word notes also reach this point through concerns_words.
+    conflicts.extend(_excluded_subjects(lines, copy))
     # A single clear-cut conflict needs no model. A mixed note can have
     # independent problems to report alongside the literal ones.
     if not conflicts or len(lines) > 1:

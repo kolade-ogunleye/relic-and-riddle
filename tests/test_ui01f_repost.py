@@ -88,6 +88,57 @@ def slots(db, bot):
 
 
 # ------------------------------------------------------------------------------------------------ the rebuild
+def _open_home(bot, command):
+    bot._process_update({"update_id": 90, "message": {"message_id": 800, "text": command,
+                                                      "chat": {"id": 100}, "from": {"id": 7}}}, lambda *a: "")
+    bot.drain()
+
+
+@pytest.mark.parametrize(("command", "screen"), [
+    ("/home", "cstat:"), ("/home@relicandriddle_dev_bot", "rvolder:"), ("/dashboard", "cqueue:"),
+    ("/start", "cstat:"),
+])
+def test_typed_home_replaces_the_previous_screen_and_history_in_the_rebuilt_layout(
+        db, tmp_path, monkeypatch, command, screen):
+    bot, chat = full_layout(db, tmp_path, monkeypatch)
+    old = slots(db, bot)
+    mid = old[1]
+    assert bot.show_navigation_panel(mid, "Older screen", [[{"text": "Home", "callback_data": "cdash:"}]])
+    bot._panel_screen[mid] = screen
+    bot._panel_trail[mid] = ["cdash:", screen]
+    bot._panel_origin[mid] = "cstat:"
+    bot._panel_note[mid] = {"before": "cstat:"}
+    prior = bot._panel_revisions.get(mid, 0)
+    _open_home(bot, command)
+    new = slots(db, bot)
+    assert new == sorted(new) and chat.live() == new and set(old) <= chat.deleted
+    shown = new[1]
+    assert "Older screen" not in chat.messages[shown]["text"]
+    rows = json.loads(chat.messages[shown]["reply_markup"])["inline_keyboard"]
+    assert any(b.get("callback_data") == "cstat:" for row in rows for b in row)
+    assert bot._panel_screen[shown] == "cdash:" and bot._panel_trail[shown] == ["cdash:"]
+    assert shown not in bot._panel_origin and shown not in bot._panel_note
+    assert bot._panel_revisions[shown] > prior
+    assert bot._current_panel(mid) == shown
+    assert 800 in chat.deleted
+
+
+def test_failed_home_rebuild_keeps_the_old_panel_and_automatic_reposts_preserve_it(db, monkeypatch):
+    bot, chat = make_bot(db, monkeypatch)
+    mid = int(db.get_setting("telegram_dashboard_id"))
+    assert bot.show_navigation_panel(mid, "Status before home", [[{"text": "Home", "callback_data": "cdash:"}]])
+    bot._panel_screen[mid] = "cstat:"
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.layout.repost, "held", lambda *a, **kw: True)
+        _open_home(bot, "/home")
+    assert int(db.get_setting("telegram_dashboard_id")) == mid
+    assert mid not in chat.deleted and bot._panel_screen[mid] == "cstat:"
+    bot.layout.rebuild()
+    new = int(db.get_setting("telegram_dashboard_id"))
+    assert new != mid and "Status before home" in chat.messages[new]["text"]
+    assert bot._panel_screen[new] == "cstat:"
+
+
 def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies_in_one_call(db, tmp_path, monkeypatch):
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)

@@ -83,6 +83,8 @@ _OPERATOR = ContextVar("operator_asked", default=False)
 # rc97: a typed command, as it was typed, while it is answered: its message is gone, so an answer that nothing was done
 # gives the text back (TelegramApprovalBot._given_back). None for a tap and for plain words
 _TYPED = ContextVar("typed_command", default=None)
+# Only an explicit Home request changes the screen during a rebuild. Timer and recovery copies keep it.
+_OPEN_HOME = ContextVar("open_dashboard_home", default=None)
 _LEAVES = ContextVar("leaves_once_answered", default=None)   # its message, which goes once the answer is out
 # The edits that carry a message's keyboard: without reply_markup Telegram removes it (rc-dashfix's guard).
 _KEYBOARD_EDITS = frozenset({"editMessageText", "editMessageCaption", "editMessageReplyMarkup"})
@@ -3379,7 +3381,9 @@ class TelegramApprovalBot:
         content = None
         if message_id:
             content = (getattr(self, "_content", {}) or {}).get(self._current_panel(int(message_id)))
-        if name == "dashboard" and getattr(self, "_pending_dashboard", None):
+        if name == "dashboard" and _OPEN_HOME.get() is self:
+            content = None   # build Home below, even when the old dashboard was showing another screen
+        elif name == "dashboard" and getattr(self, "_pending_dashboard", None):
             content = self._pending_dashboard
         if name.startswith("progress:"):
             # an ended run's outcome line (L-4), as recorded on its row: the run's worker edited it, so this process
@@ -3419,6 +3423,14 @@ class TelegramApprovalBot:
                                   self.__dict__.setdefault("_content", {})):
                         if before in cache:
                             cache[int(new)] = cache[before]
+                if name == "dashboard" and _OPEN_HOME.get() is self:
+                    # Only after a successful swap. Old taps and outstanding redraws belong to the previous view.
+                    mid = int(new)
+                    self._panel_screen[mid] = "cdash:"
+                    self._panel_trail[mid] = ["cdash:"]
+                    self._panel_origin.pop(mid, None)
+                    self._panel_note.pop(mid, None)
+                    self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
                 self._panel_media[int(new)] = False
                 copied = self.__dict__.setdefault("_copied", {}).pop(name, None)
                 if copied is not None:
@@ -6869,7 +6881,11 @@ class TelegramApprovalBot:
             if not repeat and clean_chat():
                 # The recovery after a Telegram "Clear history" too: the layout is posted again in order, the
                 # old copies deleted (design §5.3, §6.7).
-                self.layout.rebuild(urgent=True)
+                opening = _OPEN_HOME.set(self)
+                try:
+                    self.layout.rebuild(urgent=True)
+                finally:
+                    _OPEN_HOME.reset(opening)
                 if not self.db.get_setting("telegram_dashboard_id"):
                     self.show_dashboard()
             elif not repeat:

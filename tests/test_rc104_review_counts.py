@@ -52,3 +52,54 @@ def test_a_passing_video_summary_stays_visible_without_creating_a_note():
     detail = review_card.read(review_card.checks(r))
     assert review_card.verdict(r, seen=True).head.endswith("nothing blocks it")
     assert "Check summaries" in detail and summary in detail and "Notes ·" not in detail
+
+
+def _audited(count=15, disputed=0):
+    audits = [{"claim": str(i), "verdict": "untraced" if i < disputed else "traced"} for i in range(count)]
+    return _review({"fact_audits": audits, "consensus_confidence": 100.0})
+
+
+@pytest.mark.parametrize("count,disputed", [(1, 0), (7, 0), (2, 1)])
+def test_source_findings_visible_alongside_claim_score(monkeypatch, count, disputed):
+    lines = [f"{review_card.UNSETTLED} “Claim {i}” (narration) may say more than its source." for i in range(count)]
+    calls = []
+    monkeypatch.setattr(source_warn, "card_lines", lambda *a: calls.append(a) or lines)
+    r = _audited(disputed=disputed)
+    detail = review_card.read(review_card.checks(r))
+    assert len(calls) == 1
+    assert "all in order" not in detail
+    assert f"15 claims checked, {disputed} disputed or hedged (100.0%)" in detail
+    suffix = "s" if count > 1 else ""
+    assert f"Source check flagged {count} sentence{suffix}." in detail
+    assert f"Notes · {count}\n" in detail
+    assert all(detail.count(line) == 1 for line in lines)
+    assert review_card.verdict(r, seen=True).ok
+
+
+@pytest.mark.parametrize("message", [
+    source_warn.NOT_COMPARED, source_warn.NOT_SHOWN, "2 of 10 sentences were not compared with their sources."
+])
+def test_source_comparison_gap_is_not_a_clean_bill_of_health(monkeypatch, message):
+    monkeypatch.setattr(source_warn, "card_lines", lambda *a: ["⚠️ " + message])
+    detail = review_card.read(review_card.checks(_audited()))
+    assert "all in order" not in detail
+    assert "Source check incomplete or unavailable." in detail
+    assert detail.count(message) == 1 and "Notes · 1" in detail
+
+
+def test_warning_and_incomplete_comparison_are_both_visible(monkeypatch):
+    lines = [f"{review_card.UNSETTLED} “Pilgrims came for cooler air.”",
+             "⚠️ 3 of 7 sentences were not compared with their sources."]
+    monkeypatch.setattr(source_warn, "card_lines", lambda *a: lines)
+    detail = review_card.read(review_card.checks(_audited()))
+    assert "Source check flagged 1 sentence." in detail
+    assert "Source check incomplete or unavailable." in detail
+    assert "Notes · 2" in detail
+
+
+@pytest.mark.parametrize("lines", [[], ["🔎 4 sentences compared with their sources: none says more than they do."]])
+def test_clean_or_disabled_source_check_preserves_claim_count(monkeypatch, lines):
+    monkeypatch.setattr(source_warn, "card_lines", lambda *a: lines)
+    detail = review_card.read(review_card.checks(_audited()))
+    assert "Facts: 15 claims checked, all in order (100.0%)" in detail
+    assert "Source check flagged" not in detail and "Source check incomplete" not in detail

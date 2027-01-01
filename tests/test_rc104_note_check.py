@@ -62,6 +62,36 @@ def reply(monkeypatch, *rows):
 
 PICTURED = "Never claim fraud, a proven shortage or that any pictured bundle is empty."
 GENERAL = "Yet often, those wrapped most beautifully contain no animal remains."
+PLACE_ORDER = "No place names in narration or map."
+
+
+@pytest.mark.parametrize("bad", [
+    item("visual", order=PLACE_ORDER, where="", words="", why="A map request."),
+    item(order=PLACE_ORDER, where="title", words="The photographs", why="No place in the title."),
+])
+def test_a_spoken_location_restriction_also_applies_under_pictures(monkeypatch, bad):
+    calls = reply(monkeypatch, bad)
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(PLACE_ORDER), copy("The site is in Egypt."), SHEET)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("verdict,words", [
+    ("kept", "The Egyptians wrapped offerings."),
+    ("clash", "The Egyptians wrapped offerings in Egypt."),
+    ("unclear", "A short distance from Reading."),
+])
+def test_location_language_is_judged_in_context_without_overriding_a_hold(monkeypatch, verdict, words):
+    calls = reply(monkeypatch, item(verdict, order=PLACE_ORDER, words=words, why="Checked in context."))
+    if verdict == "kept":
+        notes.check(request(PLACE_ORDER, reason="facts"), copy(words), SHEET)
+    else:
+        with pytest.raises(notes.NoteConflict, match="Checked in context"):
+            notes.check(request(PLACE_ORDER, reason="facts"), copy(words), SHEET)
+    assert len(calls) == 1
+    system, prompt, _ = calls[0]
+    assert "demonym" in system and "nationalities" in system and "frequency claim" in system
+    assert PLACE_ORDER in prompt and words in prompt
 
 
 @pytest.mark.parametrize("verb", ["claim", "assert"])

@@ -40,7 +40,8 @@ _ORDER = re.compile(
     r"(?:say|state|claim|assert|describe|call|name|mention|phrase|reword|write|spell|narrate|explain|refer to|"
     r"tell the viewer|give no weight|leave out the sentence)\b", re.I)
 _COPY = re.compile(
-    r"\b(?:cover text|closing words|wording|(?:opening sentence|first sentence|last sentence|narration|"
+    r"\b(?:no (?:place|location|country|city) names? in (?:the )?(?:narration|script|voice[- ]?over)|"
+    r"cover text|closing words|wording|(?:opening sentence|first sentence|last sentence|narration|"
     r"voice[- ]?over|(?:carousel )?caption|description|first comment|(?:youtube )?title|slide \d+)"
     r"(?=\s*:|\s+(?:should|must)\s+(?:(?:not|never)\s+)?(?:say|read)\b)|"
     r"(?:change|rewrite|correct|replace|remove|keep|drop|revise|fix|shorten|end|start|open) "
@@ -104,8 +105,8 @@ def before_voice(fb: dict[str, Any], payload: dict[str, Any], sheet: dict[str, A
     """Reuse only a successful check of the same words, evidence, request and saved script."""
     if not (request := identity(fb)):
         return
-    # Earlier decisions could skip a claim about a pictured object as a shot cue.
-    inputs = {"version": 10, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
+    # Earlier decisions could classify a ban on spoken place names as a map-only request.
+    inputs = {"version": 11, "request": request, "copy": trace_check.surfaces(payload), "sheet": sheet}
     if checkpoints.reusable("operator_note", inputs):
         return
     check(fb, payload, sheet)
@@ -246,6 +247,12 @@ unclear. Use visual only for purely non-writing requests about shots, sound or p
 Check the intended meaning, omitted statements, uncertainty, comparisons and every exception.
 'Say' concerns narration. An instruction for a cover, slide, opening or first two sentences is
 limited to that surface or span. Adjoining commands share that scope until it changes.
+A ban on spoken place names is a wording request even when the same sentence mentions a map.
+Check the narration for actual geographic names. A demonym naming people or an adjective of
+origin alone is not a place name. Still enforce any wider ban on nationalities, references
+to origin or specific words. If a name could denote a place in context, report unclear.
+A claim about a business alone does not imply fraud, shortages or a particular motive.
+Require evidence in the copy for each such inference. Check any frequency claim separately.
 A request to show a picture when words occur is a shot cue.
 A restriction on a claim about a pictured object concerns wording. Check for a direct
 identification or an implied one in context, including "this one" or "shown here".

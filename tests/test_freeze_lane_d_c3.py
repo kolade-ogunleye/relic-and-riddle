@@ -83,6 +83,21 @@ def _gaps(plates):
     return [nxt[0] - cur[1] for cur, nxt in zip(ordered, ordered[1:])]
 
 
+def test_a_comma_inside_a_line_keeps_the_gap_and_the_checked_words(tmp_path):
+    """Animal Mummies #122. The tail of the comma touched the next line, reading 1:1."""
+    photo = _photos(tmp_path)[1]
+    g = MultiFormatGenerator()
+    card = {"heading": "SCANNED, NOT UNWRAPPED", "body": "Researchers looked inside the bundles."}
+    for facebook in (False, True):
+        for tight in (False, True):
+            _, lay = g._render_carousel_slide("immersive", photo, photo, card, 2, 7, {}, "", facebook, tight=tight)
+            plates = lay.plates["heading"]
+            assert " ".join(p.text for p in plates) == card["heading"]
+            assert len(_gaps(plates)) == 1 and min(_gaps(plates)) > 0
+            assert min(p.contrast for p in plates) >= 4.5
+            assert not lay.problems()
+
+
 def test_an_accented_second_heading_line_keeps_the_line_gap(tmp_path):
     photo = _photos(tmp_path)[1]
     g = MultiFormatGenerator()

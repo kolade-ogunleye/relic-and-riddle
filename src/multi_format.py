@@ -2171,6 +2171,7 @@ class MultiFormatGenerator:
                                           tier=None if tiers is None else tiers["heading"])
                         if heading.strip() else (None, None))
         _render_state.heading_form = form
+        previous_depth = 0
         for j, line_runs in enumerate(form.runs() if form else ()):
             ch = cap_height(font_h)
             line_text = " ".join(t for t, _ in line_runs)
@@ -2180,8 +2181,12 @@ class MultiFormatGenerator:
                 # lane D cycle 3 (stress realism, reachable on real copy: Gol Gumbaz 'THE WHISPERING / VÁULT'
                 # touched line 1 at 1.58): a second line's accents keep the line gap to the line above, so the
                 # pitch grows by the accent's rise, never the accent into the first line's ink
-                y += accent_rise(d, line_text, font_h)
+                # A comma inside "SCANNED, NOT" hangs below its baseline. Keep the
+                # normal gap between the ink on both lines, including any accent.
+                y += previous_depth + accent_rise(d, line_text, font_h)
             y += ch if j == 0 else round(ch * brand_system.SPEC["lead.display"])
+            depth = d.textbbox((0, 0), line_text, font=font_h, anchor="ls")[3]
+            previous_depth = depth if depth >= ACCENT_RISE_MIN else 0
             x = 0
             for text, role in line_runs:
                 # lander ruling V10 (2026-12-01): the debate slide's heading is a gold LOCKUP on purpose (its payoff run

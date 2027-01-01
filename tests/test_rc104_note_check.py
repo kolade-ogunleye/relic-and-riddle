@@ -60,6 +60,44 @@ def reply(monkeypatch, *rows):
     return calls
 
 
+PICTURED = "Never claim fraud, a proven shortage or that any pictured bundle is empty."
+GENERAL = "Yet often, those wrapped most beautifully contain no animal remains."
+
+
+@pytest.mark.parametrize("verb", ["claim", "assert"])
+def test_a_statement_about_a_picture_cannot_be_skipped_as_a_shot_cue(monkeypatch, verb):
+    note = PICTURED.replace("claim", verb)
+    reply(monkeypatch, item("visual", order=note, where="", words="", why="It mentions a picture."))
+    with pytest.raises(notes.NoteConflict):
+        notes.check(request(note), copy("The bundle shown here contains nothing."), SHEET)
+
+
+def test_recheck_the_scope_of_a_pictured_object_request_before_voice(monkeypatch, tmp_path):
+    from src.checkpoints import Checkpoints
+    instruction = request(PICTURED, reason="facts")
+    payload = copy(GENERAL)
+    saved = tmp_path / "verified_script.json"
+    saved.write_text("saved", encoding="utf-8")
+    stages = Checkpoints(tmp_path)
+    stages.complete("operator_note", {"version": 8, "request": notes.identity(instruction),
+                                      "copy": notes.trace_check.surfaces(payload), "sheet": SHEET}, [saved])
+    calls = reply(monkeypatch, item(order=PICTURED, words=GENERAL, why="No particular object is named."))
+    for _ in range(2):
+        notes.before_voice(instruction, payload, SHEET, stages, saved)
+    assert len(calls) == 1
+    system, prompt, _ = calls[0]
+    assert "pictured object" in system and "general finding" in system
+    assert PICTURED in prompt and GENERAL in prompt
+
+
+@pytest.mark.parametrize("verdict", ["unclear", "clash"])
+def test_specific_object_conflict_still_stops_speech(monkeypatch, verdict):
+    words = "This bundle on screen contains no animal."
+    reply(monkeypatch, item(verdict, order=PICTURED, words=words, why="This identifies the pictured bundle."))
+    with pytest.raises(notes.NoteConflict, match="pictured bundle"):
+        notes.check(request(PICTURED, reason="facts"), copy(words), SHEET)
+
+
 @pytest.mark.parametrize("reason", ["facts", "hook", "cover", "pacing", "pictures", "other", "sound", "voice", ""])
 @pytest.mark.parametrize("text", [NOTE, "Weight: do not say 1,200 short tons.",
                                   "Please mention Paris.", "Don't call the heads masks.",

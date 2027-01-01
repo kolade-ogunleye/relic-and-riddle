@@ -356,6 +356,8 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             "",
             "⏳ It is being made now." if t["id"] == busy else f"It is not in the queue: {html.escape(where)}.",
         ]
+        if t["id"] != busy and (shortage := topic_intake.last_picture_shortage(db, t["id"])):
+            lines.append("⚠️ " + shortage)
         back = t["id"] in {r["id"] for r in restorable(db)}
         if back and t.get("times_published"):
             lines.append("A video of it went out already. Back in the queue, it gets a new one.")
@@ -394,6 +396,10 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
                       "start it."]
         else:
             lines += ["", "🟢 <b>Ready.</b>"]
+        if state.need and state.have == state.need and not state.pending:
+            lines.append(f"⚠️ Only the minimum of {state.need} pictures. The final edit may need more.")
+        if t["id"] != busy and (shortage := topic_intake.last_picture_shortage(db, t["id"])):
+            lines.append("⚠️ " + shortage)
         lines.append("The video comes to you for review; nothing goes out without your yes.")
         if (seconds := _usual()) is not None:
             lines.append(f"It takes about {round(seconds / 60)} minutes.")

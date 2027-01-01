@@ -125,6 +125,7 @@ class PictureCard:
         """The topic's page: (its blocks, its buttons)."""
         from .control import documentary_photos
         from .telegram_images import fetch_hold, review_digest, subject_line, topic_ref
+        from .topic_intake import last_picture_shortage
 
         ref, folder, need = topic_ref(topic["id"]), self._folder(topic), required_photos()
         try:
@@ -136,9 +137,12 @@ class PictureCard:
                 *self._top(topic, "⚠️ The record of its pictures cannot be read, so nothing can be changed here.")
             ], [[BACK, HOME]]
         notes = [notice] if notice else []
+        making = self._making(topic)
+        if not making and not view.get("views") and (shortage := last_picture_shortage(self.db, topic["id"])):
+            notes.append("⚠️ " + shortage)
         small = [subject_line(topic["id"], topic["serial"])[0], fetch_hold(topic["id"])]
         if not listed:
-            return [*self._top(topic, *notes, f"No pictures yet. A video needs {need}.", *small)], [
+            return [*self._top(topic, *notes, f"No pictures yet. A video needs {need} at minimum.", *small)], [
                 *self._doors(topic, ref, lead=True),
                 [BACK, HOME],
             ]
@@ -147,7 +151,7 @@ class PictureCard:
         pages = -(-len(listed) // PER_PAGE)
         page = min(max(int(view.get("page") or 0), 0), pages - 1)
         view["page"], view["set"] = page, review_digest(folder, drawing=True)
-        making, yours, missing = self._making(topic), picture_set.approved(data), max(0, need - on)
+        yours, missing = picture_set.approved(data), max(0, need - on)
         lent = yours and bool(missing) and on + people >= need  # an automatic video takes those with people too
         if making:
             state = "🎬 " + MAKING
@@ -161,11 +165,13 @@ class PictureCard:
             topic,
             " · ".join(
                 x
-                for x in (f"{on} used", f"a video needs {need}", f"page {page + 1} of {pages}" if pages > 1 else "")
+                for x in (f"{on} used", f"a video needs {need} at minimum",
+                          f"page {page + 1} of {pages}" if pages > 1 else "")
                 if x
             ),
             *notes,
             state,
+            "⚠️ The final edit may need more distinct pictures." if on == need and not making else "",
         )
         if people:
             them = "it" if people == 1 else "them"

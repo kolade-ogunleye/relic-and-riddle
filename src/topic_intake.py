@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -86,6 +87,34 @@ class Intake:
 
 
 # ------------------------------------------------------------------ pictures
+
+def last_picture_shortage(db, topic_id: str) -> str:
+    """Show the last Reel's actual count, never use it as a requirement for a new cut.
+
+    Read only the newest Reel for this topic. A later attempt supersedes an older
+    failure even when both started in the same second. rc103 recorded the numbers
+    in scene_planner.coverage_refusal, before any retry could replace the plan.
+    """
+    with db._conn() as conn:
+        row = conn.execute(
+            "SELECT status, error FROM runs WHERE topic_id=? AND content_format='reel' "
+            "ORDER BY rowid DESC LIMIT 1", (topic_id,)
+        ).fetchone()
+    if not row or row[0] != "failed":
+        return ""
+    error = str(row[1] or "")
+    if not error.startswith("MissingAssetsError: Reel photo coverage: "):
+        return ""
+    counts = re.search(r"\. The photo set is too thin \(([0-9]{1,4}) distinct photos for "
+                       r"([0-9]{1,4}) photo beats\)", error.partition(" What to do:")[0])
+    if not counts:
+        return ""
+    have, shots = map(int, counts.groups())
+    if have >= shots:
+        return ""
+    return (f"The last Reel stopped with {have} distinct photos for {shots} shots. "
+            "Check for more matching pictures before retrying.")
+
 
 def _when(value: object) -> datetime | None:
     try:

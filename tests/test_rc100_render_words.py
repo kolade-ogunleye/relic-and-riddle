@@ -107,8 +107,8 @@ def test_reused_work_names_its_topic(world):
 @pytest.mark.parametrize("named, offered", [(True, False), (True, True), (False, False)])
 def test_only_a_topic_you_named_never_becomes_another(db, tmp_path, monkeypatch, named, offered):
     from src.fact_sheet import FactStarvedTopicError
-    from tests.test_tg_g9_notices import _coordinator, _rows
-    coord = _coordinator(db, tmp_path, monkeypatch)
+    from tests.test_tg_g9_notices import _coordinator_with_backups, _rows
+    coord = _coordinator_with_backups(db, tmp_path, monkeypatch)
     made = []
 
     def starve(topic, *a, **k):

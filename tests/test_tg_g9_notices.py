@@ -216,9 +216,22 @@ def test_qf185_a_release_refusal_and_the_weekly_policy_report_are_two_records(db
     assert "unsigned tag" in release["body"]
 
 
+def _coordinator_with_backups(db, tmp_path, monkeypatch):
+    from test_r3_fixes_b import _photo_set
+
+    from src import asset_pipeline, config
+    # ensure_pool is stubbed but automatic selection reads the actual set again before committing to it.
+    root = tmp_path / "assets"
+    monkeypatch.setattr(asset_pipeline, "ASSETS_DIR", root)
+    monkeypatch.setattr(config, "ASSETS_DIR", root)
+    for tid in ("02_topic", "03_topic"):
+        _photo_set(root / tid, 10)
+    return _coordinator(db, tmp_path, monkeypatch)
+
+
 def test_qf185_two_fact_starved_topics_are_two_records_each_with_its_own_cause(db, tmp_path, monkeypatch):
     from src.fact_sheet import FactStarvedTopicError
-    coord = _coordinator(db, tmp_path, monkeypatch)
+    coord = _coordinator_with_backups(db, tmp_path, monkeypatch)
 
     def starve(topic, *a, **k):
         raise FactStarvedTopicError(f"only 2 verified facts for {topic['id']}")

@@ -305,10 +305,13 @@ def test_the_target_is_yours_and_none_is_as_before(play):
     assert stock.target(sim.db) == 0 and not stock.full(sim.db) and stock.line(sim.db) == ""
     stock.set_target(sim.db, "3")
     assert stock.target(sim.db) == 3
-    stock.set_target(sim.db, "5")   # not one of them
+    stock.set_target(sim.db, "4")   # not one of them
     assert stock.target(sim.db) == 3
+    stock.set_target(sim.db, "5")
+    assert stock.target(sim.db) == 5
+    stock.set_target(sim.db, "3")
     sim.db.set_setting(stock.TARGET, "")
-    assert stock.target(sim.db) == 3   # as installed
+    assert stock.target(sim.db) == 5   # as installed
     sim.autopilot.switch(sim.db, False)
     assert stock.target(sim.db) == 0
 

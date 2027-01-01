@@ -9,6 +9,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from . import config
@@ -23,26 +24,15 @@ IN_FIVE = 3
 
 # The first that says something wins: "Myth Put to the Test" is a myth whatever its title is about, a fossil is nature
 # before it is a riddle, and only what nothing else claims is a place or an object.
-_WORDS = [(name, re.compile(rf"\b(?:{words})\b", re.IGNORECASE)) for name, words in (
-    (CODES, r"codes?|cod(?:ed|ex)|ciphers?|cryptic|secret letters?|scripts?|syllabary|alphabet|hieroglyphs?|"
-            r"document detective|word detective|hidden symbols?|manuscripts?|librar(?:y|ies)|scrolls?|enigma machine"),
-    (MYTHS, r"myths?|mythical|legends?|legendary|folklore|lost wonders?|ghosts?|haunted|curses?|monsters?|"
-            r"unicorns?|dragons?|fountain of youth|vampires?|witch(?:es)?"),
-    (NATURE, r"fossils?|dinosaurs?|species|geolog\w+|forces? of nature|volcan\w+|living fossil|animals? that|meteor\w*|"
-             r"asteroids?|natural|\w{3,}(?:saurus|raptor)|mammoths?|whales?|rainforest"),
-    (EVENTS, r"events?|expeditions?|disasters?|disappearances?|plague|heists?|declassified|incidents?|warfare|naval|"
-             r"battles?|shipwrecks?|floods?|sieges?|eruption|operation|paradox"),
-    (ART, r"art|arts|paintings?|painted|portraits?|masterpieces?|statues?|sculptures?|frescoe?s?|mosaics?|geoglyphs?|"
-          r"murals?|busts?"),
-    (PEOPLE, r"forensics?|medicine|graves?|relics? of a night|biograph\w+|royal lives|inventors?|queens?|kings?|"
-             r"emperors?|empress|pharaohs?|presidents?|he|she|his|her|who"),
-    (OBJECTS, r"relics?|metals?|metallurgy|materials?|mechanisms?|inventions?|weapons?|treasures?|swords?|machines?|"
-              r"computers?|cups?|crowns?|thrones?|maps?|globes?|coins?|symbols?|batter(?:y|ies)|curiosit(?:y|ies)|"
-              r"cartographic|astronomical|microscopic|industry|mummies|detectors?|devices?|engines?|jewels?|eggs?|"
-              r"lost engineering|submarine|museum mistake"),
-    (PLACES, r"cit(?:y|ies)|sites?|civili[sz]ations?|megaliths?|temples?|monuments?|chambers?|subterranean|"
-             r"architectur\w+|engineering|infrastructure|monaster(?:y|ies)|islands?|pyramids?|walls?|tombs?|caves?|"
-             r"quarr(?:y|ies)|castles?|churches|cathedrals?|prehistoric|acoustic|wonders?|defen[cs]e|transport|house"))]
+def _category_words() -> list[tuple[str, re.Pattern[str]]]:
+    path = Path(__file__).resolve().parents[1] / "data" / "topics" / "category_words.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if Counter(r["category"] for r in rows) != Counter(CATEGORIES):
+        raise ValueError("Expected each category once in category_words.json")
+    return [(r["category"], re.compile(rf"\b(?:{r['terms']})\b", re.IGNORECASE)) for r in rows]
+
+
+_WORDS = _category_words()
 
 
 # the fields of the list of ideas (data/topics/ideas.json); "science" says nothing of what is to be seen

@@ -152,7 +152,8 @@ def due(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _ask(topic: dict[str, Any], folder: Path, images: list[dict[str, Any]], digests: dict[str, str]) -> dict[int, str]:
     from . import commons
     mark = prompt_fence.new_token()
-    content: list[dict] = [{"type": "text", "text": f"Topic: {topic.get('title', topic['id'])}\n"
+    title = prompt_fence.fence("topic", topic.get("title", topic["id"]), mark)
+    content: list[dict] = [{"type": "text", "text": f"Topic: {title}\n"
                             f"{prompt_fence.fence_note(mark)}\n\nPictures:"}]
     for i, im in enumerate(images, 1):
         raw = (folder / im["file"]).read_bytes()

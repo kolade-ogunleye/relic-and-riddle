@@ -179,12 +179,13 @@ def test_a_topic_you_put_back_or_moved_to_the_front_starts_afresh(db, world):
 
 def test_the_queue_takes_a_topic_that_just_crashed_last(db, world):
     from src.telegram_bot import INTERRUPTED_ERROR
-    now = datetime.now(UTC)
-    first = db.ranked_topics()[0]["id"]
-    recovery.note(db, fail(db, INTERRUPTED_ERROR, first, topic="queued", at=now), now)
-    assert db.ranked_topics()[-1]["id"] == first
+    first = db.ranked_topics(NOW)[0]["id"]
+    recovery.note(db, fail(db, INTERRUPTED_ERROR, first, topic="queued", at=NOW), NOW)
+    assert db.ranked_topics(NOW)[-1]["id"] == first
     autopilot.switch(db, False)
-    assert db.ranked_topics()[0]["id"] == first
+    # Manual scheduling also rests a crashed topic for twelve hours, then restores its priority.
+    assert db.ranked_topics(NOW + recovery.CRASH_REST - timedelta(seconds=1))[-1]["id"] == first
+    assert db.ranked_topics(NOW + recovery.CRASH_REST + timedelta(seconds=1))[0]["id"] == first
 
 
 def test_a_failed_new_version_is_made_again_with_your_reason(db, world):

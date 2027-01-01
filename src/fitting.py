@@ -140,7 +140,8 @@ def _ask(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]]) -
     """{place in `images`: its answers}, {} when no model could look."""
     from . import commons
     mark = prompt_fence.new_token()
-    content: list[dict] = [{"type": "text", "text": f"Topic: {topic.get('title', topic['id'])}\n"
+    title = prompt_fence.fence("topic", topic.get("title", topic["id"]), mark)
+    content: list[dict] = [{"type": "text", "text": f"Topic: {title}\n"
                             f"{prompt_fence.fence_note(mark)}\n\nPictures:"}]
     for i, img in enumerate(images, 1):
         caption = prompt_fence.safe_caption(commons.caption(img))

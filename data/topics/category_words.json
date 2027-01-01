@@ -1,0 +1,34 @@
+[
+  {
+    "category": "codes",
+    "terms": "codes?|cod(?:ed|ex)|ciphers?|cryptic|secret letters?|scripts?|syllabary|alphabet|hieroglyphs?|document detective|word detective|hidden symbols?|manuscripts?|librar(?:y|ies)|scrolls?|enigma machine"
+  },
+  {
+    "category": "myths",
+    "terms": "myths?|mythical|legends?|legendary|folklore|lost wonders?|ghosts?|haunted|curses?|monsters?|unicorns?|dragons?|fountain of youth|vampires?|witch(?:es)?"
+  },
+  {
+    "category": "nature",
+    "terms": "fossils?|dinosaurs?|species|geolog\\w+|forces? of nature|volcan\\w+|living fossil|animals? that|meteor\\w*|asteroids?|natural|\\w{3,}(?:saurus|raptor)|mammoths?|whales?|rainforest"
+  },
+  {
+    "category": "events",
+    "terms": "events?|expeditions?|disasters?|disappearances?|plague|heists?|declassified|incidents?|warfare|naval|battles?|shipwrecks?|floods?|sieges?|eruption|operation|paradox"
+  },
+  {
+    "category": "art",
+    "terms": "art|arts|paintings?|painted|portraits?|masterpieces?|statues?|sculptures?|frescoe?s?|mosaics?|geoglyphs?|murals?|busts?"
+  },
+  {
+    "category": "people",
+    "terms": "forensics?|medicine|graves?|relics? of a night|biograph\\w+|royal lives|inventors?|queens?|kings?|emperors?|empress|pharaohs?|presidents?|he|she|his|her|who"
+  },
+  {
+    "category": "objects",
+    "terms": "relics?|metals?|metallurgy|materials?|mechanisms?|inventions?|weapons?|treasures?|swords?|machines?|computers?|cups?|crowns?|thrones?|maps?|globes?|coins?|symbols?|batter(?:y|ies)|curiosit(?:y|ies)|cartographic|astronomical|microscopic|industry|mummies|detectors?|devices?|engines?|jewels?|eggs?|lost engineering|submarine|museum mistake"
+  },
+  {
+    "category": "places",
+    "terms": "cit(?:y|ies)|sites?|civili[sz]ations?|megaliths?|temples?|monuments?|chambers?|subterranean|architectur\\w+|engineering|infrastructure|monaster(?:y|ies)|islands?|pyramids?|walls?|tombs?|caves?|quarr(?:y|ies)|castles?|churches|cathedrals?|prehistoric|acoustic|wonders?|defen[cs]e|transport|house"
+  }
+]

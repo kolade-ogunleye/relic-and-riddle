@@ -494,9 +494,12 @@ def test_what_the_last_blocked_ones_stop_is_said_on_status_and_your_decision_end
 
 
 @pytest.mark.parametrize("by_itself", [True, False])
-def test_a_topic_that_crashed_is_not_made_again_at_once(db, by_itself):
+def test_a_topic_that_crashed_is_not_made_again_at_once(db, by_itself, monkeypatch):
     if by_itself:
+        # The daemon records the running release at startup. A crash *before* a new release is parked.
+        monkeypatch.setattr("src.release_info.release_label", lambda: "v1.0.0-rc104")
         db.set_setting(autopilot.LIVE, "1")
+        recovery.release_seen(db, datetime.now(UTC) - timedelta(minutes=1))
     first = db.ranked_topics()[0]["id"]
     db.create_run("run_x", first)
     db.update_run("run_x", "failed", error=INTERRUPTED_ERROR)
@@ -504,6 +507,7 @@ def test_a_topic_that_crashed_is_not_made_again_at_once(db, by_itself):
         conn.execute("UPDATE topics SET status = 'queued', last_run_id = 'run_x' WHERE id = ?", (first,))
     if by_itself:
         recovery.sweep(db)   # the launcher does so before the next run chooses (main.production_run)
+        assert recovery.record(db, first)["state"] == recovery.AGAIN
     ranked = db.ranked_topics()
     assert ranked[-1]["id"] == first and ranked[-1]["resting"]
     if not by_itself:

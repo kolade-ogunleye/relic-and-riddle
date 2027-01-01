@@ -1138,9 +1138,9 @@ def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
     except (TypeError, ValueError):
         return 0
     expired = batch_expired(db)
-    # A decided episode also has a deadline. Old, unbound manual entries have no batch clock.
+    # Undated batches expire too. Ordinary manual entries have no batch clock.
     keep = [row for row in queued if not (
-        (row.get("batch") and started and expired) or
+        (row.get("batch") and expired) or
         ("review_batch" in row and (expired or row["review_batch"] != started)))]
     try:
         left = max(0, int(raw or 0)) if expired else 0

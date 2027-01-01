@@ -155,6 +155,23 @@ def test_expiry_includes_the_queued_review_and_preserves_manual_order(batch, lef
     assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
 
 
+@pytest.mark.parametrize("started", [None, ""])
+@pytest.mark.parametrize("left", [0, 2])
+def test_undated_batch_cannot_starve_manual_work_or_block_replacement(db, started, left):
+    from src import control
+    if started is not None:
+        db.set_setting(main.BATCH_STARTED_KEY, started)
+    assert db.get_setting(main.BATCH_STARTED_KEY) == started
+    db.set_setting("produce_remaining", str(left))
+    manual = [{"resume": "one"}, {"resume": "two"}]
+    db.set_setting(main.MANUAL_QUEUE_KEY, json.dumps([{"batch": True}, *manual]))
+    assert control.startable_manual_run(db) == manual[0]
+    assert json.loads(db.get_setting(main.MANUAL_QUEUE_KEY)) == manual
+    assert db.get_setting("produce_remaining") == "0"
+    assert main.end_expired_batch(db) == 0
+    assert "Producing" in main.reserve_batch(db, 2, lambda: "started", lambda: None)
+
+
 @pytest.mark.parametrize("decision", ["approved", "rejected"])
 def test_an_expired_decided_job_leaves_the_manual_version_first(batch, decision):
     db = batch.db

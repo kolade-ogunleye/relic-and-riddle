@@ -81,7 +81,10 @@ def gaps(topic: Row, folder: Path, verdicts: list[Row], photos: list[Row], order
     # Give a sourced, protected sentence its first choice. A flexible one can go back to the writer.
     needed.sort(key=lambda v: not (v.get("protected") and v.get("sourced")))
     try:
-        available = picture_sources.own(folder, {p["file"] for p in photos}) if ready is None else ready
+        # A reserve may already illustrate a named sentence. Count it against the portrait
+        # limit without offering uncited reserve pictures to any other line.
+        files = {p["file"] for p in photos}
+        available = picture_sources.own(folder, files, claimed & files) if ready is None else ready
         unclaimed, paths = _available(folder, claimed, available)
     except picture_sources.ERRORS as exc:
         raise MissingAssetsError(UNVERIFIED) from exc

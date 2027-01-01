@@ -408,3 +408,39 @@ def test_before_voice_reserve_and_pinned_portraits_share_the_limit(tmp_path, pin
     assert gaps(MARY, tmp_path, verdicts, images, orders, ready=ready) == [missing[-1]]
     images[8]["vision_review"]["reason"] = "Wide view of the whole castle from outside."
     assert not gaps(MARY, tmp_path, verdicts, images, orders, ready=ready)
+
+
+@pytest.mark.parametrize("pin", [False, True])
+def test_writer_counts_only_cited_reserve_portraits(assets, monkeypatch, pin):
+    from src import picture_sources, picture_supply
+
+    folder = assets / "mary"
+    make(folder, "mary", 10)
+    data = load_credits(folder)
+    photos = data["images"]
+    for row in photos[5:]:
+        row["vision_review"].update(portrait=False, reason="A close detail of a door.")
+    data.update(reviewed=True, reviewed_by="operator")
+    save_credits(folder, data)
+    reserve, = image_review.reserve_photos(photos)
+    primary = [row for row in photos if row["file"] != reserve["file"]]
+    files = {row["file"] for row in photos}
+    usable = picture_sources.own(folder, files)
+    assert len(usable) == 9 and reserve["file"] not in usable
+    primary.sort(key=lambda row: not photo_views.likeness(row))
+    numbers = [1, 2, 3, 10, 5, 6, 7, 8]
+    verdicts = [{"sentence": line, "kind": "shown", "photo": n}
+                for line, n in zip(LINES, numbers, strict=False)]
+    orders = {}
+    if pin:
+        verdicts[3].update(kind="unshown", photo=None)
+        orders[LINES[3]] = folder / reserve["file"]
+    flexible = {"sentence": LINES[-1], "kind": "unshown", "visual": "kind_of_thing"}
+    verdicts.append(flexible)
+    monkeypatch.setattr(picture_supply, "enabled", lambda: True)
+    assert picture_supply.rewrite([], MARY, folder, verdicts, [*primary, reserve], orders) == [flexible]
+    # A reserve on file but never assigned to a sentence cannot consume a slot or supply a fallback.
+    verdicts[3].update(kind="shown", photo=9)
+    assert not picture_supply.rewrite([], MARY, folder, verdicts, [*primary, reserve], {})
+    verdicts[3].update(kind="shown", photo=4)
+    assert picture_supply.rewrite([], MARY, folder, verdicts, [*primary, reserve], {}) == [flexible]

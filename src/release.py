@@ -1097,6 +1097,10 @@ def check_problems(check, key: str = "detail", surface: str = "") -> list:
     # A file is named, not its whole path (asset_rights lists the files still awaiting review), and as the operator
     # knows it: a photo by its /photos sheet number, a slide or frame by its name, never a host path (r5 item 6)
     from .asset_names import operator_text
+    if check.get("name") in ("graphic_contrast", "graphic_colour_vision"):
+        # Only a measured redraw named by drawing() above. Keep URLs and the release record intact.
+        redraw = r"(?<![^\s(])(graphic_[a-z][\w-]*)\.(?:beat\d+|x\d+(?:\.\d+)?)(?=\.jpg \()"
+        found = [re.sub(redraw, r"\1", f) for f in found]
     found = [operator_text(Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f)
              for f in found]
     return [hold_advice.for_surface(f, surface) for f in found if f] or ["no detail recorded"]

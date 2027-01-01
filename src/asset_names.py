@@ -147,8 +147,6 @@ def operator_text(text: Any, topic_dir: Path | None = None) -> str:
     topic_dir = topic_dir if topic_dir is not None else _TOPIC.get()
     # A path: only the file (or folder) it ends with; the rules below then name the file
     said = ABSOLUTE_PATH.sub(_path_tail, said)
-    # The release record keeps the exact redraw filename. Its actual screen time comes from the master.
-    said = re.sub(rf"\b(graphic_[a-z][\w-]*)\.(?:beat\d+|x\d+(?:\.\d+)?)(?=\.(?:mp4|{IMAGE})\b)", r"\1", said)
     namer = photo_namer(topic_dir) if PHOTO_FILE.search(said) else None
 
     # "Carousel slide 1 (carousel_slide_01.jpg)": the words before it already name the file, so it goes. A graphic's

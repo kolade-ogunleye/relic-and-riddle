@@ -51,6 +51,14 @@ def test_a_missing_record_does_not_invent_a_place(tmp_path, measured):
     assert note["status"] == "pass" and "1.41:1 under tritanopia" in note["detail"]
 
 
+def test_the_redraw_name_cannot_rewrite_a_link_or_a_commons_title():
+    from src.asset_names import operator_text
+
+    link = '<a href="https://example.invalid/graphic_map.beat4.jpg">File:graphic_map.beat4.jpg</a>'
+    assert operator_text(link) == link
+    assert release.check_problems({"name": "graphic_contrast", "detail": link}) == [link]
+
+
 def test_the_blocking_colour_check_keeps_both_video_appearances(tmp_path, monkeypatch):
     monkeypatch.setattr(colour_vision, "_CACHE", {})
     monkeypatch.setattr(colour_vision, "check", lambda *args: {

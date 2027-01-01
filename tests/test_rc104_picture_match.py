@@ -396,6 +396,7 @@ def test_an_island_map_cannot_show_a_land_connection(tmp_path, monkeypatch, crop
     "Map depicting the Island of California.",
     "Historic terrestrial globe showing California represented as an island.",
     "Sea chart showing New Granada and California as an island.",
+    "Map by Nicolas de Fer Showing California as an Island.",
 ])
 def test_a_specific_contradiction_in_the_archive_vetoes_the_positive_look(reason):
     from src import picture_match as pm
@@ -409,6 +410,11 @@ def test_a_specific_contradiction_in_the_archive_vetoes_the_positive_look(reason
     "Map showing Baja connected instead of depicting California as an island.",
     "Map showing California as an island? No.",
     "Map not showing California as an island.",
+    "Map by Nicolas de Fer Not Showing California as an Island.",
+    "Map by Kino NOT depicting the Island of California.",
+    "Map by Kino Never Depicting California as an Island.",
+    "Map by Kino Without Showing California as an Island.",
+    "Map by Kino Disputing A Chart Showing California as an Island.",
     "Map correcting an earlier chart showing California as an island.",
     "Map that stopped showing California as an island.",
     "Map mistakenly described as showing California as an island.",

@@ -80,12 +80,15 @@ _LAND_MAP = re.compile(
     r"(?:, correcting (?:earlier|global) maps)?[.!]?", re.I)
 # Keep a direct depiction separate from a description of what a different
 # chart got wrong. Permit a byline and date, not a free-form intervening clause.
-_NAME = r"(?-i:[A-Z][\w-]*(?: (?:de|van|von|[A-Z][\w-]*)){0,4})"
+# These are the bylines in this collection. Guessing which words form an
+# unfamiliar name can absorb a negation in a title-cased description.
+_BYLINE = (r"(?:Nicolas de Fer|Joan Vinckeboons|Pieter Goos|Father Grégoire|"
+           r"Nicolas Sanson|Vincenzo Coronelli|(?:Eusebio (?:Francisco )?)?Kino)")
 _ISLAND_MAP = re.compile(
-    rf"(?:close-up view of )?(?:{_NAME}['’]s )?"
+    rf"(?:close-up view of )?(?:{_BYLINE}['’]s )?"
     r"(?:(?:historic|late|early|manuscript|sea|terrestrial|[0-9]{4}|\d{1,2}th-century) ){0,4}"
     r"(?:map|globe|chart)(?: of California(?: and New Mexico)?)?"
-    rf"(?: by {_NAME})? (?:showing|depicting|shows|depicts) "
+    rf"(?: by {_BYLINE})? (?:showing|depicting|shows|depicts) "
     r"(?:(?:New Mexico, Florida,|New Granada) and )?(?:the Island of California|"
     r"(?:Baja )?California (?:represented )?as an island"
     r"(?: separated (?:from the mainland|by the Mar Vermejo))?)\.?", re.I)

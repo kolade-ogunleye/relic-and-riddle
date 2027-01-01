@@ -271,6 +271,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/publication_lock.py` | OS-owned publication locks: process exit releases ownership, never a timer. |
 | `src/publishable.py` | What one Approve publishes, as the exact strings each platform receives (QF-43). |
 | `src/publisher.py` | Reel publishing with safe failover. |
+| `src/reel_history.py` | Checks the original Facebook and Instagram Reel upload for a late receipt. It never resends the Reel or changes the publishing decision. |
 | `src/queue_page.py` | 📋 Queue, a topic's page, Set aside; what the waiting topics wait for and what the next night does |
 | `src/raster.py` | One antialiased path for drawn geometry (QF-26): land and borders, scale silhouettes, strata, bars and rules. |
 | `src/reconstruction.py` | A reconstruction exception requires a structured pre-voice verdict for the sentence the beat is spoken in, placed on the beat by word position. |

@@ -380,6 +380,8 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
             return None, "enough finished videos are ahead"
         if made(db, now) and not stock.wanted(db):
             return None, "today has its video"
+        if why := stock.none_passes(db):
+            return None, why
         if made(db, now) and _disk_short():
             return None, "the disk is nearly full"
         if waits := provider_waits(db, now):

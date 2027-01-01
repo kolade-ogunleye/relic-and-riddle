@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import anniversaries, config, topic_intake
+from . import anniversaries, config, topic_intake, variety
 from .telegram_ui import BUTTON_LIMIT, HOME
 
 PAGE = 8  # topics a page: two rows of numbers
@@ -284,7 +284,7 @@ def page(
         lines += ["", f"⏳ <b>{html.escape(name(making, 40))}</b> is being made"]
         end_expired_batch(db)
         if left := batch_remaining(db):
-            lines.append(f"{left} more start{'s' if left == 1 else ''} after it, each after your decision")
+            lines.append(f"{left} more start{'s' if left == 1 else ''} after it")
     if held := batch_waits(db):   # rc102
         lines += ["", held]
     lines += [""] if shown else []
@@ -368,10 +368,10 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
 
     rest = rest_until(db, t["id"])   # its run has just stopped: the others go first, wherever you had moved it
     front = (t.get("priority") or 0) > 0 and not rest
-    lines.append("In the queue" + (" · moved to the front" if front else ""))
+    lines.append("In the queue" + (" · moved to the front" if front else "") + f" · about {variety.category(t)}")
     blocked = "" if state is None else render_blocker(db, t, assets_dir)
     missed = state is not None and state.kind == topic_intake.MISSED  # a run you start takes it, none by itself
-    can = state is not None and (state.pictures_ready or missed) and not hold and not blocked
+    can = state is not None and (state.pictures_ready or missed or state.pending) and not hold and not blocked
     if state is None:
         from .control import COUNTING_POOLS
 
@@ -389,6 +389,9 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
                 "🟡 <b>Its pictures are ready, its facts are not proven.</b> A run looks them up first; with too "
                 "few it stops, and nothing is made.",
             ]
+        elif state.pending:
+            lines += ["", f"🟡 <b>{html.escape(state.why)}.</b> The bot looks at them by itself, or first when you "
+                      "start it."]
         else:
             lines += ["", "🟢 <b>Ready.</b>"]
         lines.append("The video comes to you for review; nothing goes out without your yes.")

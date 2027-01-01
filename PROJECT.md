@@ -197,6 +197,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/image_presentation.py` | Explicit essential-photo exceptions, bound to bytes and inherited by derivatives. |
 | `src/image_quarantine.py` | Pre-render quarantine for generated illustrations (the illustration tier, src/image_gen.py). |
 | `src/image_review.py` | Merit-based review of a topic's photo pool, so an unavailable operator never blocks production. |
+| `src/fitting.py` | rc104: whether a picture of a set counts toward a video (no extremist symbol, nudity, gore or cartoon, clear at a glance) and whether one can open it. |
 | `src/image_rights.py` | Recorded image-rights bases |
 | `src/image_upload.py` | Durable, per-operator image upload prompts. |
 | `src/improve.py` | Continuous audit and improvement. |
@@ -275,6 +276,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
 | `src/standstill.py` | Whether the channel is about to stand still, whatever the reason (rc98): one ring a day while no Reel is booked and none is coming. |
 | `src/stock.py` | A stock of finished videos (rc98): how many are ahead, whether another run is wanted, and which reviews are kept open. |
+| `src/variety.py` | rc104: what each topic is about (eight categories) and an order of the queue that mixes them. |
 | `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
 | `src/rehearsal.py` | rc98: every post is rehearsed with its slot's own code before its review and each night of the week before; nothing is sent or changed. |

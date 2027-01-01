@@ -98,7 +98,7 @@ def held(db: Any, now: datetime | None = None) -> str:
         return f"its ${config.DAY_WORKER_USD:.2f} for today are used"
     if why := autopilot.money(db, now, lambda: False, ROOM_USD):   # it needs no voice
         return why
-    if cadence.ready_topics(db)[0] >= topic_intake.FILL_UNTIL:
+    if cadence.ready_topics(db)[0] >= topic_intake.FILL_UNTIL and _to_judge(db, day) is None:
         return f"{topic_intake.FILL_UNTIL} topics are ready"
     return ""
 
@@ -123,6 +123,23 @@ def step(db: Any, sheet: Sheet, now: datetime | None = None) -> str:
     return did
 
 
+def _to_judge(db: Any, day: dict[str, Any]) -> dict[str, Any] | None:
+    """The next topic with pictures to look at, those the queue takes first before the others: rc104 asks of a ready set
+    too whether each picture counts (src/fitting.py), before a run takes it."""
+    from . import topic_intake
+    from .db import QueueEmpty
+    try:
+        rows = [t for t in db.ranked_topics() if t["status"] == "queued" and t["id"] not in day["looked"]]
+    except QueueEmpty:
+        return None
+    ready = [t for t in rows if topic_intake.pictures(t["id"]).pictures_ready]
+    for some in (ready, [t for t in rows if t not in ready]):
+        judged, unchecked = topic_intake.to_look_at(some)
+        if topic := next(iter([*judged, *unchecked]), None):
+            return topic
+    return None
+
+
 def _waiting(db: Any) -> list[dict[str, Any]]:
     from . import topic_intake
     from .db import QueueEmpty
@@ -139,13 +156,11 @@ def _name(topic: dict[str, Any]) -> str:
 
 def _look(db: Any, now: datetime) -> str:
     from . import asset_pipeline as ap
-    from . import topic_intake
     from .image_review import review_pool
     if not fits(ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO, now):
         return ""
     day = today(db, now)
-    judged, unchecked = topic_intake.to_look_at([t for t in _waiting(db) if t["id"] not in day["looked"]])
-    topic = next(iter([*judged, *unchecked]), None)
+    topic = _to_judge(db, day)
     if topic is None:
         return ""
     _keep(db, now, looked=[*day["looked"], topic["id"]])
@@ -199,7 +214,7 @@ def _search(db: Any, now: datetime) -> str:
     try:
         with ap.stop_when(lambda: _ends(db)):
             ready = ap.ensure_pool(topic, refresh=True)
-        found = "its pictures are ready" if ready else topic_intake.pictures(tid).why or "still short"
+        found = topic_intake.pictures(tid).why or ("its pictures are ready" if ready else "still short")
     except ap.SearchStopped:
         found = "ended for something that goes first"
     except Exception as e:  # noqa: BLE001 - one topic's failure never ends the day

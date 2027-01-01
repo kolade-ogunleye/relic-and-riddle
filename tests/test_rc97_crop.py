@@ -206,13 +206,17 @@ def test_the_clip_is_drawn_through_the_window_and_its_record_says_so(tmp_path, m
     assert np.abs(a - b).mean() < 3
 
 
-def test_a_head_no_window_holds_is_drawn_as_a_band_on_the_ground(tmp_path, monkeypatch):
+def test_a_clip_on_the_ground_stands_on_its_own_picture_and_is_no_exception_in_a_reel(tmp_path, monkeypatch):
+    from src.image_presentation import full_image_spans
     p = _photo(tmp_path / "close.jpg")
     _model(monkeypatch, heads=((50, 150, 950, 850),))
     out = parallax.render_scenes([p], [0.2], tmp_path / "px", 0.0, lines=["x"])
-    assert json.loads(sidecar(out[0]).read_text(encoding="utf-8"))["settings"]["view"]["ground"]
+    view = json.loads(sidecar(out[0]).read_text(encoding="utf-8"))["settings"]["view"]
+    assert view["kind"] == "head" and 0 < view["ground"] < 1920
+    assert full_image_spans([out[0]], [0.0], [2.0]) == []
+    assert full_image_spans([out[0]], [0.0], [2.0], upright=True) == []   # rc104
     frame = cv2.VideoCapture(str(out[0])).read()[1]
-    assert frame[5].std(axis=0).max() < 3 and frame[960].std() > 10     # plain ground above, the picture in the band
+    assert frame[5].min() > 16 and frame[960].std() > 10     # no black above: the picture's own ground, dark and soft
 
 
 def test_a_held_shot_keeps_the_composers_push_unless_a_head_needs_the_window(tmp_path, monkeypatch):

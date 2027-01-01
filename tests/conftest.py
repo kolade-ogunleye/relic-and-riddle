@@ -184,6 +184,17 @@ def caption_fit_unchecked(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def verdicts_of_before_stand(request, monkeypatch):
+    """TEST ONLY (rc104): a picture verdict from before the six questions of src/fitting.py is not asked about again:
+    most sets here are such, and no test but fitting's own is about that look. A test module that says FIT_LOOKS has the
+    real one. Production always asks."""
+    if not getattr(request.module, "FIT_LOOKS", False):
+        from src import fitting
+        monkeypatch.setattr(fitting, "due", lambda images: [])
+    yield
+
+
+@pytest.fixture(autouse=True)
 def marine_cache_per_test(monkeypatch):
     """geo.marine_polygons (an lru_cache) never outlives a test that pointed geo.MARINE_FILE elsewhere (ci1 round 4).
     test_figure_truth_r7's map test patched MARINE_FILE to the synthetic world's missing file, so the cache held no

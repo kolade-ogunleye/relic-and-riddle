@@ -404,13 +404,6 @@ def preset_for(index: int, total: int) -> str:
 from .encoding import BT709_FLAGS, RGB_TO_BT709, X264_THREADS, bounded_encode
 
 
-def _ground(width: int, height: int):
-    import numpy as np
-
-    from . import brand
-    return np.full((height, width, 3), brand.INK, np.uint8)
-
-
 def _view_base(rgb, view: dict, out_w: int):
     """The part of the picture a view's windows show, at the frame's own size for the closest of them (as the working
     picture of a move without a view is made), its scale, and its corner in the picture."""
@@ -435,9 +428,11 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
                 view: dict | None = None) -> Path:
     """Renders a parallax clip of `duration` seconds from one still; `box` (chosen_box): the window it is shown
     through, else the centred crop. `view` (view_for): the first and last window themselves, every edge moving on a
-    straight line between them; with a "ground", the picture is a band of that height on the plain ground."""
+    straight line between them; with a "ground", the picture is a band of that height on its own ground, blurred."""
     import cv2
     import numpy as np
+
+    from .image_presentation import own_ground
 
     out_w, out_h = size
     bw, bh = int(out_w * OVERSCAN), int(out_h * OVERSCAN)
@@ -445,9 +440,10 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
     if bgr is None:
         raise OSError(f"Cannot read {image_path}")
     if view:
-        base, scale_b, (left, top) = _view_base(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), view, out_w)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        base, scale_b, (left, top) = _view_base(rgb, view, out_w)
         band = int(view.get("ground") or out_h)
-        ground = _ground(out_w, out_h) if band < out_h else None
+        ground = own_ground(rgb, out_w, out_h) if band < out_h else None
         band_top = window_top(band) if band < out_h else 0
         gx, gy = np.meshgrid((np.arange(out_w, dtype=np.float32) + 0.5) / out_w,
                              (np.arange(band, dtype=np.float32) + 0.5) / band)

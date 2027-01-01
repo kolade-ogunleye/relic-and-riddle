@@ -14,7 +14,8 @@ from src.credits import save_credits
 slow_pools = qf115_tests.slow_pools   # QF-115's photo sets counted slowly (its fake Bot API too)
 
 # ------------------------------------------------------------------------------------------------ (3) Render offer
-_VERDICT = {"shows_topic": "yes", "usable": True, "safe": True}
+_VERDICT = {"shows_topic": "yes", "usable": True, "safe": True, "extremist": False, "nudity": False, "gore": False,
+            "made_today": False, "unclear": False, "can_open": True}
 
 
 def _photo_set(folder, n, reviewed=True, unchecked=0, by=None):
@@ -98,7 +99,8 @@ def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
 
 def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_labels_it(db, assets, proven_facts):
     """Review M1: the next topic's set has 12 photos, 9 not screened yet: short now, made ready when the run starts
-    (ensure_pool screens them). The queue labels it "🟢 Ready to render · 9 photos get their check first"; the offer
+    (ensure_pool screens them); since rc104 it is offered all the same and not called ready. The queue labelled it
+    "🟢 Ready to render · 9 photos get their check first"; the offer
     was "No topic has its photos ready to render", with no Render."""
     from src.telegram_images import topic_ref
     nxt = db.get_next_topic()
@@ -107,9 +109,9 @@ def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_
     assert not r["ready"] and r["pending"]
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
-    assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "1 topic is ready" in text
+    assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "No topic is ready" in text   # rc104
     q_text, q_buttons = _queue(db, assets)
-    assert _render_buttons(q_buttons)[0]["callback_data"] == render["callback_data"] and "🟢 ready" in q_text
+    assert _render_buttons(q_buttons)[0]["callback_data"] == render["callback_data"] and "🟢 ready" not in q_text
 
 
 def test_n2_an_operator_approved_set_with_unchecked_photos_ahead_of_a_ready_one_starts_when_tapped(db, assets):
@@ -128,10 +130,12 @@ def test_n2_an_operator_approved_set_with_unchecked_photos_ahead_of_a_ready_one_
     def trigger_run(content_format="reel", extra=None):
         started.append(extra)
         return "🎬 Starting"
+    from src.telegram_images import topic_ref
     _, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
+    assert render["callback_data"] == f"qrender:{topic_ref(second['id'])}"   # rc104: the ready one is offered first
     handler = control.make_command_handler(db, lambda: None, trigger_run, assets_dir=assets)
-    handler(*render["callback_data"].split(":", 1))
+    handler("qrender", topic_ref(first["id"]))
     assert started == [["--topic-id", first["id"]]]
 
 

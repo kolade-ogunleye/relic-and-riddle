@@ -664,6 +664,7 @@ class PipelineDatabase:
         candidates: list[dict[str, Any]] = [self._topic_from_row(r) for r in rows]
         # The anniversary calendar: a topic whose own verified anniversary is 7-14 days ahead comes first (sooner
         # first), so its Reel is reviewed and booked for the day; only an operator's Bump goes before it.
+        from . import variety
         from .anniversaries import selection_rank, today as audience_day
         day = audience_day()
         anniversary = {t["id"]: selection_rank(t, day) for t in candidates}
@@ -672,7 +673,8 @@ class PipelineDatabase:
         # Score and rank candidates
         try:   # rc98: a topic whose run has just stopped goes last until its next try
             from . import autopilot, recovery
-            rest = recovery.resting(self, now) if autopilot.active(self) else set()
+            rest = recovery.resting(self, now) if autopilot.active(self) else recovery.just_crashed(self, now) - {
+                t["id"] for t in candidates if (t.get("priority") or 0) > 0}
         except Exception as e:  # noqa: BLE001 - the queue is ranked as before
             log.warning("The topics that wait for another try could not be read: %s", e)
             rest = set()
@@ -699,7 +701,14 @@ class PipelineDatabase:
                     rehearsed.get(t["id"], 0), theme_clash,
                     region_clash, status_prio, -vps, times_pub)
 
+        try:   # rc104: what the episodes before were about, for the queue's mix (src/variety.py)
+            with self._conn() as conn:
+                before = variety.made_before(conn)
+        except Exception as e:  # noqa: BLE001 - as above
+            log.warning("What was made last could not be read: %s", e)
+            before = ()
         for t in candidates:
+            t[variety.BEFORE] = before
             if t["id"] in rest:   # rc103: the queue's order put one you had moved to the front first again
                 t["resting"] = True
         return sorted(candidates, key=candidate_sort_key)
@@ -1733,6 +1742,50 @@ class PipelineDatabase:
             if value and key.startswith("post-failed-run:"):
                 from . import version_review
                 version_review.later_failure(conn, key.removeprefix("post-failed-run:"))
+
+    def commit_batch_step(self, expected: dict[str, str | None], changes: dict[str, str],
+                          waiting: tuple[str, int] | None, enqueue: tuple[str, dict] | None) -> bool:
+        """Claim this episode once. Its decision, counter and queue append become visible together."""
+        if waiting is not None:
+            from . import notifications, review_state
+            notifications.ensure(self)
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            def setting(key):
+                row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+                return row["value"] if row else None
+
+            if any(setting(k) != v for k, v in expected.items()):
+                return False
+            if waiting is not None:
+                # A pending revision is stored before the bot finishes sending it. A clean-chat
+                # review can legitimately have no message ID. Test the actual delivery signals.
+                run_id = waiting[0]
+                began = float(setting(review_state.RECORDING + run_id) or 0)
+                if 0 <= time.time() - began < review_state.RECORDS_WITHIN:
+                    return False
+                if conn.execute("SELECT 1 FROM notifications WHERE state='open' AND dedupe_key IN (?, ?) LIMIT 1",
+                                (f"undelivered:{run_id}", f"review-lost:{run_id}")).fetchone():
+                    return False
+                # A closed card, decision or newer revision supersedes this advance.
+                row = conn.execute(f"SELECT a.revision {_PENDING_REVIEWS} AND a.run_id=? "
+                                   "AND r.status='pending_approval' AND a.revision=? "
+                                   "AND (a.expires_at IS NULL OR a.expires_at>?)",
+                                   (REVIEW_STALE_PREFIX, *waiting, time.time())).fetchone()
+                if row is None:
+                    return False
+            if enqueue is not None:
+                from .control import MANUAL_QUEUE_KEY, _append_request
+                name, item = enqueue
+                if name != MANUAL_QUEUE_KEY:
+                    raise ValueError("Unexpected batch queue.")
+                _append_request(conn, item)
+            for key, value in changes.items():
+                conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                             (key, meta_tokens(value), _now()))
+        return True
 
     def request_run_cancel(self, run_id):
         """Accept only while producing; never cancel an upload or infer its outcome."""

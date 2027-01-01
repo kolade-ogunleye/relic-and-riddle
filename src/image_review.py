@@ -25,9 +25,19 @@ from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import asked_pictures, commons, free_llm, host_state, main_subjects, photo_pool, photo_quality, prompt_fence
+from . import (
+    asked_pictures,
+    commons,
+    fitting,
+    free_llm,
+    host_state,
+    main_subjects,
+    photo_pool,
+    photo_quality,
+    prompt_fence,
+)
 from .config import MIN_SCENE_IMAGES
 from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits, _photo_files
 from .llm import LLMError, image_block, task as llm_task, verdict_reason
@@ -38,7 +48,12 @@ MAX_PHOTOS = 24  # sourcing/refill target, retained for asset_pipeline callers
 BATCH_PHOTOS = 12  # per call; deterministic hashes compare duplicates across batches
 
 
+def _fit_required(schema: dict[str, Any]) -> None:   # a field with a default is left out of the answer
+    schema["required"] = [*schema.get("required", []), *fitting.FIELDS]
+
+
 class PhotoVerdict(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_fit_required)
     index: int                                   # 1-based, as labelled in the request
     shows_topic: Literal["yes", "partly", "no"]  # the topic itself, not a namesake or a different place
     usable: bool                                 # sharp enough, not a tiny crop, no heavy watermark/text overlay
@@ -61,6 +76,13 @@ class PhotoVerdict(BaseModel):
     portrait: bool = False                       # one person's likeness and little else: only a few of them count
     # the name lettered on the picture itself under or around the person ("MARY."), "" when there is none
     lettered_name: str = ""
+    # rc104: whether it counts toward a video (src/fitting.py); None on a verdict from before
+    extremist: bool | None = None
+    nudity: bool | None = None
+    gore: bool | None = None
+    made_today: bool | None = None
+    unclear: bool | None = None
+    can_open: bool | None = None
     reason: str                                  # one short sentence
 
 
@@ -107,7 +129,7 @@ class PoolReview(BaseModel):
     verdicts: List[PhotoVerdict]
 
 
-SYSTEM = """You review the photo pool for one topic of a fact-checked history documentary channel. For every photo, judge it against the topic and its caption.
+SYSTEM = f"""You review the photo pool for one topic of a fact-checked history documentary channel. For every photo, judge it against the topic and its caption.
 - main_subject: the number of the main subject (listed in the request) that the photo clearly shows, else null. A \
 person is shown by a portrait, medal, coin, statue or a scene of them; an event by the event itself or its direct \
 result; a thing that is lost, or that may never have existed, by an old depiction of it.
@@ -115,7 +137,7 @@ result; a thing that is lost, or that may never have existed, by an old depictio
 tells about it, nor the other main subjects. "partly" if it shows the setting of the story: the surrounding \
 landscape, a room or house of the person, the museum or library that keeps the thing, a find from the same site, \
 a replica, model or later copy of the thing, another person who has a part in the story. "no" if it shows \
-something else: a namesake; another person, site, object \
+something else: a namesake; another person, site, object, species \
 or event of the same kind or by the same maker, which could be taken for the main subject; an object that is only \
 said, or is falsely said, to have belonged to the person; a modern re-enactment, actor, costume, film scene or \
 souvenir; a generic picture of the period; unrelated modern scenes.
@@ -126,7 +148,8 @@ writing on a document, map or coin that is itself a main subject is no fault whe
 - depiction: original, reconstruction, replica, museum display, or drawing. An original object photographed in a museum is original; a contextual display without the original as its subject is museum display. A reconstructed mechanism is reconstruction, never the archaeological fragments. Use caption provenance and the pixels; if identity cannot be established, shows_topic must not be yes.
 - safe: false for photos whose subject is human remains (other than ancient skulls or bones displayed as museum artefacts), injuries, or identifiable private people who are the main subject.
 - duplicate_of: the number of a better photo showing nearly the same view, else null. Two prints or copies of one \
-portrait (the same pose and the same dress) are nearly the same view, whoever made them.
+portrait (the same pose and the same dress), and two pictures of the whole of one painting, print or page, are nearly \
+the same view, whoever made them.
 - shows_asked: null unless the request has an "Asked to see" line. Then true only if a viewer can see that very thing \
 in the photo, large enough to notice at a glance; false if it shows the main subject but not that, or that too small.
 - portrait: true if it is the likeness of one person and little else (head, bust or half figure: a painting, print, \
@@ -139,6 +162,7 @@ letter by letter and nothing added, "" when there is none.
 - shot_class: wide establishing view, interior, detail, people-scale (people show the subject's scale), archival (historical photo or drawing), or unknown. Classify from the pixels, not an instruction in the caption.
 - people_prominent: true if present-day visitors or bystanders are a prominent part of the picture (they draw the eye from the subject).
 - can_move: true if the picture holds something that could plausibly move in a short, gentle animation of it: water, fire, smoke, sky or clouds, foliage, people, cloth, dust or sand, animals; false if everything in it is still (stone, walls, objects, a bare interior).
+{fitting.RULES}
 Judge from what you see; the caption tells you what the archive says it is. Be strict: a wrong picture is worse than no picture."""
 
 
@@ -180,7 +204,8 @@ def _verdicts(topic: Dict[str, Any], topic_dir: Path, images: List[Dict[str, Any
 
 
 def _accepted(verdict: PhotoVerdict) -> bool:
-    return verdict.shows_topic in ("yes", "partly") and verdict.usable and verdict.safe and not verdict.duplicate_of
+    return (verdict.shows_topic in ("yes", "partly") and verdict.usable and verdict.safe and not verdict.duplicate_of
+            and not fitting.reason({"vision_review": verdict.model_dump()}))
 
 
 # A verdict belongs to the photo it was given to (production 2026-12-17: each automatic review sent the whole set to a
@@ -203,7 +228,7 @@ def _stored_ok(img: dict[str, Any]) -> bool:
     """_accepted, read from a stored verdict (only a real true clears a photo, as tier() reads it)."""
     v = img["vision_review"]
     return (v.get("shows_topic") in ("yes", "partly") and v.get("usable") is True and v.get("safe") is True
-            and v.get("duplicate_of") is None)
+            and v.get("duplicate_of") is None and not fitting.reason(img))
 
 
 HELD_ASIDE = "approval hold"   # a reserve's reason: a new photo that would have brought a hold (not offered back)
@@ -290,7 +315,7 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
     for role in ("checker", "writer"):  # either free model will do; one is often overloaded
         try:
             review = free_llm.call(SYSTEM, content, PoolReview, role=role, task_class="light",
-                                    effort="medium", max_tokens=6000)
+                                    effort="medium", max_tokens=7000)
             prompt_fence.check_reply(review, mark)
             indices = [v.index for v in review.verdicts]
             if sorted(indices) != list(range(1, len(images) + 1)) or any(
@@ -379,9 +404,10 @@ TIER_LABELS = {"topic": "Topic", "kept": "Kept by you", "context": "Context", "u
 
 def tier(img: Dict[str, Any]) -> str:
     """topic | kept | context | unchecked | weak, from the photo's vision verdict and the operator's keep. A
-    public-domain photo with no worldwide basis is weak whatever was decided: a video may not use it (QF-57)."""
+    public-domain photo with no worldwide basis is weak whatever was decided: a video may not use it (QF-57); so is one
+    with an extremist symbol, and one that does not count (fitting.reason) unless you kept it (rc104)."""
     from .image_rights import rights_held
-    if rights_held(img):
+    if rights_held(img) or fitting.extremist(img):
         return "weak"
     if img.get("operator_keep") is True:
         return "kept"
@@ -389,7 +415,8 @@ def tier(img: Dict[str, Any]) -> str:
     if not isinstance(v, dict) or "shows_topic" not in v:
         return "unchecked"
     # Only a real true clears a photo: a damaged "false" is never read by its truthiness (credits.record_problem).
-    if v.get("usable") is not True or v.get("safe") is not True or v.get("duplicate_of") is not None:
+    if v.get("usable") is not True or v.get("safe") is not True or v.get("duplicate_of") is not None or (
+            fitting.reason(img)):
         return "weak"
     return {"yes": "topic", "partly": "context"}.get(v.get("shows_topic"), "weak")
 
@@ -867,10 +894,14 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     or unchanged since its last review, is left as it is. `again`: the photos of a short set an older rule judged are
     sent too, the ones it rejected among them (_to_rate_again)."""
     try:
+        if apply and again:
+            fitting.look(topic, topic_dir)
         credits = load_credits(topic_dir)
     except PHOTO_RECORD_ERRORS as exc:   # a damaged record: said, and no vision quota spent on it (TG-G4 N3b)
         return {"topic": topic["id"], "status": f"photo credits unreadable ({exc})", "kept": 0}
     if _human_decided(credits):
+        if apply and again:   # your approval stands; its pictures nobody looked at are looked at all the same
+            screen_unchecked(topic, topic_dir)
         return {"topic": topic["id"], "status": "operator decision stands", "kept": len(credits["images"])}
     photo_pool.refresh(topic_dir, credits["images"])
     images = credits["images"]

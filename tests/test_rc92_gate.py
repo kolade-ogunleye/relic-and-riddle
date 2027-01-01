@@ -254,6 +254,7 @@ def test_a_run_by_name_a_review_a_booking_and_a_post_never_ask_the_gate(world, m
     assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py", "cadence.py", "idea_pool.py",
                     "ideas.py", "queue_page.py",   # rc93: an idea is no topic yet; its gate asks the same picture rule
                     "telegram_images.py",   # rc97: a fetch's answer says how many pictures the set has and needs
+                    "fitting.py",   # rc104: when the pictures were last looked for
                     "autopilot.py", "recovery.py", "day_worker.py", "daily_message.py"}   # rc98
     source = Path(main.__file__).read_text(encoding="utf-8")
     users = {source[:i].rsplit("\n    def ", 1)[1].split("(")[0] if source[:i].rfind("\n    def ") > source[:i].rfind(

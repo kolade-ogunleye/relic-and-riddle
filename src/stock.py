@@ -19,13 +19,14 @@ from . import recovery
 log = logging.getLogger(__name__)
 
 TARGET = "stock-target"   # how many ahead: one of TARGETS ("": DEFAULT)
-TARGETS, DEFAULT = (0, 3), 3
+TARGETS, DEFAULT = (0, 3, 5, 8), 5   # rc104: a week of Reels, less what a bad day takes; 8 are out before KEEP
 KEEP = timedelta(days=14)        # a video older than this is not offered again
 RENEW = timedelta(minutes=90)    # before the reminder, an hour before a review closes, would ring
 BOOKED_IN = timedelta(hours=1)   # an approval is booked after its Undo time: until then it is ahead without a booking
 PASSED = "stock-passed"     # {run: {"ok": could it be approved at the last look, "since": when no answer began}}
 NO_ANSWER = ("Release checks unavailable", "Posting held")   # review_evidence.hold, also while it is recorded anew
 UNKNOWN_FOR = timedelta(minutes=30)
+BLOCKED_ENOUGH = 2          # finished videos in a row that the checks blocked: no more are made on top of the daily one
 
 
 def target(db: Any) -> int:
@@ -113,6 +114,40 @@ def full(db: Any) -> bool:
 
 def wanted(db: Any) -> bool:
     return count(db) < target(db)
+
+
+def batch_ahead(db: Any) -> bool:
+    """Whether so many videos can be approved or are booked that /produce waits for your decision before it makes
+    another (rc104): the chosen number, DEFAULT where none are made ahead. A review a check blocks is not one: it feeds
+    no day, and `none_passes` is the brake on those."""
+    return count(db) >= (target(db) or DEFAULT)
+
+
+def none_passes(db: Any) -> str:
+    """Why no further video is made on top of the daily run, "" when nothing says so: the checks blocked each of the
+    newest BLOCKED_ENOUGH finished Reels, so the next one would most likely be paid for and blocked too. One that you
+    can approve after a step of yours passed; one you rejected says nothing of the checks; one without an answer yet
+    does not count. A Reel that passes, or your decision on these, ends it."""
+    from .review_state import yours
+    with db._conn() as conn:
+        rows = conn.execute(
+            "SELECT run_id, status FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND status IN "
+            "('pending_approval', 'approved', 'scheduled', 'published', 'simulated') ORDER BY created_at DESC, "
+            "rowid DESC").fetchall()  # closed and unclassified rows do not use up the two outcomes
+    mine, blocked = set(yours(db)), 0
+    waiting = {run for run, _ in db.waiting_reviews()}
+    for run_id, status in rows:
+        if status == "pending_approval" and run_id not in waiting:   # closed undecided
+            continue
+        if status != "pending_approval" or run_id in mine:
+            return ""
+        passes, why = counts(db, run_id)
+        if passes:
+            return ""
+        blocked += not _not_known(why)
+        if blocked >= BLOCKED_ENOUGH:
+            return f"the checks blocked each of the last {BLOCKED_ENOUGH} videos; look at why, or reject them"
+    return ""
 
 
 def worst(db: Any) -> tuple[set[str], set[str], bool]:

@@ -192,12 +192,13 @@ PHOTO = Path(__file__).parent.parent / "docs/reviews/end-card-2026-10-25/voynich
 
 
 def essential_then_letterboxed(path, w=270, h=480):
-    """An essential image shown whole through the composer's own chain (image_presentation.fit_filter padding, the
+    """An essential image shown whole through the composer's own chain as a video made before rc104 has it (black
+    padding, as 16:9 still has: image_presentation.fit_filter; the
     film grade and lens vignette of picture_chain, VIDEO_CRF), 1.5 s; then a picture shrunk into flat padding, 1.5 s
     (true letterboxing). Concatenated as the composer joins scenes, graded once over both."""
-    from src.image_presentation import fit_filter
     from src.video_composer import film_grade_filter, picture_chain
-    graph = (f"[0:v]{fit_filter(PHOTO, w, h)},fps=30,setsar=1,{RGB_TO_BT709}[a];"
+    graph = (f"[0:v]scale={w}:-2:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+             f"fps=30,setsar=1,{RGB_TO_BT709}[a];"
              f"[1:v]scale={w}:{h * 3 // 4},pad={w}:{h}:0:{h // 8}:black,fps=30,setsar=1,{RGB_TO_BT709}[b];"
              f"[a][b]concat=n=2:v=1:a=0,{picture_chain(film_grade_filter(), w, h)}[v]")
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",

@@ -115,13 +115,15 @@ def test_no_needs_you_call_site_is_sent_silent():
     assert silent == []
 
 
-def test_a_batch_that_stopped_on_its_own_and_a_late_approvals_missed_slot_are_needs_you():
+def test_a_batch_that_stopped_on_its_own_and_a_late_approvals_missed_slot_are_needs_you(db):
     """A /produce batch that stopped because its episode did not finish cleanly is production the operator started
     and expects to go on: Needs you. The missed-slot notice of a late approval goes where _reschedule's does."""
     from datetime import UTC, datetime
     settings = {"produce_remaining": "2", main.BATCH_STARTED_KEY: datetime.now(UTC).isoformat()}
     stopped = []
-    main.batch_step(SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__), "crashed",
+    for key, value in settings.items():
+        db.set_setting(key, value)
+    main.batch_step(db, "crashed",
                     lambda text, **k: stopped.append(k), launched=True)   # both launchers' one batch step
     assert stopped == [{"group": "needs", "key": "batch-stopped", "replace": True,   # rc92: over the last stop's
                         "matter": f"{settings[main.BATCH_STARTED_KEY]} stopped",

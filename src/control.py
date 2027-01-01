@@ -1122,45 +1122,48 @@ def batch_ended_notice(left: int, started_iso: str | None) -> str:
 
 
 def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
-    """End an expired batch once, including its already queued next episode even for /produce 1.
-
-    The counter was reduced before enqueueing. Remove the two together so a restart, resume or new
-    batch cannot launch the parked episode, and keep every unrelated manual request in order.
-    """
+    """Ends a /produce batch older than BATCH_MAX_HOURS: its counter goes to 0, once (compare-and-set, so two
+    processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
+    Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
+    the item is written to the panel directly."""
+    # Snapshot outside the dispatch lock. The transaction rechecks the exact queue,
+    # counter and owning batch so a concurrent reservation cannot be discarded.
     started = db.get_setting(BATCH_STARTED_KEY)
-    if not batch_expired(db):
-        return 0
-    with _MANUAL_QUEUE_LOCK:
-        raw = db.get_setting(BATCH_REMAINING_KEY)
-        try:
-            left = max(0, int(raw or 0))
-        except (TypeError, ValueError):
-            left = 0
-        queue = db.get_setting(MANUAL_QUEUE_KEY)
-        try:
-            entries = json.loads(queue or "[]")
-            kept = [item for item in entries if not item.get("batch")]
-        except (AttributeError, TypeError, ValueError):
-            return 0   # never replace an unreadable queue
-        parked = len(entries) - len(kept)
-        if not left and not parked:
+    raw = db.get_setting(BATCH_REMAINING_KEY)
+    before = db.get_setting(MANUAL_QUEUE_KEY)
+    try:
+        queued = json.loads(before or "[]")
+        if not isinstance(queued, list) or any(not isinstance(item, dict) for item in queued):
             return 0
-        conn_of = getattr(db, "_conn", None)
-        if conn_of is None:   # a settings stand-in
-            db.set_setting(BATCH_REMAINING_KEY, "0")
-            if parked:
-                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
-        else:
-            with conn_of() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                for key, seen in ((BATCH_STARTED_KEY, started), (BATCH_REMAINING_KEY, raw), (MANUAL_QUEUE_KEY, queue)):
-                    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-                    if (row[0] if row else None) != seen:
-                        return 0   # a newer batch or a changed queue owns the next decision
-                conn.execute("UPDATE settings SET value='0' WHERE key=?", (BATCH_REMAINING_KEY,))
-                if parked:
-                    conn.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(kept), MANUAL_QUEUE_KEY))
-    left += parked
+    except (TypeError, ValueError):
+        return 0
+    expired = batch_expired(db)
+    # A decided episode also has a deadline. Old, unbound manual entries have no batch clock.
+    keep = [row for row in queued if not (
+        (row.get("batch") and started and expired) or
+        ("review_batch" in row and (expired or row["review_batch"] != started)))]
+    try:
+        left = max(0, int(raw or 0)) if expired else 0
+    except (TypeError, ValueError):
+        left = 0
+    dropped = len(queued) - len(keep)
+    if not left and not dropped:
+        return 0
+    expected = {BATCH_STARTED_KEY: started, BATCH_REMAINING_KEY: raw, MANUAL_QUEUE_KEY: before}
+    changes = {BATCH_REMAINING_KEY: "0"} if left else {}
+    if dropped:
+        changes[MANUAL_QUEUE_KEY] = json.dumps(keep)
+    with _MANUAL_QUEUE_LOCK:
+        if hasattr(db, "commit_batch_step"):
+            if not db.commit_batch_step(expected, changes, None, None):
+                return 0
+        else:   # a settings stand-in
+            for key, value in changes.items():
+                db.set_setting(key, value)
+        if not expired:
+            log.info("Removed %d queued episode(s) from a replaced batch.", dropped)
+            return 0
+        left += dropped
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
     text = batch_ended_notice(left, started)
     try:
@@ -1183,7 +1186,11 @@ _MANUAL_QUEUE_LOCK = threading.Lock()
 
 def _request(entry: dict[str, Any]) -> dict[str, Any]:
     request = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
-    return {**request, "batch": True} if entry.get("batch") else request
+    if entry.get("batch"):
+        request["batch"] = True
+        if "review_batch" in entry:
+            request["review_batch"] = entry["review_batch"]
+    return request
 
 
 def _requests(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -1230,18 +1237,19 @@ def queue_manual_run(db, run: dict[str, Any]) -> int:
             return _append_request(conn, run)
 
 
-def startable_manual_run(db) -> dict[str, Any] | None:
-    """The first queued manual run nothing holds (queue_wait_reason), left on the queue: it is taken off only once it
-    has started (remove_manual_run), so a launch that fails or loses the slot keeps its place (U-26 round 2, F5). A
+def startable_manual_run(db, ready: Callable[[dict], bool] | None = None) -> dict[str, Any] | None:
+    """Select the first eligible job without moving it. Both launchers claim just before starting work and
+    restore a failed start in place (U-26 round 2, F5). A
     batch's next episode held by the pause never blocks a version queued behind it (b1209 L3 review F3)."""
     try:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
-    if any(entry.get("batch") for entry in queued) and batch_expired(db):
+    if any(entry.get("batch") for entry in queued):
         end_expired_batch(db)
-        queued = [entry for entry in queued if not entry.get("batch")]
-    return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    return next((entry for entry in queued if not queue_wait_reason(db, entry)
+                 and (ready is None or ready(entry))), None)
 
 
 def batch_queued(conn: sqlite3.Connection) -> bool:
@@ -1302,10 +1310,14 @@ def launch_if_current(db, entry: dict[str, Any], queued: bool, started: str | No
             if park_first and batch and not queued:
                 _append_request(conn, entry)
             return None
-        if queued and not _remove_request(conn, entry):
+        if queued and not any(_request(row) == _request(entry) for row in _requests(conn)):
+            return None
+        if entry.get("review_batch") is not None and entry["review_batch"] != started:
             return None
         if record is not None and not record(conn):
             return None
+        if queued and not _remove_request(conn, entry):
+            raise RuntimeError("The queued request changed during dispatch.")
         return launch()
 
 
@@ -1523,7 +1535,7 @@ def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
     except Exception as e:  # noqa: BLE001 - a damaged record waits for you (topic_intake.pictures logged it)
         log.debug("The next step of %s is not known: %s", t["id"], e)
         _STEPS[key] = (topic_intake.YOU, None)
-    cached = _READY_CACHE[key] = (stamp, seen.ready and not seen.pending, seen.ready)
+    cached = _READY_CACHE[key] = (stamp, seen.ready, seen.ready or seen.pending)
     return cached[1]
 
 

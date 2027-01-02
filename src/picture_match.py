@@ -3,8 +3,9 @@
 import hashlib
 import json
 import re
+from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import prompt_fence
 
@@ -69,29 +70,47 @@ def _specimen_conflict(line: str, evidence: str) -> str:
     return ""
 
 
-# A chart can be exactly on topic because it illustrates the historic mistake.
-# Match a single affirmative statement about what the chart shows, not the
-# true geography in isolation or the name of a collection of historic maps.
-_LAND_MAP = re.compile(
-    r"(?:his|her|the|this|that|Kino['’]s) (?:\d{4} )?(?:map|chart|drawing)"
-    r"(?:, (?:published|printed|drawn) in \d{4},)? (?:showed|shows|proved|proves) "
-    r"(?:the coast (?:connected|joined)|(?:the disputed territory|(?:Baja )?California) "
-    r"(?:(?:was|is|as) a peninsula|connected to the mainland))"
-    r"(?:, correcting (?:earlier|global) maps)?[.!]?", re.I)
-# Keep a direct depiction separate from a description of what a different
-# chart got wrong. Permit a byline and date, not a free-form intervening clause.
-# These are the bylines in this collection. Guessing which words form an
-# unfamiliar name can absorb a negation in a title-cased description.
-_BYLINE = (r"(?:Nicolas de Fer|Joan Vinckeboons|Pieter Goos|Father Grégoire|"
-           r"Nicolas Sanson|Vincenzo Coronelli|(?:Eusebio (?:Francisco )?)?Kino)")
-_ISLAND_MAP = re.compile(
-    rf"(?:close-up view of )?(?:{_BYLINE}['’]s )?"
-    r"(?:(?:historic|late|early|manuscript|sea|terrestrial|[0-9]{4}|\d{1,2}th-century) ){0,4}"
-    r"(?:map|globe|chart)(?: of California(?: and New Mexico)?)?"
-    rf"(?: by {_BYLINE})? (?:showing|depicting|shows|depicts) "
-    r"(?:(?:New Mexico, Florida,|New Granada) and )?(?:the Island of California|"
-    r"(?:Baja )?California (?:represented )?as an island"
-    r"(?: separated (?:from the mainland|by the Mar Vermejo))?)\.?", re.I)
+class _Coast(NamedTuple):
+    name: str
+    subject: re.Pattern[str]
+    land_claim: re.Pattern[str]
+    island_record: re.Pattern[str]
+
+
+def _names(values: list[str]) -> str:
+    """Only literal catalogue names. Guessing a byline can swallow a negation."""
+    return "(?:" + "|".join(map(re.escape, values)) + ")"
+
+
+def _coast(row: dict[str, Any]) -> _Coast:
+    """A historic chart can illustrate the mistake that a later map corrected."""
+    subject = re.escape(row["subject"])
+    place = _names(row["place_names"])
+    byline = _names(row["bylines"])
+    land = re.compile(
+        rf"(?:his|her|the|this|that|{re.escape(row['land_map_author'])}['’]s) "
+        r"(?:\d{4} )?(?:map|chart|drawing)"
+        r"(?:, (?:published|printed|drawn) in \d{4},)? (?:showed|shows|proved|proves) "
+        rf"(?:the coast (?:connected|joined)|(?:the disputed territory|{place}) "
+        r"(?:(?:was|is|as) a peninsula|connected to the mainland))"
+        r"(?:, correcting (?:earlier|global) maps)?[.!]?", re.I)
+    island = re.compile(
+        rf"(?:close-up view of )?(?:{byline}['’]s )?"
+        r"(?:(?:historic|late|early|manuscript|sea|terrestrial|[0-9]{4}|\d{1,2}th-century) ){0,4}"
+        rf"(?:map|globe|chart)(?: of {_names(row['map_titles'])})?"
+        rf"(?: by {byline})? (?:showing|depicting|shows|depicts) "
+        rf"(?:{_names(row['other_places'])} and )?(?:the Island of {subject}|"
+        rf"{place} (?:represented )?as an island"
+        rf"(?: separated (?:from the mainland|by the {re.escape(row['water'])}))?)\.?", re.I)
+    return _Coast(row["subject"], re.compile(rf"\b{subject}\b", re.I), land, island)
+
+
+@cache
+def _coasts() -> tuple[_Coast, ...]:
+    path = Path(__file__).resolve().parents[1] / "data" / "map_depictions.json"
+    return tuple(_coast(row) for row in json.loads(path.read_text(encoding="utf-8")))
+
+
 _MIXED_MAP = re.compile(
     r"\b(?:compar\w*|inset|maps|globes|charts|panels|"
     r"peninsul\w*|connect\w*|join\w*|overland|land (?:bridge|link|route|passage)|"
@@ -102,7 +121,10 @@ _OTHER_ACCOUNT = re.compile(
 
 
 def _map_conflict(line: str, evidence: str, subject: str) -> str:
-    if not re.search(r"\bCalifornia\b", subject, re.I) or not _LAND_MAP.fullmatch(" ".join(line.split())):
+    if not re.search(r"\b(?:map|chart|drawing)\b", line, re.I):
+        return ""
+    coast = next((c for c in _coasts() if c.subject.search(subject)), None)
+    if not coast or not coast.land_claim.fullmatch(" ".join(line.split())):
         return ""
     # Only an explicit depiction can veto a look. A generic map title or
     # comparison sheet can cover multiple editions with opposite coastlines.
@@ -113,7 +135,7 @@ def _map_conflict(line: str, evidence: str, subject: str) -> str:
         name, _, description = field.partition(": ")
         if name not in ("Description", "Photo review"):
             continue
-        if _ISLAND_MAP.fullmatch(description):
+        if coast.island_record.fullmatch(description):
             direct = True
         elif _OTHER_ACCOUNT.search(description):
             # Another description of the geography needs a human or model
@@ -121,7 +143,7 @@ def _map_conflict(line: str, evidence: str, subject: str) -> str:
             return ""
     if not direct:
         return ""
-    return "This record describes California as an island. The line requires a map showing a land connection."
+    return f"This record describes {coast.name} as an island. The line requires a map showing a land connection."
 
 
 def checked_fit(answer: dict[str, Any], line: str, evidence: str, subject: str = "") -> dict[str, Any]:

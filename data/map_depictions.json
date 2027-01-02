@@ -1,0 +1,14 @@
+[
+  {
+    "subject": "California",
+    "place_names": ["California", "Baja California"],
+    "map_titles": ["California", "California and New Mexico"],
+    "other_places": ["New Mexico, Florida,", "New Granada"],
+    "water": "Mar Vermejo",
+    "land_map_author": "Kino",
+    "bylines": [
+      "Nicolas de Fer", "Joan Vinckeboons", "Pieter Goos", "Father Grégoire",
+      "Nicolas Sanson", "Vincenzo Coronelli", "Kino", "Eusebio Kino", "Eusebio Francisco Kino"
+    ]
+  }
+]

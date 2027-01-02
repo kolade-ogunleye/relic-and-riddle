@@ -405,7 +405,12 @@ def flown(tmp_path_factory):
     mp.setattr(graphics, "_encode", lambda images, path, *a, **k: frames.extend(images) or path)
     mp.setattr(graphics, "graded_frame", lambda *a, **k: None)
     pins, draw = [], graphics._draw_pin
-    mp.setattr(graphics, "_draw_pin", lambda im, tip, k, pose: pins.append((tip, pose)) or draw(im, tip, k, pose))
+
+    def record_pin(im, tip, k, pose, *, ink_edge):
+        pins.append((tip, pose, ink_edge))
+        return draw(im, tip, k, pose, ink_edge=ink_edge)
+
+    mp.setattr(graphics, "_draw_pin", record_pin)
     for module in (graphics, map_card):
         mp.setattr(module, "VIDEO_FPS", 10)
     plan = beat_cues.plan("map", ANGKOR, beat(SAID, 8, 14, step=0.5))
@@ -429,9 +434,12 @@ def test_angkors_map_has_its_pin_and_its_name(flown):
 
 def test_the_pins_tip_lands_on_the_site(flown):
     """On the ground's own point: where the frame's projection puts the coordinates."""
-    _frames, layout, _out = flown
+    frames, layout, _out = flown
     at = graphics.PolarProjection(*layout["anchor_lonlat"], *layout["anchor"], 1080 / layout["span_close"])
-    for k, (tip, pose) in enumerate(layout["pins"]):
+    assert len(layout["pins"]) == len(frames)
+    edges = {edge for _, _, edge in layout["pins"]}
+    assert len(edges) == 1 and None not in edges  # one outline chosen on the resting ground for the whole flight
+    for k, (tip, pose, _) in enumerate(layout["pins"]):
         if k / 10 >= layout["pin_s"]:
             assert pose.visible and pose.drop == 0 and tip == pytest.approx(at(ANGKOR["lon"], ANGKOR["lat"]), abs=0.5)
 

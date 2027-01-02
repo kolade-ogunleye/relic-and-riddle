@@ -68,6 +68,7 @@
   ],
   "why": "The cause and date of the northern Colossus of Memnon’s collapse are disputed. Describe the damage and later reconstruction, or clearly attribute the earthquake account.",
   "source": "https://doi.org/10.1130/2010.2471(17)",
-  "clause_qualifier": "\\b(?:according\\s+to|one\\s+account|some\\s+(?:accounts?|authors?|scholars?)|is\\s+said\\s+to|(?:may|might|could)\\s+have\\s+(?:been\\s+)?(?:broken|cracked|split|destroyed|felled|fractured|struck|caused|shattered|toppled|damaged|collapsed|fallen|hit)|(?:is|are|remains?)\\s+(?:disputed|debated|uncertain|unclear|contested)|traditionally\\s+(?:attributed|dated)|(?:no|not)\\s+evidence)\\b"
+  "clause_qualifier": "\\b(?:according\\s+to|one\\s+account|some\\s+(?:accounts?|authors?|scholars?)|is\\s+said\\s+to|(?:may|might|could)\\s+have\\s+(?:been\\s+)?(?:broken|cracked|split|destroyed|felled|fractured|struck|caused|shattered|toppled|damaged|collapsed|fallen|hit)|(?:is|are|remains?)\\s+(?:disputed|debated|uncertain|unclear|contested)|traditionally\\s+(?:attributed|dated)|(?:no|not)\\s+evidence)\\b",
+  "clause_break": "[;:]|\\b(?:but|yet|and|whereas|although|while|though)\\b|(?<=quake),|(?<=quake damage),|,\\s+(?=(?:some accounts|according to|why|how|who)\\b)"
  }
 ]

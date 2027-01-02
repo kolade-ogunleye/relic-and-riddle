@@ -27,9 +27,12 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import fb_text_post as ft, feed_faults, history_dates, post_schedule
+
+if TYPE_CHECKING:
+    from .fact_scope import ClaimPattern
 
 log = logging.getLogger(__name__)
 
@@ -154,7 +157,7 @@ class HeldUnreadable(ValueError):
     source = "data/held_facts.json (no episode is told until it reads again; the dates go on)"
 
 
-def held_facts() -> list[tuple[re.Pattern[str], list[re.Pattern[str]]]]:
+def held_facts() -> list[tuple[re.Pattern[str], list[ClaimPattern]]]:
     """[(what it is about, what it says)] of data/held_facts.json: facts of the sheets found wrong, never told here in
     whatever words. `about` is looked for in the topic's id and the fact, `says` in the fact: any one of them holds
     it."""

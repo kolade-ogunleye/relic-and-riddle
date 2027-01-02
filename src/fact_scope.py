@@ -27,29 +27,46 @@ def spans_sites(topic: dict[str, Any] | None) -> bool:
     return bool(topic_id) and str(topic_id) in _non_site_topics()
 
 
+class ClausePattern(NamedTuple):
+    """A question or attribution can qualify only the clause containing the claim."""
+
+    claim: re.Pattern[str]
+    qualifier: re.Pattern[str]
+    boundary: re.Pattern[str]
+
+    def search(self, text: str) -> re.Match[str] | None:
+        for sentence in sentence_ends.split(text):
+            for clause in self.boundary.split(sentence):
+                if "?" in clause or self.qualifier.search(clause):
+                    continue
+                if match := self.claim.search(clause):
+                    return match
+        return None
+
+
+ClaimPattern = re.Pattern[str] | ClausePattern
+
+
 class Hold(NamedTuple):
     about: re.Pattern[str]
-    says: tuple[re.Pattern[str], ...]
+    says: tuple[ClaimPattern, ...]
     why: str
 
 
-def claim_patterns(row: dict[str, Any]) -> list[re.Pattern[str]]:
+def claim_patterns(row: dict[str, Any]) -> list[ClaimPattern]:
     """Use the same rule for the fact sheet, review and daily copy. A hedge only qualifies its own sentence.
     Unqualified assertions can follow a slide heading or a second sentence in one stored fact.
     Existing rules without this option still match across the whole statement.
     """
-    prefix = ""
     if "clause_qualifier" in row:
-        qualifier = row["clause_qualifier"]
-        if not isinstance(qualifier, str) or not qualifier.strip():
-            raise ValueError("Empty clause qualifier")
-        # A question or attribution about the singing cannot qualify a preceding
-        # assertion about the collapse. Keep punctuation inside B.C. and B.C.E.
-        boundary = r"\b(?:but|yet|whereas|although|while)\b|,\s+and\b"
-        start = rf"(?:^|(?<=[.!?;:])(?<!\b[bce]\.)|{boundary})"
-        clause = rf"(?:(?!{boundary})(?:\bB\.\s*C\.(?:\s*E\.)?|[^.!?;:]))*"
-        prefix = rf"{start}(?!{clause}(?:\?|{qualifier})){clause}"
-    elif "sentence_qualifier" in row:
+        for key in ("clause_qualifier", "clause_break"):
+            if not isinstance(row[key], str) or not row[key].strip():
+                raise ValueError(f"Empty {key}")
+        hedge = re.compile(row["clause_qualifier"], re.I)
+        boundary = re.compile(row["clause_break"], re.I)
+        return [ClausePattern(re.compile(pattern, re.I), hedge, boundary) for pattern in row["says"]]
+    prefix = ""
+    if "sentence_qualifier" in row:
         qualifier = row["sentence_qualifier"]
         if not isinstance(qualifier, str) or not qualifier.strip():
             raise ValueError("Empty sentence qualifier")

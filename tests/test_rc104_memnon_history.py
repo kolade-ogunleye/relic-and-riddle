@@ -56,6 +56,10 @@ def test_uncertain_cause_and_date_cannot_return_in_retained_copy(payload):
     "An earthquake broke this statue, but why did it sing?",
     "According to visitors it sang at dawn, but an earthquake broke the statue.",
     "The upper half was broken by a severe earthquake.",
+    "Following the earthquake, the lower half is said to have sung at dawn.",
+    "Following the earthquake, some accounts say visitors heard singing at dawn.",
+    "An earthquake broke this statue and some accounts say it sang at dawn.",
+    "The northern colossus collapsed in 27 B.C. Why did it sing?",
 ])
 def test_date_and_cause_are_held_even_if_another_clause_is_uncertain(monkeypatch, line):
     from src import fact_sheet

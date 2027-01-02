@@ -426,6 +426,10 @@ def test_a_record_number_outside_the_object_title_cannot_identify_a_statue():
     ("Compared with the Colossi of Memnon, this statue is much smaller.", "fits"),
     ("Unlike the Colossi of Memnon, this statue is in a museum.", "fits"),
     ("The statue, now housed in New York, shows a pharaoh.", "fits"),
+    ("In New York, the statue depicts Amenhotep III.", "fits"),
+    ("The statue is on display at the Met.", "fits"),
+    ("The statue depicts a seated king.", "fits"),
+    ("At the museum, the statue also depicts the Egyptian ruler.", "fits"),
 ])
 def test_distinguish_the_monument_from_a_museum_comparison(line, expected):
     from src.picture_match import checked_fit

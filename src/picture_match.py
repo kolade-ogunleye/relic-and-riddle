@@ -150,19 +150,16 @@ class _Monument(NamedTuple):
     name: str
     names: re.Pattern[str]
     reference: re.Pattern[str]
+    identifier: re.Pattern[str]
     other_objects: frozenset[str]
 
 
 def _monument(row: dict[str, Any]) -> _Monument:
     names = re.compile(rf"\b{_names([row['monument'], *row['aliases']])}\b", re.I)
-    # A second object can be introduced by a different location, as in
-    # "the statue in New York". Qualify local references from the record.
     reference = re.compile(
-        rf"\b(?:the|this|that|these|those) (?:{_names(row['modifiers'])} )*{_names(row['nouns'])}\b"
-        rf"(?: (?:in|at) {_names(row['places'])}\b|"
-        r"(?!,? (?:(?:now|currently|today|still) )?"
-        r"(?:in|from|at|by|held|kept|housed|of|displayed|exhibited|on display|on loan|on view) ))", re.I)
-    return _Monument(row["monument"], names, reference, frozenset(row["other_objects"]))
+        rf"\b(?:the|this|that|these|those) (?:{_names(row['modifiers'])} )*{_names(row['nouns'])}\b", re.I)
+    identifier = re.compile(rf"\b{_names(row['identifiers'])}\b", re.I)
+    return _Monument(row["monument"], names, reference, identifier, frozenset(row["other_objects"]))
 
 
 @cache
@@ -190,7 +187,9 @@ def _monument_conflict(line: str, evidence: str, subject: str) -> str:
     for item in _monuments():
         if title[1] not in item.other_objects or not item.names.search(subject):
             continue
-        if item.reference.search(words) or item.names.search(words):
+        # A bare noun can refer to a museum object anywhere in the sentence.
+        # Require positive identification in the spoken line itself.
+        if item.names.search(words) or (item.reference.search(words) and item.identifier.search(words)):
             return f"{title[1]} identifies a different sculpture from the {item.name}."
     return ""
 

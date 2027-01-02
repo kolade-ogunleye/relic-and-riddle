@@ -753,13 +753,14 @@ _BARE_EARLY_DATE = re.compile(
     r"([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
 # Written copy can retain an undated restoration year after the narrator
 # omits it. Require an event and a time expression, never an isolated count.
+# Allow "199 by the emperor" but leave "2 by 4 metre panels" alone.
 _REPAIRED = r"(?:figure|statue|monument|colossus|temple|structure|building|tower|wall|base|site)"
 _RESTORATION_DATE = re.compile(
     rf"\b(?:(?:was|were|been|is|{_REPAIRED})\s+(?:rebuilt|restored|reconstructed)\s+"
     r"|(?:rebuilt|rebuilding|restored|restoring|reconstructed|reconstructing)\s+"
     rf"(?:the|a|an|its|this|that)\s+(?:[\w-]+\s+){{0,3}}{_REPAIRED}\s+)"
     r"(?:in\s+(?:(?:about|around|roughly|approximately|circa)\s+)?|(?:about|around|circa)\s+)"
-    r"(?:the\s+year\s+)?([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
+    r"(?:the\s+year\s+)?([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d))|\s+by\s+[^\W\d_])", re.IGNORECASE)
 # "They narrowed the possible dates to 3" counts alternatives. In "a list of kings
 # dates to 73" the list itself is being dated. Keep the exception next to the noun.
 _DATE_CHOICES = r"possible|proposed|likely|potential|candidate|available|plausible|remaining"

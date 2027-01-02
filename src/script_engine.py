@@ -319,6 +319,8 @@ on-screen text, slides and first comment must come from a listed fact; for a DIS
 hedging (e.g. 'physicists calculate that...', 'models suggest roughly...', 'ranging between X and Y').
 CRITICAL BAN ON ROBOTIC PREFIXES: NEVER start sentences with 'Estimated,' or 'Approximately,'. Integrate hedges seamlessly into verbs or clauses.
 Do not add details, names, causes, numbers or dates that are not in a fact, and do not derive new figures (no subtracting dates, no unit-free rounding, no unit conversion of your own: the US figures of <us_figures> are the only converted ones).
+In narration, keep the verified era with every BC date and with years before AD 1000. If the evidence leaves
+the era unclear, omit that date. Preserve estimates and both ends of ranges in every rewrite.
 NAMES STAY ON THE SHEET: name no place, landmark, person, people or object that no verified fact or evidence quote names. The topic's title, location and notes are not facts: a city, region or site name taken from them is rejected before the fact check.
 State verified physical, chemical, and historical facts directly and authoritatively. Do not use dictionary etymologies (no "monos meaning single and lithos meaning stone", no Latin/Greek roots). Do not quote individual researcher names or study publication dates (e.g. do not say 'Geologist X has said' or 'A July 2017 study reported') unless hedging a scientific hypothesis (e.g. 'Researchers propose that...').
 NARRATIVE TENSION & HOOK GROUNDING:

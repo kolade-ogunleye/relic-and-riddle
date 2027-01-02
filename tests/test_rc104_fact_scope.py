@@ -214,6 +214,54 @@ def test_narrowing_the_number_in_a_later_caption_is_also_refused(agreeable):
     assert rules(unrelated, source + " " + unrelated)[0]
 
 
+@pytest.mark.parametrize("verify", ["trace", "evidence", "retained"])
+def test_early_year_needs_an_era_even_when_the_source_also_omits_it(agreeable, verify):
+    # Test episode 105. The timeline's AD label cannot supply what neither narration nor quote said.
+    line = "The last reliable report of singing dates to 196."
+    sheet = sheet_for("The statue cracked in 27 BC. The last recorded mention dates to the year 196.",
+                      quote="The statue cracked in 27 BC. The last report dates from 196.")
+    payload = {"narration_script": "The statue cracked in 27 BC. " + line,
+               "timeline": [{"year": 196, "label": "Last reliable report of singing"}]}
+    if verify == "retained":
+        with pytest.raises(trace_check.FactCheckRefused, match="era"):
+            trace_check.confirm_readings(payload, sheet)
+    else:
+        fn = trace_check.check if verify == "trace" else trace_check.evidence_check
+        status, _, _, note = fn(payload, sheet)
+        assert status == (False if verify == "trace" else "fail")
+        assert isinstance(note, trace_check.EditorialHold)
+        assert note.items[0]["claim"] == line and "era" in note.items[0]["why"]
+    assert not agreeable
+
+
+@pytest.mark.parametrize("line", [
+    "The inscription dates from the year 73.", "They dated the statue to AD 196. The base dates to 97.",
+    "The temple was dated to about 832, according to the survey.", "It dates back to 42.",
+])
+def test_an_early_date_needs_its_own_era(line):
+    with pytest.raises(trace_check.FactCheckRefused, match="era"):
+        trace_check.confirm_readings({"narration_script": line}, sheet_for(line))
+
+
+@pytest.mark.parametrize("line", [
+    "The report dates to AD 196.", "The report dates to 196 CE.", "The text dates to 27 B.C.",
+    "It dates to 196–198 BC.", "It dates from 196 to 198 CE.", "It dates to 196 years ago.",
+    "The tablets date back to 2,400 BC.", "It dates to 1960.", "It dates to 2.4 million years ago.",
+    "They reduced the number of possible dates to 3.", "There were 196 figures in the yearbook.",
+])
+def test_era_check_preserves_qualified_years_counts_and_ranges(line):
+    trace_check.confirm_readings({"narration_script": line}, sheet_for(line))
+
+
+def test_fixing_an_unrelated_published_caption_does_not_recheck_a_spoken_year(agreeable):
+    sheet = sheet_for("This inscription dates to 196.")
+    payload = {"caption": "A carved inscription.", "narration_script": "This inscription dates to 196."}
+    edit = [("caption", payload["caption"])]
+    assert trace_check.check(payload, sheet, only=edit, alone=True)[0]
+    assert trace_check.evidence_check(payload, sheet, only=edit, alone=True)[0] == "pass"
+    assert agreeable
+
+
 @pytest.mark.parametrize("surface,fields", [
     ("narration", {"narration_script": BAD}),
     ("caption", {"caption": "An estimated 5,000,000 lb of gold."}),

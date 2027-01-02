@@ -349,7 +349,7 @@ class Findings(str):
 
 
 class EditorialHold(Findings):
-    """A final refusal from the deterministic estimate checks, even when no provider was needed."""
+    """A final refusal from deterministic checks, even when no provider was needed."""
 
 
 class FactCheckRefused(ValueError):
@@ -744,6 +744,17 @@ def _carried(sentence: str, fact: dict[str, Any], hit: set[str], name: set[str],
     return False
 
 
+# An early year at the end of an explicit dating phrase (development episode 105).
+# Match the verb, not isolated digits. The boundary excludes measurements, decades,
+# decimals, thousands, ranges and any explicit era. Never infer a sign from a timeline.
+_BARE_EARLY_DATE = re.compile(
+    r"\bdat(?:e[sd]?|ing)\s+(?:back\s+)?(?:to|from)\s+"
+    r"(?:(?:about|around|roughly|approximately|circa)\s+)?(?:the\s+year\s+)?"
+    r"([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
+_DATE_COUNT = re.compile(r"\b(?:number|list|set|selection|choice|range|count)\s+of\s+(?:\w+\s+){0,2}$",
+                         re.IGNORECASE)
+
+
 def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
                    pairs: list[tuple[str, str]]) -> Findings | None:
     """Apply the same holds to generated, edited and retained copy before calling either model."""
@@ -753,17 +764,25 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
               for e in f.get("evidence") or [] if isinstance(e, dict)]
     quotes.extend(sheet.get("_held_quotes") or [])
     items = []
+    missing_era = False
     for where, text in pairs:
         # Keep line breaks for quantity scope. Site exclusions still span a title and its label.
         reasons = dict(fact_scope.narrowed_claims(text, quotes))
         for line in sentences(" ".join(text.split())):
+            if where == "narration":
+                for date in _BARE_EARLY_DATE.finditer(line):
+                    if not _DATE_COUNT.search(line[:date.start()]):
+                        missing_era = True
+                        reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "
+                                         "or omit the date if the source leaves it unclear.")
+                        break
             if why := fact_scope.held(line, rules):
                 reasons[line] = why  # the specific historical correction wins for the same sentence
         items.extend(_finding(claim, where, why) for claim, why in reasons.items())
     if not items:
         return None
     summary = "; ".join(f"'{i['claim']}' ({i['where']}, {i['why']})" for i in items)
-    return EditorialHold("Estimate scope: " + summary, items)
+    return EditorialHold(("Date evidence: " if missing_era else "Estimate scope: ") + summary, items)
 
 
 def confirm_readings(payload: dict[str, Any], sheet: dict[str, Any] | None) -> None:

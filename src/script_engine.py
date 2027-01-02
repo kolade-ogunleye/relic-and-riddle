@@ -63,6 +63,8 @@ SYSTEM_PROMPT = """You are a documentary scriptwriter producing short vertical R
 
 Editorial rules:
 - Narration is {WORDS_MIN}-{WORDS_MAX} spoken words (about {SECONDS_MIN}-{SECONDS_MAX} seconds spoken). Hard maximum {WORDS_MAX}. Long words take longer to say: prefer plain, short words, or the script runs long even inside the word range.
+- Give the listener time to read each phrase. Space out names, dates and long terms. Use short, familiar words
+  around them and natural pauses between ideas. Keep each number with its unit and any qualifier.
 - Story order, tailored to the topic archetype: hook -> stake -> two or three concrete reveals -> payoff -> loop.
   Every sentence serves one of these roles; never add a generic modern-relevance paragraph (why it matters to modern
   science, engineering or the planet today).

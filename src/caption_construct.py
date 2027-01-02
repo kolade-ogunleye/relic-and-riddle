@@ -55,6 +55,7 @@ COST_TWO_ROWS = 1.5        # a two-row plate over a one-line plate (the plate ke
 COST_JOINED = 2.0          # a burst past one burst's caps (two rows each within the caps)
 COST_STRADDLE = 1.0        # clause punctuation inside a burst
 COST_PAUSE_INSIDE = 1.5    # a voiced pause after clause punctuation inside a burst (the cut belongs there)
+COST_FAST = 4.0            # prefer a readable alternative even when it takes another line
 COST_IMBALANCE = 1.0       # per budget width of difference between the two rows
 CUT_COST = {"clause": 0.0, "opener": 0.5, "neutral": 1.2}
 ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2.0, "name": 3.0}
@@ -433,7 +434,17 @@ class _Run:
                 soft += COST_STRADDLE
                 if self.timed and vc._pause_break(self.words, k):
                     soft += COST_PAUSE_INSIDE
-        tiers["short"] = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
+        seconds = self.on_screen(i, j)
+        tiers["short"] = int(seconds < vc.CAPTION_SPLIT_MIN_S - 1e-6)
+        # On timed Reels a short phrase may rush by while its neighbour
+        # has ample time. Prefer a better division of the same spoken words
+        # after all the grammar, dwell and sizing tiers. Keep the actual
+        # reveal times and the independent delivered-rate checks intact.
+        if self.timed and not isinstance(self, _WideRun) and seconds > 0:
+            chars = len(" ".join(vc._phrase_words(self.words[i:j])))
+            excess = chars / seconds - vc.CAPTION_MAX_CPS
+            if excess > 1e-7:
+                soft += COST_FAST + min(10.0, excess) ** 2
         tiers["lone"] = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row
         tiers["name_rows"] = int(form.tag == "name_rows")   # a name set across the two rows of one burst
         tiers["lead_rows"] = int(form.tag == "lead_rows")   # round 11a: a preposition above its noun phrase

@@ -458,6 +458,13 @@ def holds(focus: dict[str, Any] | None, line: str = "", title: str = "",
             # with a head in the picture, only together with it: where both do not fit, the head is held
             add("named", [part["box"], *(h["box"] for h in heads[:1])],
                 " and ".join([part["name"], *(h["name"] for h in heads[:1])]))
+    # A line-specific crop can select one subject. Trying the bounding box
+    # of the whole group first can then put the gap between heads at centre.
+    if chosen is not None and len(heads) > 1:
+        selected = [h for h in heads if _share(h["box"], chosen) >= HELD_SHARE]
+        if len(selected) == 1 and all(
+                h is selected[0] or _share(h["box"], chosen) <= CUT_MIN for h in heads):
+            add("head", [selected[0]["box"]], selected[0]["name"])
     if 1 < len(heads) <= TOGETHER_MAX:
         add("head", [h["box"] for h in heads], ", ".join(h["name"] for h in heads))
     for h in heads:

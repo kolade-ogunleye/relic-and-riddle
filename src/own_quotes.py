@@ -153,6 +153,7 @@ class _Open:
     first: Judged | None = None    # the answer that found the fault
     drops: int = 0
     faulted: bool = False      # a reword stands: from then on the old words are never cleared
+    missing_citation: bool = False
 
 
 def _flat(text: Any) -> str:
@@ -179,7 +180,8 @@ def _prompt(claims: Sequence[_Open], quotes: list[dict[str, Any]], at: dict[tupl
     everything = [str(q["quote"]) for q in quotes]
     for number, c in enumerate(claims, 1):
         own = [at[k] for q in c.claim.quotes if (k := (str(q.get("url") or ""), str(q.get("quote") or ""))) in at]
-        rests = "any of the quotes" if len(own) == len(quotes) else ", ".join(f"Q{n}" for n in own)
+        rests = ("any of the quotes" if len(own) == len(quotes) and not c.missing_citation
+                 else ", ".join(f"Q{n}" for n in own))
         used = c.claim.near or ([str(quotes[n - 1]["quote"]) for n in own] if c.claim.where == "fact" else [])
         hints = [c.note] if c.note else claim_words.look_at(c.text, used, everything) if used else []
         lines.append(f"{number} [{c.claim.where}; rests on {rests}]: {_flat(c.text)}"
@@ -190,7 +192,13 @@ def _prompt(claims: Sequence[_Open], quotes: list[dict[str, Any]], at: dict[tupl
     topic = next((c.claim.topic for c in claims if c.claim.topic), "")
     asked = {c.claim.text for c in claims if c.claim.where == "fact"}
     told = [_flat(t) for t in dict.fromkeys(t for c in claims for t in c.claim.told) if t not in asked][:MOST_QUOTES]
-    return prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
+    retry = ""
+    if any(c.missing_citation for c in claims):
+        retry = ("The previous answer lacked usable citations. Recheck the listed claims independently. "
+                 "For each supported verdict give quote_ids as a list of integers from this question "
+                 "(Q3 means [3]), and copy the deciding words from that quote into passage. "
+                 "Do not guess, cite unrelated quotes or reuse numbers from a previous question.\n\n")
+    return prompt_fence.fence_note(mark) + "\n\n" + retry + "\n\n".join((
         prompt_fence.fence("subject", topic, mark), prompt_fence.fence("quotes", listing, mark),
         prompt_fence.fence("other_facts_of_the_sheet", "\n".join(told) or "none", mark),
         prompt_fence.fence("claims", "\n".join(lines), mark))) + traps_check(
@@ -225,8 +233,10 @@ def _asked(claims: Sequence[_Open], purse: Purse, wrote: Sequence[str]
             if j.changes_meaning:
                 claims[n].first, claims[n].faulted = claims[n].first or j, True   # asked again, and named anyhow
         if j.verdict in ("fits", "reword") and not named:
+            claims[n].missing_citation = True
             log.info("Own quotes: the verdict on %s names no quote of its own (%s).", claims[n].claim.id, j.quote_ids)
             continue
+        claims[n].missing_citation = False
         out[n] = (j, named)
     log.info("Own quotes: %d claims asked, %d rows, %d usable.", len(claims), len(reply.claims), len(out))
     return out

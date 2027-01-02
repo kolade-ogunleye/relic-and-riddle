@@ -751,6 +751,15 @@ _BARE_EARLY_DATE = re.compile(
     r"\bdat(?:e[sd]?|ing)\s+(?:back\s+)?(?:to|from)\s+"
     r"(?:(?:about|around|roughly|approximately|circa)\s+)?(?:the\s+year\s+)?"
     r"([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
+# Written copy can retain an undated restoration year after the narrator
+# omits it. Require an event and a time expression, never an isolated count.
+_REPAIRED = r"(?:figure|statue|monument|colossus|temple|structure|building|tower|wall|base|site)"
+_RESTORATION_DATE = re.compile(
+    rf"\b(?:(?:was|were|been|is|{_REPAIRED})\s+(?:rebuilt|restored|reconstructed)\s+"
+    r"|(?:rebuilt|rebuilding|restored|restoring|reconstructed|reconstructing)\s+"
+    rf"(?:the|a|an|its|this|that)\s+(?:[\w-]+\s+){{0,3}}{_REPAIRED}\s+)"
+    r"(?:in\s+(?:(?:about|around|roughly|approximately|circa)\s+)?|(?:about|around|circa)\s+)"
+    r"(?:the\s+year\s+)?([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
 # "They narrowed the possible dates to 3" counts alternatives. In "a list of kings
 # dates to 73" the list itself is being dated. Keep the exception next to the noun.
 _DATE_CHOICES = r"possible|proposed|likely|potential|candidate|available|plausible|remaining"
@@ -778,16 +787,19 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
         # Keep line breaks for quantity scope. Site exclusions still span a title and its label.
         reasons = dict(fact_scope.narrowed_claims(text, quotes))
         for line in sentences(" ".join(text.split())):
+            date = _RESTORATION_DATE.search(line)
             if where == "narration":
-                for date in _BARE_EARLY_DATE.finditer(line):
-                    prefix = line[:date.start()]
-                    if date[0].lower().startswith("dates ") and (
+                for candidate in _BARE_EARLY_DATE.finditer(line):
+                    prefix = line[:candidate.start()]
+                    if candidate[0].lower().startswith("dates ") and (
                             _DATE_COUNT.search(prefix) or _REDUCED_CHOICES.search(prefix)):
                         continue
-                    missing_era = True
-                    reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "
-                                     "or omit the date if the source leaves it unclear.")
+                    date = candidate
                     break
+            if date:
+                missing_era = True
+                reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "
+                                 "or omit the date if the source leaves it unclear.")
             if why := fact_scope.held(line, rules):
                 reasons[line] = why  # the specific historical correction wins for the same sentence
         items.extend(_finding(claim, where, why) for claim, why in reasons.items())

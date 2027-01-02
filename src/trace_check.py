@@ -753,13 +753,14 @@ _BARE_EARLY_DATE = re.compile(
     r"([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
 # "They narrowed the possible dates to 3" counts alternatives. In "a list of kings
 # dates to 73" the list itself is being dated. Keep the exception next to the noun.
+_DATE_CHOICES = r"possible|proposed|likely|potential|candidate|available|plausible|remaining"
 _DATE_COUNT = re.compile(
     r"\b(?:number|list|set|selection|choice|range|count)\s+of\s+"
-    r"(?:(?:possible|proposed|likely|potential|candidate|available|plausible|remaining)\s+)*$",
+    rf"(?:(?:{_DATE_CHOICES})\s+)*$",
     re.IGNORECASE)
 _REDUCED_CHOICES = re.compile(
     r"\b(?:narrow(?:ed|ing|s)?|reduc(?:e[sd]?|ing)|cut(?:s|ting)?|limit(?:ed|ing|s)?|whittl(?:e[sd]?|ing))\s+"
-    r"(?:down\s+)?(?=(?:the|these|those|our|its|their|possible|proposed|likely|candidate|potential|dates)\b|$)"
+    rf"(?:down\s+)?(?=(?:the|these|those|our|its|their|{_DATE_CHOICES})\b|$)"
     r"(?:(?!(?:but|and|while|yet|although|when|which|that|whose|as)\b)[\w-]+\s+){0,7}$", re.IGNORECASE)
 
 

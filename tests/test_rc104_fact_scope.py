@@ -263,6 +263,15 @@ def test_era_check_preserves_qualified_years_counts_and_ranges(line):
     trace_check.confirm_readings({"narration_script": line}, sheet_for(line))
 
 
+@pytest.mark.parametrize("adjective", [
+    "possible", "proposed", "likely", "potential", "candidate", "available", "plausible", "remaining",
+])
+@pytest.mark.parametrize("action", ["narrowed", "reduced", "cut", "limited", "whittled down"])
+def test_counting_dates_without_an_article_is_not_a_year(adjective, action):
+    line = f"They {action} {adjective} dates to 3."
+    trace_check.confirm_readings({"narration_script": line}, sheet_for(line))
+
+
 def test_fixing_an_unrelated_published_caption_does_not_recheck_a_spoken_year(agreeable):
     sheet = sheet_for("This inscription dates to 196.")
     payload = {"caption": "A carved inscription.", "narration_script": "This inscription dates to 196."}

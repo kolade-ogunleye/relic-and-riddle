@@ -751,8 +751,14 @@ _BARE_EARLY_DATE = re.compile(
     r"\bdat(?:e[sd]?|ing)\s+(?:back\s+)?(?:to|from)\s+"
     r"(?:(?:about|around|roughly|approximately|circa)\s+)?(?:the\s+year\s+)?"
     r"([1-9]\d{0,2})(?=\s*(?:$|[!?;]|[.,](?!\d)))", re.IGNORECASE)
-_DATE_COUNT = re.compile(r"\b(?:number|list|set|selection|choice|range|count)\s+of\s+(?:\w+\s+){0,2}$",
-                         re.IGNORECASE)
+# "They narrowed the possible dates to 3" counts alternatives. In "a list of kings
+# dates to 73" the list itself is being dated. Keep the exception next to the noun.
+_DATE_COUNT = re.compile(
+    r"\b(?:(?:number|list|set|selection|choice|range|count)\s+of\s+|"
+    r"(?:narrow(?:ed|ing|s)?|reduc(?:e[sd]?|ing)|cut(?:s|ting)?|limit(?:ed|ing|s)?|whittl(?:e[sd]?|ing))\s+"
+    r"(?:down\s+)?(?:(?:the|their|our|these|those|its)\s+)?)"
+    r"(?:(?:possible|proposed|likely|potential|candidate|available|plausible|remaining)\s+)*$",
+    re.IGNORECASE)
 
 
 def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
@@ -771,11 +777,12 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
         for line in sentences(" ".join(text.split())):
             if where == "narration":
                 for date in _BARE_EARLY_DATE.finditer(line):
-                    if not _DATE_COUNT.search(line[:date.start()]):
-                        missing_era = True
-                        reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "
-                                         "or omit the date if the source leaves it unclear.")
-                        break
+                    if date[0].lower().startswith("dates ") and _DATE_COUNT.search(line[:date.start()]):
+                        continue
+                    missing_era = True
+                    reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "
+                                     "or omit the date if the source leaves it unclear.")
+                    break
             if why := fact_scope.held(line, rules):
                 reasons[line] = why  # the specific historical correction wins for the same sentence
         items.extend(_finding(claim, where, why) for claim, why in reasons.items())

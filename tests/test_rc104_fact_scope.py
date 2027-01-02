@@ -237,6 +237,8 @@ def test_early_year_needs_an_era_even_when_the_source_also_omits_it(agreeable, v
 @pytest.mark.parametrize("line", [
     "The inscription dates from the year 73.", "They dated the statue to AD 196. The base dates to 97.",
     "The temple was dated to about 832, according to the survey.", "It dates back to 42.",
+    "A set of inscriptions dates to 196.", "This list of kings dates to 73.",
+    "A collection of possible epitaphs dates to 108.",
 ])
 def test_an_early_date_needs_its_own_era(line):
     with pytest.raises(trace_check.FactCheckRefused, match="era"):
@@ -248,6 +250,8 @@ def test_an_early_date_needs_its_own_era(line):
     "It dates to 196–198 BC.", "It dates from 196 to 198 CE.", "It dates to 196 years ago.",
     "The tablets date back to 2,400 BC.", "It dates to 1960.", "It dates to 2.4 million years ago.",
     "They reduced the number of possible dates to 3.", "There were 196 figures in the yearbook.",
+    "They narrowed the possible dates to 3.", "They reduced the possible dates to 3.",
+    "They cut the list of dates to 4.", "They narrowed the dates to 2.",
 ])
 def test_era_check_preserves_qualified_years_counts_and_ranges(line):
     trace_check.confirm_readings({"narration_script": line}, sheet_for(line))

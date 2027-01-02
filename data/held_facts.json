@@ -56,5 +56,18 @@
   "why": "The meaning of Moses’ horns is debated. Distinguish Jerome’s Latin wording from interpretations of the Hebrew and the sculpture.",
   "source": "https://thetorah.com/article/moses-shining-or-horned-face",
   "sentence_qualifier": "\\b(?:interpretations?|readings?|theor(?:y|ies)|according\\s+to|some\\s+(?:historians?|scholars?|readers?|critics?)|(?:is|are|remains?)\\s+(?:disputed|unclear|debated|contested)|suggests?|argues?|argued|arguably)\\b"
+ },
+ {
+  "about": "(?:\\bsinging_colossi_of_memnon\\b|\\bcoloss(?:us|i)\\s+of\\s+memnon\\b)",
+  "review": true,
+  "says": [
+   "[^.!?;:]{0,180}\\b(?:earth)?quake\\b(?:\\s+\\w+){0,2}\\s+(?:broke|cracked|shattered|damaged|destroyed|split|felled|toppled|struck|hit|knocked|caused|brought|left|tore|ruined|fractured)\\b",
+   "[^.!?;:]{0,180}\\b(?:following|after|when|during|since|in|by|from|due\\s+to|because\\s+of)\\s+(?:(?:the|an?|major|powerful|strong|devastating|massive|27\\s*BCE?)\\s+){0,3}(?:earth)?quake\\b",
+   "[^.!?;:]{0,180}\\b27\\s*B\\.?\\s*C(?:\\.?E)?\\b[^.!?;:]{0,105}\\b(?:(?:earth)?quake|collapsed?|fell|shattered|broke|toppled|cracked|damaged|split|destroyed|fractured)\\b",
+   "[^.!?;:]{0,180}\\b(?:(?:earth)?quake|collapsed?|fell|shattered|broke|toppled|cracked|damaged|split|destroyed|fractured)\\b[^.!?;:]{0,85}\\b27\\s*B\\.?\\s*C(?:\\.?E)?\\b"
+  ],
+  "why": "The cause and date of the northern Colossus of Memnon’s collapse are disputed. Describe the damage and later reconstruction, or clearly attribute the earthquake account.",
+  "source": "https://doi.org/10.1130/2010.2471(17)",
+  "sentence_qualifier": "\\b(?:according\\s+to|one\\s+account|some\\s+(?:accounts?|authors?|scholars?)|is\\s+said\\s+to|(?:may|might|could)\\s+have\\s+(?:broken|struck|caused|shattered|toppled|damaged|collapsed|fallen|hit)|(?:is|are|remains?)\\s+(?:disputed|debated|uncertain|unclear|contested)|traditionally\\s+(?:attributed|dated)|(?:no|not)\\s+evidence)\\b"
  }
 ]

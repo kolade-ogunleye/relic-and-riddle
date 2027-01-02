@@ -1056,6 +1056,31 @@ def regeneration_starting(db: PipelineDatabase, run: dict[str, Any], now: float 
     return False
 
 
+def _requested_version(db: PipelineDatabase) -> str | None:
+    """A review decision can precede both the worker's start marker and its first progress card.
+
+    A restored review can be sent back again after a failed version. Only a run created since
+    this decision supersedes it. The worker's later updates to the original run cannot renew a tap.
+    """
+    if not hasattr(db, "_conn"):
+        return None
+    now = clock.time()
+    with db._conn() as conn:
+        rows = conn.execute(
+            "SELECT a.run_id FROM approvals a JOIN runs r ON r.run_id=a.run_id AND r.topic_id=a.topic_id "
+            "LEFT JOIN settings s ON s.key=? || a.run_id "
+            "WHERE a.decision='regenerate' AND r.status IN ('pending_approval','regenerate') "
+            "AND a.decision_timestamp IS NOT NULL "
+            "AND (julianday(a.decision_timestamp) BETWEEN julianday(?, 'unixepoch') AND julianday(?, 'unixepoch') "
+            "OR (r.status='regenerate' AND CAST(s.value AS REAL) BETWEEN ? AND ?)) "
+            "AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.topic_id=r.topic_id AND n.rowid>r.rowid "
+            "AND n.created_at>=a.decision_timestamp) "
+            "ORDER BY a.decision_timestamp DESC, a.rowid DESC",
+            (REGEN_STARTING_PREFIX, now - REGEN_TAP_GRACE_SECONDS, now, now - REGEN_STARTING_SECONDS, now),
+        ).fetchall()
+    return next((r["run_id"] for r in rows if not version_wait(db, r["run_id"])), None)
+
+
 def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
     """The newest of rerenderable_runs: the one Re-render on the dashboard offers."""
     runs = rerenderable_runs(db)
@@ -4715,6 +4740,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])
             if not active_prog:
+                requested = _requested_version(db)
+                if requested:
+                    return ("🔄 <b>New version requested</b>\n" + html.escape(db.run_label(requested))
+                            + "\n\nYour request is saved. Waiting for the first progress update.",
+                            [[{"text": "🔄 Refresh", "callback_data": "cprog:"}], [HOME]])
                 return ("💤 <b>Nothing is being made right now</b>",
                         [[{"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Status", "callback_data": "cstat:"}], [HOME]])
             step = active_prog.get("step", 1)

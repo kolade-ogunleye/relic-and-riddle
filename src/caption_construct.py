@@ -445,6 +445,15 @@ class _Run:
             excess = chars / seconds - vc.CAPTION_MAX_CPS
             if excess > 1e-7:
                 soft += COST_FAST + min(10.0, excess) ** 2
+            # A settled opening shows *all* its words at time zero. Joining
+            # another line can improve its average rate at the expense of
+            # showing the punchline seconds before it is spoken. Count each
+            # extra second of preview like one fast burst.
+            if i == 0:
+                lead = vc.CAPTION_LEAD_FRAMES / vc.VIDEO_FPS
+                if float(self.words[0]["start"]) - lead <= vc.CAPTION_FIRST_FRAME_WHOLE_S + 1e-9:
+                    early = float(self.words[j - 1]["start"]) - vc.CAPTION_FIRST_FRAME_WHOLE_S
+                    soft += COST_FAST * max(0.0, early)
         tiers["lone"] = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row
         tiers["name_rows"] = int(form.tag == "name_rows")   # a name set across the two rows of one burst
         tiers["lead_rows"] = int(form.tag == "lead_rows")   # round 11a: a preposition above its noun phrase

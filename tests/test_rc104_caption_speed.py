@@ -32,3 +32,14 @@ def test_reading_pace_only_changes_reel_preferences_after_existing_constraints()
     b = slow.burst_cost(5, 8, 0, len(words))
     assert a[:-1] == b[:-1]
     assert a[-1] > b[-1]
+
+
+def test_a_faster_first_line_does_not_put_the_whole_sentence_on_frame_zero():
+    words = [{"word": word, "start": round(0.25 + 0.36 * i, 3), "dur": 0.32}
+             for i, word in enumerate("Derinkuyu reaches roughly 280 feet deep.".split())]
+    phrases = vc.caption_phrases(words, emphasis=["Derinkuyu"])
+    times = vc.burst_timings(phrases, first_frame_whole=vc.CAPTION_FIRST_FRAME_WHOLE_S, dwell=True)
+    assert phrases[0] == words[:2]
+    assert times[0][0] == 0 and times[0][2] == [0, 0]
+    assert [w for phrase in phrases for w in phrase] == words
+    assert vc.reading_rates(phrases, times)["over_max"] == 1  # still reported, never hidden

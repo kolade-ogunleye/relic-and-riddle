@@ -216,9 +216,9 @@ def switch_on(topic_dir: Path, numbers: list[int], digest: str) -> str:
     return said
 
 
-def use(topic_dir: Path, digest: str) -> int:
+def use(topic_dir: Path, digest: str) -> tuple[int, int]:
     """The tap on "Use these pictures": what is on now is approved, and a picture whose question is open is switched
-    off. `digest`: the set as the page showed it (telegram_images.review_digest). Returns how many it holds."""
+    off. Return the selected and still unchecked counts from the same locked snapshot."""
     from .telegram_images import review_digest
 
     with pool_lock(topic_dir):
@@ -236,4 +236,5 @@ def use(topic_dir: Path, digest: str) -> int:
                 _off(topic_dir, data, next(r for r in data["images"] if r.get("file") == p.row["file"]))
         save_credits(topic_dir, data)
         _approve_set(topic_dir, need)
-        return sum(p.state in ON for p in pictures(topic_dir))
+        selected = [p for p in pictures(topic_dir) if p.state in ON]
+        return len(selected), sum(p.state == "fresh" for p in selected)

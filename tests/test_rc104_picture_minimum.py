@@ -8,6 +8,32 @@ from src import control, queue_page, scene_planner, telegram_images, topic_intak
 from src.credits import load_credits, save_credits
 
 
+@pytest.mark.parametrize("checked,fresh", [(7, 2), (8, 1), (9, 1)])
+def test_pending_pictures_are_selected_but_not_counted_as_checked(page, topic, checked, fresh):
+    from test_rc93_pictures import answers, rows, tap
+
+    bot, fake, ref = page
+    folder = topic[1]
+    data = load_credits(folder)
+    data["images"] = data["images"][:checked + fresh]
+    for pic in data["images"][checked:]:
+        pic.pop("vision_review")
+    save_credits(folder, data)
+    assert bot.pictures.open(ref)
+    total = checked + fresh
+    text = caption(fake, shown(bot, fake))
+    summary = f"{total} selected · {checked} usable · {fresh} awaiting checks"
+    assert summary in text and f"{total} used" not in text
+    take = next(b["callback_data"] for b in rows(bot, fake) if b["callback_data"].startswith("v2.use:"))
+    tap(bot, take)
+    assert answers(fake)[-1] == f"{total} selected · {fresh} awaiting checks."
+    text = caption(fake, shown(bot, fake))
+    assert summary in text and "In use" not in text and "next video of this topic takes them" not in text
+    assert any(b["text"] == f"⏳ {fresh} awaiting checks" for b in rows(bot, fake))
+    saved = load_credits(folder)
+    assert saved["reviewed"] and sum("vision_review" in row for row in saved["images"]) == checked
+
+
 def stopped(db, tid, key="pearl", available=9, shots=11, **kwargs):
     db.create_run(key, tid, **kwargs)
     reason = scene_planner.coverage_refusal(

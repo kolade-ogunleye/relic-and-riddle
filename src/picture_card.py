@@ -154,6 +154,8 @@ class PictureCard:
         lent = yours and bool(missing) and on + people >= need  # an automatic video takes those with people too
         if making:
             state = "🎬 " + MAKING
+        elif fresh and yours and (lent or not missing):
+            state = "⏳ Selection saved. Only pictures that pass the checks can be used."
         elif yours and (lent or not missing):
             state = "✅ In use. The next video of this topic takes them."
         elif missing:
@@ -164,7 +166,8 @@ class PictureCard:
             topic,
             " · ".join(
                 x
-                for x in (f"{on} used", f"a video needs {need} at minimum",
+                for x in (f"{on} selected · {on - fresh} usable · {fresh} awaiting checks" if fresh else f"{on} used",
+                          f"a video needs {need} at minimum",
                           f"page {page + 1} of {pages}" if pages > 1 else "")
                 if x
             ),
@@ -179,7 +182,7 @@ class PictureCard:
                     f"❓ {_count(people, 'shows', 'show')} people of today. "
                     + (
                         f"If you do not answer, a video takes {them} only if the others run short."
-                        if not missing
+                        if not missing or fresh
                         else f"Without {them} there are {on} of {need}, so if you do not answer, an automatic video "
                         f"takes {them}."
                     )
@@ -268,6 +271,8 @@ class PictureCard:
             )
         if making:
             rows.append([dead("🎬 A video is being made")])
+        elif fresh and (lent or (yours and not missing and not people)):
+            rows.append([dead(f"⏳ {fresh} awaiting checks")])
         elif lent:
             rows.append([dead(f"✅ In use · {_count(on + people, 'picture')}")])
         elif missing:
@@ -550,7 +555,9 @@ class PictureCard:
                     now = say(folder, wanted, to, expected=expected)
                     said = f"{before.number} shows {VIEW_WORDS[now]} now"
                 elif action == "v2.use":
-                    said = f"In use: {_count(picture_set.use(folder, arg), 'picture')}."
+                    count, fresh = picture_set.use(folder, arg)
+                    said = (f"{count} selected · {fresh} awaiting checks." if fresh
+                            else f"In use: {_count(count, 'picture')}.")
                 else:
                     wanted, _, answer = arg.partition(":")
                     # Old licence labels carried only a token. A rights correction
@@ -568,6 +575,8 @@ class PictureCard:
                     now = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
                     used = bool(now and now.state in picture_set.ON)
                     said = f"{before.number} is {'used' if used else 'not used'} now"
+                    if now and now.state == "fresh":
+                        said = f"{before.number} selected, awaiting checks."
                     if on and not used:
                         said = "It is not used all the same: the set has a picture that is nearly the same."
                     ask = "" if action == "v2.say" else None

@@ -449,7 +449,8 @@ def test_approve_and_a_background_fetch_keep_an_offline_photos_credit(pictures, 
     row = _offline_row(directory)
     chat = Chat(db, monkeypatch)
     chat.tap(handler, _use(pictures))
-    assert chat.answers[-1].startswith("In use: 9 pictures")
+    # All nine local photos still need screening. The offline row remains outside both counts.
+    assert chat.answers[-1].startswith("9 selected · 9 awaiting checks.")
     assert row in credits.load_credits(directory, include_missing=True)["images"]
     fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, 9, directory.parent)
     assert row in credits.load_credits(directory, include_missing=True)["images"]

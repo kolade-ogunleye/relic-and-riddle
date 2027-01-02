@@ -29,7 +29,8 @@ def test_pending_pictures_are_selected_but_not_counted_as_checked(page, topic, c
     assert answers(fake)[-1] == f"{total} selected · {fresh} awaiting checks."
     text = caption(fake, shown(bot, fake))
     assert summary in text and "In use" not in text and "next video of this topic takes them" not in text
-    assert any(b["text"] == f"⏳ {fresh} awaiting checks" for b in rows(bot, fake))
+    assert "⏳" not in text
+    assert any(b["text"] == f"{fresh} awaiting checks" for b in rows(bot, fake))
     saved = load_credits(folder)
     assert saved["reviewed"] and sum("vision_review" in row for row in saved["images"]) == checked
 

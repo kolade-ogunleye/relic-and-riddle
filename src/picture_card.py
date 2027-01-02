@@ -155,7 +155,7 @@ class PictureCard:
         if making:
             state = "🎬 " + MAKING
         elif fresh and yours and (lent or not missing):
-            state = "⏳ Selection saved. Only pictures that pass the checks can be used."
+            state = "Selection saved. Only pictures that pass the checks can be used."
         elif yours and (lent or not missing):
             state = "✅ In use. The next video of this topic takes them."
         elif missing:
@@ -272,7 +272,7 @@ class PictureCard:
         if making:
             rows.append([dead("🎬 A video is being made")])
         elif fresh and (lent or (yours and not missing and not people)):
-            rows.append([dead(f"⏳ {fresh} awaiting checks")])
+            rows.append([dead(f"{fresh} awaiting checks")])
         elif lent:
             rows.append([dead(f"✅ In use · {_count(on + people, 'picture')}")])
         elif missing:

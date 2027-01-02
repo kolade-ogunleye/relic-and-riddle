@@ -754,11 +754,13 @@ _BARE_EARLY_DATE = re.compile(
 # "They narrowed the possible dates to 3" counts alternatives. In "a list of kings
 # dates to 73" the list itself is being dated. Keep the exception next to the noun.
 _DATE_COUNT = re.compile(
-    r"\b(?:(?:number|list|set|selection|choice|range|count)\s+of\s+|"
-    r"(?:narrow(?:ed|ing|s)?|reduc(?:e[sd]?|ing)|cut(?:s|ting)?|limit(?:ed|ing|s)?|whittl(?:e[sd]?|ing))\s+"
-    r"(?:down\s+)?(?:(?:the|their|our|these|those|its)\s+)?)"
+    r"\b(?:number|list|set|selection|choice|range|count)\s+of\s+"
     r"(?:(?:possible|proposed|likely|potential|candidate|available|plausible|remaining)\s+)*$",
     re.IGNORECASE)
+_REDUCED_CHOICES = re.compile(
+    r"\b(?:narrow(?:ed|ing|s)?|reduc(?:e[sd]?|ing)|cut(?:s|ting)?|limit(?:ed|ing|s)?|whittl(?:e[sd]?|ing))\s+"
+    r"(?:down\s+)?(?=(?:the|these|those|our|its|their|possible|proposed|likely|candidate|potential|dates)\b|$)"
+    r"(?:(?!(?:but|and|while|yet|although|when|which|that|whose|as)\b)[\w-]+\s+){0,7}$", re.IGNORECASE)
 
 
 def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
@@ -777,7 +779,9 @@ def _scope_failure(payload: dict[str, Any], sheet: dict[str, Any],
         for line in sentences(" ".join(text.split())):
             if where == "narration":
                 for date in _BARE_EARLY_DATE.finditer(line):
-                    if date[0].lower().startswith("dates ") and _DATE_COUNT.search(line[:date.start()]):
+                    prefix = line[:date.start()]
+                    if date[0].lower().startswith("dates ") and (
+                            _DATE_COUNT.search(prefix) or _REDUCED_CHOICES.search(prefix)):
                         continue
                     missing_era = True
                     reasons[line] = (f"The year {date[1]} needs an era. Keep the era the evidence gives it "

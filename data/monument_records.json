@@ -1,0 +1,15 @@
+[
+  {
+    "monument": "Colossi of Memnon",
+    "aliases": ["Colossus of Memnon"],
+    "nouns": ["statue", "statues", "colossus", "colossi", "figure", "figures"],
+    "modifiers": ["northern", "southern", "singing", "broken", "seated", "two"],
+    "places": ["Luxor", "Thebes", "Kom el-Hettan"],
+    "source": "https://www.lhc-s.org/2020/68_all.pdf#page=3",
+    "other_objects": {
+      "The Met 544479": "https://www.metmuseum.org/art/collection/search/544479",
+      "The Met 544480": "https://www.metmuseum.org/art/collection/search/544480",
+      "The Met 329903": "https://www.metmuseum.org/art/collection/search/329903"
+    }
+  }
+]

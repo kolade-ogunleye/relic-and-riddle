@@ -146,13 +146,52 @@ def _map_conflict(line: str, evidence: str, subject: str) -> str:
     return f"This record describes {coast.name} as an island. The line requires a map showing a land connection."
 
 
+class _Monument(NamedTuple):
+    name: str
+    names: re.Pattern[str]
+    reference: re.Pattern[str]
+    other_objects: frozenset[str]
+
+
+def _monument(row: dict[str, Any]) -> _Monument:
+    names = re.compile(rf"\b{_names([row['monument'], *row['aliases']])}\b", re.I)
+    # A second object can be introduced by a different location, as in
+    # "the statue in New York". Qualify local references from the record.
+    reference = re.compile(
+        rf"\b(?:the|this|that|these|those) (?:{_names(row['modifiers'])} )*{_names(row['nouns'])}\b"
+        rf"(?: (?:in|at) {_names(row['places'])}\b|(?! (?:in|from|at|by|held|kept|housed|of) ))", re.I)
+    return _Monument(row["monument"], names, reference, frozenset(row["other_objects"]))
+
+
+@cache
+def _monuments() -> tuple[_Monument, ...]:
+    path = Path(__file__).resolve().parents[1] / "data" / "monument_records.json"
+    return tuple(_monument(row) for row in json.loads(path.read_text(encoding="utf-8")))
+
+
+def _monument_conflict(line: str, evidence: str, subject: str) -> str:
+    # A shared sitter does not identify the stone. Only a known catalogue
+    # number on the object itself can contradict the visual identification.
+    title = re.search(r"^Title: [^\n]+ \(([^()\n]+)\)$", evidence, re.M)
+    if not title:
+        return ""
+    words = " ".join(line.split())
+    for item in _monuments():
+        if title[1] not in item.other_objects or not item.names.search(subject):
+            continue
+        if item.reference.search(words) or item.names.match(words.removeprefix("The ")):
+            return f"{title[1]} identifies a different sculpture from the {item.name}."
+    return ""
+
+
 def checked_fit(answer: dict[str, Any], line: str, evidence: str, subject: str = "") -> dict[str, Any]:
     """Veto a specific object contradiction on both fresh and replayed looks.
 
     Keep the raw look in the cache. A claim about a sample does not identify
     this specimen, and animal material on its own is not proof of bones.
     """
-    if not (reason := _specimen_conflict(line, evidence) or _map_conflict(line, evidence, subject)):
+    if not (reason := _specimen_conflict(line, evidence) or _map_conflict(line, evidence, subject)
+            or _monument_conflict(line, evidence, subject)):
         return answer
     # A crop marked off-topic excludes the whole source on later lines.
     # Keep that independent judgement, including any genuine off-topic refusal.

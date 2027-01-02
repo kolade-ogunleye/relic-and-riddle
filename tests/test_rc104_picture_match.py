@@ -363,6 +363,59 @@ def test_missing_duplicate_or_out_of_range_answers_never_make_a_line_abstract(ro
     assert pl.judge(EVENT, [{"file": "one.jpg", "text": "A stone."}], "Baalbek") is None
 
 
+MONUMENT = "The Singing Colossi of Memnon"
+IDENTITY = "But the statue was never Memnon: it depicts Pharaoh Amenhotep III."
+OTHER_STATUE = "Colossal Seated Statue of Amenhotep III, reworked, reinscribed by Merneptah (The Met 544480)"
+
+
+@pytest.mark.parametrize("crop", [False, True])
+@pytest.mark.parametrize("title,line", [
+    (OTHER_STATUE, IDENTITY),
+    ("Colossal Statue of Amenhotep III, reworked, reinscribed by Merneptah (The Met 544479)",
+     "An earthquake broke this statue, yet visitors heard it sing at dawn."),
+    ("Upper Part of a Seated Statue of Pharaoh Senwosret III or Amenemhat III (The Met 329903)",
+     "In 27 BC, the northern colossus at Luxor, Egypt, collapsed from the waist up."),
+])
+def test_another_monument_cannot_stand_in_for_the_named_statue(tmp_path, monkeypatch, crop, title, line):
+    from src import picture_checks
+
+    calls = _answers(monkeypatch, reason="A colossal seated statue of the pharaoh.")
+    photo = _photo(tmp_path / "topic")
+    _write(photo.parent, "credits.json", {"images": [{"file": photo.name, "title": title}]})
+    shown = _detail(tmp_path, photo) if crop else photo
+    report = {"fits": [1]}
+    checks = picture_checks.Checks(report, {}, [line], MONUMENT, tmp_path, 1)
+    first = checks.look(0, shown)
+    replay = checks.cached(0, shown)
+    checks.finish([shown])
+    for answer in first, replay:
+        assert answer and answer["line"] == "against" and not answer["fits"] and answer["topic"]
+        assert "The Met" in answer["reason"]
+        if crop:
+            assert not answer["grade"]
+    assert replay["cached"] and len(calls) == 1 and report["fits"] == []
+    # A request for a different example of the ruler is a separate decision.
+    other = picture_checks.Checks({}, checks.cache, ["Another statue from Egypt is in New York."],
+                                  MONUMENT, tmp_path, 1)
+    assert other.look(0, shown)["fits"]
+
+
+def test_a_record_number_outside_the_object_title_cannot_identify_a_statue():
+    from src.picture_match import checked_fit
+
+    raw = {"line": "fits", "fits": True, "topic": True}
+    for subject, record, line in [
+        (MONUMENT, "Title: Northern colossus\nPhoto review: " + OTHER_STATUE, IDENTITY),
+        (MONUMENT, "Title: Northern colossus\nDescription: Compare with " + OTHER_STATUE, IDENTITY),
+        (MONUMENT, "Title: Northern colossus (The Met 5444801)", IDENTITY),
+        ("Statues in the museum", "Title: " + OTHER_STATUE, "The statue is seated."),
+        (MONUMENT, "Title: " + OTHER_STATUE, "A statue of this ruler stood at a second temple."),
+        (MONUMENT, "Title: " + OTHER_STATUE, "The statue in New York depicts the same ruler."),
+    ]:
+        assert checked_fit(raw, line, record, subject) is raw
+    assert checked_fit(raw, IDENTITY, "Title: " + OTHER_STATUE, MONUMENT)["line"] == "against"
+
+
 CONNECTED = "His map, published in 1705, showed the coast connected."
 PENINSULA = "His 1701 drawing proved the disputed territory was a peninsula, correcting global maps."
 ISLAND_MAP = "Nicolas de Fer's map showing California as an island separated from the mainland."

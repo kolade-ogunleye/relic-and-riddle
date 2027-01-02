@@ -1,6 +1,6 @@
 """The worker can take a minute to collect a replacement request from a review."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -21,7 +21,7 @@ def progress(db):
 
 
 def _age(db, seconds):
-    at = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+    at = (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET decision_timestamp=? WHERE run_id='original'", (at,))
 
@@ -42,7 +42,7 @@ def test_waiting_for_the_first_update(db, progress, command):
 def test_recovered_review_can_order_again_after_an_earlier_failure(db, progress):
     db.create_run("failed_version", "01_topic")
     db.update_run("failed_version", "failed")
-    before = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    before = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     with db._conn() as conn:
         conn.execute("UPDATE runs SET created_at=? WHERE run_id='failed_version'", (before,))
     assert "New version requested" in progress("cprog", "")[0]

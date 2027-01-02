@@ -316,10 +316,16 @@ def test_the_plan_gate_counts_a_crop_like_its_photo_as_that_photo_again(tmp_path
 
 
 def test_settle_cuts_another_part_of_the_same_photo(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from src import scene_planner as sp
     p, _shown = _own_views(tmp_path, monkeypatch, _focus([(0.12, 0.24, 0.32, 0.52)]))
     monkeypatch.setattr(sp, "_approved_strong", lambda q: True)
-    monkeypatch.setattr(config, "MIN_SCENE_IMAGES", 2)
+    # The planner has just two photos here. A first import of image_review
+    # during planning must never capture that small fixture's minimum.
+    monkeypatch.setattr(sp, "config", SimpleNamespace(
+        MIN_SCENE_IMAGES=2, VIDEO_WIDTH=config.VIDEO_WIDTH, VIDEO_HEIGHT=config.VIDEO_HEIGHT,
+        REEL_PHOTO_HOLD_MAX=config.REEL_PHOTO_HOLD_MAX))
     alike = pc.detail_crop(p, tmp_path / "run", [], 9 / 16, min_width=300)[0]
     other = _photo(tmp_path / "other.jpg", seed=9)
     beats = [{"text": f"Line {k}."} for k in range(3)]
@@ -328,6 +334,8 @@ def test_settle_cuts_another_part_of_the_same_photo(tmp_path, monkeypatch):
                                       work_dir=tmp_path / "run")
     assert scenes[0] == other and scenes[2] == p and scenes[1] != alike and pc.is_detail_crop(scenes[1])
     assert sp.crop_repeats(beats, scenes, "", tmp_path / "run") == [] and after["tiers"] == fit["tiers"]
+    from src.image_review import required_photos
+    assert required_photos() == config.MIN_SCENE_IMAGES == 9
 
 
 def test_heads_away_from_the_telling_part_are_not_the_subject(tmp_path, monkeypatch):

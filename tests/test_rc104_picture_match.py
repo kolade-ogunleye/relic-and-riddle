@@ -416,6 +416,24 @@ def test_a_record_number_outside_the_object_title_cannot_identify_a_statue():
     assert checked_fit(raw, IDENTITY, "Title: " + OTHER_STATUE, MONUMENT)["line"] == "against"
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("In Luxor, the Colossi of Memnon depict Amenhotep III.", "against"),
+    ("The singing Colossi of Memnon depict Amenhotep III.", "against"),
+    ("Visitors called it the Colossus of Memnon.", "against"),
+    ("The statue now in New York depicts the same ruler.", "fits"),
+    ("The statue on display at the Met depicts the same ruler.", "fits"),
+    ("The Colossi of Memnon differ from this statue in New York.", "fits"),
+    ("Compared with the Colossi of Memnon, this statue is much smaller.", "fits"),
+    ("Unlike the Colossi of Memnon, this statue is in a museum.", "fits"),
+    ("The statue, now housed in New York, shows a pharaoh.", "fits"),
+])
+def test_distinguish_the_monument_from_a_museum_comparison(line, expected):
+    from src.picture_match import checked_fit
+
+    raw = {"line": "fits", "fits": True, "topic": True}
+    assert checked_fit(raw, line, "Title: " + OTHER_STATUE, MONUMENT)["line"] == expected
+
+
 CONNECTED = "His map, published in 1705, showed the coast connected."
 PENINSULA = "His 1701 drawing proved the disputed territory was a peninsula, correcting global maps."
 ISLAND_MAP = "Nicolas de Fer's map showing California as an island separated from the mainland."

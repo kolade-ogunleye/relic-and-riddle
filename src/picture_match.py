@@ -159,7 +159,9 @@ def _monument(row: dict[str, Any]) -> _Monument:
     # "the statue in New York". Qualify local references from the record.
     reference = re.compile(
         rf"\b(?:the|this|that|these|those) (?:{_names(row['modifiers'])} )*{_names(row['nouns'])}\b"
-        rf"(?: (?:in|at) {_names(row['places'])}\b|(?! (?:in|from|at|by|held|kept|housed|of) ))", re.I)
+        rf"(?: (?:in|at) {_names(row['places'])}\b|"
+        r"(?!,? (?:(?:now|currently|today|still) )?"
+        r"(?:in|from|at|by|held|kept|housed|of|displayed|exhibited|on display|on loan|on view) ))", re.I)
     return _Monument(row["monument"], names, reference, frozenset(row["other_objects"]))
 
 
@@ -169,6 +171,11 @@ def _monuments() -> tuple[_Monument, ...]:
     return tuple(_monument(row) for row in json.loads(path.read_text(encoding="utf-8")))
 
 
+_COMPARISON = re.compile(
+    r"\b(?:unlike|like|alongside|another|other|different|separate|compar\w*|contrast\w*|"
+    r"differ(?:s|ed|ing)? from|similar to|same (?:ruler|person|subject|sitter))\b", re.I)
+
+
 def _monument_conflict(line: str, evidence: str, subject: str) -> str:
     # A shared sitter does not identify the stone. Only a known catalogue
     # number on the object itself can contradict the visual identification.
@@ -176,10 +183,14 @@ def _monument_conflict(line: str, evidence: str, subject: str) -> str:
     if not title:
         return ""
     words = " ".join(line.split())
+    # A comparison may be illustrating the second sculpture, even if it
+    # explicitly names the first. Keep the normal visual judgment for it.
+    if _COMPARISON.search(words):
+        return ""
     for item in _monuments():
         if title[1] not in item.other_objects or not item.names.search(subject):
             continue
-        if item.reference.search(words) or item.names.match(words.removeprefix("The ")):
+        if item.reference.search(words) or item.names.search(words):
             return f"{title[1]} identifies a different sculpture from the {item.name}."
     return ""
 

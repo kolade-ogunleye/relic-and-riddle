@@ -464,7 +464,7 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
         names_from(" ".join(str(w.get("word", "")) for w in words))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     if words and photo and height > width and strong_shot(photo):
         from .video_composer import caption_phrases
-        first = " ".join(w["word"] for w in caption_phrases(words)[0])
+        first = " ".join(w["word"] for w in caption_phrases(words, emphasis=payload.get("emphasis_words"))[0])
         for field in fields.get("statements", []):
             text = field.get("text", "")
             if len(text) <= 30 and len(text.split()) <= 6:
@@ -498,6 +498,9 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
             identity = {"sources": file_inputs(source_files), "field": field, "at_s": at,
                         "kind": kind, "number": number, "chapters": chapters,
                         "width": width, "height": height, "words": words if kind in ("hook", "mythfact") else None}
+            if kind == "hook":
+                # The repetition check depends on where the first caption ends, even for identical narration.
+                identity["first_burst"] = spec.first_burst
             checkpoint = Checkpoints(work_dir / "stage_cache" / out.stem)
             if checkpoint.reusable("card", identity):
                 load_contract(out)

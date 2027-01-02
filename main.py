@@ -2140,7 +2140,7 @@ class PipelineCoordinator:
                          "presentation": policy_inputs(extended_scenes),
                          "sources": file_inputs([*extended_scenes, vo_path, bed_path, words_path,
                          Path("src/video_composer.py"), Path("src/encoded_audio.py"), Path("src/encoding.py"),
-                         Path("src/sentence_ends.py"), Path("src/line_policy.py"),
+                         Path("src/sentence_ends.py"), Path("src/line_policy.py"), Path("src/caption_construct.py"),
                          Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py"),
                          Path("src/ai_label.py")]),   # rc87: which scenes carry the on-screen AI label
                          "durations": durations, "emphasis": topic.get("key_facts", [])[:5],
@@ -7175,7 +7175,7 @@ class PipelineCoordinator:
                              "rules": file_inputs([Path("src/video_composer.py"), Path("src/end_card.py"), Path("src/config.py"),
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),
                                                    Path("src/still_camera.py"), Path("src/camera_motion.py"),
-                                                   Path("src/graphic_timing.py"),
+                                                   Path("src/graphic_timing.py"), Path("src/caption_construct.py"),
                                                    Path("src/sentence_ends.py"), Path("src/line_policy.py"),
                                                    Path("src/ai_label.py")]),   # rc87: the on-screen AI label's rule
                              "fonts": packaging_inputs["fonts"]}

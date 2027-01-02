@@ -31,6 +31,9 @@ def test_pair_stays_together_without_a_unique_selection(chosen):
     ("caption", "Local tradition credits Emperor Septimius Severus with rebuilding the northern figure around 199."),
     ("first_comment", "Local tradition says Emperor Septimius Severus had the statue rebuilt around 199."),
     ("description", "The statue was restored in 199."),
+    ("caption", "The statue was rebuilt around 199 by the emperor."),
+    ("first_comment", "The tower was reconstructed in 199 by artisans."),
+    ("description", "They restored the monument in 199 by hand."),
     ("narration_script", "They restored the colossus in about 199."),
 ])
 def test_rebuilding_year_needs_era_across_copy(field, line):
@@ -45,6 +48,10 @@ def test_rebuilding_year_needs_era_across_copy(field, line):
     "The team restored the statue in 199.5 hours.", "Restored in 199–210 CE.",
     "They restored the statue and counted around 199.", "The cost of rebuilding was around 199.",
     "They rebuilt the base in 2,500 hours.", "They restored 30 statues, then rebuilt around 4.",
+    "The wall was rebuilt in 2 by 4 metre panels.",
+    "The tower was rebuilt in 199 days by workers.",
+    "The statue was restored in 199 CE by the emperor.",
+    "The statue was restored in 199 BCE by the emperor.",
 ])
 def test_repair_date_preserves_counts_ranges_and_supported_dates(line):
     trace_check.confirm_readings({"caption": line}, {"facts": []})

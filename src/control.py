@@ -1059,9 +1059,12 @@ def regeneration_starting(db: PipelineDatabase, run: dict[str, Any], now: float 
 def _requested_version(db: PipelineDatabase) -> str | None:
     """A review decision can precede both the worker's start marker and its first progress card.
 
-    A restored review can be sent back again after a failed version. Only a run created since
-    this decision supersedes it. The worker's later updates to the original run cannot renew a tap.
+    A restored review can be sent back again after a failed version. Look only at runs created
+    since this decision. A linked replacement can already exist while its worker is still
+    preparing the first update. The worker's edits to the original run cannot renew a tap.
     """
+    from .version_review import VERSION
+
     if not hasattr(db, "_conn"):
         return None
     now = clock.time()
@@ -1074,9 +1077,10 @@ def _requested_version(db: PipelineDatabase) -> str | None:
             "AND (julianday(a.decision_timestamp) BETWEEN julianday(?, 'unixepoch') AND julianday(?, 'unixepoch') "
             "OR (r.status='regenerate' AND CAST(s.value AS REAL) BETWEEN ? AND ?)) "
             "AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.topic_id=r.topic_id AND n.rowid>r.rowid "
-            "AND n.created_at>=a.decision_timestamp) "
+            "AND n.created_at>=a.decision_timestamp AND NOT (n.status='producing' AND EXISTS ("
+            "SELECT 1 FROM settings v WHERE v.key=? || n.run_id AND v.value=a.run_id))) "
             "ORDER BY a.decision_timestamp DESC, a.rowid DESC",
-            (REGEN_STARTING_PREFIX, now - REGEN_TAP_GRACE_SECONDS, now, now - REGEN_STARTING_SECONDS, now),
+            (REGEN_STARTING_PREFIX, now - REGEN_TAP_GRACE_SECONDS, now, now - REGEN_STARTING_SECONDS, now, VERSION),
         ).fetchall()
     return next((r["run_id"] for r in rows if not version_wait(db, r["run_id"])), None)
 

@@ -76,3 +76,33 @@ def test_other_active_work_and_a_specific_old_card_keep_their_own_status(db, pro
     db.create_run("running", "03_topic")
     db.set_active_progress("running", "Other topic", 2, 5, "Recording", 42)
     assert "Making Other topic" in progress("cprog", "")
+
+
+@pytest.mark.parametrize("command", ["progress", "cprog"])
+def test_linked_run_exists_before_its_first_update(db, progress, command):
+    from src.version_review import VERSION
+
+    _age(db, 40)
+    db.update_run("original", "regenerate")
+    key = control.REGEN_STARTING_PREFIX + "original"
+    db.set_setting(key, str(control.clock.time() - 22))
+    db.create_run("replacement", "01_topic", settings={VERSION + "replacement": "original"})
+    assert db.get_run("replacement")["status"] == "producing"
+    assert "New version requested" in progress(command, "")[0]
+    db.set_active_progress("replacement", "Replacement", 1, 5, "Script", 43)
+    assert "Making Replacement" in progress(command, "")
+    db.update_run("replacement", "failed")
+    db.clear_active_progress()
+    assert "Nothing is being made" in progress(command, "")[0]
+
+
+def test_unlinked_or_stale_run_cannot_keep_a_request_alive(db, progress):
+    from src.version_review import VERSION
+
+    _age(db, 40)
+    db.update_run("original", "regenerate")
+    db.create_run("unrelated", "01_topic")
+    assert "New version requested" not in progress("progress", "")[0]
+    db.set_setting(VERSION + "unrelated", "original")
+    _age(db, control.REGEN_TAP_GRACE_SECONDS + 10)
+    assert "New version requested" not in progress("progress", "")[0]

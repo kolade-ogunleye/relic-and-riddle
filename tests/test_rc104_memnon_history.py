@@ -50,10 +50,35 @@ def test_uncertain_cause_and_date_cannot_return_in_retained_copy(payload):
 
 
 @pytest.mark.parametrize("line", [
+    DATED.replace("BC", "B.C."),
+    DATED.replace("BC", "B.C.E."),
+    "An earthquake broke this statue, yet according to visitors, it sang at dawn.",
+    "An earthquake broke this statue, but why did it sing?",
+    "According to visitors it sang at dawn, but an earthquake broke the statue.",
+    "The upper half was broken by a severe earthquake.",
+])
+def test_date_and_cause_are_held_even_if_another_clause_is_uncertain(monkeypatch, line):
+    from src import fact_sheet
+
+    sheet = {"topic_id": MEMNON, "facts": [{"id": "d", "statement": line}]}
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda _: sheet)
+    assert not fact_scope.filtered(sheet, {})["facts"]
+    assert not fb_text_supply.sheet_of(MEMNON)["facts"]
+    with pytest.raises(trace_check.FactCheckRefused, match="cause and date"):
+        trace_check.confirm_readings({"narration_script": line}, sheet)
+
+
+@pytest.mark.parametrize("line", [
     SAFE,
     "The upper half fell long ago.",
     "The cause of the collapse is uncertain.",
     "An earthquake may have damaged the statue.",
+    "An earthquake may have cracked this statue.",
+    "The statue may have been broken by an earthquake.",
+    "In 27 B.C., an earthquake may have shattered the northern statue.",
+    "According to one account, the statue fell in 27 B.C.E.",
+    "Did the northern statue collapse in 27 B.C.?",
+    "Visitors heard it sing, but an earthquake may have cracked the statue.",
     "One account blames an earthquake for the collapse.",
     "The earthquake explanation is disputed.",
     "Did an earthquake break this statue?",

@@ -39,7 +39,17 @@ def claim_patterns(row: dict[str, Any]) -> list[re.Pattern[str]]:
     Existing rules without this option still match across the whole statement.
     """
     prefix = ""
-    if "sentence_qualifier" in row:
+    if "clause_qualifier" in row:
+        qualifier = row["clause_qualifier"]
+        if not isinstance(qualifier, str) or not qualifier.strip():
+            raise ValueError("Empty clause qualifier")
+        # A question or attribution about the singing cannot qualify a preceding
+        # assertion about the collapse. Keep punctuation inside B.C. and B.C.E.
+        boundary = r"\b(?:but|yet|whereas|although|while)\b|,\s+and\b"
+        start = rf"(?:^|(?<=[.!?;:])(?<!\b[bce]\.)|{boundary})"
+        clause = rf"(?:(?!{boundary})(?:\bB\.\s*C\.(?:\s*E\.)?|[^.!?;:]))*"
+        prefix = rf"{start}(?!{clause}(?:\?|{qualifier})){clause}"
+    elif "sentence_qualifier" in row:
         qualifier = row["sentence_qualifier"]
         if not isinstance(qualifier, str) or not qualifier.strip():
             raise ValueError("Empty sentence qualifier")
